@@ -15,8 +15,11 @@ export class ApiClientError extends Error {
 }
 
 type Routes = typeof routes;
+// o campo vira opcional quando a rota não o declara ou quando todos os seus campos têm padrão (ex.: paginação)
 type InputOf<K extends keyof Routes, F extends 'params' | 'query' | 'body'> = Routes[K] extends Record<F, infer S extends z.ZodType>
-  ? { [P in F]: z.input<S> }
+  ? Partial<z.input<S>> extends z.input<S>
+    ? { [P in F]?: z.input<S> }
+    : { [P in F]: z.input<S> }
   : { [P in F]?: never };
 type CallInput<K extends keyof Routes> = InputOf<K, 'params'> & InputOf<K, 'query'> & InputOf<K, 'body'>;
 
@@ -49,7 +52,12 @@ export async function apiCall<K extends keyof Routes>(name: K, input: CallInput<
 
   const headers = new Headers({ [ACTOR_HEADER]: encodeActor(get(nickname)) });
   if (body !== undefined) headers.set('content-type', 'application/json');
-  const res = await fetch(url, { method: route.method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  let res: Response;
+  try {
+    res = await fetch(url, { method: route.method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch {
+    throw new ApiClientError('INTERNAL', 'Sem conexão com o servidor', 0);
+  }
 
   const json: unknown = await res.json().catch(() => undefined);
   if (!res.ok) {
@@ -57,5 +65,7 @@ export async function apiCall<K extends keyof Routes>(name: K, input: CallInput<
     if (parsed.success) throw new ApiClientError(parsed.data.error.code, parsed.data.error.message, res.status);
     throw new ApiClientError('INTERNAL', `Resposta inesperada da API (${res.status})`, res.status);
   }
-  return route.response.parse(json) as z.infer<Routes[K]['response']>;
+  const ok = route.response.safeParse(json);
+  if (!ok.success) throw new ApiClientError('INTERNAL', `Resposta fora do contrato em ${String(name)}`, res.status);
+  return ok.data as z.infer<Routes[K]['response']>;
 }

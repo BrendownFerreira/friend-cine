@@ -2,6 +2,8 @@ import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
+// import relativo: o config carrega antes do alias e sem exigir o dist/ do shared
+import { BACKEND_PREFIXES } from '../../packages/shared/src/api/prefixes.ts';
 
 const api = `http://localhost:${process.env.PORT ?? 4000}`;
 
@@ -14,11 +16,10 @@ export default defineConfig({
   // (resolve.conditions substitui as condições padrão do Vite e quebra o build do Kit)
   resolve: { alias: { '@friend-cine/shared': fileURLToPath(new URL('../../packages/shared/src/index.ts', import.meta.url)) } },
   server: {
-    proxy: {
-      '/api': api,
-      '/media': api,
-      '/uploads': api,
-      '/socket.io': { target: api, ws: true },
-    },
+    // todos os prefixos do backend (API, mídia, imagens, uploads, socket) vêm do shared.
+    // Chave com ^ é regex: o prefixo inteiro, para "/apiario" (rota do SPA) não ir para a API.
+    proxy: Object.fromEntries(
+      BACKEND_PREFIXES.map((p) => [`^${p.replace('.', '[.]')}(?:[/?]|$)`, p === '/socket.io' ? { target: api, ws: true } : api]),
+    ),
   },
 });

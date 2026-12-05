@@ -57,4 +57,29 @@ describe('apiCall', () => {
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(decodeActor(new Headers(init.headers).get('x-actor') ?? undefined)).toBe('João 🎬');
   });
+
+  it('resposta fora do contrato (ZodError) vira ApiClientError INTERNAL com o status do HTTP', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ status: 'quebrado' }, { status: 200 }));
+    const err = await apiCall('health', {}).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiClientError);
+    expect(err).toMatchObject({ code: 'INTERNAL', status: 200 });
+  });
+
+  it('erro de rede vira ApiClientError INTERNAL com status 0', async () => {
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('fetch failed');
+    });
+    const err = await apiCall('health', {}).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiClientError);
+    expect(err).toMatchObject({ code: 'INTERNAL', status: 0 });
+  });
+
+  it('query é opcional quando todos os campos têm padrão', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ items: [], total: 0 }));
+    // type-check: sem `query` a chamada compila (svelte-check/tsc cobrem este arquivo)
+    await expect(apiCall('listTitles', {})).resolves.toEqual({ items: [], total: 0 });
+    // sem nenhum campo obrigatório no tipo, mas campos obrigatórios (tmdbSearch.q) continuam exigindo query
+    // @ts-expect-error tmdbSearch exige query.q
+    await apiCall('tmdbSearch', {}).catch(() => undefined);
+  });
 });
