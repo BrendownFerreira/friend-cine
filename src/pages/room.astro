@@ -507,7 +507,7 @@ import Layout from '../layouts/Layout.astro';
         const controlButton = document.createElement('button');
         controlButton.id = 'audio-track-control';
         controlButton.className = 'absolute top-4 right-20 bg-purple-600/80 text-white px-3 py-2 rounded-lg hover:bg-purple-700 transition-all duration-200 flex items-center space-x-2 z-50';
-        controlButton.innerHTML = '<i class="fas fa-language"></i> <span id="manual-audio-lang">ENG</span>';
+        controlButton.innerHTML = '<i class="fas fa-language"></i> <span id="manual-audio-lang">Áudio</span>';
         
         // Menu dropdown
         const dropdown = document.createElement('div');
@@ -556,7 +556,7 @@ import Layout from '../layouts/Layout.astro';
         
         // Construir URL do arquivo específico do idioma
         const baseName = currentSrc.split('/').pop().replace('.mp4', '');
-        const languageSpecificUrl = currentSrc.replace('.mp4', `-${langSuffix}.mp4`);
+        const languageSpecificUrl = currentSrc.replace(/(-[a-z]{3})?\.mp4$/i, `-${langSuffix}.mp4`); // troca o sufixo atual, se houver
         
         console.log(`📁 Arquivo atual: ${currentSrc}`);
         console.log(`📁 Arquivo destino: ${languageSpecificUrl}`);

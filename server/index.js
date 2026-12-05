@@ -257,7 +257,8 @@ app.get('/api/videos', async (req, res) => {
     const originalFiles = await fs.readdir(videosDir);
     const originalVideoFiles = originalFiles.filter(file => 
       /\.(mp4|webm|ogg|avi|mov|wmv|flv|mkv)$/i.test(file) && 
-      !file.startsWith('.') // Ignorar arquivos ocultos
+      !file.startsWith('.') && // Ignorar arquivos ocultos
+      !/-[a-z]{3}\.mp4$/i.test(file) // versões por idioma (-por/-eng) são trocadas dentro da sala
     );
 
     for (const file of originalVideoFiles) {

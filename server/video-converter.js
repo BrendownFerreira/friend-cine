@@ -372,6 +372,13 @@ export class VideoConverter {
       const mp4Version = await this.convertToWebMP4(masterInfo, metadata);
       webVersions.push(mp4Version);
 
+      // Um MP4 por idioma (Chrome/Edge não trocam faixa de áudio dentro do mesmo MP4)
+      try {
+        webVersions.push(...await this.gerarVersoesIdioma(mp4Version, masterInfo, metadata));
+      } catch (erroIdioma) {
+        logger.warn('⚠️ Versões por idioma falharam, seguindo só com o áudio principal:', erroIdioma.message);
+      }
+
       // WebM (VP9 só na CPU, muito lento em filme longo): só com GERAR_WEBM=true. O MP4 já toca em todo navegador.
       if (process.env.GERAR_WEBM === 'true') try {
         logger.info('🌐 Gerando versão WebM...');
@@ -630,6 +637,59 @@ export class VideoConverter {
   /**
    * Seleciona a trilha de áudio primária (português > inglês > primeira disponível)
    */
+  /** 'pt', 'pt-br', 'por' -> 'por'; 'en', 'eng' -> 'eng'; demais ficam com o código de 3 letras */
+  sufixoIdioma(idioma = 'und') {
+    const l = idioma.toLowerCase();
+    if (l.startsWith('pt') || l === 'por') return 'por';
+    if (l.startsWith('en')) return 'eng';
+    return l.slice(0, 3);
+  }
+
+  /**
+   * Gera `<base>-<idioma>.mp4` para cada faixa de áudio, copiando o vídeo do MP4 web (sem recodificar)
+   * e convertendo só o áudio daquela faixa do master. A faixa principal vira hard link do próprio MP4.
+   */
+  async gerarVersoesIdioma(mp4Version, masterInfo, metadata) {
+    const faixas = metadata.audio || [];
+    if (faixas.length < 2) return [];
+    const principal = this.selectPrimaryAudioTrack(faixas);
+    const mp4Config = this.config.WEB_STREAMING.MP4;
+    const qualidade = mp4Version.quality;
+    const versoes = [];
+    const feitos = new Set();
+
+    for (const faixa of faixas) {
+      const sufixo = this.sufixoIdioma(faixa.language);
+      if (feitos.has(sufixo)) continue; // duas faixas no mesmo idioma: fica a primeira
+      feitos.add(sufixo);
+      const nomePublico = path.join(this.fileManager.paths.PUBLIC_VIDEOS, `${masterInfo.fileId}_${qualidade}-${sufixo}.mp4`);
+
+      if (faixa === principal) {
+        await fs.ensureLink(mp4Version.publicPath, nomePublico).catch(() => fs.copy(mp4Version.publicPath, nomePublico));
+        continue;
+      }
+
+      const temp = path.join(this.fileManager.paths.TEMP, `${masterInfo.fileId}_${qualidade}-${sufixo}.mp4`);
+      logger.info(`🗣️ Gerando versão com áudio ${sufixo}: ${masterInfo.originalName}`);
+      await new Promise((resolve, reject) => {
+        const command = ffmpeg(mp4Version.path)
+          .input(masterInfo.path)
+          .outputOptions(['-map 0:v:0', `-map 1:a:${faixa.index}`, '-c:v copy', `-c:a ${mp4Config.AUDIO_CODEC}`,
+            `-b:a ${mp4Config.AUDIO_BITRATE}`, '-ac 2', '-movflags +faststart'])
+          .outputOptions('-metadata:s:a:0', `language=${faixa.language}`)
+          .output(temp)
+          .on('progress', this.progressoEtapa(masterInfo.fileId, 'generating_web_versions', `Gerando áudio ${sufixo}`, 72, 76, metadata))
+          .on('start', () => this.ativos.add(command))
+          .on('end', () => { this.ativos.delete(command); resolve(); })
+          .on('error', (erro) => { this.ativos.delete(command); reject(erro); });
+        command.run();
+      });
+      versoes.push(await this.fileManager.saveWebOptimized({ ...masterInfo, path: temp }, 'mp4', `${qualidade}-${sufixo}`));
+      await this.cleanup(temp);
+    }
+    return versoes;
+  }
+
   selectPrimaryAudioTrack(audioTracks) {
     // Prioridade: português, inglês, primeira disponível
     const priorities = ['por', 'pt', 'pt-br', 'eng', 'en'];
