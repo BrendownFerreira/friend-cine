@@ -20,10 +20,12 @@ interface RawStream {
 }
 interface RawProbe {
   streams?: RawStream[];
-  format?: { duration?: string };
+  format?: { duration?: string; format_name?: string; filename?: string };
 }
 
 export interface VideoInfo {
+  /** índice do stream no arquivo (a capa embutida pode vir antes) */
+  streamIndex: number;
   codec: string;
   profile: string | null;
   level: number | null;
@@ -56,10 +58,28 @@ export interface SubtitleInfo {
 }
 
 export interface ParsedProbe {
+  /** contêiner reconhecido (`format_name` do ffprobe) */
+  container: string;
   duration: number | null;
   video: VideoInfo | null;
   audio: AudioInfo[];
   subtitles: SubtitleInfo[];
+}
+
+/**
+ * Contêineres de vídeo aceitos. Playlists e listas (hls, concat, image2…) ficam de fora: um arquivo enviado que seja
+ * uma delas faria o FFmpeg ler outros arquivos do disco e servi-los como mídia.
+ */
+const CONTAINERS = new Set(['matroska', 'webm', 'mov', 'mp4', 'avi', 'mpegts', 'mpeg', 'flv', 'asf', 'ogg']);
+export const isVideoContainer = (formatName: string) => formatName.split(',').some((f) => CONTAINERS.has(f));
+
+/** O JSON do ffprobe sem o caminho do arquivo (não sai pela API). */
+export function stripProbe(json: unknown): unknown {
+  const raw = json as RawProbe;
+  if (!raw.format) return json;
+  const format = { ...raw.format };
+  delete format.filename;
+  return { ...raw, format };
 }
 
 const TEXT_SUBS = new Set(['subrip', 'srt', 'ass', 'ssa', 'mov_text', 'webvtt', 'text']);
@@ -89,6 +109,7 @@ export function parseProbe(json: unknown): ParsedProbe {
   const video: VideoInfo | null =
     v && v.width && v.height
       ? {
+          streamIndex: v.index,
           codec: v.codec_name ?? 'unknown',
           profile: v.profile ?? null,
           level: num(v.level),
@@ -133,7 +154,7 @@ export function parseProbe(json: unknown): ParsedProbe {
       };
     });
 
-  return { duration: num(raw.format?.duration), video, audio, subtitles };
+  return { container: raw.format?.format_name ?? '', duration: num(raw.format?.duration), video, audio, subtitles };
 }
 
 /** Grava o probe na fonte e recria as faixas (idempotente: tentar de novo não duplica). */
@@ -144,7 +165,7 @@ export function applyProbe(db: Db, sourceId: number, json: unknown, parsed: Pars
     db.prepare(
       `UPDATE sources SET probe = ?, duration = ?, video_codec = ?, width = ?, height = ?, pix_fmt = ?, hdr = ?, updated_at = ?
        WHERE id = ?`,
-    ).run(JSON.stringify(json), parsed.duration, v?.codec ?? null, v?.width ?? null, v?.height ?? null,
+    ).run(JSON.stringify(stripProbe(json)), parsed.duration, v?.codec ?? null, v?.width ?? null, v?.height ?? null,
       v?.pixFmt ?? null, v?.hdr ? 1 : 0, now, sourceId);
     db.prepare('DELETE FROM audio_tracks WHERE source_id = ?').run(sourceId);
     db.prepare('DELETE FROM subtitle_tracks WHERE source_id = ?').run(sourceId);

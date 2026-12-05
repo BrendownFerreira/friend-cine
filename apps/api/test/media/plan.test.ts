@@ -6,7 +6,7 @@ import { fitBox, isCopyable, planAudio, planPreview, planVideo, thumbsVtt } from
 import { parseProbe, type VideoInfo } from '../../src/media/probe.js';
 
 const h264: VideoInfo = {
-  codec: 'h264', profile: 'High', level: 40, pixFmt: 'yuv420p', width: 1920, height: 800, fps: 24, bitDepth: 8, hdr: false,
+  streamIndex: 0, codec: 'h264', profile: 'High', level: 40, pixFmt: 'yuv420p', width: 1920, height: 800, fps: 24, bitDepth: 8, hdr: false,
 };
 const plan = (video: Partial<VideoInfo>, extra: Partial<Parameters<typeof planVideo>[0]> = {}) =>
   planVideo({ input: 'in.mkv', outDir: 'out', video: { ...h264, ...video }, slot: 'original', encoder: 'nvenc', keyframes: 'gop2', ...extra });
@@ -128,7 +128,9 @@ describe('probe', () => {
   const p = parseProbe(raw);
   it('campos técnicos, HDR e capa ignorada', () => {
     expect(p.duration).toBe(125.5);
-    expect(p.video).toMatchObject({ codec: 'hevc', width: 3840, height: 2160, bitDepth: 10, hdr: true });
+    expect(p.video).toMatchObject({ streamIndex: 1, codec: 'hevc', width: 3840, height: 2160, bitDepth: 10, hdr: true });
+    // a capa embutida (stream 0) nunca é mapeada como vídeo
+    expect(after(planVideo({ input: 'i', outDir: 'o', video: p.video!, slot: '720p', encoder: 'cpu', keyframes: 'gop2' }).args, '-map')).toBe('0:1');
     expect(p.video!.fps).toBeCloseTo(23.976, 2);
     expect(parseProbe({ streams: [{ index: 0, codec_type: 'video', codec_name: 'hevc', width: 2, height: 2, color_transfer: 'arib-std-b67' }] }).video!.hdr).toBe(true);
     expect(parseProbe({ streams: [{ index: 0, codec_type: 'video', codec_name: 'hevc', width: 2, height: 2, color_transfer: 'bt709' }] }).video!.hdr).toBe(false);

@@ -70,6 +70,8 @@ export interface QueueOptions {
   handlers: Partial<Record<JobKind, JobHandler>>;
   limits?: Partial<Record<JobResource, number>>;
   emit?: (e: JobEvent) => void;
+  /** limpa a mensagem de erro antes de gravar (ex.: tira caminhos de disco) */
+  redact?: (message: string) => string;
   log?: { error(obj: unknown, msg: string): void };
 }
 
@@ -101,6 +103,15 @@ export class JobQueue {
   private closing = false;
   private readonly onExit = () => {
     for (const r of this.running.values()) if (r.pid) killTree(r.pid);
+  };
+  /**
+   * Ctrl+C/SIGTERM também chegam ao FFmpeg (mesmo console ou mesmo grupo do serviço) e ele sai antes do onClose:
+   * marcar o encerramento já no sinal faz esses jobs voltarem para a fila em vez de ficarem como falha.
+   */
+  private readonly onSignal = (signal: NodeJS.Signals) => {
+    this.closing = true;
+    // ninguém mais trata o sinal: mantém o comportamento padrão de sair (o 'exit' mata os filhos)
+    if (process.listenerCount(signal) === 1) process.exit(130);
   };
 
   constructor(private readonly opts: QueueOptions) {
@@ -136,8 +147,10 @@ export class JobQueue {
     for (const job of stale) {
       if (job.pid && isMediaProcess(job.pid)) killTree(job.pid);
       this.db.prepare("UPDATE jobs SET state = 'queued', pid = NULL, updated_at = ? WHERE id = ?").run(now(), job.id);
+      this.handler(job)?.requeued?.(job);
     }
     process.once('exit', this.onExit);
+    for (const s of ['SIGINT', 'SIGTERM'] as const) process.prependListener(s, this.onSignal);
     this.pump();
   }
 
@@ -145,6 +158,7 @@ export class JobQueue {
   async close(): Promise<void> {
     this.closing = true;
     process.off('exit', this.onExit);
+    for (const s of ['SIGINT', 'SIGTERM'] as const) process.off(s, this.onSignal);
     const all = [...this.running.values()];
     for (const r of all) r.controller.abort();
     await Promise.all(all.map((r) => r.done));
@@ -179,6 +193,10 @@ export class JobQueue {
     if (!job) throw new AppError('NOT_FOUND', 'Job não encontrado', 404);
     if (job.state !== 'failed' && job.state !== 'canceled')
       throw new AppError('CONFLICT', 'Só dá para tentar de novo um job que falhou ou foi cancelado', 409);
+    if (job.target_type && this.db.prepare(
+      "SELECT 1 FROM jobs WHERE target_type = ? AND target_id = ? AND id != ? AND state IN ('queued','running')",
+    ).get(job.target_type, job.target_id, id))
+      throw new AppError('CONFLICT', 'Já existe outro job ativo para o mesmo item', 409);
     this.db.prepare(
       `UPDATE jobs SET state = 'queued', progress = 0, fps = NULL, eta_seconds = NULL, error = NULL, pid = NULL,
        started_at = NULL, finished_at = NULL, updated_at = ? WHERE id = ?`,
@@ -252,10 +270,12 @@ export class JobQueue {
       } catch (err) {
         if (this.closing) {
           this.db.prepare("UPDATE jobs SET state = 'queued', pid = NULL, updated_at = ? WHERE id = ?").run(now(), job.id);
+          h?.requeued?.(job);
         } else if (controller.signal.aborted || err instanceof CanceledError) {
           this.finish(job, 'canceled', null);
         } else {
-          this.finish(job, 'failed', describe(err));
+          const message = describe(err);
+          this.finish(job, 'failed', this.opts.redact ? this.opts.redact(message) : message);
         }
       } finally {
         this.running.delete(job.id);

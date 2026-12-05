@@ -56,7 +56,8 @@ const tail = (s: string, n = 2000) => (s.length > n ? s.slice(-n) : s);
 export function runTool(bin: string, args: string[], opts: RunOptions = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     if (opts.signal?.aborted) return reject(new CanceledError());
-    // no Unix o filho vira líder de grupo para matar a árvore inteira; no Windows detached abriria um console
+    // no Unix o filho vira líder de grupo para matar a árvore inteira; no Windows detached (DETACHED_PROCESS)
+    // faz o FFmpeg sair com erro sem stderr, então ele fica no console do Node (ver onSignal na fila)
     const child = spawn(bin, args, { windowsHide: true, detached: !isWin, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
@@ -108,7 +109,8 @@ export const runFfmpeg = (args: string[], opts: RunOptions = {}) =>
 export async function ffprobeJson(file: string, extra: string[] = [], signal?: AbortSignal): Promise<unknown> {
   const out = await runTool(
     'ffprobe',
-    ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', ...extra, file],
+    // só arquivo local: uma "fonte" que seja playlist não pode puxar rede
+    ['-v', 'error', '-protocol_whitelist', 'file', '-print_format', 'json', '-show_format', '-show_streams', ...extra, file],
     { signal },
   );
   return JSON.parse(out) as unknown;

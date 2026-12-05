@@ -25,7 +25,8 @@ export async function mediaPlugin(app: FastifyInstance, { media }: MediaPluginOp
   const r = app.withTypeProvider<ZodTypeProvider>();
   media.setEmitter((e) => app.io?.of('/jobs').emit(e.event, e.payload));
   app.addHook('onReady', async () => media.start());
-  app.addHook('onClose', async () => media.close());
+  // preClose: antes de fechar o servidor, para nenhum job terminar como falha no meio do encerramento
+  app.addHook('preClose', async () => media.close());
 
   mkdirSync(media.mediaRoot, { recursive: true });
   // o @fastify/static resolve dentro de root (recusa .. e caminhos fora) e responde Range/Accept-Ranges

@@ -11,9 +11,9 @@ import type { Db } from '../db/index.js';
 import { AppError } from '../errors.js';
 import { JobQueue, PRIORITY, type JobEvent, type JobHandler, type JobRow, type QueueOptions } from '../jobs/queue.js';
 import { detectEncoder, type Encoder } from './encoder.js';
-import { ffprobeJson, runFfmpeg, type RunOptions } from './ffmpeg.js';
+import { CanceledError, ffprobeJson, runFfmpeg, type RunOptions } from './ffmpeg.js';
 import { avc1, buildMaster, measureHls, mediaUrl, type MasterAudio, type MasterSubtitle, type MasterVersion } from './hls.js';
-import { applyProbe, cleanLabel, parseProbe, type ParsedProbe, type VideoInfo } from './probe.js';
+import { applyProbe, cleanLabel, isVideoContainer, parseProbe, type ParsedProbe, type VideoInfo } from './probe.js';
 import {
   isCopyable, planAudio, planPoster, planPreview, planSubtitle, planThumbs, planVideo, subtitlePlaylist, thumbsVtt,
 } from './plan.js';
@@ -130,6 +130,8 @@ export class MediaService {
       db: opts.db,
       limits: opts.limits,
       log: opts.log,
+      // o fim do stderr cita caminhos absolutos; jobs.error e versions.error saem pela API
+      redact: (s) => s.split(opts.config.DATA_DIR).join('DATA_DIR'),
       emit: (e) => this.emitter(e),
       handlers: {
         probe: this.probeHandler(),
@@ -214,6 +216,10 @@ export class MediaService {
     const encoder = await this.encoderOrDetect();
     const payload: VideoPayload = { slot, sourceId: src.id, origin: 'generated' };
     this.db.transaction(() => {
+      // reler depois do await: outra requisição pode ter ativado ou enviado arquivo próprio nesse meio-tempo
+      const cur = this.version(playableId, slot);
+      if (cur.origin === 'custom' || (cur.state !== 'off' && cur.state !== 'failed') || this.activeJobFor(v.id))
+        throw new AppError('CONFLICT', 'Esta posição mudou; recarregue', 409);
       this.setVersionQueued(v.id, payload);
       this.queue.enqueue({
         kind: 'video', resource: encoder === 'cpu' ? 'cpu' : 'gpu', targetType: 'version', targetId: v.id,
@@ -366,6 +372,12 @@ export class MediaService {
 
   retryJob(id: number, actor: string): Job {
     const before = this.queue.get(id);
+    if (before?.kind === 'video' && before.target_id) {
+      const v = this.db.prepare('SELECT origin FROM versions WHERE id = ?').get(before.target_id) as { origin: VersionOrigin | null } | undefined;
+      // o job antigo de uma posição gerada não pode passar por cima do arquivo próprio enviado depois
+      if (v?.origin === 'custom' && (JSON.parse(before.payload!) as VideoPayload).origin !== 'custom')
+        throw new AppError('CONFLICT', 'Esta posição agora usa um arquivo próprio', 409);
+    }
     const job = this.db.transaction(() => {
       const j = this.queue.retry(id);
       recordActivity(this.db, {
@@ -385,9 +397,12 @@ export class MediaService {
         const src = this.source(job.target_id!);
         const json = await ffprobeJson(this.input(src), [], ctx.signal);
         const parsed = parseProbe(json);
+        if (!isVideoContainer(parsed.container)) throw new Error(`Formato de arquivo não aceito: ${parsed.container || 'desconhecido'}`);
         if (!parsed.video) throw new Error('O arquivo não tem faixa de vídeo');
         applyProbe(this.db, src.id, json, parsed);
         const encoder = await this.encoderOrDetect();
+        // cancelado durante a detecção do codificador (ex.: título apagado): não enfileira os derivados
+        if (ctx.signal.aborted) throw new CanceledError();
         this.prepareSource(this.source(src.id), parsed, encoder, (JSON.parse(job.payload ?? '{}') as ProbePayload).reactivate ?? []);
       },
       settle: (job, outcome, error) => {
@@ -601,13 +616,20 @@ export class MediaService {
 
   private fresh(rel: string): string {
     const dir = this.abs(rel);
-    rmSync(dir, { recursive: true, force: true });
+    // no Windows o FFmpeg recém-morto (taskkill é assíncrono) ainda segura arquivos por instantes
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     mkdirSync(dir, { recursive: true });
     return dir;
   }
 
   private remove(rel: string): void {
     rmSync(this.abs(rel), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+
+  private activeJobFor(versionId: number): boolean {
+    return Boolean(this.db.prepare(
+      "SELECT 1 FROM jobs WHERE target_type = 'version' AND target_id = ? AND state IN ('queued','running')",
+    ).get(versionId));
   }
 
   private setVersionQueued(id: number, p: VideoPayload): void {

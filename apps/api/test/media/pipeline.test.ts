@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { ACTOR_HEADER, encodeActor, routes } from '@friend-cine/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -62,7 +62,8 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
     expect(d.subtitleTracks).toMatchObject([{ language: 'por', forced: true, supported: true, state: 'ready' }]);
     expect(d.subtitleTracks[0]!.vttUrl).toMatch(/^\/media\/.*\.vtt$/);
     expect(d.activeJobs).toEqual([]);
-    expect(JSON.stringify(d)).not.toContain(dir); // nenhum caminho de disco sai pela API
+    // nenhum caminho de disco sai pela API (nem com as barras escapadas do JSON)
+    for (const p of [dir, JSON.stringify(dir).slice(1, -1), 'h264.mkv']) expect(res.body).not.toContain(p);
   });
 
   it('master dinâmico com a versão pronta, áudios e legenda; sem cache e com CORS', async () => {
@@ -175,6 +176,36 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
     await media.releasePlayable(ids.playableId);
     expect(existsSync(path.join(dir, 'data', 'media', String(ids.playableId)))).toBe(false);
   });
+});
+
+describe('fonte recusada', () => {
+  it('playlist disfarçada de .mkv não é processada (o FFmpeg leria outros arquivos do disco)', async () => {
+    const dir = tempDir();
+    const ctx = await setup(path.join(dir, 'data'));
+    try {
+      // como o catálogo guarda: dentro de DATA_DIR/originals
+      mkdirSync(path.join(dir, 'data', 'originals'), { recursive: true });
+      const fake = path.join(dir, 'data', 'originals', 'filme.mkv');
+      writeFileSync(fake, `#EXTM3U
+#EXT-X-TARGETDURATION:10
+#EXTINF:10,
+${makeHevc10(dir, 2)}
+#EXT-X-ENDLIST
+`);
+      const ids = seed(ctx.db, fake);
+      ctx.media.sourceAdded(ids.sourceId);
+      await drain(ctx.db, ctx.media.queue);
+      const job = ctx.db.prepare("SELECT state, error FROM jobs WHERE kind = 'probe'").get() as { state: string; error: string };
+      expect(job.state).toBe('failed');
+      expect(job.error).not.toContain(dir);
+      expect(job.error).toContain('DATA_DIR');
+      expect(ctx.db.prepare("SELECT count(*) n FROM jobs WHERE kind != 'probe'").get()).toEqual({ n: 0 });
+      expect(ctx.db.prepare("SELECT state FROM versions WHERE playable_id = ? AND slot = 'original'").get(ids.playableId)).toEqual({ state: 'failed' });
+    } finally {
+      await ctx.app.close();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  }, 60_000);
 });
 
 describe('fonte HEVC 10-bit', () => {

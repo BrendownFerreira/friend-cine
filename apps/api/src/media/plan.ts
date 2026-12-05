@@ -71,7 +71,7 @@ export function planVideo(p: VideoPlanInput): VideoPlan {
   const { video: v } = p;
   if (p.slot === 'original' && isCopyable(v))
     return { copy: true, gpu: false, width: v.width, height: v.height,
-      args: ['-i', p.input, '-map', '0:v:0', '-an', '-sn', '-dn', '-c:v', 'copy', ...hlsArgs(p.outDir)] };
+      args: ['-i', p.input, '-map', `0:${v.streamIndex}`, '-an', '-sn', '-dn', '-c:v', 'copy', ...hlsArgs(p.outDir)] };
 
   const { width, height } = fitBox(v.width, v.height, p.slot);
   const gpu = (p.allowGpu ?? true) && p.encoder === 'nvenc' && !v.hdr && GPU_DECODABLE.has(v.codec);
@@ -88,7 +88,7 @@ export function planVideo(p: VideoPlanInput): VideoPlan {
   const input = gpu ? ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda', '-i', p.input] : [...up.input, '-i', p.input];
   return {
     copy: false, gpu, width, height,
-    args: [...input, '-map', '0:v:0', '-an', '-sn', '-dn', '-vf', filter,
+    args: [...input, '-map', `0:${v.streamIndex}`, '-an', '-sn', '-dn', '-vf', filter,
       ...encoderArgs(p.encoder, SLOT_QUALITY[p.slot]), ...keyframes, ...gop, ...hlsArgs(p.outDir)],
   };
 }
@@ -130,7 +130,7 @@ export function thumbHeight(v: VideoInfo): number {
 export function planThumbs(input: string, dir: string, v: VideoInfo): string[] {
   const vf = `${v.hdr ? toneMap(v.width, v.height) + ',' : ''}fps=1/${THUMB.every},scale=${THUMB.width}:${thumbHeight(v)},` +
     `tile=${THUMB.cols}x${THUMB.rows}`;
-  return ['-skip_frame', 'nokey', '-i', input, '-map', '0:v:0', '-an', '-sn', '-dn', '-vf', vf, '-q:v', '5',
+  return ['-skip_frame', 'nokey', '-i', input, '-map', `0:${v.streamIndex}`, '-an', '-sn', '-dn', '-vf', vf, '-q:v', '5',
     path.join(dir, 'sprite-%03d.jpg')];
 }
 
@@ -168,7 +168,7 @@ export function planPreview(input: string, outFile: string, v: VideoInfo, durati
   const up = encoderUpload(encoder);
   const inputs = starts.flatMap((s) => ['-ss', s.toFixed(3), '-t', String(len), '-i', input]);
   const each = starts.map((_, i) =>
-    `[${i}:v:0]${v.hdr ? toneMap(w, h) : `scale=${w}:${h},format=yuv420p`},setsar=1,fps=24[v${i}]`);
+    `[${i}:${v.streamIndex}]${v.hdr ? toneMap(w, h) : `scale=${w}:${h},format=yuv420p`},setsar=1,fps=24[v${i}]`);
   const tail = up.filter ? `,${up.filter}` : '';
   const graph = `${each.join(';')};${starts.map((_, i) => `[v${i}]`).join('')}concat=n=${starts.length}:v=1:a=0${tail}[out]`;
   return [...up.input, ...inputs, '-filter_complex', graph, '-map', '[out]', '-an', ...encoderArgs(encoder, 28),
@@ -179,6 +179,6 @@ export function planPreview(input: string, outFile: string, v: VideoInfo, durati
 export function planPoster(input: string, outFile: string, v: VideoInfo, duration: number): string[] {
   const { width, height } = fitBox(v.width, v.height, '720p');
   const vf = `${v.hdr ? toneMap(width, height) : `scale=${width}:${height}`},thumbnail=50`;
-  return ['-ss', (duration * 0.2).toFixed(3), '-i', input, '-map', '0:v:0', '-an', '-sn', '-vf', vf,
+  return ['-ss', (duration * 0.2).toFixed(3), '-i', input, '-map', `0:${v.streamIndex}`, '-an', '-sn', '-vf', vf,
     '-frames:v', '1', '-q:v', '3', outFile];
 }

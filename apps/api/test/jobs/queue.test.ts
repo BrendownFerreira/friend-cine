@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { openDb } from '../../src/db/index.js';
 import { JobQueue, PRIORITY, type JobEvent, type JobHandler, type JobRow } from '../../src/jobs/queue.js';
-import { isMediaProcess, runFfmpeg } from '../../src/media/ffmpeg.js';
+import { isMediaProcess, killTree, runFfmpeg } from '../../src/media/ffmpeg.js';
 
 const alive = (pid: number) => {
   try {
@@ -99,6 +99,11 @@ describe('fila', () => {
     (q as unknown as { opts: { handlers: Record<string, JobHandler> } }).opts.handlers.video = {
       run: async () => undefined, requeued: (j: JobRow) => void requeued.push(j.id),
     };
+    // outro job ativo no mesmo alvo impede o "tentar de novo"
+    const twin = db.prepare("INSERT INTO jobs (kind, resource, state, target_type, target_id, created_at, updated_at) VALUES ('video','gpu','failed','version',7,'x','x')").run();
+    const blocker = q.enqueue(base);
+    expect(() => q.retry(Number(twin.lastInsertRowid))).toThrow(/outro job ativo/);
+    await q.cancel(blocker.id);
     expect(q.retry(running.id).state).toBe('queued');
     await new Promise((r) => setTimeout(r, 30));
     await q.idle();
@@ -162,6 +167,33 @@ describe('fila', () => {
     await q.close();
     expect(alive(pid)).toBe(false);
     expect(q.get(job.id)).toMatchObject({ state: 'queued', pid: null });
+  }, 20_000);
+
+  it('Ctrl+C mata o FFmpeg junto com o servidor: o job volta para a fila e a versão não fica como falha', async () => {
+    const db = openDb(':memory:');
+    let pid = 0;
+    const requeued: number[] = [];
+    const q = new JobQueue({
+      db, handlers: { video: {
+        run: (_j, ctx) => runFfmpeg(endlessArgs, { onSpawn: (p) => ctx.setPid((pid = p)) }).then(() => undefined),
+        requeued: (j) => void requeued.push(j.id),
+      } },
+    });
+    const job = q.enqueue({ kind: 'video', resource: 'gpu', targetType: null, targetId: null, playableId: null });
+    q.start();
+    while (!pid) await new Promise((r) => setTimeout(r, 20));
+    const keepAlive = () => undefined; // faz o papel do index.ts, que trata o sinal
+    process.on('SIGINT', keepAlive);
+    try {
+      process.emit('SIGINT', 'SIGINT');
+      killTree(pid); // o mesmo Ctrl+C chega ao FFmpeg
+      await q.idle();
+    } finally {
+      process.off('SIGINT', keepAlive);
+      await q.close();
+    }
+    expect(q.get(job.id)).toMatchObject({ state: 'queued', pid: null });
+    expect(requeued).toEqual([job.id]);
   }, 20_000);
 
   it('falha guarda o fim do stderr', async () => {
