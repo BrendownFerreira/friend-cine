@@ -181,7 +181,7 @@ export class VideoConverter {
             codec: videoStreams[0].codec_name,
             width: videoStreams[0].width,
             height: videoStreams[0].height,
-            frameRate: eval(videoStreams[0].r_frame_rate),
+            frameRate: (([n, d]) => (d ? n / d : n || null))(String(videoStreams[0].r_frame_rate).split('/').map(Number)),
             bitrate: videoStreams[0].bit_rate ? parseInt(videoStreams[0].bit_rate) : null,
             duration: parseFloat(videoStreams[0].duration) || parseFloat(metadata.format.duration),
             pixelFormat: videoStreams[0].pix_fmt
@@ -771,7 +771,7 @@ export class VideoConverter {
       for (const [index, subtitle] of metadata.subtitles.entries()) {
         const outputFile = path.join(
           this.fileManager.paths.TEMP, 
-          `${masterInfo.fileId}_${subtitle.language}.srt`
+          `${masterInfo.fileId}_${String(subtitle.language).replace(/[^a-z0-9-]/gi, '') || 'und'}.srt`
         );
 
         try {
