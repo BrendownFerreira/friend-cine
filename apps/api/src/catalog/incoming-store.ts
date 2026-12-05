@@ -1,4 +1,6 @@
 import { parseMediaFilename, type TitleKind } from '@friend-cine/shared';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import type { Db } from '../db/index.js';
 
 export interface Suggestion {
@@ -44,8 +46,10 @@ interface SourceForReturn {
 /**
  * Devolve o arquivo de uma fonte para a entrada (mesmo `path`), com nome e sugestão montados do título,
  * para reclassificar sem perder o que já se sabia. Chamar dentro da transação que apaga a fonte.
+ * Sem o arquivo no disco não há o que devolver: não cria a linha e devolve `null` (o chamador avisa).
  */
-export function returnSourceToIncoming(db: Db, source: SourceForReturn): number {
+export function returnSourceToIncoming(db: Db, dataDir: string, source: SourceForReturn): number | null {
+  if (!existsSync(path.join(dataDir, source.path))) return null;
   const row = db.prepare(
     `SELECT t.kind, t.name, t.year, s.number AS season, e.number AS episode
        FROM playables p JOIN titles t ON t.id = p.title_id

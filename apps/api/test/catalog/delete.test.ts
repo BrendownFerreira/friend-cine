@@ -201,3 +201,69 @@ describe('deleteSource', () => {
     expect(incoming(db)).toEqual([]);
   });
 });
+
+const slow = async () => { await new Promise((r) => setTimeout(r, 20)); };
+
+describe('robustez do apagar', () => {
+  it('fonte criada durante o gancho: 409 e nada é apagado', async () => {
+    const h = { pid: 0 };
+    const ctx = await makeApp({ hooks: { beforeDeleteMedia: async () => { addCustom(ctx.db, h.pid); } } });
+    const { db } = ctx;
+    const { titleId, playableId, sourceId } = seedMovie(db);
+    h.pid = playableId;
+    files(ctx.dataDir, playableId, sourceId);
+    const res = await ctx.app.inject({ method: 'DELETE', url: `/api/v1/titles/${titleId}`, headers: ctx.actorHeaders });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe('CONFLICT');
+    expect(count(db, 'titles')).toBe(1);
+    expect(count(db, 'sources')).toBe(2);
+    expect(incoming(db)).toEqual([]);
+    expect(activity(db)).toEqual([]);
+    expect(exists(ctx.dataDir, `originals/${playableId}/1.mkv`)).toBe(true);
+  });
+  it.each([false, true])('dois DELETE simultâneos (deleteOriginals=%s): um 200, um 404, uma atividade', async (del) => {
+    const { app, db, dataDir, actorHeaders } = await makeApp({ hooks: { beforeDeleteMedia: slow } });
+    const { titleId, playableId, sourceId } = seedMovie(db);
+    files(dataDir, playableId, sourceId);
+    const url = `/api/v1/titles/${titleId}?deleteOriginals=${del}`;
+    const res = await Promise.all([1, 2].map(() => app.inject({ method: 'DELETE', url, headers: actorHeaders })));
+    expect(res.map((r) => r.statusCode).sort()).toEqual([200, 404]);
+    expect(activity(db)).toHaveLength(1);
+    expect(incoming(db)).toHaveLength(del ? 0 : 1);
+  });
+  it('linha de entrada já existente com o mesmo path: 409 e nada apagado', async () => {
+    const { app, db, dataDir, actorHeaders } = await makeApp();
+    const { titleId, playableId, sourceId } = seedMovie(db);
+    files(dataDir, playableId, sourceId);
+    const t = new Date().toISOString();
+    db.prepare(`INSERT INTO incoming_files (path, original_name, size, suggested_kind, suggestion, created_at, updated_at) VALUES (?, 'x.mkv', 1, 'movie', '{}', ?, ?)`)
+      .run(`originals/${playableId}/1.mkv`, t, t);
+    const res = await app.inject({ method: 'DELETE', url: `/api/v1/titles/${titleId}`, headers: actorHeaders });
+    expect(res.statusCode).toBe(409);
+    expect(count(db, 'titles')).toBe(1);
+    expect(activity(db)).toEqual([]);
+    expect(exists(dataDir, `media/${playableId}/poster.jpg`)).toBe(true);
+  });
+  it('onPlayablesDeleted que lança não derruba a resposta', async () => {
+    const { app, db, actorHeaders } = await makeApp({ hooks: { onPlayablesDeleted: () => { throw new Error('sala'); } } });
+    const { titleId } = seedMovie(db);
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/titles/${titleId}`, headers: actorHeaders })).statusCode).toBe(200);
+    expect(count(db, 'titles')).toBe(0);
+  });
+  it('path da fonte que escapa de originals/ não apaga o arquivo de fora', async () => {
+    const { app, db, dataDir, actorHeaders } = await makeApp();
+    const { titleId, playableId, sourceId } = seedMovie(db);
+    files(dataDir, playableId, sourceId);
+    touch(dataDir, 'importar/keep.mkv');
+    db.prepare('UPDATE sources SET path = ? WHERE id = ?').run('originals/../importar/keep.mkv', sourceId);
+    const res = await app.inject({ method: 'DELETE', url: `/api/v1/titles/${titleId}?deleteOriginals=true`, headers: actorHeaders });
+    expect(res.statusCode).toBe(200);
+    expect(exists(dataDir, 'importar/keep.mkv')).toBe(true);
+  });
+  it('fonte sem arquivo no disco: apaga sem criar linha fantasma na entrada', async () => {
+    const { app, db, actorHeaders } = await makeApp();
+    const { titleId } = seedMovie(db);
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/titles/${titleId}`, headers: actorHeaders })).statusCode).toBe(200);
+    expect(incoming(db)).toEqual([]);
+  });
+});

@@ -113,7 +113,7 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
       const slots = (db.prepare(
         `SELECT slot FROM versions WHERE playable_id = ? AND source_id = ? AND state <> 'off' AND slot <> 'original'`,
       ).all(playableId, old.id) as { slot: string }[]).map((r) => r.slot);
-      returnSourceToIncoming(db, old);
+      returnSourceToIncoming(db, dataDir, old);
       db.prepare('DELETE FROM sources WHERE id = ?').run(old.id);
       const id = insertSource(playableId, 'original', null, size);
       const dest = originalDestination(dataDir, playableId, id, extOf(m.filename));

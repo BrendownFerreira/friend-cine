@@ -6,6 +6,7 @@ import path from 'node:path';
 import { recordActivity } from '../activity.js';
 import { requireActor } from '../actor.js';
 import { AppError } from '../errors.js';
+import { orConflict } from './conflict.js';
 import { returnSourceToIncoming } from './incoming-store.js';
 import { toPlayable, toTitle, type PlayableRow, type TitleRow } from './mappers.js';
 import type { CatalogContext } from './plugin.js';
@@ -34,34 +35,61 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
       : [];
 
   /** Arquivos já saíram do banco; falha aqui só vira aviso (o estado certo é o do banco). */
-  async function removeFiles(req: FastifyRequest, dirs: string[], sources: SourceRow[], deleteOriginals: boolean) {
+  async function removeFiles(req: FastifyRequest, mediaDirs: string[], sources: SourceRow[], deleteOriginals: boolean) {
     const attempt = async (what: string, fn: () => Promise<unknown>) => {
       try { await fn(); } catch (err) { req.log.warn({ err, what }, 'Falha ao remover arquivo após apagar do banco'); }
     };
-    for (const rel of dirs) await attempt(rel, () => rm(resolveInside(dataDir, rel), { recursive: true, force: true }));
+    // bases estreitas: um path adulterado no banco não alcança nada fora de media/ e originals/
+    const mediaBase = path.join(dataDir, 'media');
+    const originalsBase = path.join(dataDir, 'originals');
+    for (const rel of mediaDirs) await attempt(rel, () => rm(resolveInside(mediaBase, rel), { recursive: true, force: true }));
     if (!deleteOriginals) return;
     for (const s of sources) {
-      await attempt(s.path, () => rm(resolveInside(dataDir, s.path), { force: true }));
-      const dir = path.posix.dirname(s.path);
-      // pasta só se ficou vazia (rmdir recusa pasta cheia) e só dentro de originals/
-      if (dir.startsWith('originals/')) await attempt(dir, () => rmdir(resolveInside(dataDir, dir)).catch((e: NodeJS.ErrnoException) => {
+      if (!s.path.startsWith('originals/')) {
+        req.log.warn({ path: s.path }, 'Fonte fora de originals/; arquivo mantido');
+        continue;
+      }
+      const rel = s.path.slice('originals/'.length);
+      await attempt(s.path, () => rm(resolveInside(originalsBase, rel), { force: true }));
+      const dir = path.posix.dirname(rel);
+      // pasta só se ficou vazia (rmdir recusa pasta cheia); a própria originals/ nunca
+      if (dir !== '.') await attempt(dir, () => rmdir(resolveInside(originalsBase, dir)).catch((e: NodeJS.ErrnoException) => {
         if (e.code !== 'ENOTEMPTY' && e.code !== 'ENOENT') throw e;
       }));
     }
   }
 
-  /** Fluxo comum de título e playable. */
+  const sameIds = (a: number[], b: number[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+
+  /** Devolve a fonte à entrada; sem arquivo no disco não há linha a criar. */
+  const giveBack = (req: FastifyRequest, s: SourceRow) => {
+    if (returnSourceToIncoming(db, dataDir, s) === null) req.log.warn({ path: s.path }, 'Arquivo da fonte não existe; nada devolvido à entrada');
+  };
+
+  /**
+   * Fluxo comum de título e playable. `playablesNow` relê os playables atuais (null = o recurso sumiu);
+   * `remove` apaga o recurso e grava a atividade.
+   */
   async function deletePlayables(
-    req: FastifyRequest, playableIds: number[], deleteOriginals: boolean, remove: () => void,
+    req: FastifyRequest, what: string, playablesNow: () => number[] | null, deleteOriginals: boolean, remove: () => void,
   ) {
+    const playableIds = playablesNow();
+    if (!playableIds) throw notFound(what);
     const sources = sourcesOf(playableIds);
     await hooks.beforeDeleteMedia?.({ playableIds, sourceIds: sources.map((s) => s.id) });
-    db.transaction(() => {
-      if (!deleteOriginals) for (const s of sources) returnSourceToIncoming(db, s);
+    orConflict('Já existe um arquivo com esse caminho na entrada', () => db.transaction(() => {
+      // relê dentro da transação: durante o gancho outro pedido pode ter apagado o item (404) ou criado fonte/episódio (409)
+      const nowIds = playablesNow();
+      if (!nowIds) throw notFound(what);
+      if (!sameIds(nowIds, playableIds) || !sameIds(sourcesOf(nowIds).map((s) => s.id), sources.map((s) => s.id)))
+        throw new AppError('CONFLICT', 'O item mudou enquanto era apagado; tente de novo', 409);
+      if (!deleteOriginals) for (const s of sources) giveBack(req, s);
       remove();
-    })();
-    await removeFiles(req, playableIds.map((id) => `media/${id}`), sources, deleteOriginals);
-    if (playableIds.length) hooks.onPlayablesDeleted?.(playableIds);
+    })());
+    await removeFiles(req, playableIds.map(String), sources, deleteOriginals);
+    if (playableIds.length) {
+      try { hooks.onPlayablesDeleted?.(playableIds); } catch (err) { req.log.warn({ err }, 'onPlayablesDeleted falhou após apagar'); }
+    }
   }
 
   typed.delete(routes.deleteTitle.path, {
@@ -70,8 +98,10 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
     const actor = requireActor(req);
     const row = db.prepare('SELECT * FROM titles WHERE id = ?').get(req.params.id) as TitleRow | undefined;
     if (!row) throw notFound('Título');
-    const playableIds = (db.prepare('SELECT id FROM playables WHERE title_id = ? ORDER BY id').all(row.id) as { id: number }[]).map((p) => p.id);
-    await deletePlayables(req, playableIds, req.query.deleteOriginals, () => {
+    const playablesNow = () => db.prepare('SELECT 1 FROM titles WHERE id = ?').get(row.id)
+      ? (db.prepare('SELECT id FROM playables WHERE title_id = ? ORDER BY id').all(row.id) as { id: number }[]).map((p) => p.id)
+      : null;
+    await deletePlayables(req, 'Título', playablesNow, req.query.deleteOriginals, () => {
       db.prepare('DELETE FROM titles WHERE id = ?').run(row.id);
       recordActivity(db, {
         actor, entity: 'title', entityId: row.id, action: 'delete', before: toTitle(row), after: null,
@@ -88,7 +118,8 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
     const row = db.prepare('SELECT * FROM playables WHERE id = ?').get(req.params.id) as PlayableRow | undefined;
     if (!row) throw notFound('Vídeo');
     const title = db.prepare('SELECT name FROM titles WHERE id = ?').get(row.title_id) as { name: string };
-    await deletePlayables(req, [row.id], req.query.deleteOriginals, () => {
+    const playablesNow = () => (db.prepare('SELECT 1 FROM playables WHERE id = ?').get(row.id) ? [row.id] : null);
+    await deletePlayables(req, 'Vídeo', playablesNow, req.query.deleteOriginals, () => {
       db.prepare('DELETE FROM playables WHERE id = ?').run(row.id);
       recordActivity(db, {
         actor, entity: 'playable', entityId: row.id, action: 'delete', before: toPlayable(row), after: null,
@@ -106,15 +137,17 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
     if (!row) throw notFound('Fonte');
     if (row.role !== 'custom') throw new AppError('VALIDATION', 'A fonte original se troca, não se apaga', 400);
     await hooks.beforeDeleteMedia?.({ playableIds: [], sourceIds: [row.id] });
-    db.transaction(() => {
-      returnSourceToIncoming(db, row);
+    orConflict('Já existe um arquivo com esse caminho na entrada', () => db.transaction(() => {
+      // outro pedido pode ter apagado a fonte durante o gancho
+      if (!db.prepare('SELECT 1 FROM sources WHERE id = ?').get(row.id)) throw notFound('Fonte');
+      giveBack(req, row);
       db.prepare('DELETE FROM sources WHERE id = ?').run(row.id);
       recordActivity(db, {
         actor, entity: 'source', entityId: row.id, action: 'delete', before: toSourceInfo(row), after: null,
         summary: `Fonte ${row.slot} apagada (arquivo devolvido à entrada)`,
       });
-    })();
-    await removeFiles(req, [`media/${row.playable_id}/${row.id}`], [row], false);
+    })());
+    await removeFiles(req, [`${row.playable_id}/${row.id}`], [row], false);
     return { ok: true as const };
   });
 }
