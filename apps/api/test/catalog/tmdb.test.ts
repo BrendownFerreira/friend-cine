@@ -30,6 +30,21 @@ const make = async (fetchImpl: typeof fetch, apiKey?: string) => {
 const urlOf = (f: ReturnType<typeof vi.fn>, i = 0) => new URL(String(f.mock.calls[i]![0]));
 
 describe('tmdb', () => {
+  it('descarta item fora do contrato, corpo nulo vira lista vazia e runtime 0 vira null', async () => {
+    const f = vi.fn(async (u: URL) =>
+      String(u).includes('/search/') ? json({ results: [null, { ...movie, id: undefined }, { ...movie, id: 1.5 }, movie] })
+      : json({ ...movie, runtime: 0, genres: [null, { name: 'Drama' }] }));
+    const { app } = await make(f as never, 'k3y');
+    const s = await app.inject('/api/v1/tmdb/search?q=filme&kind=movie');
+    expect(s.statusCode).toBe(200);
+    expect(s.json().items.map((i: { tmdbId: number }) => i.tmdbId)).toEqual([1]);
+    const d = await app.inject('/api/v1/tmdb/movie/1');
+    expect(d.json()).toMatchObject({ runtime: null, genres: ['Drama'] });
+    const g = vi.fn(async () => new Response('null'));
+    const { app: app2 } = await make(g as never, 'k3y');
+    expect((await app2.inject('/api/v1/tmdb/search?q=x')).json()).toEqual({ items: [] });
+  });
+
   it('busca filme com ano e mapeia', async () => {
     const f = vi.fn(async () => json({ results: [movie] }));
     const { app } = await make(f as never, 'k3y');

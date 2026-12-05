@@ -13,20 +13,34 @@ export function imageRoutes(app: FastifyInstance, opts: { dataDir: string; fetch
   const base = path.join(opts.dataDir, 'images');
   const doFetch = opts.fetch ?? fetch;
 
-  async function download(rel: string, dest: string): Promise<boolean> {
+  // pedidos simultâneos da mesma imagem esperam o mesmo download (no Windows o 2º rename falharia)
+  const inFlight = new Map<string, Promise<boolean>>();
+  function download(rel: string, dest: string): Promise<boolean> {
+    let p = inFlight.get(dest);
+    if (!p) {
+      p = fetchToDisk(rel, dest).finally(() => inFlight.delete(dest));
+      inFlight.set(dest, p);
+    }
+    return p;
+  }
+
+  async function fetchToDisk(rel: string, dest: string): Promise<boolean> {
     const m = TMDB_PATH.exec(rel);
     if (!m) return false;
     const tmp = `${dest}.${randomUUID()}.tmp`;
     try {
       const res = await doFetch(`https://image.tmdb.org/t/p/${m[1]}/${m[2]}`, { signal: AbortSignal.timeout(15_000) });
       if (!res.ok) throw new Error(`status ${res.status}`);
+      const body = Buffer.from(await res.arrayBuffer());
+      // seria servido para sempre com `immutable`
+      if (body.length === 0) throw new Error('imagem vazia');
       await fs.promises.mkdir(path.dirname(dest), { recursive: true });
-      await fs.promises.writeFile(tmp, Buffer.from(await res.arrayBuffer()));
+      await fs.promises.writeFile(tmp, body);
       await fs.promises.rename(tmp, dest);
       return true;
     } catch (err) {
       app.log.warn({ err, rel }, 'falha ao baixar imagem do TMDB');
-      await fs.promises.rm(tmp, { force: true });
+      await fs.promises.rm(tmp, { force: true }).catch(() => {});
       return false;
     }
   }

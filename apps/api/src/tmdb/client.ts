@@ -1,4 +1,4 @@
-import type { routes, TmdbResultSchema } from '@friend-cine/shared';
+import { TmdbResultSchema, type routes } from '@friend-cine/shared';
 import type { z } from 'zod';
 import { AppError } from '../errors.js';
 
@@ -83,31 +83,38 @@ export function createTmdbClient(opts: {
     return value;
   }
 
+  // item fora do contrato (sem id, id quebrado) é descartado em vez de virar 500 na serialização
+  const valid = (items: TmdbResult[]) => items.filter((x) => TmdbResultSchema.safeParse(x).success);
+
   return {
     available: Boolean(apiKey),
     async search(q, o = {}) {
-      const list = (r: Raw) => (Array.isArray(r.results) ? (r.results as Raw[]) : []);
+      const list = (r: Raw) => (Array.isArray(r?.results) ? (r.results as Raw[]).filter((x) => typeof x === 'object' && x !== null) : []);
       if (o.kind) {
         const r = await get(`/search/${o.kind}`, {
           query: q,
           [o.kind === 'movie' ? 'year' : 'first_air_date_year']: o.year,
         });
-        return list(r).map((x) => mapResult(o.kind!, x));
+        return valid(list(r).map((x) => mapResult(o.kind!, x)));
       }
       const r = await get('/search/multi', { query: q });
-      return list(r)
-        .filter((x) => x.media_type === 'movie' || x.media_type === 'tv')
-        .map((x) => mapResult(x.media_type as 'movie' | 'tv', x))
-        .filter((x) => o.year === undefined || x.year === o.year);
+      return valid(
+        list(r)
+          .filter((x) => x.media_type === 'movie' || x.media_type === 'tv')
+          .map((x) => mapResult(x.media_type as 'movie' | 'tv', x))
+          .filter((x) => o.year === undefined || x.year === o.year),
+      );
     },
     async details(kind, id) {
       const r = await get(`/${kind}/${id}`, {});
+      if (typeof r !== 'object' || r === null) throw unavailable();
       const eps = Array.isArray(r.episode_run_time) ? (r.episode_run_time as unknown[]) : [];
       const runtime = kind === 'movie' ? r.runtime : eps[0];
       return {
         ...mapResult(kind, { ...r, id }),
-        genres: Array.isArray(r.genres) ? (r.genres as Raw[]).map((g) => String(g.name)) : [],
-        runtime: typeof runtime === 'number' ? runtime : null,
+        genres: Array.isArray(r.genres) ? (r.genres as Raw[]).flatMap((g) => (typeof g?.name === 'string' ? [g.name] : [])) : [],
+        // o TMDB manda 0 quando não sabe
+        runtime: Number.isInteger(runtime) && (runtime as number) > 0 ? (runtime as number) : null,
         backdropPath: str(r.backdrop_path),
       };
     },

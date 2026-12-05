@@ -68,6 +68,31 @@ describe('images', () => {
     expect(f).not.toHaveBeenCalled();
   });
 
+  it('contenção: ..%2f e %2e%2e%2f até um .jpg real fora de images/ dão 403', async () => {
+    const f = vi.fn(async () => png());
+    const { app, dataDir } = await make(f as never);
+    writeFileSync(path.join(dataDir, 'fora.jpg'), 'CONTEUDO_EXTERNO');
+    for (const url of ['/images/..%2ffora.jpg', '/images/%2e%2e%2ffora.jpg', '/images/..%5cfora.jpg']) {
+      const res = await app.inject(url);
+      expect(res.statusCode, url).toBe(403);
+      expect(res.body).not.toContain('CONTEUDO_EXTERNO');
+    }
+  });
+
+  it('pedidos simultâneos da mesma imagem baixam uma vez e todos recebem 200', async () => {
+    const f = vi.fn(async () => png());
+    const { app } = await make(f as never);
+    const res = await Promise.all(Array.from({ length: 6 }, () => app.inject('/images/tmdb/w500/par.jpg')));
+    expect(res.map((r) => r.statusCode)).toEqual([200, 200, 200, 200, 200, 200]);
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it('corpo vazio do TMDB vira 404', async () => {
+    const f = vi.fn(async () => new Response(new Uint8Array(0), { status: 200 }));
+    const { app } = await make(f as never);
+    expect((await app.inject('/images/tmdb/w500/vazio.jpg')).statusCode).toBe(404);
+  });
+
   it('download falho vira 404 e não deixa arquivo', async () => {
     const f = vi.fn(async () => new Response('x', { status: 500 }));
     const { app, dataDir } = await make(f as never);
