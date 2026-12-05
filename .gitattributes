@@ -1,0 +1,4 @@
+# fim de linha fixo: .sh quebra com CRLF; cmd e PowerShell esperam CRLF
+*.sh text eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
