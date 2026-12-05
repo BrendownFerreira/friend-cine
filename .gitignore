@@ -312,3 +312,17 @@ importar/*
 
 # Ferramentas locais de assistentes
 .superpowers/
+
+# App legado (movido para legacy/): padroes ancorados na raiz precisam do prefixo
+legacy/public/videos/*
+!legacy/public/videos/.gitkeep
+legacy/public/build/
+legacy/public/videos/converted/*.converting
+legacy/importar/*
+!legacy/importar/LEIA-ME.txt
+legacy/logs/*.log
+legacy/logs/errors/*
+legacy/logs/security/*
+legacy/logs/conversions/*
+legacy/logs/uploads/*
+legacy/storage/
