@@ -1,5 +1,6 @@
 // Middleware de segurança para o servidor Friend Cine
 import rateLimit from 'express-rate-limit';
+import { isIPv6 } from 'net';
 import multer from 'multer';
 import { RateLimiter } from '../../src/utils/validation.js';
 import { UPLOAD_CONFIG } from '../../src/utils/constants.js';
@@ -26,7 +27,8 @@ export function isPrivateNetworkHost(hostname) {
   }
 
   // IPs IPv6 privados (fc00::/7, fe80::/10) — verificação simplificada
-  if (hostname.startsWith('fc') || hostname.startsWith('fd') || hostname.startsWith('fe80')) {
+  const ipv6 = hostname.replace(/^\[|\]$/g, '');
+  if (isIPv6(ipv6) && /^(fc|fd|fe80)/i.test(ipv6)) { // só literais IPv6, nunca nomes DNS
     return true;
   }
 

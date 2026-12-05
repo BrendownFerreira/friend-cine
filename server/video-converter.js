@@ -223,12 +223,11 @@ export class VideoConverter {
           command.outputOptions([
             `-map 0:a:${index}`,
             `-c:a:${index} ${codec}`,
-            `-b:a:${index} ${bitrate}`,
-            `-metadata:s:a:${index}`,
-            `language=${audioTrack.language}`,
-            `-metadata:s:a:${index}`,
-            `title=${audioTrack.title.replace(/["\s]/g, '_')}`
+            `-b:a:${index} ${bitrate}`
           ]);
+          // Valores vêm do arquivo enviado: forma multi-argumento não divide no espaço (evita injeção de opções)
+          command.outputOptions(`-metadata:s:a:${index}`, `language=${audioTrack.language}`);
+          command.outputOptions(`-metadata:s:a:${index}`, `title=${audioTrack.title}`);
         });
       }
 
@@ -242,12 +241,10 @@ export class VideoConverter {
           
           command.outputOptions([
             `-map 0:s:${index}`,
-            `-c:s:${index} ${outputCodec}`,
-            `-metadata:s:s:${index}`,
-            `language=${subtitle.language}`,
-            `-metadata:s:s:${index}`,
-            `title=${subtitle.title.replace(/["\s]/g, '_')}`
+            `-c:s:${index} ${outputCodec}`
           ]);
+          command.outputOptions(`-metadata:s:s:${index}`, `language=${subtitle.language}`);
+          command.outputOptions(`-metadata:s:s:${index}`, `title=${subtitle.title}`);
 
           if (subtitle.forced) {
             command.outputOptions(`-disposition:s:${index} forced`);
@@ -265,14 +262,11 @@ export class VideoConverter {
       }
 
       // Metadados globais
-      command.outputOptions([
-        `-metadata`,
-        `title=${metadata.globalMetadata.title || fileInfo.originalName}`,
-        `-metadata`,
-        `encoder=Friend-Cine_MKV_Master_v2.0`,
-        `-metadata`,
-        `creation_time=${new Date().toISOString()}`
-      ]);
+      command.outputOptions(
+        '-metadata', `title=${metadata.globalMetadata.title || fileInfo.originalName}`,
+        '-metadata', 'encoder=Friend-Cine_MKV_Master_v2.0',
+        '-metadata', `creation_time=${new Date().toISOString()}`
+      );
 
       command
         .output(tempOutputPath)
@@ -409,17 +403,19 @@ export class VideoConverter {
           `-map 0:a:${primaryAudio.index}`,
           `-c:a ${mp4Config.AUDIO_CODEC}`,
           `-b:a ${mp4Config.AUDIO_BITRATE}`,
-          `-ac 2`, // Forçar stereo para compatibilidade
+          `-ac 2` // Forçar stereo para compatibilidade
+        ]);
+        command.outputOptions(
           '-metadata:s:a:0', `language=${primaryAudio.language}`,
           '-metadata:s:a:0', `title=${primaryAudio.title}`
-        ]);
+        );
       }
 
       // Metadados otimizados para web
-      command.outputOptions([
+      command.outputOptions(
         '-metadata', `title=${metadata.globalMetadata.title || masterInfo.originalName}`,
         '-metadata', 'encoder=Friend-Cine Web Optimized'
-      ]);
+      );
 
       command
         .output(tempOutputPath)
