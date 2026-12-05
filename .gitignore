@@ -309,3 +309,6 @@ migrations/executed/
 # Pasta de importação (filmes colados direto no servidor)
 importar/*
 !importar/LEIA-ME.txt
+
+# Ferramentas locais de assistentes
+.superpowers/

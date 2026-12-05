@@ -31,7 +31,7 @@ Para quem executa: as tarefas vão na ordem, e os passos usam `- [ ]`.
 
 ---
 
-### Tarefa 1: Mover o app atual para `legacy/`
+### Task 1: Mover o app atual para `legacy/`
 
 **Arquivos:**
 - Mover (`git mv`): `server/`, `src/`, `scripts/`, `dev/`, `public/`, `astro.config.mjs`, `tailwind.config.js`, `tsconfig.json`, `package.json`, `package-lock.json`, `iniciar.bat`, `instalar.bat` → `legacy/`
@@ -42,7 +42,7 @@ Para quem executa: as tarefas vão na ordem, e os passos usam `- [ ]`.
 - [ ] **Passo 2:** Conferir que o legacy sobe: `cd legacy && npx astro build && node server/index.js` com `PORT=4011`; `curl -s localhost:4011/api/health` → `"status":"OK"`. Encerrar.
 - [ ] **Passo 3:** Commit `chore: move app atual para legacy/`.
 
-### Tarefa 2: Workspace e ferramentas na raiz
+### Task 2: Workspace e ferramentas na raiz
 
 **Arquivos:**
 - Criar: `package.json` (raiz, `private`, `"workspaces": ["apps/*", "packages/*"]`, `engines.node >=24`), `tsconfig.base.json`, `eslint.config.js` (flat, typescript-eslint + eslint-plugin-svelte), `.prettierrc`, `.editorconfig`, `vitest.workspace.ts`
@@ -52,7 +52,7 @@ Para quem executa: as tarefas vão na ordem, e os passos usam `- [ ]`.
 - [ ] **Passo 2:** `npm install` na raiz; `npm run check` termina com 0 (sem projetos ainda, só confere a cadeia).
 - [ ] **Passo 3:** Commit `chore: workspace npm e ferramentas`.
 
-### Tarefa 3: `packages/shared` — domínio
+### Task 3: `packages/shared` — domínio
 
 **Arquivos:**
 - Criar: `packages/shared/package.json` (nome `@friend-cine/shared`, `exports` para `./src/index.ts` em dev e `dist` no build), `tsconfig.json`, `src/index.ts`, `src/domain/enums.ts`, `src/domain/entities.ts`
@@ -90,7 +90,7 @@ describe('entidades', () => {
 - [ ] **Passo 4:** Mesmo comando → passa.
 - [ ] **Passo 5:** Commit `feat(shared): enums e entidades do domínio`.
 
-### Tarefa 4: `packages/shared` — regras puras
+### Task 4: `packages/shared` — regras puras
 
 **Arquivos:**
 - Criar: `src/rules/slots.ts`, `src/rules/filename.ts`, `src/rules/language.ts`, `src/rules/sync.ts`
@@ -150,7 +150,7 @@ expect(roomPosition({ playing: false, position: 10, at: 1000, rate: 1 }, 4000)).
 - [ ] **Passo 4:** Mesmo comando → passam.
 - [ ] **Passo 5:** Commit `feat(shared): regras de posição, nome de arquivo, idioma e sincronia`.
 
-### Tarefa 5: `packages/shared` — contratos de API e socket
+### Task 5: `packages/shared` — contratos de API e socket
 
 **Arquivos:**
 - Criar: `src/api/errors.ts`, `src/api/routes.ts`, `src/socket/events.ts`
@@ -177,7 +177,7 @@ expect(Object.keys(routes)).toHaveLength(24);
 - [ ] **Passo 2:** rodar → falha. **Passo 3:** implementar. **Passo 4:** rodar → passa.
 - [ ] **Passo 5:** Commit `feat(shared): contratos de API e socket`.
 
-### Tarefa 6: `apps/api` — configuração, banco e atividade
+### Task 6: `apps/api` — configuração, banco e atividade
 
 **Arquivos:**
 - Criar: `apps/api/package.json` (`@friend-cine/api`), `tsconfig.json`, `src/config.ts`, `src/db/index.ts`, `src/db/migrate.ts`, `migrations/001_initial.sql`, `src/activity.ts`
@@ -206,7 +206,7 @@ expect(db.prepare('select actor, action from activity').get()).toEqual({ actor: 
 - [ ] **Passo 2:** `npm -w @friend-cine/api exec vitest run test/db.test.ts` → falha. **Passo 3:** implementar. **Passo 4:** passa.
 - [ ] **Passo 5:** Commit `feat(api): configuração, banco SQLite com migrações e atividade`.
 
-### Tarefa 7: `apps/api` — servidor Fastify
+### Task 7: `apps/api` — servidor Fastify
 
 **Arquivos:**
 - Criar: `src/app.ts`, `src/index.ts`, `src/errors.ts`, `src/routes/health.ts`, `src/socket.ts`
@@ -234,7 +234,7 @@ expect(spa.headers['content-type']).toContain('text/html');
 - [ ] **Passo 2:** rodar → falha. **Passo 3:** implementar; `index.ts` lê a config, abre `DATA_DIR/friend-cine.db`, sobe na `PORT` em `0.0.0.0` e imprime os endereços de rede local (comportamento do legado). **Passo 4:** passa.
 - [ ] **Passo 5:** Commit `feat(api): servidor Fastify com erros padronizados, SPA e socket`.
 
-### Tarefa 8: `apps/web` — esqueleto SvelteKit
+### Task 8: `apps/web` — esqueleto SvelteKit
 
 **Arquivos:**
 - Criar: `apps/web/package.json` (`@friend-cine/web`), `svelte.config.js` (adapter-static, `fallback: 'index.html'`), `vite.config.ts` (proxy de `/api`, `/media`, `/socket.io`, `/uploads` para `http://localhost:${PORT||4000}`, `ws: true` no socket), `src/app.html`, `src/routes/+layout.ts` (`ssr = false`, `prerender = false`), `src/routes/+page.svelte` (placeholder "Friend Cine"), `src/lib/api.ts`, `src/lib/socket.ts`, `src/lib/nickname.ts`
@@ -249,7 +249,7 @@ expect(spa.headers['content-type']).toContain('text/html');
 - [ ] **Passo 2:** `npm -w @friend-cine/web exec vitest run` → falha. **Passo 3:** implementar. **Passo 4:** passa; `npm -w @friend-cine/web run build` gera `apps/web/build/index.html`.
 - [ ] **Passo 5:** Commit `feat(web): esqueleto SvelteKit SPA com cliente tipado`.
 
-### Tarefa 9: Scripts da raiz e prova de porta única
+### Task 9: Scripts da raiz e prova de porta única
 
 **Arquivos:**
 - Modificar: `package.json` da raiz — `dev` (concurrently: `api` com `tsx watch` + `web` com `vite dev`), `build` (shared → web → api), `start` (`node apps/api/dist/index.js` com `webDir = apps/web/build`).
