@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { ActivitySchema } from '@friend-cine/shared';
 import { describe, expect, it } from 'vitest';
 import { recordActivity } from '../src/activity.js';
@@ -53,5 +55,18 @@ describe('config', () => {
   });
   it('recusa HW_ENCODER inválido', () => {
     expect(() => loadConfig({ HW_ENCODER: 'x' })).toThrow();
+  });
+});
+
+describe('migrações', () => {
+  it('há .sql rastreado pelo git (o .gitignore ignora *.sql)', (ctx) => {
+    let files: string;
+    try {
+      files = execFileSync('git', ['ls-files', 'apps/api/migrations'], { encoding: 'utf8' });
+    } catch {
+      return ctx.skip();
+    }
+    if (files === '' && !existsSync('.git')) return ctx.skip();
+    expect(files).toMatch(/\.sql$/m);
   });
 });
