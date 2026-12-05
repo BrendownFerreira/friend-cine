@@ -1,0 +1,306 @@
+import { randomBytes } from 'node:crypto';
+import { roomPosition, type ChatMessage, type Member, type Room, type RoomClock, type RoomState } from '@friend-cine/shared';
+
+export const WAIT_TIMEOUT_MS = 15_000;
+export const EMPTY_GRACE_MS = 60_000;
+const CHAT_KEEP = 100;
+const CHAT_WELCOME = 20;
+const CHAT_LIMIT = 5;
+const CHAT_WINDOW_MS = 10_000;
+
+export type CloseReason = 'closed' | 'video_deleted' | 'empty';
+export type ActionError = 'INVALID' | 'RATE_LIMIT';
+
+/** Saída do registro: o socket liga isto ao namespace; nos testes unitários basta um espião. */
+export interface RoomSink {
+  toRoom(roomId: string, event: string, payload: unknown): void;
+  kick(memberId: string): void;
+}
+
+export interface Timers {
+  set(fn: () => void, ms: number): unknown;
+  clear(handle: unknown): void;
+}
+
+const realTimers: Timers = {
+  set: (fn, ms) => setTimeout(fn, ms).unref(),
+  clear: (h) => clearTimeout(h as NodeJS.Timeout),
+};
+
+export interface RoomRegistryOptions {
+  now?: () => number;
+  timers?: Timers;
+}
+
+export type RoomInfo = Pick<Room, 'name' | 'playableId' | 'titleName' | 'episodeLabel' | 'posterUrl'>;
+
+interface MemberRec extends Member {
+  chatAt: number[];
+}
+
+interface RoomRec {
+  info: RoomInfo & { id: string; createdAt: string };
+  members: Map<string, MemberRec>;
+  clock: RoomClock;
+  /** a pausa veio da espera coletiva: quando todos ficarem prontos, volta a tocar */
+  autoResume: boolean;
+  waiting: Map<string, unknown>;
+  chat: ChatMessage[];
+  grace: unknown;
+}
+
+export interface Welcome {
+  room: Room;
+  members: Member[];
+  history: ChatMessage[];
+  state: RoomState;
+}
+
+export class RoomRegistry {
+  private readonly rooms = new Map<string, RoomRec>();
+  private readonly memberRoom = new Map<string, string>();
+  private sink: RoomSink = { toRoom: () => undefined, kick: () => undefined };
+  private readonly timers: Timers;
+  readonly now: () => number;
+  private chatSeq = 0;
+
+  constructor(opts: RoomRegistryOptions = {}) {
+    this.now = opts.now ?? Date.now;
+    this.timers = opts.timers ?? realTimers;
+  }
+
+  setSink(sink: RoomSink): void {
+    this.sink = sink;
+  }
+
+  create(info: RoomInfo): Room {
+    const id = randomBytes(4).toString('hex');
+    const now = this.now();
+    const rec: RoomRec = {
+      info: { ...info, id, createdAt: new Date(now).toISOString() },
+      members: new Map(),
+      clock: { playing: false, position: 0, at: now, rate: 1 },
+      autoResume: false,
+      waiting: new Map(),
+      chat: [],
+      grace: null,
+    };
+    this.rooms.set(id, rec);
+    this.startGrace(id, rec);
+    return this.view(rec);
+  }
+
+  list(): Room[] {
+    return [...this.rooms.values()].map((r) => this.view(r));
+  }
+
+  get(id: string): Room | undefined {
+    const rec = this.rooms.get(id);
+    return rec && this.view(rec);
+  }
+
+  roomOf(memberId: string): string | undefined {
+    return this.memberRoom.get(memberId);
+  }
+
+  join(roomId: string, memberId: string, nickname: string): Welcome | null {
+    const rec = this.rooms.get(roomId);
+    if (!rec) return null;
+    // entrar de novo não zera o limite do chat
+    const prevRoom = this.memberRoom.get(memberId);
+    const chatAt = (prevRoom === undefined ? undefined : this.rooms.get(prevRoom)?.members.get(memberId)?.chatAt) ?? [];
+    this.leave(memberId);
+    this.clearTimer(rec.grace);
+    rec.grace = null;
+    rec.members.set(memberId, { id: memberId, nickname, buffering: false, chatAt });
+    this.memberRoom.set(memberId, roomId);
+    this.emitMembers(rec);
+    return {
+      room: this.view(rec),
+      members: this.members(rec),
+      history: rec.chat.slice(-CHAT_WELCOME),
+      state: this.state(rec),
+    };
+  }
+
+  leave(memberId: string): void {
+    const roomId = this.memberRoom.get(memberId);
+    const rec = roomId === undefined ? undefined : this.rooms.get(roomId);
+    this.memberRoom.delete(memberId);
+    if (!rec || !roomId || !rec.members.delete(memberId)) return;
+    const wasWaiting = this.dropWait(rec, memberId);
+    this.emitMembers(rec);
+    if (wasWaiting) this.afterWaitChange(rec);
+    if (rec.members.size === 0) this.startGrace(roomId, rec);
+  }
+
+  play(memberId: string): true | ActionError {
+    return this.act(memberId, (rec) => {
+      for (const id of [...rec.waiting.keys()]) this.dropWait(rec, id);
+      rec.autoResume = false;
+      this.setClock(rec, true);
+      this.emitState(rec);
+    });
+  }
+
+  pause(memberId: string): true | ActionError {
+    return this.act(memberId, (rec) => {
+      rec.autoResume = false;
+      this.setClock(rec, false);
+      this.emitState(rec);
+    });
+  }
+
+  seek(memberId: string, position: number): true | ActionError {
+    return this.act(memberId, (rec) => {
+      rec.clock = { ...rec.clock, position, at: this.now() };
+      this.emitState(rec);
+    });
+  }
+
+  buffering(memberId: string): true | ActionError {
+    return this.act(memberId, (rec) => {
+      const member = rec.members.get(memberId)!;
+      member.buffering = true;
+      if ((rec.clock.playing || rec.autoResume) && !rec.waiting.has(memberId)) {
+        if (rec.clock.playing) {
+          this.setClock(rec, false);
+          rec.autoResume = true;
+        }
+        const roomId = rec.info.id;
+        rec.waiting.set(
+          memberId,
+          this.timers.set(() => this.waitTimedOut(roomId, memberId), WAIT_TIMEOUT_MS),
+        );
+        this.emitState(rec);
+      }
+      this.emitMembers(rec);
+    });
+  }
+
+  ready(memberId: string): true | ActionError {
+    return this.act(memberId, (rec) => {
+      rec.members.get(memberId)!.buffering = false;
+      const wasWaiting = this.dropWait(rec, memberId);
+      this.emitMembers(rec);
+      if (wasWaiting) this.afterWaitChange(rec);
+    });
+  }
+
+  chat(memberId: string, text: string): true | ActionError {
+    return this.act(memberId, (rec) => {
+      const member = rec.members.get(memberId)!;
+      const trimmed = text.trim();
+      if (!trimmed) return 'INVALID';
+      const now = this.now();
+      member.chatAt = member.chatAt.filter((t) => now - t < CHAT_WINDOW_MS);
+      if (member.chatAt.length >= CHAT_LIMIT) return 'RATE_LIMIT';
+      member.chatAt.push(now);
+      const msg: ChatMessage = {
+        id: `${rec.info.id}-${++this.chatSeq}`,
+        memberId,
+        nickname: member.nickname,
+        text: trimmed,
+        at: now,
+      };
+      rec.chat.push(msg);
+      if (rec.chat.length > CHAT_KEEP) rec.chat.shift();
+      this.sink.toRoom(rec.info.id, 'room:chat', msg);
+    });
+  }
+
+  close(id: string, reason: CloseReason): boolean {
+    const rec = this.rooms.get(id);
+    if (!rec) return false;
+    this.rooms.delete(id);
+    this.clearTimer(rec.grace);
+    for (const h of rec.waiting.values()) this.clearTimer(h);
+    this.sink.toRoom(id, 'room:closed', { reason });
+    for (const memberId of rec.members.keys()) {
+      this.memberRoom.delete(memberId);
+      this.sink.kick(memberId);
+    }
+    return true;
+  }
+
+  closeByPlayable(playableId: number): number {
+    const ids = [...this.rooms].filter(([, r]) => r.info.playableId === playableId).map(([id]) => id);
+    for (const id of ids) this.close(id, 'video_deleted');
+    return ids.length;
+  }
+
+  /** Limpa todos os timers (onClose do app); não notifica ninguém. */
+  dispose(): void {
+    for (const rec of this.rooms.values()) {
+      this.clearTimer(rec.grace);
+      for (const h of rec.waiting.values()) this.clearTimer(h);
+    }
+    this.rooms.clear();
+    this.memberRoom.clear();
+  }
+
+  private act(memberId: string, fn: (rec: RoomRec) => ActionError | void): true | ActionError {
+    const rec = this.rooms.get(this.memberRoom.get(memberId) ?? '');
+    if (!rec || !rec.members.has(memberId)) return 'INVALID';
+    return fn(rec) ?? true;
+  }
+
+  private view(rec: RoomRec): Room {
+    const { info } = rec;
+    return { ...info, memberCount: rec.members.size };
+  }
+
+  private members(rec: RoomRec): Member[] {
+    return [...rec.members.values()].map(({ id, nickname, buffering }) => ({ id, nickname, buffering }));
+  }
+
+  private state(rec: RoomRec): RoomState {
+    return { ...rec.clock, rate: 1, waitingFor: [...rec.waiting.keys()] };
+  }
+
+  private emitState(rec: RoomRec): void {
+    this.sink.toRoom(rec.info.id, 'room:state', this.state(rec));
+  }
+
+  private emitMembers(rec: RoomRec): void {
+    this.sink.toRoom(rec.info.id, 'room:members', { members: this.members(rec) });
+  }
+
+  /** Congela a posição no instante atual e liga/desliga a reprodução. */
+  private setClock(rec: RoomRec, playing: boolean): void {
+    const now = this.now();
+    rec.clock = { playing, position: roomPosition(rec.clock, now), at: now, rate: 1 };
+  }
+
+  private dropWait(rec: RoomRec, memberId: string): boolean {
+    const handle = rec.waiting.get(memberId);
+    if (handle === undefined) return false;
+    this.clearTimer(handle);
+    rec.waiting.delete(memberId);
+    return true;
+  }
+
+  /** Espera esvaziou por causa de saída/ready/timeout: retoma se a pausa foi da espera e avisa a sala. */
+  private afterWaitChange(rec: RoomRec): void {
+    if (rec.waiting.size === 0 && rec.autoResume) {
+      rec.autoResume = false;
+      this.setClock(rec, true);
+    }
+    this.emitState(rec);
+  }
+
+  private waitTimedOut(roomId: string, memberId: string): void {
+    const rec = this.rooms.get(roomId);
+    if (!rec || !rec.waiting.delete(memberId)) return;
+    this.afterWaitChange(rec);
+  }
+
+  private startGrace(roomId: string, rec: RoomRec): void {
+    this.clearTimer(rec.grace);
+    rec.grace = this.timers.set(() => this.close(roomId, 'empty'), EMPTY_GRACE_MS);
+  }
+
+  private clearTimer(handle: unknown): void {
+    if (handle !== null && handle !== undefined) this.timers.clear(handle);
+  }
+}
