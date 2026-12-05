@@ -60,6 +60,27 @@ describe('listIncoming', () => {
   });
 });
 
+describe('listIncoming com muitas linhas', () => {
+  const seed = (db: Db, dataDir: string) => {
+    for (let i = 0; i < 10; i++) addIncoming(db, dataDir, `importar/Filme${i}.2020.mkv`);
+  };
+  it('TMDB fora: no máximo 4 consultas e o resto fica null', async () => {
+    const fetch = tmdbFetch('erro');
+    const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0, fetch: fetch as never }, { TMDB_API_KEY: 'k' });
+    seed(db, dataDir);
+    const res = await app.inject({ url: `${IN}?pageSize=50` });
+    expect(res.statusCode).toBe(200);
+    expect(fetch.mock.calls.length).toBeLessThanOrEqual(4);
+    expect(res.json().items.every((i: { suggestion: { tmdb: unknown } }) => i.suggestion.tmdb === null)).toBe(true);
+  });
+  it('TMDB ok: as 10 sugestões são preenchidas', async () => {
+    const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0, fetch: tmdbFetch([hit]) as never }, { TMDB_API_KEY: 'k' });
+    seed(db, dataDir);
+    const res = await app.inject({ url: `${IN}?pageSize=50` });
+    expect(res.json().items.filter((i: { suggestion: { tmdb: unknown } }) => i.suggestion.tmdb !== null)).toHaveLength(10);
+  });
+});
+
 describe('classifyIncoming', () => {
   const classify = (app: import('fastify').FastifyInstance, id: number, payload: unknown, headers?: Record<string, string>) =>
     app.inject({ method: 'POST', url: `${IN}/${id}/classify`, headers, payload: payload as never });
@@ -112,6 +133,12 @@ describe('classifyIncoming', () => {
     const res = await classify(app, id, { titleId, seasonNumber: 1, episodeNumber: 1 }, actorHeaders);
     expect(res.json().episodeId).toBe(episodeId);
     expect(count(db, 'episodes')).toBe(1);
+    expect((db.prepare('SELECT path FROM sources').get() as { path: string }).path).toMatch(/\.mkv$/);
+  });
+  it('linha sem extensão e original_name sem extensão de vídeo vira .mkv', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const id = addIncoming(db, dataDir, 'incoming/abc', 'Vol.2');
+    expect((await classify(app, id, { newTitle: { kind: 'movie', name: 'X' } }, actorHeaders)).statusCode).toBe(200);
     expect((db.prepare('SELECT path FROM sources').get() as { path: string }).path).toMatch(/\.mkv$/);
   });
   it('400 quando série/anime não traz temporada e episódio (nada gravado)', async () => {
@@ -195,6 +222,25 @@ describe('discardIncoming', () => {
     expect(existsSync(path.join(dataDir, 'importar/a.mkv'))).toBe(false);
     expect(count(db, 'incoming_files')).toBe(0);
     expect(db.prepare('SELECT entity, action, entity_id e FROM activity').all()).toEqual([{ entity: 'incoming', action: 'discard', e: id }]);
+  });
+  it('409 e nada muda com caminho fora das pastas de entrada', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const id = addIncoming(db, dataDir, 'media/1/poster.mkv');
+    const res = await app.inject({ method: 'DELETE', url: `${IN}/${id}`, headers: actorHeaders });
+    expect(res.statusCode).toBe(409);
+    expect(existsSync(path.join(dataDir, 'media/1/poster.mkv'))).toBe(true);
+    expect(count(db, 'incoming_files')).toBe(1);
+    expect(count(db, 'activity')).toBe(0);
+  });
+  it('409 e nada muda se uma fonte usa o mesmo caminho', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const { sourceId } = seedMovie(db);
+    const id = addIncoming(db, dataDir, 'originals/9/9.mkv');
+    db.prepare('UPDATE sources SET path = ? WHERE id = ?').run('originals/9/9.mkv', sourceId);
+    const res = await app.inject({ method: 'DELETE', url: `${IN}/${id}`, headers: actorHeaders });
+    expect(res.statusCode).toBe(409);
+    expect(existsSync(path.join(dataDir, 'originals/9/9.mkv'))).toBe(true);
+    expect(count(db, 'incoming_files')).toBe(1);
   });
   it('arquivo já ausente não é erro; 404; 400 sem ator', async () => {
     const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });

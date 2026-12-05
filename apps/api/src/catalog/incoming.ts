@@ -12,6 +12,7 @@ import { toPlayable, type PlayableRow, type TitleRow } from './mappers.js';
 import type { CatalogContext } from './plugin.js';
 import { originalDestination } from './originals.js';
 import { resolveInside } from './paths.js';
+import { VIDEO_EXT } from './scanner.js';
 import { insertTitle } from './titles.js';
 
 interface IncomingRow {
@@ -37,10 +38,14 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     const { n } = db.prepare('SELECT COUNT(*) n FROM incoming_files').get() as { n: number };
     const rows = db.prepare('SELECT * FROM incoming_files ORDER BY id LIMIT ? OFFSET ?')
       .all(pageSize, (page - 1) * pageSize) as IncomingRow[];
-    const items = [];
-    for (const r of rows) {
-      const suggestion = JSON.parse(r.suggestion) as z.infer<typeof IncomingFileSchema>['suggestion'];
-      if (suggestion.tmdb === null && ctx.tmdb.available && suggestion.title.trim() !== '') {
+    const parsed = rows.map((r) => ({ r, suggestion: JSON.parse(r.suggestion) as z.infer<typeof IncomingFileSchema>['suggestion'] }));
+    const pending = parsed.filter((x) => x.suggestion.tmdb === null && ctx.tmdb.available && x.suggestion.title.trim() !== '');
+    // depois da primeira falha de rede/5xx o TMDB não é mais consultado nesta listagem
+    let down = false;
+    let next = 0;
+    const worker = async () => {
+      while (!down && next < pending.length) {
+        const { r, suggestion } = pending[next++]!;
         try {
           const [first] = await ctx.tmdb.search(suggestion.title, {
             kind: r.suggested_kind === 'movie' || r.suggested_kind === 'other' ? 'movie' : 'tv',
@@ -48,18 +53,20 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
           });
           if (first) {
             suggestion.tmdb = first;
-            db.prepare('UPDATE incoming_files SET suggestion = ?, updated_at = ? WHERE id = ?')
-              .run(JSON.stringify(suggestion), new Date().toISOString(), r.id);
+            // a linha pode ter sido classificada (e o id reaproveitado) durante o await
+            db.prepare('UPDATE incoming_files SET suggestion = ?, updated_at = ? WHERE id = ? AND path = ?')
+              .run(JSON.stringify(suggestion), new Date().toISOString(), r.id, r.path);
           }
         } catch (err) {
+          if (err instanceof AppError && err.code === 'TMDB_UNAVAILABLE') down = true;
           req.log.warn({ err, id: r.id }, 'TMDB indisponível ao sugerir título da entrada');
         }
       }
-      items.push({
-        id: r.id, filename: r.original_name, size: r.size, suggestedKind: r.suggested_kind, suggestion,
-        createdAt: r.created_at,
-      });
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, pending.length) }, worker));
+    const items = parsed.map(({ r, suggestion }) => ({
+      id: r.id, filename: r.original_name, size: r.size, suggestedKind: r.suggested_kind, suggestion, createdAt: r.created_at,
+    }));
     return { items, total: n };
   });
 
@@ -102,7 +109,8 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
       const sourceId = Number(db.prepare(
         `INSERT INTO sources (playable_id, role, path, size, created_at, updated_at) VALUES (?, 'original', ?, ?, ?, ?)`,
       ).run(playableId, row.path, row.size, now, now).lastInsertRowid);
-      const ext = /\.[A-Za-z0-9]+$/.exec(row.original_name)?.[0].toLowerCase() ?? '.mkv';
+      const extOf = (f: string) => path.extname(f).toLowerCase();
+      const ext = [row.path, row.original_name].map(extOf).find((e) => VIDEO_EXT.has(e)) ?? '.mkv';
       const destRel = originalDestination(ctx.dataDir, playableId, sourceId, ext);
       db.prepare('UPDATE sources SET path = ? WHERE id = ?').run(destRel, sourceId);
 
@@ -129,7 +137,9 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
         mkdirSync(path.dirname(to), { recursive: true });
         renameSync(from, to);
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new AppError('CONFLICT', 'Arquivo não encontrado na entrada', 409);
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT') throw new AppError('CONFLICT', 'Arquivo não encontrado na entrada', 409);
+        if (code === 'EXDEV') throw new AppError('CONFLICT', 'A pasta de entrada está em outro disco; mova o arquivo para dentro de DATA_DIR', 409);
         throw err;
       }
       return { playable, sourceId };
@@ -143,7 +153,12 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
   }, async (req) => {
     const actor = requireActor(req);
     const row = mustIncoming(req.params.id);
+    // nunca apaga fora das pastas de entrada/originais, nem arquivo que uma fonte usa
+    if (!['importar/', 'incoming/', 'originals/'].some((p) => row.path.startsWith(p)))
+      throw new AppError('CONFLICT', 'Caminho fora das pastas de entrada; não é possível descartar', 409);
     db.transaction(() => {
+      if (db.prepare('SELECT 1 FROM sources WHERE path = ?').get(row.path))
+        throw new AppError('CONFLICT', 'O arquivo está em uso por uma fonte', 409);
       db.prepare('DELETE FROM incoming_files WHERE id = ?').run(row.id);
       recordActivity(db, {
         actor, entity: 'incoming', entityId: row.id, action: 'discard', before: row, after: null,

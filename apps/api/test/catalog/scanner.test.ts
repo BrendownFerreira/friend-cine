@@ -1,11 +1,28 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// controla o readdir do scanner: pastas em `ilegiveis` falham com EPERM
+const ilegiveis = vi.hoisted(() => new Set<string>());
+vi.mock('node:fs/promises', async (orig) => {
+  const real = await orig<typeof import('node:fs/promises')>();
+  return {
+    ...real,
+    readdir: ((dir: string, ...a: unknown[]) => {
+      if (ilegiveis.has(path.basename(String(dir))))
+        return Promise.reject(Object.assign(new Error('EPERM'), { code: 'EPERM' }));
+      return (real.readdir as (...x: unknown[]) => unknown)(dir, ...a);
+    }) as typeof real.readdir,
+  };
+});
 import { createImportScanner } from '../../src/catalog/scanner.js';
 import { createTmdbClient } from '../../src/tmdb/client.js';
 import { closeApps, makeApp } from './helpers.js';
 
-afterEach(closeApps);
+afterEach(async () => {
+  ilegiveis.clear();
+  await closeApps();
+});
 
 async function setup() {
   const t = await makeApp({ scanIntervalMs: 0 });
@@ -62,5 +79,22 @@ describe('varredura de importar/', () => {
     rmSync(abs);
     await scanner.scan();
     expect(rows().map((r) => r.path)).toEqual(['incoming/xyz']);
+  });
+  it('pasta ilegível é ignorada, as demais entram e a limpeza de linhas sumidas ainda roda', async () => {
+    const { scanner, put, rows, db } = await setup();
+    put('importar/ok.mkv');
+    put('importar/trancada/x.mkv');
+    db.prepare(`INSERT INTO incoming_files (path, original_name, size, suggestion, created_at, updated_at) VALUES ('importar/sumiu.mkv', 's.mkv', 1, '{}', 'n', 'n')`).run();
+    ilegiveis.add('trancada');
+    await scanner.scan();
+    await scanner.scan();
+    expect(rows().map((r) => r.path)).toEqual(['importar/ok.mkv']);
+  });
+  it('arquivo somente-leitura não conta como travado', async () => {
+    const { scanner, put, rows } = await setup();
+    chmodSync(put('importar/ro.mkv'), 0o444);
+    await scanner.scan();
+    await scanner.scan();
+    expect(rows().map((r) => r.path)).toEqual(['importar/ro.mkv']);
   });
 });
