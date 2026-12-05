@@ -98,21 +98,23 @@ Tabelas (SQLite; colunas principais, ids inteiros, `created_at/updated_at` em to
 - `seasons`: `title_id`, `number`, `name`, `overview`, `poster_path`.
 - `episodes`: `season_id`, `number`, `name`, `overview`, `still_path`, `air_date`.
 - `playables`: `title_id`, `episode_id` (nulo para filme). Único por (título, episódio).
-- `sources`: `playable_id`, `role` (`original` | `custom`), `slot` (nulo para original), `path`, `size`, `probe` (JSON do ffprobe), `duration`, `video_codec`, `width`, `height`, `pix_fmt`, `hdr` (bool).
-- `versions`: `playable_id`, `slot`, `state` (`off` | `queued` | `processing` | `ready` | `failed`), `origin` (`passthrough` | `generated` | `custom`), `source_id`, `codec`, `width`, `height`, `bitrate`, `hls_dir`, `error`.
+- `sources`: `playable_id`, `role` (`original` | `custom`), `slot` (nulo para original), `path`, `size`, `probe` (JSON do ffprobe), `duration`, `video_codec`, `width`, `height`, `pix_fmt`, `hdr` (bool). Únicos parciais: uma `original` por playable; uma `custom` por (playable, posição).
+- `versions`: `playable_id`, `slot`, `state` (`off` | `queued` | `processing` | `ready` | `failed`), `origin` (`passthrough` | `generated` | `custom`), `source_id`, `codec`, `width`, `height`, `bitrate`, `hls_dir`, `error`. Gatilhos: `source_id` só pode apontar para fonte do mesmo playable; apagar a fonte deixa a versão `off`, sem `origin`, `hls_dir` nem `source_id`.
 - `audio_tracks`: `source_id`, `stream_index`, `language`, `label`, `codec`, `channels`, `is_original` (bool), `enabled`, `is_default`, `rendition_dir`, `state`.
 - `subtitle_tracks`: `source_id`, `stream_index`, `language`, `label`, `format`, `forced`, `enabled`, `is_default`, `supported` (false para PGS/VobSub), `vtt_path`, `state`.
-- `jobs`: `kind`, `resource` (`gpu` | `cpu` | `io`), `state`, `progress`, `fps`, `eta`, `payload` (JSON), `error`, `pid`, `attempts`, `started_at`, `finished_at`, `target_type`, `target_id`.
-- `activity`: `at`, `actor` (apelido), `entity`, `entity_id`, `action`, `before` (JSON), `after` (JSON), `summary`.
+- `jobs`: `kind`, `resource` (`gpu` | `cpu` | `io`), `state`, `progress`, `fps`, `eta`, `payload` (JSON), `error`, `pid`, `attempts`, `started_at`, `finished_at`, `target_type` (`source` | `version` | `audio_track` | `subtitle_track`), `target_id`, `playable_id` (nulo se o playable foi apagado; `ON DELETE SET NULL`). `progress` entre 0 e 1.
+- `activity`: `at`, `actor` (apelido), `entity` (`title` | `season` | `episode` | `playable` | `source` | `version` | `audio_track` | `subtitle_track` | `job` | `incoming` | `room`), `entity_id`, `action` (`create` | `update` | `delete` | `classify` | `discard` | `upload` | `replace` | `activate` | `deactivate` | `cancel` | `retry`), `before` (JSON), `after` (JSON), `summary`. `entity` e `action` são enums no `shared` e têm CHECK no banco.
+- `incoming_files`: `path` (único), `original_name`, `size`, `suggested_kind`, `suggestion` (JSON, obrigatório).
 
 Regras:
 
 - **Versão `original`** de cada Playable é criada e preparada automaticamente ao chegar a fonte original. As demais posições existem como `off`.
 - Ativar uma posição **gera a partir da fonte original**, só com resolução **menor ou igual** à da fonte. Posições acima da fonte só aceitam **arquivo próprio** (vira `Source role=custom slot=X`, e a versão passa a `origin=custom`).
 - Versões geradas compartilham as faixas de áudio e legenda da fonte original (mesma linha do tempo). Versão custom tem as faixas extraídas do próprio arquivo e **um master próprio** (pode ser outro corte ou outra duração). Trocar para uma versão custom recarrega o player; na sala, se a duração diferir da original em mais de 2 s, o player avisa que a sincronia pode ficar errada. *(Decisão do desenho.)*
-- A fonte original de um Playable **pode ser substituída** (ex.: trocar um arquivo ruim pelo bom): os derivados da antiga (cópia HLS, faixas, versões geradas, miniaturas) são descartados e refeitos, com registro na atividade. As posições que estavam ativas continuam ativas e são regeradas. *(Decisão do desenho.)*
+- A fonte original de um Playable **pode ser substituída** (ex.: trocar um arquivo ruim pelo bom): os derivados da antiga (cópia HLS, faixas, versões geradas, miniaturas) são descartados e refeitos, com registro na atividade. As posições que estavam ativas continuam ativas e são regeradas. Trocar a original = apagar e inserir a nova fonte na mesma transação (o único parcial impede duas). *(Decisão do desenho.)*
 - **Áudio "original"** = a faixa marcada como padrão no arquivo; sem marca, a primeira. As demais aparecem como extraídas. O dono pode trocar qual é a padrão da sala e desligar faixas.
-- Apagar Title/Playable/Source apaga em cascata os arquivos derivados; o original só é apagado com confirmação explícita na interface.
+- Apagar Title/Playable/Source apaga em cascata a mídia derivada. **Sem órfãos:** com `deleteOriginals=false` (padrão), os arquivos das fontes (original e custom) não são apagados: a mesma operação cria uma linha em `incoming_files` por fonte, com o mesmo `path`, na mesma transação, e eles voltam para a entrada para serem classificados de novo. Com `deleteOriginals=true` (confirmação explícita na interface) os arquivos também são apagados.
+- **Caminhos e URLs:** o banco guarda caminhos **relativos** (a `DATA_DIR/media` ou `DATA_DIR/images`). A API só expõe **URLs** que começam por `MEDIA_PREFIX` (`/media`) ou `IMAGES_PREFIX` (`/images`), ou `null` (`posterUrl`, `backdropUrl`, `stillUrl`, `vttUrl`, `previewUrl`, `thumbsUrl`); pastas internas (`hls_dir`, `rendition_dir`) e caminho absoluto nunca saem. As colunas continuam `*_path`/`*_dir`.
 
 ## 7. Pipeline de mídia
 
@@ -180,6 +182,7 @@ Espaço esperado: original + ~1× (cópia segmentada) + só o que for ativado.
 - **Sprite da barra**: um quadro a cada 10 s, 240 px de largura, em folhas de 10×10, com `thumbs.vtt` apontando as coordenadas. O player mostra ao passar ou arrastar na barra.
 - **Prévia ao passar o mouse**: 8 trechos de 1,5 s espalhados entre 10% e 85% da duração, unidos num MP4 H.264 480p sem áudio (~1–2 MB), pelo codificador de hardware. Toca em loop no pôster/episódio do catálogo após ~400 ms com o mouse em cima; no celular, ao manter o dedo.
 - **Pôster de reserva**: quadro em ~20% da duração, evitando quadros pretos (`thumbnail` do FFmpeg).
+- **Regra do pôster na lista:** `listTitles` responde `TitleListItem` (o título mais `previewUrl`). O `posterUrl` do título cai no pôster de reserva do playable quando não há imagem do TMDB (sem TMDB ou modo manual). Os itens de `listEpisodes` trazem `previewUrl` e `posterUrl` (pôster de reserva do playable); `PlayableDetail.sources[]` traz `masterUrl`, `thumbsUrl` (o `.vtt` do sprite) e `previewUrl`.
 
 ### 7.7 Fila
 
@@ -188,6 +191,7 @@ Espaço esperado: original + ~1× (cópia segmentada) + só o que for ativado.
 - Prioridade: versão `original` e faixas de um Playable antes das posições ativadas manualmente.
 - Progresso por `-progress pipe:1` do FFmpeg (out_time, fps, speed), não por parsing de stderr; ETA calculado; transmitido pelo socket `jobs:progress` e lido no polling.
 - Processos filhos rastreados; encerrar o servidor (sinais + `beforeExit`) mata a árvore (`taskkill /T /F` no Windows).
+- Apagar título, playable ou fonte primeiro **cancela os jobs do playable** (`jobs.playable_id`) e **espera o processo terminar** antes de remover pastas e arquivos; só então apaga.
 - Cancelar e tentar de novo pela interface. Falha guarda o fim do stderr em `jobs.error`.
 
 ### 7.8 Entrada de arquivos
@@ -213,7 +217,7 @@ Um só sistema de armazenamento, um só caminho por arquivo, sem hard links nem 
 
 ## 9. API
 
-REST em `/api/v1`, entradas e saídas validadas pelos schemas do `shared`, OpenAPI em `/api/docs`. Erros num formato único (`{ error: { code, message, details } }`, códigos no `shared`). Toda rota que muda estado recebe o apelido no cabeçalho `X-Actor` e grava em `activity` na mesma transação.
+REST em `/api/v1`, entradas e saídas validadas pelos schemas do `shared`, OpenAPI em `/api/docs`. Erros num formato único (`{ error: { code, message, details } }`, códigos no `shared`: `VALIDATION`, `NOT_FOUND`, `FORBIDDEN` (403), `CONFLICT`, `PAYLOAD_TOO_LARGE` (413), `UNSUPPORTED_MEDIA` (415), `TMDB_UNAVAILABLE`, `INTERNAL`). O servidor lê o apelido com `requireActor` (ausente ou inválido → 400 "Informe seu apelido"). Toda rota que muda estado recebe o apelido no cabeçalho `X-Actor` e grava em `activity` na mesma transação.
 
 Recursos principais:
 
@@ -224,6 +228,7 @@ Recursos principais:
 - `audio-tracks/:id`, `subtitle-tracks/:id` (PATCH: enabled, is_default, forced, label).
 - `jobs` (lista, cancelar, tentar de novo), `activity` (lista paginada, filtros).
 - `rooms` (listar, criar, encerrar).
+- Caminhos do backend (`/api`, `/media`, `/images`, `/uploads`, `/socket.io`, constantes `BACKEND_PREFIXES` do `shared`): o prefixo inteiro responde 404 em JSON quando não existe; qualquer outro caminho (inclusive `/apiario`) é o SPA. O proxy do dev usa a mesma lista.
 - Mídia: `/media/...` estático com `Accept-Ranges` e cache adequado para segmentos; `/api/v1/playables/:id/master.m3u8` dinâmico.
 
 ## 10. Sala
@@ -301,6 +306,20 @@ Depois, em sessões separadas e paralelas (cada uma no seu worktree/branch, toca
 3. **Sala** — servidor de sincronia + biblioteca cliente de sincronia (no `shared` ou `apps/web/lib`).
 4. **Web: telas** — direção de design e telas contra o contrato do `shared` (com dados simulados até a API ficar pronta), player.
 5. **Instaladores** — `instalar`/`iniciar` para Windows (`.bat` + `.ps1`), Linux e macOS (`.sh`).
+
+### Donos das tabelas (quem grava e apaga)
+
+| Tabela | Dono | Observação |
+|---|---|---|
+| titles, seasons, episodes, playables, incoming_files, activity | API catálogo | `activity` é gravada por qualquer rota que muda estado, sempre via `recordActivity` |
+| sources | catálogo insere (classificar, upload concluído, troca de original); mídia preenche os campos do probe | |
+| versions | catálogo cria as 5 linhas (original `queued`, demais `off`) ao criar a fonte original; mídia muda estado e campos; as rotas activate/deactivate são da mídia | |
+| audio_tracks, subtitle_tracks, jobs | API mídia (inclusive as rotas PATCH de faixa e as de jobs) | |
+| salas | Sala (memória) | |
+
+### Migrações
+
+Nome `NNN_<area>_<descricao>.sql`. Faixas reservadas: catálogo `010–019`, mídia `020–029`. Mudança em `packages/shared` ou na `001` durante o paralelo passa pela sessão coordenadora. O teste `db.test.ts` compara o total de `schema_migrations` com o número de arquivos `.sql` da pasta.
 
 Depois que o player da parte 4 estiver pronto: **6. Aparelhos** — iPhone antigo (HLS nativo), layout de TV e Chromecast.
 
