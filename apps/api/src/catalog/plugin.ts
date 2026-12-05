@@ -3,6 +3,7 @@ import type { Db } from '../db/index.js';
 import { createTmdbClient, type TmdbClient } from '../tmdb/client.js';
 import { tmdbRoutes } from '../tmdb/routes.js';
 import { activityRoutes } from './activity.js';
+import { deleteRoutes } from './delete.js';
 import { imageRoutes } from './images.js';
 import { titleRoutes } from './titles.js';
 
@@ -38,6 +39,7 @@ export const catalogPlugin: FastifyPluginAsync<CatalogOptions> = async (app, opt
     tmdb: createTmdbClient({ apiKey: app.config.TMDB_API_KEY, fetch: opts.fetch }),
   };
   titleRoutes(app);
+  deleteRoutes(app, ctx);
   activityRoutes(app);
   tmdbRoutes(app, ctx.tmdb);
   imageRoutes(app, { dataDir: ctx.dataDir, fetch: opts.fetch });
