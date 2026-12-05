@@ -1,0 +1,159 @@
+import { z } from 'zod';
+import {
+  JobKind, JobResource, JobState, Slot, SourceRole, TitleKind, TrackState, VersionOrigin, VersionState,
+} from './enums.js';
+
+const id = z.number().int().positive();
+const iso = z.string().datetime();
+const timestamps = { createdAt: iso, updatedAt: iso };
+
+export const TitleSchema = z.object({
+  id,
+  kind: TitleKind,
+  name: z.string(),
+  originalName: z.string().nullable(),
+  year: z.number().int().nullable(),
+  overview: z.string().nullable(),
+  posterPath: z.string().nullable(),
+  backdropPath: z.string().nullable(),
+  genres: z.array(z.string()),
+  tmdbId: z.number().int().nullable(),
+  tmdbKind: z.string().nullable(),
+  runtime: z.number().int().nullable(),
+  ...timestamps,
+});
+export type Title = z.infer<typeof TitleSchema>;
+
+export const SeasonSchema = z.object({
+  id,
+  titleId: id,
+  number: z.number().int().nonnegative(),
+  name: z.string().nullable(),
+  overview: z.string().nullable(),
+  posterPath: z.string().nullable(),
+  ...timestamps,
+});
+export type Season = z.infer<typeof SeasonSchema>;
+
+export const EpisodeSchema = z.object({
+  id,
+  seasonId: id,
+  number: z.number().int().nonnegative(),
+  name: z.string().nullable(),
+  overview: z.string().nullable(),
+  stillPath: z.string().nullable(),
+  airDate: z.string().nullable(),
+  ...timestamps,
+});
+export type Episode = z.infer<typeof EpisodeSchema>;
+
+export const PlayableSchema = z.object({
+  id,
+  titleId: id,
+  episodeId: id.nullable(),
+  ...timestamps,
+});
+export type Playable = z.infer<typeof PlayableSchema>;
+
+export const SourceSchema = z.object({
+  id,
+  playableId: id,
+  role: SourceRole,
+  slot: Slot.nullable(),
+  path: z.string(),
+  size: z.number().int().nonnegative(),
+  probe: z.unknown(),
+  duration: z.number().nullable(),
+  videoCodec: z.string().nullable(),
+  width: z.number().int().nullable(),
+  height: z.number().int().nullable(),
+  pixFmt: z.string().nullable(),
+  hdr: z.boolean(),
+  ...timestamps,
+});
+export type Source = z.infer<typeof SourceSchema>;
+
+export const VersionSchema = z.object({
+  id,
+  playableId: id,
+  slot: Slot,
+  state: VersionState,
+  origin: VersionOrigin.nullable(),
+  sourceId: id.nullable(),
+  codec: z.string().nullable(),
+  width: z.number().int().nullable(),
+  height: z.number().int().nullable(),
+  bitrate: z.number().int().nullable(),
+  hlsDir: z.string().nullable(),
+  error: z.string().nullable(),
+  ...timestamps,
+});
+export type Version = z.infer<typeof VersionSchema>;
+
+export const AudioTrackSchema = z.object({
+  id,
+  sourceId: id,
+  streamIndex: z.number().int().nonnegative(),
+  language: z.string(),
+  label: z.string().nullable(),
+  codec: z.string().nullable(),
+  channels: z.number().int().nullable(),
+  isOriginal: z.boolean(),
+  enabled: z.boolean(),
+  isDefault: z.boolean(),
+  renditionDir: z.string().nullable(),
+  state: TrackState,
+  ...timestamps,
+});
+export type AudioTrack = z.infer<typeof AudioTrackSchema>;
+
+export const SubtitleTrackSchema = z.object({
+  id,
+  sourceId: id,
+  streamIndex: z.number().int().nonnegative(),
+  language: z.string(),
+  label: z.string().nullable(),
+  format: z.string().nullable(),
+  forced: z.boolean(),
+  enabled: z.boolean(),
+  isDefault: z.boolean(),
+  supported: z.boolean(),
+  vttPath: z.string().nullable(),
+  state: TrackState,
+  ...timestamps,
+});
+export type SubtitleTrack = z.infer<typeof SubtitleTrackSchema>;
+
+export const JobSchema = z.object({
+  id,
+  kind: JobKind,
+  resource: JobResource,
+  state: JobState,
+  progress: z.number().min(0).max(1),
+  fps: z.number().nullable(),
+  eta: z.number().nullable(),
+  payload: z.unknown(),
+  error: z.string().nullable(),
+  pid: z.number().int().nullable(),
+  attempts: z.number().int().nonnegative(),
+  startedAt: iso.nullable(),
+  finishedAt: iso.nullable(),
+  targetType: z.string().nullable(),
+  targetId: z.number().int().nullable(),
+  ...timestamps,
+});
+export type Job = z.infer<typeof JobSchema>;
+
+export const ActivitySchema = z.object({
+  id,
+  at: iso,
+  actor: z.string(),
+  entity: z.string(),
+  entityId: z.number().int().nullable(),
+  action: z.string(),
+  before: z.unknown(),
+  after: z.unknown(),
+  summary: z.string(),
+  ...timestamps,
+});
+export type Activity = z.infer<typeof ActivitySchema>;
