@@ -2,12 +2,19 @@ import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { BACKEND_PREFIXES } from '@friend-cine/shared';
 import { jsonSchemaTransform, serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import type { Config } from './config.js';
 import type { Server as SocketServer } from 'socket.io';
 import type { Db } from './db/index.js';
 import { errorHandler } from './errors.js';
 import { healthRoutes } from './routes/health.js';
+
+// o prefixo inteiro ("/api", "/api/...", "/api?x"), nunca só o começo do texto ("/apiario" é rota do SPA)
+const isBackendPath = (url: string): boolean => {
+  const path = url.split('?')[0] ?? '';
+  return BACKEND_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`));
+};
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -48,7 +55,7 @@ export async function buildApp({ config, db, webDir }: BuildAppOptions): Promise
   if (webDir) await app.register(fastifyStatic, { root: webDir });
 
   app.setNotFoundHandler((req, reply) => {
-    const spaPath = req.method === 'GET' && !req.url.startsWith('/api') && !req.url.startsWith('/media');
+    const spaPath = req.method === 'GET' && !isBackendPath(req.url);
     if (webDir && spaPath) return reply.type('text/html; charset=utf-8').sendFile('index.html');
     return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Recurso não encontrado' } });
   });

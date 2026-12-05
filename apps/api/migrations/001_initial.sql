@@ -72,6 +72,9 @@ CREATE TABLE sources (
   CHECK ((role = 'original' AND slot IS NULL) OR (role = 'custom' AND slot IS NOT NULL))
 );
 CREATE INDEX sources_playable ON sources(playable_id);
+-- Trocar a original = apagar e inserir na mesma transação.
+CREATE UNIQUE INDEX sources_one_original ON sources(playable_id) WHERE role = 'original';
+CREATE UNIQUE INDEX sources_one_custom_per_slot ON sources(playable_id, slot) WHERE role = 'custom';
 
 CREATE TABLE versions (
   id INTEGER PRIMARY KEY,
@@ -90,6 +93,23 @@ CREATE TABLE versions (
   updated_at TEXT NOT NULL,
   UNIQUE (playable_id, slot)
 );
+
+-- A fonte de uma versão precisa ser do mesmo playable.
+CREATE TRIGGER versions_source_same_playable_ins BEFORE INSERT ON versions
+WHEN NEW.source_id IS NOT NULL AND (SELECT playable_id FROM sources WHERE id = NEW.source_id) IS NOT NEW.playable_id
+BEGIN
+  SELECT RAISE(ABORT, 'A fonte pertence a outro playable');
+END;
+CREATE TRIGGER versions_source_same_playable_upd BEFORE UPDATE OF source_id, playable_id ON versions
+WHEN NEW.source_id IS NOT NULL AND (SELECT playable_id FROM sources WHERE id = NEW.source_id) IS NOT NEW.playable_id
+BEGIN
+  SELECT RAISE(ABORT, 'A fonte pertence a outro playable');
+END;
+-- Apagar uma fonte (custom) desliga a versão que dependia dela; sem isso sobraria hls_dir apontando para nada.
+CREATE TRIGGER sources_before_delete BEFORE DELETE ON sources
+BEGIN
+  UPDATE versions SET state = 'off', origin = NULL, hls_dir = NULL, source_id = NULL WHERE source_id = OLD.id;
+END;
 
 CREATE TABLE audio_tracks (
   id INTEGER PRIMARY KEY,
@@ -132,7 +152,7 @@ CREATE TABLE jobs (
   kind TEXT NOT NULL CHECK (kind IN ('probe','video','audio','subtitle','thumbnails','preview')),
   resource TEXT NOT NULL CHECK (resource IN ('gpu','cpu','io')),
   state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','running','done','failed','canceled')),
-  progress REAL NOT NULL DEFAULT 0,
+  progress REAL NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 1),
   fps REAL,
   eta_seconds REAL,
   payload TEXT,
@@ -141,20 +161,23 @@ CREATE TABLE jobs (
   attempts INTEGER NOT NULL DEFAULT 0,
   started_at TEXT,
   finished_at TEXT,
-  target_type TEXT,
+  target_type TEXT CHECK (target_type IN ('source','version','audio_track','subtitle_track')),
   target_id INTEGER,
+  -- apagar o playable não apaga o job: a fila cancela os jobs e espera o processo terminar antes de remover pastas
+  playable_id INTEGER REFERENCES playables(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
 CREATE INDEX jobs_state_resource ON jobs(state, resource);
+CREATE INDEX jobs_playable ON jobs(playable_id);
 
 CREATE TABLE activity (
   id INTEGER PRIMARY KEY,
   at TEXT NOT NULL,
   actor TEXT NOT NULL,
-  entity TEXT NOT NULL,
+  entity TEXT NOT NULL CHECK (entity IN ('title','season','episode','playable','source','version','audio_track','subtitle_track','job','incoming','room')),
   entity_id INTEGER,
-  action TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('create','update','delete','classify','discard','upload','replace','activate','deactivate','cancel','retry')),
   before TEXT,
   after TEXT,
   summary TEXT NOT NULL,
@@ -165,11 +188,11 @@ CREATE INDEX activity_entity ON activity(entity, entity_id);
 
 CREATE TABLE incoming_files (
   id INTEGER PRIMARY KEY,
-  path TEXT NOT NULL,
+  path TEXT NOT NULL UNIQUE,
   original_name TEXT NOT NULL,
   size INTEGER NOT NULL DEFAULT 0,
   suggested_kind TEXT NOT NULL DEFAULT 'movie' CHECK (suggested_kind IN ('movie','series','anime','other')),
-  suggestion TEXT,
+  suggestion TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

@@ -18,6 +18,11 @@ const body = (code: ErrorCode, message: string, details?: unknown) => ({
   error: { code, message, ...(details === undefined ? {} : { details }) },
 });
 
+const CODE_BY_STATUS: Record<number, ErrorCode> = {
+  403: 'FORBIDDEN', 404: 'NOT_FOUND', 413: 'PAYLOAD_TOO_LARGE', 415: 'UNSUPPORTED_MEDIA',
+};
+const codeFor4xx = (status: number): ErrorCode => CODE_BY_STATUS[status] ?? 'VALIDATION';
+
 export function errorHandler(err: FastifyError, req: FastifyRequest, reply: FastifyReply) {
   if (err instanceof AppError) return reply.status(err.status).send(body(err.code, err.message, err.details));
   if (hasZodFastifySchemaValidationErrors(err))
@@ -26,9 +31,9 @@ export function errorHandler(err: FastifyError, req: FastifyRequest, reply: Fast
     req.log.error({ err }, 'resposta fora do contrato');
     return reply.status(500).send(body('INTERNAL', 'Erro interno'));
   }
-  // erros 4xx do próprio Fastify (JSON malformado, corpo grande demais…)
+  // erros 4xx do próprio Fastify e do static (JSON malformado, corpo grande demais, caminho proibido…)
   if (err.statusCode && err.statusCode >= 400 && err.statusCode < 500)
-    return reply.status(err.statusCode).send(body(err.statusCode === 404 ? 'NOT_FOUND' : 'VALIDATION', err.message));
+    return reply.status(err.statusCode).send(body(codeFor4xx(err.statusCode), err.message));
   req.log.error({ err }, 'erro não tratado');
   return reply.status(500).send(body('INTERNAL', 'Erro interno'));
 }

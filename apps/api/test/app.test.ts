@@ -1,4 +1,4 @@
-import { ApiErrorSchema } from '@friend-cine/shared';
+import { ACTOR_HEADER, ApiErrorSchema, encodeActor, IMAGES_PREFIX, MEDIA_PREFIX, UPLOAD_PATH } from '@friend-cine/shared';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,6 +6,8 @@ import { io as connect } from 'socket.io-client';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { requireActor } from '../src/actor.js';
+import { AppError } from '../src/errors.js';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { openDb } from '../src/db/index.js';
@@ -19,6 +21,10 @@ const make = async (webDir: string | undefined = fixtureWeb) => {
     webDir,
   });
   app.withTypeProvider<ZodTypeProvider>().post('/api/v1/_teste', { schema: { body: z.object({ n: z.number() }) } }, async (r) => r.body);
+  app.get('/api/v1/_ator', async (r) => ({ actor: requireActor(r) }));
+  app.get('/api/v1/_conflito', async () => {
+    throw new AppError('CONFLICT', 'Já existe', 409, { campo: 'nome' });
+  });
   app.get('/api/v1/_quebra', async () => {
     throw new Error('segredo interno');
   });
@@ -67,6 +73,55 @@ describe('app', () => {
     const boom = await app.inject('/api/v1/_quebra');
     expect(boom.statusCode).toBe(500);
     expect(boom.json()).toEqual({ error: { code: 'INTERNAL', message: 'Erro interno' } });
+  });
+
+  it('caminhos do backend (e só eles) respondem 404 JSON; o resto é o SPA', async () => {
+    const app = (open = await make());
+    for (const url of ['/images/x.jpg', '/uploads/x', '/uploads', '/socket.io/x', '/api', '/api?x=1', `${MEDIA_PREFIX}/a`, `${IMAGES_PREFIX}`, UPLOAD_PATH]) {
+      const r = await app.inject(url);
+      expect(r.statusCode, url).toBe(404);
+      expect(r.json(), url).toEqual({ error: { code: 'NOT_FOUND', message: expect.any(String) } });
+    }
+    for (const url of ['/apiario', '/mediateca', '/imagens', '/uploadsx', '/socket.iox']) {
+      const r = await app.inject(url);
+      expect(r.statusCode, url).toBe(200);
+      expect(r.headers['content-type'], url).toContain('text/html');
+    }
+  });
+
+  it('requireActor: apelido codificado volta igual; ausente ou inválido dá 400 no formato único', async () => {
+    const app = (open = await make());
+    const ok = await app.inject({ url: '/api/v1/_ator', headers: { [ACTOR_HEADER]: encodeActor('João 🎬') } });
+    expect(ok.json()).toEqual({ actor: 'João 🎬' });
+    for (const headers of [{}, { [ACTOR_HEADER]: '' }, { [ACTOR_HEADER]: '%E0%A4%A' }, { [ACTOR_HEADER]: encodeActor('x'.repeat(33)) }]) {
+      const r = await app.inject({ url: '/api/v1/_ator', headers });
+      expect(r.statusCode).toBe(400);
+      expect(r.json()).toEqual({ error: { code: 'VALIDATION', message: 'Informe seu apelido' } });
+    }
+  });
+
+  it('AppError vira o status e o formato único, com details', async () => {
+    const app = (open = await make());
+    const r = await app.inject('/api/v1/_conflito');
+    expect(r.statusCode).toBe(409);
+    expect(r.json()).toEqual({ error: { code: 'CONFLICT', message: 'Já existe', details: { campo: 'nome' } } });
+  });
+
+  it('4xx do Fastify e do static mapeiam para o código certo', async () => {
+    const app = (open = await make());
+    const unsupported = await app.inject({ method: 'POST', url: '/api/v1/_teste', headers: { 'content-type': 'application/xml' }, payload: 'x' });
+    expect(unsupported.statusCode).toBe(415);
+    expect(unsupported.json().error.code).toBe('UNSUPPORTED_MEDIA');
+    const big = await app.inject({ method: 'POST', url: '/api/v1/_teste', payload: { n: 1, lixo: 'x'.repeat(2 * 1024 * 1024) } });
+    expect(big.statusCode).toBe(413);
+    expect(big.json().error.code).toBe('PAYLOAD_TOO_LARGE');
+    // o static responde 403 a caminho com byte nulo
+    const forbidden = await app.inject('/%00');
+    expect(forbidden.statusCode).toBe(403);
+    expect(forbidden.json().error.code).toBe('FORBIDDEN');
+    const bad = await app.inject({ method: 'POST', url: '/api/v1/_teste', headers: { 'content-type': 'application/json' }, payload: '{x' });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error.code).toBe('VALIDATION');
   });
 
   it('OpenAPI em /api/docs', async () => {

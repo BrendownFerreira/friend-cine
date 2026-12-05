@@ -1,10 +1,11 @@
+import type { ActivityAction, ActivityEntity } from '@friend-cine/shared';
 import type { Db } from './db/index.js';
 
 export interface ActivityInput {
   actor: string;
-  entity: string;
+  entity: ActivityEntity;
   entityId: number | null;
-  action: string;
+  action: ActivityAction;
   before: unknown;
   after: unknown;
   summary: string;
