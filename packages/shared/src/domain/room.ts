@@ -7,7 +7,7 @@ export const RoomSchema = z.object({
   titleName: z.string(),
   /** ex.: "T1:E3"; nulo para filme */
   episodeLabel: z.string().nullable(),
-  posterPath: z.string().nullable(),
+  posterUrl: z.string().nullable(),
   memberCount: z.number().int().nonnegative(),
   createdAt: z.string().datetime(),
 });

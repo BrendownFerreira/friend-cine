@@ -1,12 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import {
   TitleSchema, VersionSchema, Slot, SourceSchema, TmdbKind, JobSchema, TitleDetailSchema, EpisodeListItemSchema,
+  TitleListItemSchema, SubtitleTrackSchema, AudioTrackSchema, ActivitySchema, JobTargetType, ActivityEntity, ActivityAction,
+  SeasonSchema, EpisodeSchema, RoomSchema,
 } from '../src/index.js';
 
 describe('entidades', () => {
   it('aceita um título de filme mínimo', () => {
     const t = TitleSchema.parse({ id: 1, kind: 'movie', name: 'Drácula', originalName: null, year: 2025,
-      overview: null, posterPath: null, backdropPath: null, genres: [], tmdbId: null, tmdbKind: null,
+      overview: null, posterUrl: null, backdropUrl: null, genres: [], tmdbId: null, tmdbKind: null,
       runtime: null, createdAt: '2026-12-05T00:00:00.000Z', updatedAt: '2026-12-05T00:00:00.000Z' });
     expect(t.kind).toBe('movie');
   });
@@ -44,17 +46,68 @@ describe('revisão: entidades', () => {
     expect(JobSchema.safeParse({ ...job, label: undefined }).success).toBe(false);
   });
   it('detalhe do título lista os playables', () => {
-    const t = { id: 1, kind: 'movie', name: 'X', originalName: null, year: null, overview: null, posterPath: null,
-      backdropPath: null, genres: [], tmdbId: null, tmdbKind: null, runtime: null, createdAt: now, updatedAt: now };
-    const p = { id: 2, episodeId: null, originalSourceId: null, originalState: null, posterPath: null, previewPath: null };
+    const t = { id: 1, kind: 'movie', name: 'X', originalName: null, year: null, overview: null, posterUrl: null,
+      backdropUrl: null, genres: [], tmdbId: null, tmdbKind: null, runtime: null, createdAt: now, updatedAt: now };
+    const p = { id: 2, episodeId: null, originalSourceId: null, originalState: null, posterUrl: null, previewUrl: null };
     expect(TitleDetailSchema.safeParse({ ...t, playables: [p] }).success).toBe(true);
     expect(TitleDetailSchema.safeParse(t).success).toBe(false);
   });
   it('episódio da lista liga ao playable', () => {
-    const e = { id: 1, seasonId: 1, number: 1, name: null, overview: null, stillPath: null, airDate: null,
+    const e = { id: 1, seasonId: 1, number: 1, name: null, overview: null, stillUrl: null, airDate: null,
       createdAt: now, updatedAt: now };
-    expect(EpisodeListItemSchema.safeParse({ ...e, playableId: 5, state: 'ready' }).success).toBe(true);
-    expect(EpisodeListItemSchema.safeParse({ ...e, playableId: null, state: null }).success).toBe(true);
+    const li = { ...e, playableId: 5, state: 'ready', previewUrl: '/media/5/preview.mp4', posterUrl: '/media/5/poster.jpg' };
+    expect(EpisodeListItemSchema.safeParse(li).success).toBe(true);
+    expect(EpisodeListItemSchema.safeParse({ ...li, playableId: null, state: null, previewUrl: null, posterUrl: null }).success).toBe(true);
     expect(EpisodeListItemSchema.safeParse(e).success).toBe(false);
+    expect(EpisodeListItemSchema.safeParse({ ...li, previewUrl: undefined }).success).toBe(false);
+  });
+});
+
+describe('onda final: URLs, enums e lista', () => {
+  const title = { id: 1, kind: 'movie', name: 'X', originalName: null, year: null, overview: null, posterUrl: '/images/1.jpg',
+    backdropUrl: null, genres: [], tmdbId: null, tmdbKind: null, runtime: null, createdAt: now, updatedAt: now };
+
+  it('a API expõe URLs, nunca caminhos de disco', () => {
+    expect('posterPath' in TitleSchema.shape).toBe(false);
+    expect(Object.keys(TitleSchema.shape)).toEqual(expect.arrayContaining(['posterUrl', 'backdropUrl']));
+    expect(Object.keys(SeasonSchema.shape)).toContain('posterUrl');
+    expect(Object.keys(EpisodeSchema.shape)).toContain('stillUrl');
+    expect(Object.keys(RoomSchema.shape)).toContain('posterUrl');
+    expect(Object.keys(VersionSchema.shape)).not.toContain('hlsDir');
+    expect(Object.keys(AudioTrackSchema.shape)).not.toContain('renditionDir');
+    expect(Object.keys(SubtitleTrackSchema.shape)).not.toContain('vttPath');
+    expect(Object.keys(SubtitleTrackSchema.shape)).toContain('vttUrl');
+  });
+  it('lista de títulos leva previewUrl', () => {
+    expect(TitleListItemSchema.safeParse({ ...title, previewUrl: '/media/1/preview.mp4' }).success).toBe(true);
+    expect(TitleListItemSchema.safeParse({ ...title, previewUrl: null }).success).toBe(true);
+    expect(TitleListItemSchema.safeParse(title).success).toBe(false);
+  });
+  it('legenda tem vttUrl anulável', () => {
+    const sub = { id: 1, sourceId: 1, streamIndex: 2, language: 'por', label: null, format: 'srt', forced: false, enabled: true,
+      isDefault: false, supported: true, vttUrl: '/media/1/sub.vtt', state: 'ready', createdAt: now, updatedAt: now };
+    expect(SubtitleTrackSchema.safeParse(sub).success).toBe(true);
+    expect(SubtitleTrackSchema.safeParse({ ...sub, vttUrl: null }).success).toBe(true);
+    expect(SubtitleTrackSchema.safeParse({ ...sub, vttUrl: undefined }).success).toBe(false);
+  });
+  it('alvo do job é enum', () => {
+    expect(JobTargetType.options).toEqual(['source', 'version', 'audio_track', 'subtitle_track']);
+    const job = { id: 1, kind: 'video', resource: 'gpu', state: 'queued', progress: 0, fps: null, etaSeconds: null,
+      payload: null, error: null, pid: null, attempts: 0, startedAt: null, finishedAt: null, targetType: 'playable',
+      targetId: 3, playableId: 1, label: 'x', createdAt: now, updatedAt: now };
+    expect(JobSchema.safeParse(job).success).toBe(false);
+    expect(JobSchema.safeParse({ ...job, targetType: 'version' }).success).toBe(true);
+    expect(JobSchema.safeParse({ ...job, targetType: null }).success).toBe(true);
+  });
+  it('atividade tem entidade e ação em enum', () => {
+    expect(ActivityEntity.options).toEqual(['title', 'season', 'episode', 'playable', 'source', 'version', 'audio_track',
+      'subtitle_track', 'job', 'incoming', 'room']);
+    expect(ActivityAction.options).toEqual(['create', 'update', 'delete', 'classify', 'discard', 'upload', 'replace',
+      'activate', 'deactivate', 'cancel', 'retry']);
+    const a = { id: 1, at: now, actor: 'Ana', entity: 'title', entityId: 1, action: 'create', before: null, after: null,
+      summary: 's', createdAt: now, updatedAt: now };
+    expect(ActivitySchema.safeParse(a).success).toBe(true);
+    expect(ActivitySchema.safeParse({ ...a, entity: 'filme' }).success).toBe(false);
+    expect(ActivitySchema.safeParse({ ...a, action: 'explodir' }).success).toBe(false);
   });
 });

@@ -29,3 +29,19 @@ export type JobState = z.infer<typeof JobState>;
 
 export const TmdbKind = z.enum(['movie', 'tv']);
 export type TmdbKind = z.infer<typeof TmdbKind>;
+
+/** Tipos de alvo de um job (coluna `jobs.target_type`). */
+export const JobTargetType = z.enum(['source', 'version', 'audio_track', 'subtitle_track']);
+export type JobTargetType = z.infer<typeof JobTargetType>;
+
+/** Entidade registrada na atividade (coluna `activity.entity`). */
+export const ActivityEntity = z.enum([
+  'title', 'season', 'episode', 'playable', 'source', 'version', 'audio_track', 'subtitle_track', 'job', 'incoming', 'room',
+]);
+export type ActivityEntity = z.infer<typeof ActivityEntity>;
+
+/** Ação registrada na atividade (coluna `activity.action`). */
+export const ActivityAction = z.enum([
+  'create', 'update', 'delete', 'classify', 'discard', 'upload', 'replace', 'activate', 'deactivate', 'cancel', 'retry',
+]);
+export type ActivityAction = z.infer<typeof ActivityAction>;

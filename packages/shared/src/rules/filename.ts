@@ -35,7 +35,12 @@ export function parseMediaFilename(name: string): ParsedFilename {
   const s = /(?<![\p{L}\d])S(\d{1,2})(?![\p{L}\d])/iu.exec(text);
   const d = /\s-\s(\d{1,4})(?!\d)/.exec(text);
   if (se) mark(se, Number(se[1]), Number(se[2]));
-  else if (s) mark(s, Number(s[1]), null);
+  else if (s) {
+    // "S2 - 05": temporada abreviada seguida de episódio absoluto
+    const abs = d && d.index === s.index + s[0].length ? d : null;
+    mark(s, Number(s[1]), abs ? Number(abs[1]) : null);
+    if (abs) epEnd = abs.index + abs[0].length;
+  }
   else if (d && !IS_YEAR.test(d[1] ?? '')) mark(d, 1, Number(d[1]));
 
   const techIndex = TECH.exec(text)?.index ?? Infinity;

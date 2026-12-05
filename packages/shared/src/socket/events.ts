@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { JobState } from '../domain/enums.js';
+import { JobState, JobTargetType } from '../domain/enums.js';
 import { ChatMessageSchema, MemberSchema, RoomSchema, RoomStateSchema } from '../domain/room.js';
 
 const empty = z.object({});
@@ -34,7 +34,7 @@ export const RoomServerEvents = {
 const jobLink = {
   jobId: z.number().int().positive(),
   playableId: z.number().int().positive().nullable(),
-  targetType: z.string().nullable(),
+  targetType: JobTargetType.nullable(),
   targetId: z.number().int().nullable(),
 };
 

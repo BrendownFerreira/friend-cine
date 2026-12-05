@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  JobKind, JobResource, JobState, Slot, SourceRole, TitleKind, TmdbKind, TrackState, VersionOrigin, VersionState,
+  ActivityAction, ActivityEntity, JobKind, JobTargetType, JobResource, JobState, Slot, SourceRole, TitleKind, TmdbKind, TrackState, VersionOrigin, VersionState,
 } from './enums.js';
 
 const id = z.number().int().positive();
@@ -14,8 +14,9 @@ export const TitleSchema = z.object({
   originalName: z.string().nullable(),
   year: z.number().int().nullable(),
   overview: z.string().nullable(),
-  posterPath: z.string().nullable(),
-  backdropPath: z.string().nullable(),
+  /** URL sob /images (ou /media, no pôster de reserva), nunca caminho de disco; sem TMDB cai no pôster de reserva */
+  posterUrl: z.string().nullable(),
+  backdropUrl: z.string().nullable(),
   genres: z.array(z.string()),
   tmdbId: z.number().int().nullable(),
   tmdbKind: TmdbKind.nullable(),
@@ -23,6 +24,10 @@ export const TitleSchema = z.object({
   ...timestamps,
 });
 export type Title = z.infer<typeof TitleSchema>;
+
+/** Item da lista de títulos: o título mais a prévia ao passar o mouse. */
+export const TitleListItemSchema = TitleSchema.extend({ previewUrl: z.string().nullable() });
+export type TitleListItem = z.infer<typeof TitleListItemSchema>;
 
 export const TitleDetailSchema = TitleSchema.extend({
   playables: z.array(
@@ -32,8 +37,8 @@ export const TitleDetailSchema = TitleSchema.extend({
       originalSourceId: id.nullable(),
       originalState: VersionState.nullable(),
       /** pôster de reserva (quadro do vídeo) */
-      posterPath: z.string().nullable(),
-      previewPath: z.string().nullable(),
+      posterUrl: z.string().nullable(),
+      previewUrl: z.string().nullable(),
     }),
   ),
 });
@@ -45,7 +50,7 @@ export const SeasonSchema = z.object({
   number: z.number().int().nonnegative(),
   name: z.string().nullable(),
   overview: z.string().nullable(),
-  posterPath: z.string().nullable(),
+  posterUrl: z.string().nullable(),
   ...timestamps,
 });
 export type Season = z.infer<typeof SeasonSchema>;
@@ -56,7 +61,7 @@ export const EpisodeSchema = z.object({
   number: z.number().int().nonnegative(),
   name: z.string().nullable(),
   overview: z.string().nullable(),
-  stillPath: z.string().nullable(),
+  stillUrl: z.string().nullable(),
   airDate: z.string().nullable(),
   ...timestamps,
 });
@@ -66,6 +71,9 @@ export const EpisodeListItemSchema = EpisodeSchema.extend({
   playableId: id.nullable(),
   /** estado da versão `original` */
   state: VersionState.nullable(),
+  previewUrl: z.string().nullable(),
+  /** pôster de reserva do playable (quadro do vídeo) */
+  posterUrl: z.string().nullable(),
 });
 export type EpisodeListItem = z.infer<typeof EpisodeListItemSchema>;
 
@@ -92,7 +100,7 @@ export const SourceBase = z.object({
   hdr: z.boolean(),
   ...timestamps,
 });
-// o caminho do arquivo no servidor não sai pela API
+// o caminho do arquivo no servidor não sai pela API (versão/faixas também só expõem URLs, nunca pastas)
 export const sourceRoleRule = (s: { role: SourceRole; slot: Slot | null }) =>
   s.role === 'original' ? s.slot === null : s.slot !== null && s.slot !== 'original';
 const sourceRoleMessage = { message: 'Fonte original não tem posição; custom exige posição diferente de original' };
@@ -110,7 +118,6 @@ export const VersionSchema = z.object({
   width: z.number().int().nullable(),
   height: z.number().int().nullable(),
   bitrate: z.number().int().nullable(),
-  hlsDir: z.string().nullable(),
   error: z.string().nullable(),
   ...timestamps,
 });
@@ -127,7 +134,6 @@ export const AudioTrackSchema = z.object({
   isOriginal: z.boolean(),
   enabled: z.boolean(),
   isDefault: z.boolean(),
-  renditionDir: z.string().nullable(),
   state: TrackState,
   ...timestamps,
 });
@@ -144,7 +150,8 @@ export const SubtitleTrackSchema = z.object({
   enabled: z.boolean(),
   isDefault: z.boolean(),
   supported: z.boolean(),
-  vttPath: z.string().nullable(),
+  /** URL do .vtt sob /media; nulo enquanto não foi extraída */
+  vttUrl: z.string().nullable(),
   state: TrackState,
   ...timestamps,
 });
@@ -164,7 +171,7 @@ export const JobSchema = z.object({
   attempts: z.number().int().nonnegative(),
   startedAt: iso.nullable(),
   finishedAt: iso.nullable(),
-  targetType: z.string().nullable(),
+  targetType: JobTargetType.nullable(),
   targetId: z.number().int().nullable(),
   playableId: id.nullable(),
   /** texto pronto para a interface, montado no servidor (ex.: "Filme — 720p") */
@@ -177,9 +184,9 @@ export const ActivitySchema = z.object({
   id,
   at: iso,
   actor: z.string(),
-  entity: z.string(),
+  entity: ActivityEntity,
   entityId: z.number().int().nullable(),
-  action: z.string(),
+  action: ActivityAction,
   before: z.unknown(),
   after: z.unknown(),
   summary: z.string(),

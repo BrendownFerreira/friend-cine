@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const ErrorCode = z.enum([
-  'VALIDATION', 'NOT_FOUND', 'CONFLICT', 'UNSUPPORTED_MEDIA', 'TMDB_UNAVAILABLE', 'INTERNAL',
+  'VALIDATION', 'NOT_FOUND', 'FORBIDDEN', 'CONFLICT', 'PAYLOAD_TOO_LARGE', 'UNSUPPORTED_MEDIA', 'TMDB_UNAVAILABLE', 'INTERNAL',
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 

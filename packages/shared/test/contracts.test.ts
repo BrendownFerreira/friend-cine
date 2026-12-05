@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   routes, paginated, ApiErrorSchema, ACTOR_HEADER, ActorSchema, TitleSchema, UPLOAD_PATH, UploadMetadataSchema,
-  masterPath, PlayableDetailSchema,
+  masterPath, PlayableDetailSchema, TitleListItemSchema, ErrorCode, MEDIA_PREFIX, IMAGES_PREFIX, BACKEND_PREFIXES,
   RoomClientEvents, RoomServerEvents, JobServerEvents,
 } from '../src/index.js';
 
@@ -84,7 +84,7 @@ describe('contratos', () => {
     expect(RoomClientEvents['time:ping'].safeParse({ sentAt: 1 }).success).toBe(true);
     const state = { playing: true, position: 1, at: 2, rate: 1, waitingFor: ['m1'] };
     expect(RoomServerEvents['room:state'].safeParse(state).success).toBe(true);
-    const room = { id: 'r1', name: 'Sala', playableId: 1, titleName: 'X', episodeLabel: 'T1:E3', posterPath: null,
+    const room = { id: 'r1', name: 'Sala', playableId: 1, titleName: 'X', episodeLabel: 'T1:E3', posterUrl: null,
       memberCount: 1, createdAt: '2026-12-05T00:00:00.000Z' };
     const member = { id: 'm1', nickname: 'Ana', buffering: false };
     const msg = { id: 'c1', memberId: 'm1', nickname: 'Ana', text: 'oi', at: 5 };
@@ -97,8 +97,34 @@ describe('contratos', () => {
     expect(RoomServerEvents['room:closed'].safeParse({ reason: 'video_deleted' }).success).toBe(true);
     expect(RoomServerEvents['room:closed'].safeParse({}).success).toBe(false);
     const link = { jobId: 1, playableId: 2, targetType: 'version', targetId: 3 };
+    expect(JobServerEvents['jobs:changed'].safeParse({ ...link, targetType: 'playable' }).success).toBe(false);
     expect(JobServerEvents['jobs:progress'].safeParse({ ...link, state: 'running', progress: 0.5, fps: null, etaSeconds: null }).success).toBe(true);
     expect(JobServerEvents['jobs:changed'].safeParse(link).success).toBe(true);
     expect(JobServerEvents['jobs:changed'].safeParse({ jobId: 1 }).success).toBe(false);
+  });
+  it('prefixos de mídia e imagens', () => {
+    expect(MEDIA_PREFIX).toBe('/media');
+    expect(IMAGES_PREFIX).toBe('/images');
+    expect(BACKEND_PREFIXES).toEqual(['/api', '/media', '/images', '/uploads', '/socket.io']);
+  });
+  it('códigos de erro incluem FORBIDDEN e PAYLOAD_TOO_LARGE', () => {
+    expect(ErrorCode.options).toEqual(expect.arrayContaining(['FORBIDDEN', 'PAYLOAD_TOO_LARGE', 'UNSUPPORTED_MEDIA']));
+  });
+  it('listTitles responde com previewUrl', () => {
+    const t = { id: 1, kind: 'movie', name: 'X', originalName: null, year: null, overview: null, posterUrl: null, backdropUrl: null,
+      genres: [], tmdbId: null, tmdbKind: null, runtime: null, createdAt: '2026-12-05T00:00:00.000Z', updatedAt: '2026-12-05T00:00:00.000Z' };
+    expect(routes.listTitles.response.safeParse({ items: [{ ...t, previewUrl: null }], total: 1 }).success).toBe(true);
+    expect(routes.listTitles.response.safeParse({ items: [t], total: 1 }).success).toBe(false);
+    expect(TitleListItemSchema.shape.previewUrl).toBeDefined();
+  });
+  it('fonte do playable traz masterUrl, thumbsUrl e previewUrl', () => {
+    const now = '2026-12-05T00:00:00.000Z';
+    const src = { id: 1, playableId: 1, role: 'original', slot: null, size: 1, probe: null, duration: 1, videoCodec: null,
+      width: null, height: null, pixFmt: null, hdr: false, createdAt: now, updatedAt: now,
+      masterUrl: '/api/v1/playables/1/master.m3u8', thumbsUrl: '/media/1/thumbs.vtt', previewUrl: '/media/1/preview.mp4' };
+    const item = PlayableDetailSchema.shape.sources.element;
+    expect(item.safeParse(src).success).toBe(true);
+    expect(item.safeParse({ ...src, thumbsUrl: null, previewUrl: null }).success).toBe(true);
+    expect(item.safeParse({ ...src, thumbsUrl: undefined }).success).toBe(false);
   });
 });

@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import {
   ActivitySchema, AudioTrackSchema, EpisodeListItemSchema, EpisodeSchema, JobSchema, PlayableSchema, SeasonSchema,
-  SourceBase, SubtitleTrackSchema, TitleDetailSchema, TitleSchema, VersionSchema, sourceRoleRule,
+  SourceBase, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema, sourceRoleRule,
 } from '../domain/entities.js';
-import { JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
+import { ActivityEntity, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
 import { RoomSchema } from '../domain/room.js';
 
 /** Cabeçalho com o apelido de quem faz a mudança (rotas que alteram estado). */
@@ -45,7 +45,13 @@ const idParams = z.object({ id: z.coerce.number().int().positive() });
 const slotParams = z.object({ id: z.coerce.number().int().positive(), slot: Slot });
 const ok = z.object({ ok: z.literal(true) });
 const bool = z.enum(['true', 'false']).transform((v) => v === 'true');
-// o arquivo original só é apagado com confirmação explícita
+/**
+ * Apagar título/playable (e, na fonte, a mesma regra): a mídia derivada (HLS, faixas, miniaturas, prévia) sempre é apagada.
+ * `deleteOriginals=false` (padrão): os arquivos das fontes (original e custom) NÃO são apagados; voltam para a entrada,
+ * com uma linha em `incoming_files` por fonte (mesmo `path`) criada na mesma transação, para classificar de novo.
+ * `deleteOriginals=true`: os arquivos das fontes também são apagados do disco.
+ * Antes de remover pastas, os jobs do playable são cancelados e o processo termina (ver fila).
+ */
 const deleteQuery = z.object({ deleteOriginals: bool.default(false) });
 
 const TitleInput = z.object({
@@ -54,6 +60,7 @@ const TitleInput = z.object({
   originalName: z.string().nullable().optional(),
   year: z.number().int().nullable().optional(),
   overview: z.string().nullable().optional(),
+  // entrada: caminho da imagem escolhida (ex.: do TMDB); a API baixa, guarda relativo e expõe `posterUrl`
   posterPath: z.string().nullable().optional(),
   backdropPath: z.string().nullable().optional(),
   genres: z.array(z.string()).optional(),
@@ -62,6 +69,7 @@ const TitleInput = z.object({
   runtime: z.number().int().nullable().optional(),
 });
 
+/** Resultado do TMDB: `posterPath` é o caminho da imagem no TMDB (não é URL nossa). */
 export const TmdbResultSchema = z.object({
   tmdbId: z.number().int(),
   tmdbKind: TmdbKind,
@@ -92,7 +100,12 @@ export const PlayableDetailSchema = z.object({
   playable: PlayableSchema,
   title: TitleSchema,
   sources: z.array(
-    SourceBase.extend({ masterUrl: z.string() }).refine(sourceRoleRule, { message: 'role/slot incoerentes' }),
+    SourceBase.extend({
+      masterUrl: z.string(),
+      /** .vtt do sprite da barra; nulo até ser gerado */
+      thumbsUrl: z.string().nullable(),
+      previewUrl: z.string().nullable(),
+    }).refine(sourceRoleRule, { message: 'role/slot incoerentes' }),
   ),
   versions: z.array(VersionSchema),
   audioTracks: z.array(AudioTrackSchema),
@@ -121,13 +134,14 @@ export const routes = {
       year: z.coerce.number().int().optional(),
       sort: z.enum(['name', 'year', 'createdAt']).default('name'),
     }),
-    response: paginated(TitleSchema),
+    response: paginated(TitleListItemSchema),
   },
   getTitle: { method: 'GET', path: `${V1}/titles/:id`, params: idParams, response: TitleDetailSchema },
   createTitle: { method: 'POST', path: `${V1}/titles`, body: TitleInput, response: TitleSchema },
   updateTitle: {
     method: 'PATCH', path: `${V1}/titles/:id`, params: idParams, body: TitleInput.partial(), response: TitleSchema,
   },
+  /** Ver `deleteQuery` para a semântica de `deleteOriginals`. */
   deleteTitle: { method: 'DELETE', path: `${V1}/titles/:id`, params: idParams, query: deleteQuery, response: ok },
   listSeasons: {
     method: 'GET', path: `${V1}/titles/:id/seasons`, params: idParams, query: paginationQuery,
@@ -171,6 +185,7 @@ export const routes = {
   },
   discardIncoming: { method: 'DELETE', path: `${V1}/incoming/:id`, params: idParams, response: ok },
   getPlayable: { method: 'GET', path: `${V1}/playables/:id`, params: idParams, response: PlayableDetailSchema },
+  /** Mesma semântica de `deleteOriginals` de `deleteTitle`. */
   deletePlayable: {
     method: 'DELETE', path: `${V1}/playables/:id`, params: idParams, query: deleteQuery, response: ok,
   },
@@ -210,7 +225,7 @@ export const routes = {
     method: 'GET', path: `${V1}/activity`,
     query: z.object({
       ...pagination,
-      entity: z.string().optional(),
+      entity: ActivityEntity.optional(),
       entityId: z.coerce.number().int().optional(),
       actor: z.string().optional(),
     }),
