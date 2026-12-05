@@ -216,10 +216,18 @@ export class VideoConverter {
     
     const { width, height } = metadata.video;
     
-    if (width >= 3840 && height >= 2160) return '4k';
-    if (width >= 1920 && height >= 1080) return '1080p';
-    if (width >= 1280 && height >= 720) return '720p';
+    // OU, não E: filme widescreen (ex. 1920x800) é 1080p, não 720p
+    if (width >= 3840 || height >= 2160) return '4k';
+    if (width >= 1920 || height >= 1080) return '1080p';
+    if (width >= 1280 || height >= 720) return '720p';
     return '480p';
+  }
+
+  /**
+   * Cabe o vídeo na caixa do perfil sem distorcer (nunca estica 2.40:1 para 16:9) e com lados pares.
+   */
+  escala(perfil) {
+    return `scale=w=${perfil.width}:h=${perfil.height}:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2`;
   }
 
   /**
@@ -250,7 +258,7 @@ export class VideoConverter {
       const command = ffmpeg(inputPath)
         .videoCodec(video.codec)
         .outputOptions(video.opcoes)
-        .size(`${qualityProfile.width}x${qualityProfile.height}`);
+        .videoFilters(this.escala(qualityProfile));
 
       // Mapear TODAS as trilhas de áudio preservando qualidade máxima
       if (metadata.audio && metadata.audio.length > 0) {
@@ -415,7 +423,7 @@ export class VideoConverter {
         .videoCodec(this.opcoesVideo('mp4').codec)
         .outputOptions(this.opcoesVideo('mp4').opcoes) // inclui yuv420p: navegadores só tocam 8-bit 4:2:0
         .videoBitrate(qualityProfile.bitrate)
-        .size(`${qualityProfile.width}x${qualityProfile.height}`);
+        .videoFilters(this.escala(qualityProfile));
 
       // Otimizar áudio para web (AAC)
       if (metadata.audio && metadata.audio.length > 0) {
@@ -505,7 +513,7 @@ export class VideoConverter {
           '-pix_fmt yuv420p'
         ])
         .videoBitrate(qualityProfile.bitrate)
-        .size(`${qualityProfile.width}x${qualityProfile.height}`);
+        .videoFilters(this.escala(qualityProfile));
 
       // Áudio otimizado para WebM
       if (metadata.audio && metadata.audio.length > 0) {
@@ -574,7 +582,7 @@ export class VideoConverter {
         .videoCodec(this.opcoesVideo('mobile').codec)
         .outputOptions(this.opcoesVideo('mobile').opcoes)
         .videoBitrate(qualityProfile.bitrate)
-        .size(`${qualityProfile.width}x${qualityProfile.height}`);
+        .videoFilters(this.escala(qualityProfile));
 
       // Áudio otimizado para móvel
       if (metadata.audio && metadata.audio.length > 0) {
