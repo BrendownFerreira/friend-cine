@@ -10,6 +10,20 @@ import { RoomSchema } from '../domain/room.js';
 export const ACTOR_HEADER = 'x-actor';
 export const ActorSchema = z.string().trim().min(1).max(32);
 
+/** Cabeçalhos HTTP só aceitam Latin-1: o apelido viaja em encodeURIComponent. */
+export const encodeActor = (nickname: string): string => encodeURIComponent(nickname);
+
+/** Inverso de encodeActor; ausente, malformado ou inválido devolve null (nunca lança). */
+export function decodeActor(header: string | undefined): string | null {
+  if (header === undefined) return null;
+  try {
+    const parsed = ActorSchema.safeParse(decodeURIComponent(header));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 export const paginated = <T extends z.ZodType>(item: T) =>
   z.object({ items: z.array(item), total: z.number().int().nonnegative() });
 

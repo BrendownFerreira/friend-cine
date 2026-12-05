@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, apiCall } from './api';
+import { decodeActor } from '@friend-cine/shared';
 import { nickname } from './nickname';
 
 const store = new Map<string, string>();
@@ -31,5 +32,29 @@ describe('apiCall', () => {
     const err = await apiCall('getTitle', { params: { id: 7 } }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiClientError);
     expect(err).toMatchObject({ code: 'NOT_FOUND', message: 'Título não encontrado', status: 404 });
+  });
+
+  it.each([
+    ['getTitle', { params: { id: '..' } }],
+    ['getTitle', { params: { id: '7/../8' } }],
+    ['getTitle', { params: {} }],
+    ['activateVersion', { params: { id: 1, slot: '4k' } }],
+    ['listTitles', { query: { page: 'x' } }],
+  ])('%s com entrada inválida é recusada antes do fetch', async (name, input) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const err = await apiCall(name as 'getTitle', input as never).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: 'VALIDATION', status: 0 });
+    expect(err).toBeInstanceOf(ApiClientError);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('apelido fora de Latin-1 não derruba a chamada', async () => {
+    nickname.set('João 🎬');
+    const fetchMock = vi.fn(async () => Response.json({ error: { code: 'NOT_FOUND', message: 'x' } }, { status: 404 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await apiCall('getTitle', { params: { id: 7 } }).catch(() => undefined);
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(decodeActor(new Headers(init.headers).get('x-actor') ?? undefined)).toBe('João 🎬');
   });
 });
