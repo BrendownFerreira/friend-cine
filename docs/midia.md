@@ -65,3 +65,26 @@ await app.register(mediaPlugin, { media });
 // catálogo: media.sourceAdded(sourceId, { reactivate }) · await media.releaseSource(id) · await media.releasePlayable(id)
 // health: media.encoder
 ```
+
+## Medidas (2026-12-05, RTX 3060, FFmpeg 8.1, NVENC detectado)
+
+Fonte: filme de 2 h 37 min, MKV 3,86 GB, H.264 High 1920×800 + E-AC-3 5.1 (PT-BR) + AAC 5.1 (inglês) + 3 SRT.
+
+| Job | Recurso | Tempo | Resultado |
+|---|---|---|---|
+| probe | io | 0,6 s | 2 áudios, 3 legendas |
+| vídeo original (cópia) | io | 13–20 s | 2,66 GB, 2,25 Mb/s média, 1528 segmentos |
+| áudio PT-BR (E-AC-3 → AAC 5.1 384k) | cpu | 420–448 s | gargalo da preparação (encoder AAC do FFmpeg é de uma thread) |
+| áudio inglês (AAC-LC, cópia) | cpu | 11–17 s | |
+| 3 legendas → WebVTT | cpu | 3–14 s cada | |
+| miniaturas + pôster | cpu | 32 s | sprite 2,7 MB |
+| prévia | gpu | 3–6 s | 1,0 MB |
+| 720p gerado (NVENC, com teto) | gpu | 362 s | 2,06 GB, 1,74 Mb/s (sem teto: 3,5 GB, maior que a original) |
+
+Espaço da preparação automática: 3,57 GB (vídeo copiado + áudios + legendas + miniaturas) ≈ 0,92× a fonte.
+
+## Pendências conhecidas
+
+- **Alinhamento em pontos raros**: no filme acima, 1515 de 1528 segmentos do 720p batem com a cópia; em 6 pontos o NVENC põe IDR num I-frame que a cópia não usa como corte (o segmento seguinte realinha). Correção possível: gerar só depois da original pronta e forçar os quadros-chave nos instantes de corte da playlist copiada.
+- **Áudio E-AC-3/DTS → AAC** leva ~7 min por faixa num filme de 2 h 30; roda em paralelo com o vídeo, mas é o que mais demora na preparação.
+- Perfis QSV/AMF/VideoToolbox/VAAPI sem medição em aparelho real.
