@@ -380,7 +380,7 @@ app.post('/api/convert/:filename', async (req, res) => {
   try {
     const filename = req.params.filename;
     // Só nome de arquivo simples: impede apagar/mover fora da pasta de vídeos (../)
-    if (path.basename(filename) !== filename || filename.includes('..')) {
+    if (!/^[\w.-]+\.(mp4|webm|ogg|avi|mov|wmv|flv|mkv)$/i.test(filename) || filename.includes('..')) {
       return res.status(400).json({ error: 'Nome de arquivo inválido' });
     }
     const filePath = path.join(videosDir, filename);
@@ -421,7 +421,7 @@ app.delete('/api/videos/:filename', async (req, res) => {
   try {
     const filename = req.params.filename;
     // Só nome de arquivo simples: impede apagar/mover fora da pasta de vídeos (../)
-    if (path.basename(filename) !== filename || filename.includes('..')) {
+    if (!/^[\w.-]+\.(mp4|webm|ogg|avi|mov|wmv|flv|mkv)$/i.test(filename) || filename.includes('..')) {
       return res.status(400).json({ error: 'Nome de arquivo inválido' });
     }
     const convertedDir = path.join(videosDir, 'converted');
