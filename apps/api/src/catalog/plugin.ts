@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import type { Db } from '../db/index.js';
 import { createTmdbClient, type TmdbClient } from '../tmdb/client.js';
 import { tmdbRoutes } from '../tmdb/routes.js';
+import { uploadRoutes } from '../uploads/tus.js';
 import { activityRoutes } from './activity.js';
 import { deleteRoutes } from './delete.js';
 import { imageRoutes } from './images.js';
@@ -46,6 +47,7 @@ export const catalogPlugin: FastifyPluginAsync<CatalogOptions> = async (app, opt
   tmdbRoutes(app, ctx.tmdb);
   imageRoutes(app, { dataDir: ctx.dataDir, fetch: opts.fetch });
   incomingRoutes(app, ctx);
+  uploadRoutes(app, ctx);
 
   const scanner = createImportScanner(ctx, app.log);
   let scanning = false;
