@@ -14,7 +14,7 @@
     "dev": "node -e \"console.log('Ainda não há apps para rodar (a Task 9 completa este script).')\"",
     "build": "node -e \"console.log('Ainda não há apps para compilar (a Task 9 completa este script).')\"",
     "start": "node -e \"console.log('Ainda não há apps para iniciar (a Task 9 completa este script).')\"",
-    "check": "tsc -b && eslint . && vitest run --passWithNoTests",
+    "check": "tsc -b && npm -w @friend-cine/web run check && eslint . && vitest run --passWithNoTests",
     "format": "prettier --write ."
   },
   "devDependencies": {
@@ -27,6 +27,7 @@
     "prettier": "^3.10.2",
     "svelte": "^5.60.2",
     "svelte-eslint-parser": "^1.13.0",
+    "tsx": "^4.23.15",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.74.0",
     "vitest": "^5.1.2"
