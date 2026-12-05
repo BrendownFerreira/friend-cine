@@ -29,3 +29,22 @@ describe('parseMediaFilename', () => {
     expect(parseMediaFilename('2012.mkv')).toEqual({ title: '2012', year: null, season: null, episode: null });
   });
 });
+
+describe('parseMediaFilename: casos da revisão', () => {
+  it('ano é o último antes do marcador técnico', () => {
+    expect(parseMediaFilename('Blade.Runner.2049.2017.1080p.BluRay.mkv'))
+      .toEqual({ title: 'Blade Runner 2049', year: 2017, season: null, episode: null });
+  });
+  it('ano depois de " - " é ano, não episódio', () => {
+    expect(parseMediaFilename('Homem-Aranha - 2002 (1080p).mkv'))
+      .toEqual({ title: 'Homem-Aranha', year: 2002, season: null, episode: null });
+  });
+  it('S01 sozinho marca temporada', () => {
+    expect(parseMediaFilename('Show.S01.1080p.mkv')).toEqual({ title: 'Show', year: null, season: 1, episode: null });
+  });
+  it('áudio é marcador técnico', () => {
+    for (const tag of ['DTS-HD', '7.1', '5.1', 'DDP5.1', 'AAC', 'Atmos'])
+      expect(parseMediaFilename(`Filme 2020 ${tag}.mkv`).title).toBe('Filme');
+    expect(parseMediaFilename('Filme DTS-HD 7.1.mkv')).toEqual({ title: 'Filme', year: null, season: null, episode: null });
+  });
+});

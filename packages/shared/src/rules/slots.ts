@@ -13,17 +13,16 @@ const ORDER: BoxSlot[] = ['2160p', '1080p', '720p', '360p'];
 
 /** Largura OU altura atingir a caixa basta (filmes em scope têm altura menor que a nominal). */
 export function classifySource(width: number, height: number): BoxSlot {
-  return (
-    ORDER.find((s) => width >= SLOT_BOX[s].width || height >= SLOT_BOX[s].height) ?? '360p'
-  );
+  return ORDER.find((s) => width >= SLOT_BOX[s].width || height >= SLOT_BOX[s].height) ?? '360p';
 }
 
-/** Posições estritamente abaixo da classe da fonte, da maior para a menor. */
+/** Gerável: a caixa da posição é excedida pela fonte (a posição igual à fonte é a própria `original`). */
 export function generatableSlots(width: number, height: number): BoxSlot[] {
-  return ORDER.slice(ORDER.indexOf(classifySource(width, height)) + 1);
+  return ORDER.filter((s) => width > SLOT_BOX[s].width || height > SLOT_BOX[s].height);
 }
 
-/** A própria classe da fonte e as de cima: só aceitam arquivo próprio. */
+/** Complemento das geráveis: a própria classe da fonte e as de cima só aceitam arquivo próprio. */
 export function uploadOnlySlots(width: number, height: number): BoxSlot[] {
-  return ORDER.slice(0, ORDER.indexOf(classifySource(width, height)) + 1);
+  const gen = generatableSlots(width, height);
+  return ORDER.filter((s) => !gen.includes(s));
 }

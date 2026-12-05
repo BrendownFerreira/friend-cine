@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  JobKind, JobResource, JobState, Slot, SourceRole, TitleKind, TrackState, VersionOrigin, VersionState,
+  JobKind, JobResource, JobState, Slot, SourceRole, TitleKind, TmdbKind, TrackState, VersionOrigin, VersionState,
 } from './enums.js';
 
 const id = z.number().int().positive();
@@ -18,11 +18,26 @@ export const TitleSchema = z.object({
   backdropPath: z.string().nullable(),
   genres: z.array(z.string()),
   tmdbId: z.number().int().nullable(),
-  tmdbKind: z.string().nullable(),
+  tmdbKind: TmdbKind.nullable(),
   runtime: z.number().int().nullable(),
   ...timestamps,
 });
 export type Title = z.infer<typeof TitleSchema>;
+
+export const TitleDetailSchema = TitleSchema.extend({
+  playables: z.array(
+    z.object({
+      id,
+      episodeId: id.nullable(),
+      originalSourceId: id.nullable(),
+      originalState: VersionState.nullable(),
+      /** pôster de reserva (quadro do vídeo) */
+      posterPath: z.string().nullable(),
+      previewPath: z.string().nullable(),
+    }),
+  ),
+});
+export type TitleDetail = z.infer<typeof TitleDetailSchema>;
 
 export const SeasonSchema = z.object({
   id,
@@ -47,6 +62,13 @@ export const EpisodeSchema = z.object({
 });
 export type Episode = z.infer<typeof EpisodeSchema>;
 
+export const EpisodeListItemSchema = EpisodeSchema.extend({
+  playableId: id.nullable(),
+  /** estado da versão `original` */
+  state: VersionState.nullable(),
+});
+export type EpisodeListItem = z.infer<typeof EpisodeListItemSchema>;
+
 export const PlayableSchema = z.object({
   id,
   titleId: id,
@@ -55,12 +77,11 @@ export const PlayableSchema = z.object({
 });
 export type Playable = z.infer<typeof PlayableSchema>;
 
-export const SourceSchema = z.object({
+export const SourceBase = z.object({
   id,
   playableId: id,
   role: SourceRole,
   slot: Slot.nullable(),
-  path: z.string(),
   size: z.number().int().nonnegative(),
   probe: z.unknown(),
   duration: z.number().nullable(),
@@ -71,6 +92,11 @@ export const SourceSchema = z.object({
   hdr: z.boolean(),
   ...timestamps,
 });
+// o caminho do arquivo no servidor não sai pela API
+export const sourceRoleRule = (s: { role: SourceRole; slot: Slot | null }) =>
+  s.role === 'original' ? s.slot === null : s.slot !== null && s.slot !== 'original';
+const sourceRoleMessage = { message: 'Fonte original não tem posição; custom exige posição diferente de original' };
+export const SourceSchema = SourceBase.refine(sourceRoleRule, sourceRoleMessage);
 export type Source = z.infer<typeof SourceSchema>;
 
 export const VersionSchema = z.object({
@@ -131,7 +157,7 @@ export const JobSchema = z.object({
   state: JobState,
   progress: z.number().min(0).max(1),
   fps: z.number().nullable(),
-  eta: z.number().nullable(),
+  etaSeconds: z.number().nullable(),
   payload: z.unknown(),
   error: z.string().nullable(),
   pid: z.number().int().nullable(),
@@ -140,6 +166,9 @@ export const JobSchema = z.object({
   finishedAt: iso.nullable(),
   targetType: z.string().nullable(),
   targetId: z.number().int().nullable(),
+  playableId: id.nullable(),
+  /** texto pronto para a interface, montado no servidor (ex.: "Filme — 720p") */
+  label: z.string(),
   ...timestamps,
 });
 export type Job = z.infer<typeof JobSchema>;

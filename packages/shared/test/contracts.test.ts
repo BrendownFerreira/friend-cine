@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  routes, paginated, ApiErrorSchema, ACTOR_HEADER, ActorSchema, TitleSchema,
+  routes, paginated, ApiErrorSchema, ACTOR_HEADER, ActorSchema, TitleSchema, UPLOAD_PATH, UploadMetadataSchema,
+  masterPath, PlayableDetailSchema,
   RoomClientEvents, RoomServerEvents, JobServerEvents,
 } from '../src/index.js';
 
@@ -9,7 +10,12 @@ describe('contratos', () => {
     expect(routes.getTitle.path).toBe('/api/v1/titles/:id');
     expect(routes.activateVersion.method).toBe('POST');
     expect(routes.activateVersion.path).toBe('/api/v1/playables/:id/versions/:slot/activate');
-    expect(Object.keys(routes)).toHaveLength(24);
+    expect(Object.keys(routes)).toHaveLength(29);
+    expect(routes.getRoom.path).toBe('/api/v1/rooms/:id');
+    expect(routes.deletePlayable.method).toBe('DELETE');
+    expect(routes.deleteSource.path).toBe('/api/v1/sources/:id');
+    expect(routes.discardIncoming.path).toBe('/api/v1/incoming/:id');
+    expect(routes.updateEpisode.method).toBe('PATCH');
   });
   it('todas as rotas começam em /api/v1', () => {
     for (const r of Object.values(routes)) expect(r.path.startsWith('/api/v1/')).toBe(true);
@@ -20,6 +26,11 @@ describe('contratos', () => {
     expect(routes.listTitles.query.safeParse({ pageSize: '201' }).success).toBe(false);
     expect(paginated(TitleSchema).safeParse({ items: [], total: 0 }).success).toBe(true);
   });
+  it('filtros novos', () => {
+    expect(routes.listTitles.query.parse({ year: '2023' }).year).toBe(2023);
+    expect(routes.listJobs.query.parse({ playableId: '4', state: 'running' })).toMatchObject({ playableId: 4, state: 'running' });
+    expect(routes.listActivity.query.parse({ entity: 'title', entityId: '3' })).toMatchObject({ entityId: 3 });
+  });
   it('erro e apelido', () => {
     expect(ApiErrorSchema.safeParse({ error: { code: 'NOT_FOUND', message: 'Título não encontrado' } }).success).toBe(true);
     expect(ApiErrorSchema.safeParse({ error: { code: 'OUTRO', message: 'x' } }).success).toBe(false);
@@ -28,12 +39,66 @@ describe('contratos', () => {
     expect(ActorSchema.safeParse('').success).toBe(false);
     expect(ActorSchema.safeParse('x'.repeat(33)).success).toBe(false);
   });
+  it('classifyIncoming exige titleId ou newTitle, um só', () => {
+    const b = routes.classifyIncoming.body;
+    const newTitle = { kind: 'movie', name: 'X' };
+    expect(b.safeParse({}).success).toBe(false);
+    expect(b.safeParse({ titleId: 1 }).success).toBe(true);
+    expect(b.safeParse({ newTitle }).success).toBe(true);
+    expect(b.safeParse({ titleId: 1, newTitle }).success).toBe(false);
+    expect(b.safeParse({ newTitle: { kind: 'movie', name: '   ' } }).success).toBe(false);
+  });
+  it('deleteOriginals é false por padrão e lê texto', () => {
+    expect(routes.deleteTitle.query.parse({}).deleteOriginals).toBe(false);
+    expect(routes.deleteTitle.query.parse({ deleteOriginals: 'true' }).deleteOriginals).toBe(true);
+    expect(routes.deletePlayable.query.parse({}).deleteOriginals).toBe(false);
+  });
+  it('activateVersion recusa posição desconhecida', () => {
+    expect(routes.activateVersion.params.safeParse({ id: '1', slot: '4k' }).success).toBe(false);
+    expect(routes.activateVersion.params.parse({ id: '1', slot: '720p' })).toEqual({ id: 1, slot: '720p' });
+  });
+  it('health informa tmdb e codificador', () => {
+    expect(routes.health.response.safeParse({ status: 'ok', uptime: 1, version: '3', tmdbAvailable: false, hwEncoder: null }).success).toBe(true);
+  });
+  it('upload: metadados chegam como texto', () => {
+    expect(UPLOAD_PATH).toBe('/uploads');
+    expect(UploadMetadataSchema.parse({ filename: 'a.mkv' })).toEqual({ filename: 'a.mkv' });
+    expect(UploadMetadataSchema.parse({ filename: 'a.mkv', playableId: '3', slot: '1080p' }))
+      .toEqual({ filename: 'a.mkv', playableId: 3, slot: '1080p' });
+    expect(UploadMetadataSchema.parse({ filename: 'a.mkv', playableId: '3', replaceOriginal: 'true' }).replaceOriginal).toBe(true);
+    expect(UploadMetadataSchema.safeParse({ filename: 'a.mkv', slot: '1080p' }).success).toBe(false);
+    expect(UploadMetadataSchema.safeParse({ filename: 'a.mkv', replaceOriginal: 'true' }).success).toBe(false);
+    expect(UploadMetadataSchema.safeParse({ filename: 'a.mkv', playableId: '3', slot: '1080p', replaceOriginal: 'true' }).success).toBe(false);
+    expect(UploadMetadataSchema.safeParse({ filename: 'a.mkv', playableId: '3', slot: 'original' }).success).toBe(false);
+  });
+  it('master.m3u8', () => {
+    expect(masterPath(7)).toBe('/api/v1/playables/7/master.m3u8');
+    expect(masterPath(7, 9)).toBe('/api/v1/playables/7/sources/9/master.m3u8');
+    expect(PlayableDetailSchema.shape.activeJobs).toBeDefined();
+  });
   it('eventos de socket', () => {
     expect(RoomClientEvents['room:chat'].safeParse({ text: '' }).success).toBe(false);
     expect(RoomClientEvents['room:chat'].safeParse({ text: 'oi' }).success).toBe(true);
     expect(RoomClientEvents['room:chat'].safeParse({ text: 'x'.repeat(501) }).success).toBe(false);
+    expect(RoomClientEvents['room:join'].safeParse({ roomId: '', nickname: 'a' }).success).toBe(false);
     expect(RoomClientEvents['time:ping'].safeParse({ sentAt: 1 }).success).toBe(true);
-    expect(RoomServerEvents['room:state'].safeParse({ playing: true, position: 1, at: 2, rate: 1, waitingFor: [] }).success).toBe(true);
-    expect(JobServerEvents['jobs:progress'].safeParse({ jobId: 1, state: 'running', progress: 0.5, fps: null, etaSeconds: null }).success).toBe(true);
+    const state = { playing: true, position: 1, at: 2, rate: 1, waitingFor: ['m1'] };
+    expect(RoomServerEvents['room:state'].safeParse(state).success).toBe(true);
+    const room = { id: 'r1', name: 'Sala', playableId: 1, titleName: 'X', episodeLabel: 'T1:E3', posterPath: null,
+      memberCount: 1, createdAt: '2026-12-05T00:00:00.000Z' };
+    const member = { id: 'm1', nickname: 'Ana', buffering: false };
+    const msg = { id: 'c1', memberId: 'm1', nickname: 'Ana', text: 'oi', at: 5 };
+    expect(RoomServerEvents['room:welcome'].safeParse({ room, members: [member], history: [msg], state }).success).toBe(true);
+    expect(RoomServerEvents['room:welcome'].safeParse({ room, members: [member], history: Array(21).fill(msg), state }).success).toBe(false);
+    expect(RoomServerEvents['room:members'].safeParse({ members: [member] }).success).toBe(true);
+    expect(RoomServerEvents['room:chat'].safeParse(msg).success).toBe(true);
+    expect(RoomServerEvents['room:error'].safeParse({ code: 'ROOM_NOT_FOUND', message: 'x' }).success).toBe(true);
+    expect(RoomServerEvents['room:error'].safeParse({ message: 'x' }).success).toBe(false);
+    expect(RoomServerEvents['room:closed'].safeParse({ reason: 'video_deleted' }).success).toBe(true);
+    expect(RoomServerEvents['room:closed'].safeParse({}).success).toBe(false);
+    const link = { jobId: 1, playableId: 2, targetType: 'version', targetId: 3 };
+    expect(JobServerEvents['jobs:progress'].safeParse({ ...link, state: 'running', progress: 0.5, fps: null, etaSeconds: null }).success).toBe(true);
+    expect(JobServerEvents['jobs:changed'].safeParse(link).success).toBe(true);
+    expect(JobServerEvents['jobs:changed'].safeParse({ jobId: 1 }).success).toBe(false);
   });
 });

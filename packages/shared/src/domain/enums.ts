@@ -26,3 +26,6 @@ export type JobResource = z.infer<typeof JobResource>;
 
 export const JobState = z.enum(['queued', 'running', 'done', 'failed', 'canceled']);
 export type JobState = z.infer<typeof JobState>;
+
+export const TmdbKind = z.enum(['movie', 'tv']);
+export type TmdbKind = z.infer<typeof TmdbKind>;

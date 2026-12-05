@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import {
-  ActivitySchema, AudioTrackSchema, EpisodeSchema, JobSchema, PlayableSchema, SeasonSchema,
-  SourceSchema, SubtitleTrackSchema, TitleSchema, VersionSchema,
+  ActivitySchema, AudioTrackSchema, EpisodeListItemSchema, EpisodeSchema, JobSchema, PlayableSchema, SeasonSchema,
+  SourceBase, SubtitleTrackSchema, TitleDetailSchema, TitleSchema, VersionSchema, sourceRoleRule,
 } from '../domain/entities.js';
-import { JobKind, JobState, Slot, TitleKind } from '../domain/enums.js';
+import { JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
+import { RoomSchema } from '../domain/room.js';
 
 /** Cabeçalho com o apelido de quem faz a mudança (rotas que alteram estado). */
 export const ACTOR_HEADER = 'x-actor';
@@ -12,18 +13,30 @@ export const ActorSchema = z.string().trim().min(1).max(32);
 export const paginated = <T extends z.ZodType>(item: T) =>
   z.object({ items: z.array(item), total: z.number().int().nonnegative() });
 
+export interface RouteDef {
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  path: string;
+  params?: z.ZodType;
+  query?: z.ZodType;
+  body?: z.ZodType;
+  response: z.ZodType;
+}
+
 const pagination = {
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
 };
 const paginationQuery = z.object(pagination);
 const idParams = z.object({ id: z.coerce.number().int().positive() });
+const slotParams = z.object({ id: z.coerce.number().int().positive(), slot: Slot });
 const ok = z.object({ ok: z.literal(true) });
 const bool = z.enum(['true', 'false']).transform((v) => v === 'true');
+// o arquivo original só é apagado com confirmação explícita
+const deleteQuery = z.object({ deleteOriginals: bool.default(false) });
 
 const TitleInput = z.object({
   kind: TitleKind,
-  name: z.string().min(1),
+  name: z.string().trim().min(1),
   originalName: z.string().nullable().optional(),
   year: z.number().int().nullable().optional(),
   overview: z.string().nullable().optional(),
@@ -31,13 +44,13 @@ const TitleInput = z.object({
   backdropPath: z.string().nullable().optional(),
   genres: z.array(z.string()).optional(),
   tmdbId: z.number().int().nullable().optional(),
-  tmdbKind: z.string().nullable().optional(),
+  tmdbKind: TmdbKind.nullable().optional(),
   runtime: z.number().int().nullable().optional(),
 });
 
 export const TmdbResultSchema = z.object({
   tmdbId: z.number().int(),
-  tmdbKind: z.string(),
+  tmdbKind: TmdbKind,
   name: z.string(),
   originalName: z.string().nullable(),
   year: z.number().int().nullable(),
@@ -49,6 +62,8 @@ export const IncomingFileSchema = z.object({
   id: z.number().int().positive(),
   filename: z.string(),
   size: z.number().int().nonnegative(),
+  /** série/anime quando o nome traz episódio */
+  suggestedKind: TitleKind,
   suggestion: z.object({
     title: z.string(),
     year: z.number().int().nullable(),
@@ -62,18 +77,14 @@ export const IncomingFileSchema = z.object({
 export const PlayableDetailSchema = z.object({
   playable: PlayableSchema,
   title: TitleSchema,
-  sources: z.array(SourceSchema),
+  sources: z.array(
+    SourceBase.extend({ masterUrl: z.string() }).refine(sourceRoleRule, { message: 'role/slot incoerentes' }),
+  ),
   versions: z.array(VersionSchema),
   audioTracks: z.array(AudioTrackSchema),
   subtitleTracks: z.array(SubtitleTrackSchema),
-});
-
-export const RoomSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  playableId: z.number().int().positive(),
-  members: z.number().int().nonnegative(),
-  createdAt: z.string().datetime(),
+  /** jobs queued/running deste playable */
+  activeJobs: z.array(JobSchema),
 });
 
 const V1 = '/api/v1';
@@ -81,7 +92,10 @@ const V1 = '/api/v1';
 export const routes = {
   health: {
     method: 'GET', path: `${V1}/health`,
-    response: z.object({ status: z.literal('ok'), uptime: z.number(), version: z.string() }),
+    response: z.object({
+      status: z.literal('ok'), uptime: z.number(), version: z.string(),
+      tmdbAvailable: z.boolean(), hwEncoder: z.string().nullable(),
+    }),
   },
   listTitles: {
     method: 'GET', path: `${V1}/titles`,
@@ -90,38 +104,41 @@ export const routes = {
       kind: TitleKind.optional(),
       genre: z.string().optional(),
       q: z.string().optional(),
+      year: z.coerce.number().int().optional(),
       sort: z.enum(['name', 'year', 'createdAt']).default('name'),
     }),
     response: paginated(TitleSchema),
   },
-  getTitle: { method: 'GET', path: `${V1}/titles/:id`, params: idParams, response: TitleSchema },
+  getTitle: { method: 'GET', path: `${V1}/titles/:id`, params: idParams, response: TitleDetailSchema },
   createTitle: { method: 'POST', path: `${V1}/titles`, body: TitleInput, response: TitleSchema },
   updateTitle: {
     method: 'PATCH', path: `${V1}/titles/:id`, params: idParams, body: TitleInput.partial(), response: TitleSchema,
   },
-  deleteTitle: {
-    method: 'DELETE', path: `${V1}/titles/:id`, params: idParams,
-    // o arquivo original só é apagado com confirmação explícita
-    query: z.object({ deleteOriginals: bool.default(false) }),
-    response: ok,
-  },
+  deleteTitle: { method: 'DELETE', path: `${V1}/titles/:id`, params: idParams, query: deleteQuery, response: ok },
   listSeasons: {
     method: 'GET', path: `${V1}/titles/:id/seasons`, params: idParams, query: paginationQuery,
     response: paginated(SeasonSchema),
   },
   listEpisodes: {
     method: 'GET', path: `${V1}/seasons/:id/episodes`, params: idParams, query: paginationQuery,
-    response: paginated(EpisodeSchema),
+    response: paginated(EpisodeListItemSchema),
+  },
+  updateEpisode: {
+    method: 'PATCH', path: `${V1}/episodes/:id`, params: idParams,
+    body: z.object({ name: z.string().nullable(), overview: z.string().nullable(), number: z.number().int().nonnegative() }).partial(),
+    response: EpisodeSchema,
   },
   tmdbSearch: {
     method: 'GET', path: `${V1}/tmdb/search`,
-    query: z.object({ q: z.string().min(1), kind: z.enum(['movie', 'tv']).optional(), year: z.coerce.number().int().optional() }),
+    query: z.object({ q: z.string().min(1), kind: TmdbKind.optional(), year: z.coerce.number().int().optional() }),
     response: z.object({ items: z.array(TmdbResultSchema) }),
   },
   tmdbDetails: {
     method: 'GET', path: `${V1}/tmdb/:kind/:id`,
-    params: z.object({ kind: z.enum(['movie', 'tv']), id: z.coerce.number().int().positive() }),
-    response: TmdbResultSchema.extend({ genres: z.array(z.string()), runtime: z.number().int().nullable(), backdropPath: z.string().nullable() }),
+    params: z.object({ kind: TmdbKind, id: z.coerce.number().int().positive() }),
+    response: TmdbResultSchema.extend({
+      genres: z.array(z.string()), runtime: z.number().int().nullable(), backdropPath: z.string().nullable(),
+    }),
   },
   listIncoming: {
     method: 'GET', path: `${V1}/incoming`, query: paginationQuery, response: paginated(IncomingFileSchema),
@@ -138,16 +155,20 @@ export const routes = {
     }),
     response: PlayableSchema,
   },
+  discardIncoming: { method: 'DELETE', path: `${V1}/incoming/:id`, params: idParams, response: ok },
   getPlayable: { method: 'GET', path: `${V1}/playables/:id`, params: idParams, response: PlayableDetailSchema },
+  deletePlayable: {
+    method: 'DELETE', path: `${V1}/playables/:id`, params: idParams, query: deleteQuery, response: ok,
+  },
+  deleteSource: {
+    // só fonte custom: a original se troca, não se apaga solta
+    method: 'DELETE', path: `${V1}/sources/:id`, params: idParams, response: ok,
+  },
   activateVersion: {
-    method: 'POST', path: `${V1}/playables/:id/versions/:slot/activate`,
-    params: z.object({ id: z.coerce.number().int().positive(), slot: Slot }),
-    response: VersionSchema,
+    method: 'POST', path: `${V1}/playables/:id/versions/:slot/activate`, params: slotParams, response: VersionSchema,
   },
   deactivateVersion: {
-    method: 'POST', path: `${V1}/playables/:id/versions/:slot/deactivate`,
-    params: z.object({ id: z.coerce.number().int().positive(), slot: Slot }),
-    response: VersionSchema,
+    method: 'POST', path: `${V1}/playables/:id/versions/:slot/deactivate`, params: slotParams, response: VersionSchema,
   },
   updateAudioTrack: {
     method: 'PATCH', path: `${V1}/audio-tracks/:id`, params: idParams,
@@ -161,21 +182,32 @@ export const routes = {
   },
   listJobs: {
     method: 'GET', path: `${V1}/jobs`,
-    query: z.object({ ...pagination, state: JobState.optional(), kind: JobKind.optional() }),
+    query: z.object({
+      ...pagination,
+      state: JobState.optional(),
+      kind: JobKind.optional(),
+      playableId: z.coerce.number().int().positive().optional(),
+    }),
     response: paginated(JobSchema),
   },
   cancelJob: { method: 'POST', path: `${V1}/jobs/:id/cancel`, params: idParams, response: JobSchema },
   retryJob: { method: 'POST', path: `${V1}/jobs/:id/retry`, params: idParams, response: JobSchema },
   listActivity: {
     method: 'GET', path: `${V1}/activity`,
-    query: z.object({ ...pagination, entity: z.string().optional(), actor: z.string().optional() }),
+    query: z.object({
+      ...pagination,
+      entity: z.string().optional(),
+      entityId: z.coerce.number().int().optional(),
+      actor: z.string().optional(),
+    }),
     response: paginated(ActivitySchema),
   },
   listRooms: { method: 'GET', path: `${V1}/rooms`, query: paginationQuery, response: paginated(RoomSchema) },
+  getRoom: { method: 'GET', path: `${V1}/rooms/:id`, params: z.object({ id: z.string().min(1) }), response: RoomSchema },
   createRoom: {
     method: 'POST', path: `${V1}/rooms`,
     body: z.object({ playableId: z.number().int().positive(), name: z.string().trim().min(1).max(60) }),
     response: RoomSchema,
   },
-  closeRoom: { method: 'DELETE', path: `${V1}/rooms/:id`, params: z.object({ id: z.string() }), response: ok },
-} as const;
+  closeRoom: { method: 'DELETE', path: `${V1}/rooms/:id`, params: z.object({ id: z.string().min(1) }), response: ok },
+} as const satisfies Record<string, RouteDef>;
