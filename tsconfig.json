@@ -3,6 +3,8 @@
   "references": [
     { "path": "./tsconfig.node.json" },
     { "path": "packages/shared" },
-    { "path": "packages/shared/tsconfig.test.json" }
+    { "path": "packages/shared/tsconfig.test.json" },
+    { "path": "apps/api" },
+    { "path": "apps/api/tsconfig.test.json" }
   ]
 }
