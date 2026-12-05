@@ -367,6 +367,33 @@ describe('createRoomSync', () => {
     sync.destroy();
   });
 
+  it('travado, não pausa com estado de espera de outro que chegou antes do nosso; ready reaplica o estado', async () => {
+    const sync = await start(true);
+    welcome({ playing: true, position: 0 });
+    player.fire('waiting');
+    socket.fromServer('room:state', state({ at: serverNow(), position: 0, waitingFor: ['other'] }));
+    expect(player.pause).not.toHaveBeenCalled();
+    player.fire('playing');
+    expect(sentEvents(socket, 'room:ready')).toHaveLength(1);
+    expect(player.pause).toHaveBeenCalledTimes(1); // sala segue pausada esperando o outro
+    expect(sentEvents(socket, 'room:pause')).toHaveLength(0);
+    sync.destroy();
+  });
+
+  it('evento de mídia velho (o player já mudou de novo) não vira room:play nem room:pause', async () => {
+    const sync = await start(true);
+    welcome({ playing: true, position: 0 });
+    player.paused = true; // pausado pela lib; o evento pause chega depois de um novo estado tocando
+    player.paused = false;
+    player.fire('pause');
+    expect(sentEvents(socket, 'room:pause')).toHaveLength(0);
+    socket.fromServer('room:state', state({ at: serverNow(), position: 0 }));
+    player.paused = true;
+    player.fire('play');
+    expect(sentEvents(socket, 'room:play')).toHaveLength(0);
+    sync.destroy();
+  });
+
   it('destroy limpa timers e ouvintes e desconecta o socket', async () => {
     const sync = await start();
     sync.destroy();

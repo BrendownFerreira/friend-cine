@@ -115,8 +115,9 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
         });
       }
     } else {
-      // quem travou precisa continuar carregando para disparar `playing` e avisar room:ready
-      if (socket.id !== undefined && cur.waitingFor.includes(socket.id)) return;
+      // quem travou precisa continuar carregando para disparar `playing` e avisar room:ready;
+      // `stalled` cobre o estado que chega antes do servidor registrar a nossa trava
+      if (stalled || (socket.id !== undefined && cur.waitingFor.includes(socket.id))) return;
       if (!player.isPaused()) {
         player.pause();
         playerRate = 1;
@@ -193,9 +194,10 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
     // sem eco: só reenvia o que diverge do estado da sala
     player.on('play', () => {
       clearAutoplayError();
-      if (!cur.playing) send('room:play');
+      // eventos de mídia chegam depois: se o player já mudou de novo, o evento é velho
+      if (!cur.playing && !player.isPaused()) send('room:play');
     }),
-    player.on('pause', () => cur.playing && send('room:pause')),
+    player.on('pause', () => cur.playing && player.isPaused() && send('room:pause')),
     player.on('seeked', () => {
       if (pendingSeek !== null && Math.abs(player.getTime() - pendingSeek) < 0.5) {
         pendingSeek = null;
@@ -213,6 +215,7 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
       if (!stalled) return;
       stalled = false;
       send('room:ready');
+      apply(); // sala pausada à mão não manda estado novo depois do ready
     }),
   ];
 
