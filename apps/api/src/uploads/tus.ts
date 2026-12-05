@@ -2,7 +2,7 @@ import { ACTOR_HEADER, decodeActor, UPLOAD_PATH, UploadMetadataSchema, type Uplo
 import { FileStore } from '@tus/file-store';
 import { Server, type Upload } from '@tus/server';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { mkdirSync, renameSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { recordActivity } from '../activity.js';
@@ -18,6 +18,12 @@ const abort = (status: number, code: string, message: string): never => {
 };
 const fromApp = (err: AppError): never => abort(err.status, err.code, err.message);
 
+const CODE_BY_STATUS: Record<number, string> = {
+  400: 'VALIDATION', 403: 'FORBIDDEN', 404: 'NOT_FOUND', 409: 'CONFLICT', 413: 'PAYLOAD_TOO_LARGE', 415: 'UNSUPPORTED_MEDIA',
+};
+
+type SourceCreated = Parameters<NonNullable<CatalogContext['hooks']['onSourceCreated']>>[0];
+
 interface SourceRow { id: number; playable_id: number; path: string; size: number }
 
 export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
@@ -32,6 +38,8 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
   /** Valida o que dá para validar já na criação; no fim o estado é conferido de novo. */
   function check(m: UploadMetadata) {
     if (m.playableId === undefined) return;
+    if (m.slot === undefined && m.replaceOriginal !== true)
+      throw new AppError('VALIDATION', 'Informe a posição ou a troca da original', 400);
     if (!playableExists(m.playableId)) throw new AppError('NOT_FOUND', 'Item não encontrado', 404);
     if (m.slot !== undefined && customAt(m.playableId, m.slot))
       throw new AppError('CONFLICT', 'Essa posição já tem um arquivo próprio; apague-o antes', 409);
@@ -75,7 +83,7 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
   };
   const extOf = (filename: string) => /\.[A-Za-z0-9]+$/.exec(filename)?.[0].toLowerCase() ?? '.mkv';
 
-  function addCustom(actor: string, m: UploadMetadata, rel: string, size: number) {
+  function addCustom(actor: string, m: UploadMetadata, rel: string, size: number): SourceCreated {
     const playableId = m.playableId!;
     const slot = m.slot!;
     const sourceId = db.transaction(() => {
@@ -97,23 +105,26 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
       moveIn(rel, dest);
       return id;
     })();
-    hooks.onSourceCreated?.({ id: sourceId, playableId, role: 'custom', slot });
+    return { id: sourceId, playableId, role: 'custom', slot };
   }
 
-  async function replaceOriginal(actor: string, m: UploadMetadata, rel: string, size: number) {
+  async function replaceOriginal(actor: string, m: UploadMetadata, rel: string, size: number): Promise<SourceCreated> {
     const playableId = m.playableId!;
     const old = originalOf(playableId);
     if (!old) throw new AppError('CONFLICT', 'Esse item não tem original para trocar', 409);
-    await hooks.beforeDeleteMedia?.({ playableIds: [playableId], sourceIds: [old.id] });
+    // só a fonte trocada: as posições custom das outras fontes seguem
+    await hooks.beforeDeleteMedia?.({ playableIds: [], sourceIds: [old.id] });
     const newId = db.transaction(() => {
-      // relê dentro da transação: a original pode ter mudado durante o gancho
+      // relê dentro da transação: durante o gancho outra troca pode ter vencido, e o SQLite reaproveita ids (por isso confere o path)
       const current = originalOf(playableId);
-      if (current?.id !== old.id) throw new AppError('CONFLICT', 'A original mudou durante a troca', 409);
+      if (!current || current.id !== old.id || current.path !== old.path)
+        throw new AppError('CONFLICT', 'A original mudou durante a troca', 409);
       // as posições ativas ligadas à antiga seguem para a nova; o gatilho do DELETE as desliga
       const slots = (db.prepare(
         `SELECT slot FROM versions WHERE playable_id = ? AND source_id = ? AND state <> 'off' AND slot <> 'original'`,
       ).all(playableId, old.id) as { slot: string }[]).map((r) => r.slot);
-      returnSourceToIncoming(db, dataDir, old);
+      if (returnSourceToIncoming(db, dataDir, current) === null)
+        app.log.warn({ playableId, sourceId: current.id, path: current.path }, 'Arquivo da original antiga não está no disco; nada voltou à entrada');
       db.prepare('DELETE FROM sources WHERE id = ?').run(old.id);
       const id = insertSource(playableId, 'original', null, size);
       const dest = originalDestination(dataDir, playableId, id, extOf(m.filename));
@@ -137,13 +148,29 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
     } catch (err) {
       app.log.warn({ err, playableId, sourceId: old.id }, 'Não foi possível remover a mídia da original antiga');
     }
-    hooks.onSourceCreated?.({ id: newId, playableId, role: 'original', slot: null });
+    return { id: newId, playableId, role: 'original', slot: null };
   }
 
   const server = new Server({
     path: UPLOAD_PATH,
-    datastore: new FileStore({ directory: incomingDir }),
+    datastore: new FileStore({ directory: incomingDir, expirationPeriodInMilliseconds: 24 * 3600_000 }),
+    // remux 4K passa de 80 GB
+    maxSize: 200 * 1024 ** 3,
+    // o arquivo concluído é gerenciado pelo catálogo; DELETE do cliente não pode apagá-lo
+    disableTerminationForFinishedUploads: true,
     relativeLocation: true,
+    async onIncomingRequest(req) {
+      actorOf(req);
+    },
+    onResponseError(_req, err) {
+      const e = err as { status_code?: number; body?: string; message?: string };
+      const status = e.status_code ?? 500;
+      // erros nossos já saem em JSON no formato da API
+      if (e.body?.startsWith('{"error"')) return { status_code: status, body: e.body };
+      const code = status >= 500 ? 'INTERNAL' : (CODE_BY_STATUS[status] ?? 'VALIDATION');
+      const message = status >= 500 ? 'Erro interno' : (e.body ?? e.message ?? 'Requisição inválida').trim();
+      return { status_code: status, body: JSON.stringify({ error: { code, message } }) };
+    },
     async onUploadCreate(req, upload) {
       const actor = actorOf(req);
       const meta = parseMeta(upload.metadata);
@@ -160,22 +187,30 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
       const actor = upload.metadata?.actor ?? 'desconhecido';
       const rel = `incoming/${upload.id}`;
       const size = upload.size ?? upload.offset;
+      let created: SourceCreated | undefined;
       try {
         if (meta.playableId === undefined) addIncoming(actor, meta.filename, rel, size);
         else {
           try {
-            if (meta.slot !== undefined) addCustom(actor, meta, rel, size);
-            else await replaceOriginal(actor, meta, rel, size);
+            created = meta.slot !== undefined ? addCustom(actor, meta, rel, size) : await replaceOriginal(actor, meta, rel, size);
           } catch (err) {
-            if (!(err instanceof AppError)) throw err;
-            // o estado mudou desde a criação: o arquivo não se perde, vai para a entrada
-            app.log.warn({ err, uploadId: upload.id }, 'Envio concluído, mas o destino mudou; arquivo foi para a entrada');
+            // qualquer falha: se o arquivo ainda está no disco, ele não se perde, vai para a entrada
+            if (!existsSync(resolveInside(dataDir, rel))) throw err;
+            app.log.warn({ err, uploadId: upload.id }, 'Envio concluído, mas não coube no destino; arquivo foi para a entrada');
             addIncoming(actor, meta.filename, rel, size);
           }
         }
       } catch (err) {
         app.log.error({ err, uploadId: upload.id }, 'Falha ao registrar o envio concluído');
         return abort(500, 'INTERNAL', 'Erro interno');
+      }
+      // o commit já aconteceu: falha de gancho não desfaz nem muda a resposta
+      if (created) {
+        try {
+          hooks.onSourceCreated?.(created);
+        } catch (err) {
+          app.log.warn({ err, uploadId: upload.id }, 'Gancho onSourceCreated falhou');
+        }
       }
       await rm(`${resolveInside(incomingDir, upload.id)}.json`, { force: true }).catch(() => undefined);
       return {};
@@ -190,4 +225,10 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
   };
   app.all(UPLOAD_PATH, handle);
   app.all(`${UPLOAD_PATH}/*`, handle);
+
+  // envios parados expiram em 24 h; sem varrer, ficariam ocupando disco
+  const sweep = setInterval(() => {
+    server.cleanUpExpiredUploads().catch((err) => app.log.warn({ err }, 'Falha ao limpar envios expirados'));
+  }, 3600_000).unref();
+  app.addHook('onClose', async () => clearInterval(sweep));
 }

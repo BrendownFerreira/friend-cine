@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../src/db/index.js';
+import { AppError } from '../../src/errors.js';
 import { closeApps, makeApp, seedMovie } from './helpers.js';
 
 afterEach(closeApps);
@@ -18,10 +19,10 @@ async function mk(opts: Parameters<typeof makeApp>[0] = {}) {
       method: 'POST',
       headers: { 'Tus-Resumable': '1.0.0', 'Upload-Length': String(length), 'Upload-Metadata': metaHeader(meta), ...headers },
     });
-  const patch = (location: string, body: Buffer) =>
+  const patch = (location: string, body: Buffer, headers: Record<string, string> = t.actorHeaders) =>
     fetch(new URL(location, base), {
       method: 'PATCH',
-      headers: { 'Tus-Resumable': '1.0.0', 'Content-Type': 'application/offset+octet-stream', 'Upload-Offset': '0' },
+      headers: { 'Tus-Resumable': '1.0.0', 'Content-Type': 'application/offset+octet-stream', 'Upload-Offset': '0', ...headers },
       body,
     });
   /** Cria e envia tudo; devolve a resposta do PATCH. */
@@ -30,7 +31,9 @@ async function mk(opts: Parameters<typeof makeApp>[0] = {}) {
     expect(res.status).toBe(201);
     return patch(res.headers.get('location')!, Buffer.from(content));
   };
-  return { ...t, base, create, patch, upload };
+  const send = (location: string, method: string, headers: Record<string, string> = t.actorHeaders) =>
+    fetch(new URL(location, base), { method, headers: { 'Tus-Resumable': '1.0.0', ...headers } });
+  return { ...t, base, create, patch, upload, send };
 }
 
 const rows = <T>(db: Db, sql: string, ...p: unknown[]) => db.prepare(sql).all(...p) as T[];
@@ -52,6 +55,21 @@ describe('upload tus: criação', () => {
     expect(a.status).toBe(400);
     expect((await create({ filename: 'a.mkv', slot: '720p' }, 3)).status).toBe(400);
   });
+  it('playableId sem slot nem replaceOriginal verdadeiro → 400 VALIDATION', async () => {
+    const { db, create } = await mk();
+    const { playableId } = seedMovie(db);
+    for (const extra of [{}, { replaceOriginal: 'false' }] as Record<string, string>[]) {
+      const res = await create({ filename: 'a.mkv', playableId: String(playableId), ...extra }, 3);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: { code: 'VALIDATION', message: 'Informe a posição ou a troca da original' } });
+    }
+  });
+  it('Upload-Length acima do limite → 413 em JSON', async () => {
+    const { create } = await mk();
+    const res = await create({ filename: 'a.mkv' }, 200 * 1024 ** 3 + 1);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toMatchObject({ error: { code: 'PAYLOAD_TOO_LARGE' } });
+  });
   it('playable inexistente → 404', async () => {
     const { create } = await mk();
     const res = await create({ filename: 'a.mkv', playableId: '999', slot: '720p' }, 3);
@@ -72,13 +90,39 @@ describe('upload tus: criação', () => {
 
 describe('upload tus: protocolo', () => {
   it('OPTIONS, HEAD e DELETE respondem pelo tus', async () => {
-    const { base, create } = await mk();
+    const { base, create, send } = await mk();
     expect((await fetch(`${base}/uploads`, { method: 'OPTIONS', headers: { 'Tus-Resumable': '1.0.0' } })).status).toBe(204);
     const loc = (await create({ filename: 'a.mkv' }, 10)).headers.get('location')!;
-    const head = await fetch(new URL(loc, base), { method: 'HEAD', headers: { 'Tus-Resumable': '1.0.0' } });
+    const head = await send(loc, 'HEAD');
     expect(head.status).toBe(200);
     expect(head.headers.get('upload-offset')).toBe('0');
-    expect((await fetch(new URL(loc, base), { method: 'DELETE', headers: { 'Tus-Resumable': '1.0.0' } })).status).toBe(204);
+    expect((await send(loc, 'DELETE')).status).toBe(204);
+  });
+  it('HEAD, PATCH e DELETE sem ator → 400 JSON', async () => {
+    const { create, patch, send } = await mk();
+    const loc = (await create({ filename: 'a.mkv' }, 3)).headers.get('location')!;
+    for (const res of [await send(loc, 'HEAD', {}), await patch(loc, Buffer.from('abc'), {}), await send(loc, 'DELETE', {})]) {
+      expect(res.status).toBe(400);
+    }
+    const res = await send(loc, 'DELETE', {});
+    expect(await res.json()).toEqual({ error: { code: 'VALIDATION', message: 'Informe seu apelido' } });
+  });
+  it('DELETE depois do fim não apaga o arquivo nem a linha de entrada', async () => {
+    const { db, dataDir, create, patch, send } = await mk();
+    const res = await create({ filename: 'a.mkv' }, 3);
+    const loc = res.headers.get('location')!;
+    expect((await patch(loc, Buffer.from('abc'))).status).toBe(204);
+    const del = await send(loc, 'DELETE');
+    // o .json do envio já foi limpo, então nem chega à regra de término; o que importa é nada ser apagado
+    expect([400, 404]).toContain(del.status);
+    const [row] = rows<{ path: string }>(db, 'SELECT path FROM incoming_files');
+    expect(readFileSync(path.join(dataDir, row!.path), 'utf8')).toBe('abc');
+  });
+  it('erro do núcleo do tus sai em JSON: PATCH em URL inexistente → 404', async () => {
+    const { patch } = await mk();
+    const res = await patch('/uploads/nao-existe', Buffer.from('abc'));
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ error: { code: 'NOT_FOUND' } });
   });
 });
 
@@ -143,7 +187,7 @@ describe('upload tus: fim', () => {
     expect(v['360p']!.state).toBe('off');
     expect(existsSync(path.join(dataDir, 'media', String(playableId), String(oldId)))).toBe(false);
     expect(order).toEqual(['before', 'created']);
-    expect(hooks.beforeDeleteMedia).toHaveBeenCalledWith({ playableIds: [playableId], sourceIds: [oldId] });
+    expect(hooks.beforeDeleteMedia).toHaveBeenCalledWith({ playableIds: [], sourceIds: [oldId] });
     expect(rows(db, `SELECT action FROM activity WHERE action = 'replace'`)).toHaveLength(1);
   });
 
@@ -161,3 +205,63 @@ describe('upload tus: fim', () => {
   });
 });
 
+describe('upload tus: desvio e ganchos', () => {
+  const filesUnder = (dataDir: string, dir: string): string[] => {
+    const abs = path.join(dataDir, dir);
+    if (!existsSync(abs)) return [];
+    return readdirSync(abs, { withFileTypes: true }).flatMap((d) =>
+      d.isDirectory() ? filesUnder(dataDir, `${dir}/${d.name}`) : d.name.endsWith('.json') ? [] : [`${dir}/${d.name}`]);
+  };
+
+  it('duas trocas simultâneas com id reaproveitado → 204 nas duas e nenhum arquivo sem linha', async () => {
+    let calls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    // segura as duas no gancho para que ambas leiam a mesma original antes de qualquer commit
+    const beforeDeleteMedia = vi.fn(async () => { if (++calls === 2) release(); await gate; });
+    const { db, dataDir, create, patch } = await mk({ hooks: { beforeDeleteMedia } });
+    const { playableId } = seedMovie(db);
+    mkdirSync(path.join(dataDir, 'originals', String(playableId)), { recursive: true });
+    writeFileSync(path.join(dataDir, `originals/${playableId}/1.mkv`), 'velho');
+    const meta = { playableId: String(playableId), replaceOriginal: 'true' };
+    const [a, b] = await Promise.all([create({ filename: 'A.mkv', ...meta }, 2), create({ filename: 'B.mkv', ...meta }, 2)]);
+    const res = await Promise.all([patch(a.headers.get('location')!, Buffer.from('aa')), patch(b.headers.get('location')!, Buffer.from('bb'))]);
+    expect(res.map((r) => r.status)).toEqual([204, 204]);
+    const known = new Set([
+      ...rows<{ path: string }>(db, 'SELECT path FROM incoming_files').map((r) => r.path),
+      ...rows<{ path: string }>(db, 'SELECT path FROM sources').map((r) => r.path),
+    ]);
+    const onDisk = [...filesUnder(dataDir, 'incoming'), ...filesUnder(dataDir, 'originals')];
+    expect(onDisk.length).toBeGreaterThanOrEqual(3);
+    for (const f of onDisk) expect(known.has(f), f).toBe(true);
+  });
+
+  it('beforeDeleteMedia que lança → o arquivo vira linha de entrada', async () => {
+    const beforeDeleteMedia = vi.fn(async () => { throw new Error('fila fora do ar'); });
+    const { db, dataDir, upload } = await mk({ hooks: { beforeDeleteMedia } });
+    const { playableId, sourceId } = seedMovie(db);
+    const res = await upload({ filename: 'Novo.mkv', playableId: String(playableId), replaceOriginal: 'true' }, 'novo');
+    expect(res.status).toBe(204);
+    const [row] = rows<{ path: string; original_name: string }>(db, 'SELECT * FROM incoming_files');
+    expect(row!.original_name).toBe('Novo.mkv');
+    expect(readFileSync(path.join(dataDir, row!.path), 'utf8')).toBe('novo');
+    expect(rows(db, 'SELECT id FROM sources WHERE id = ?', sourceId)).toHaveLength(1);
+  });
+
+  it.each([
+    ['AppError', () => new AppError('CONFLICT', 'x', 409)],
+    ['Error', () => new Error('boom')],
+  ])('onSourceCreated que lança %s → 204, fonte criada e nada na entrada', async (_n, make) => {
+    const onSourceCreated = vi.fn(() => { throw make(); });
+    const { db, upload } = await mk({ hooks: { onSourceCreated } });
+    const { playableId } = seedMovie(db);
+    const a = await upload({ filename: 'a.mp4', playableId: String(playableId), slot: '720p' }, 'abc');
+    const b = await upload({ filename: 'b.mkv', playableId: String(playableId), replaceOriginal: 'true' }, 'xyz');
+    expect([a.status, b.status]).toEqual([204, 204]);
+    expect(onSourceCreated).toHaveBeenCalledTimes(2);
+    expect(rows(db, `SELECT 1 FROM sources WHERE role = 'custom'`)).toHaveLength(1);
+    // só a original antiga volta à entrada (troca); o envio em si nunca vira linha extra
+    expect(rows<{ original_name: string }>(db, 'SELECT original_name FROM incoming_files').map((r) => r.original_name)).not.toContain('a.mp4');
+    expect(rows(db, 'SELECT 1 FROM incoming_files WHERE original_name IN (?, ?)', 'a.mp4', 'b.mkv')).toHaveLength(0);
+  });
+});
