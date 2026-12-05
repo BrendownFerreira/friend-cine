@@ -1,0 +1,91 @@
+import { ApiErrorSchema } from '@friend-cine/shared';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { io as connect } from 'socket.io-client';
+import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { buildApp } from '../src/app.js';
+import { loadConfig } from '../src/config.js';
+import { openDb } from '../src/db/index.js';
+import { attachSocket } from '../src/socket.js';
+
+const fixtureWeb = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixture-web');
+const make = async (webDir: string | undefined = fixtureWeb) => {
+  const app = await buildApp({
+    config: loadConfig({ DATA_DIR: 'x', LOG_LEVEL: 'silent' }),
+    db: openDb(':memory:'),
+    webDir,
+  });
+  app.withTypeProvider<ZodTypeProvider>().post('/api/v1/_teste', { schema: { body: z.object({ n: z.number() }) } }, async (r) => r.body);
+  app.get('/api/v1/_quebra', async () => {
+    throw new Error('segredo interno');
+  });
+  return app;
+};
+
+let open: Awaited<ReturnType<typeof make>> | undefined;
+afterEach(async () => {
+  await open?.close();
+  open = undefined;
+});
+
+describe('app', () => {
+  it('health, 404 JSON e SPA', async () => {
+    const app = (open = await make());
+    expect((await app.inject('/api/v1/health')).json()).toMatchObject({ status: 'ok' });
+    const nf = await app.inject('/api/v1/nao-existe');
+    expect(nf.statusCode).toBe(404);
+    expect(nf.json()).toEqual({ error: { code: 'NOT_FOUND', message: expect.any(String) } });
+    expect((await app.inject('/media/x.m4s')).statusCode).toBe(404);
+    const spa = await app.inject('/titulo/42');
+    expect(spa.statusCode).toBe(200);
+    expect(spa.headers['content-type']).toContain('text/html');
+  });
+
+  it('sem webDir, rota desconhecida dá 404 JSON', async () => {
+    const app = (open = await make(null as never));
+    expect((await app.inject('/titulo/42')).statusCode).toBe(404);
+  });
+
+  it('não serve nada fora do webDir', async () => {
+    const app = (open = await make());
+    for (const url of ['/../segredo.txt', '/%2e%2e/segredo.txt', '/..%2fsegredo.txt', '/%2e%2e%2fsegredo.txt']) {
+      const r = await app.inject(url);
+      expect(r.body).not.toContain('SEGREDO');
+    }
+  });
+
+  it('erros no formato único', async () => {
+    const app = (open = await make());
+    const bad = await app.inject({ method: 'POST', url: '/api/v1/_teste', payload: { n: 'x' } });
+    expect(bad.statusCode).toBe(400);
+    expect(ApiErrorSchema.parse(bad.json()).error.code).toBe('VALIDATION');
+    const ok = await app.inject({ method: 'POST', url: '/api/v1/_teste', payload: { n: 1 } });
+    expect(ok.json()).toEqual({ n: 1 });
+    const boom = await app.inject('/api/v1/_quebra');
+    expect(boom.statusCode).toBe(500);
+    expect(boom.json()).toEqual({ error: { code: 'INTERNAL', message: 'Erro interno' } });
+  });
+
+  it('OpenAPI em /api/docs', async () => {
+    const app = (open = await make());
+    expect((await app.inject('/api/docs/json')).statusCode).toBe(200);
+  });
+
+  it('socket.io conecta em /rooms', async () => {
+    const app = (open = await make());
+    await app.ready();
+    attachSocket(app.server, app);
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = app.server.address() as AddressInfo;
+    const client = connect(`http://127.0.0.1:${port}/rooms`, { transports: ['websocket'] });
+    await new Promise<void>((res, rej) => {
+      client.on('connect', res);
+      client.on('connect_error', rej);
+    });
+    expect(client.connected).toBe(true);
+    client.disconnect();
+  });
+});

@@ -1,0 +1,58 @@
+import swagger from '@fastify/swagger';
+import swaggerUi from '@fastify/swagger-ui';
+import fastifyStatic from '@fastify/static';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { jsonSchemaTransform, serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
+import type { Config } from './config.js';
+import type { Server as SocketServer } from 'socket.io';
+import type { Db } from './db/index.js';
+import { errorHandler } from './errors.js';
+import { healthRoutes } from './routes/health.js';
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    config: Config;
+    db: Db;
+    /** preenchido por attachSocket */
+    io: SocketServer | null;
+  }
+}
+
+export interface BuildAppOptions {
+  config: Config;
+  db: Db;
+  /** pasta do SPA compilado; sem ela só a API responde */
+  webDir?: string;
+}
+
+export async function buildApp({ config, db, webDir }: BuildAppOptions): Promise<FastifyInstance> {
+  const app = Fastify({ logger: { level: config.LOG_LEVEL } });
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+  app.setErrorHandler(errorHandler);
+  app.decorate('config', config);
+  app.decorate('db', db);
+  app.decorate('io', null);
+  // io.close() também fecha o servidor HTTP; o Fastify o fecha em seguida sem problema
+  app.addHook('onClose', async () => {
+    await app.io?.close();
+  });
+
+  await app.register(swagger, {
+    openapi: { info: { title: 'Friend Cine', version: '3.0.0' } },
+    transform: jsonSchemaTransform,
+  });
+  await app.register(swaggerUi, { routePrefix: '/api/docs' });
+
+  // o @fastify/static resolve cada pedido dentro de webDir (recusa .. e caminhos fora da raiz)
+  if (webDir) await app.register(fastifyStatic, { root: webDir });
+
+  app.setNotFoundHandler((req, reply) => {
+    const spaPath = req.method === 'GET' && !req.url.startsWith('/api') && !req.url.startsWith('/media');
+    if (webDir && spaPath) return reply.type('text/html; charset=utf-8').sendFile('index.html');
+    return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Recurso não encontrado' } });
+  });
+
+  healthRoutes(app, config);
+  return app;
+}

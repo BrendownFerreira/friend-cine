@@ -1,0 +1,31 @@
+import { existsSync, mkdirSync } from 'node:fs';
+import { networkInterfaces } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildApp } from './app.js';
+import { loadConfig } from './config.js';
+import { openDb } from './db/index.js';
+import { attachSocket } from './socket.js';
+
+const config = loadConfig();
+mkdirSync(config.DATA_DIR, { recursive: true });
+const db = openDb(path.join(config.DATA_DIR, 'friend-cine.db'));
+// apps/api/{src,dist} → apps/web/build
+const webBuild = fileURLToPath(new URL('../../web/build', import.meta.url));
+const webDir = existsSync(webBuild) ? webBuild : undefined; // sem build do SPA, só a API responde
+
+const app = await buildApp({ config, db, webDir });
+await app.ready();
+attachSocket(app.server, app);
+await app.listen({ port: config.PORT, host: '0.0.0.0' });
+
+const addresses = Object.values(networkInterfaces())
+  .flat()
+  .filter((i) => i && i.family === 'IPv4' && !i.internal)
+  .map((i) => `http://${i!.address}:${config.PORT}`);
+console.log(`Friend Cine no ar:\n  local:  http://localhost:${config.PORT}`);
+for (const a of addresses) console.log(`  rede:   ${a}`);
+
+const shutdown = () => void app.close().then(() => db.close());
+process.once('SIGINT', shutdown);
+process.once('SIGTERM', shutdown);
