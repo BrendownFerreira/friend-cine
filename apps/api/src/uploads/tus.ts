@@ -6,6 +6,7 @@ import { mkdirSync, renameSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { recordActivity } from '../activity.js';
+import { originalDestination } from '../catalog/originals.js';
 import { insertIncoming, returnSourceToIncoming, suggestFromFilename } from '../catalog/incoming-store.js';
 import { resolveInside } from '../catalog/paths.js';
 import type { CatalogContext } from '../catalog/plugin.js';
@@ -81,7 +82,7 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
       if (!playableExists(playableId)) throw new AppError('NOT_FOUND', 'Item não encontrado', 404);
       if (customAt(playableId, slot)) throw new AppError('CONFLICT', 'Essa posição já tem um arquivo próprio', 409);
       const id = insertSource(playableId, 'custom', slot, size);
-      const dest = `originals/${playableId}/${id}${extOf(m.filename)}`;
+      const dest = originalDestination(dataDir, playableId, id, extOf(m.filename));
       db.prepare('UPDATE sources SET path = ? WHERE id = ?').run(dest, id);
       const now = new Date().toISOString();
       db.prepare(
@@ -115,7 +116,7 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
       returnSourceToIncoming(db, old);
       db.prepare('DELETE FROM sources WHERE id = ?').run(old.id);
       const id = insertSource(playableId, 'original', null, size);
-      const dest = `originals/${playableId}/${id}${extOf(m.filename)}`;
+      const dest = originalDestination(dataDir, playableId, id, extOf(m.filename));
       db.prepare('UPDATE sources SET path = ? WHERE id = ?').run(dest, id);
       const now = new Date().toISOString();
       const up = db.prepare(
