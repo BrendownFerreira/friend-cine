@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   IMAGES_PREFIX, generatableSlots, type AudioTrack, type Job, type JobKind, type JobState, type PlayableDetailSchema,
@@ -462,8 +462,9 @@ export class MediaService {
         const rel = `${src.playable_id}/${src.id}/video/${slot}`;
         const outDir = this.fresh(rel);
         const encoder = await this.encoderOrDetect();
+        const sourceBitrate = src.duration ? (statSync(this.input(src)).size * 8) / src.duration : null;
         const run = (allowGpu: boolean) => {
-          const plan = planVideo({ input: this.input(src), outDir, video, slot, encoder, keyframes, allowGpu });
+          const plan = planVideo({ input: this.input(src), outDir, video, slot, encoder, keyframes, allowGpu, sourceBitrate });
           return runFfmpeg(plan.args, this.runOpts(ctx, src.duration)).then(() => plan);
         };
         let plan;

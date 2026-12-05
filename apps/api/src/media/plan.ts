@@ -65,6 +65,19 @@ export interface VideoPlanInput {
   keyframes: Keyframes;
   /** false = refazer com decodificação/escala na CPU (fallback quando a GPU falha) */
   allowGpu?: boolean;
+  /** taxa média do arquivo de origem (bit/s), para o teto da codificação */
+  sourceBitrate?: number | null;
+}
+
+/**
+ * Teto de taxa: sem ele, -cq 19–23 sobre um WEB-DL já comprimido gerou um 720p MAIOR que a original (medido:
+ * 2,97 contra 2,25 Mb/s). Posição gerada: taxa da fonte × (área de saída / área da fonte)^0,75. Original gerada
+ * (HEVC/AV1 → H.264, que precisa de mais bits): 2× a fonte.
+ */
+export function bitrateCap(slot: Slot, src: { width: number; height: number }, out: { width: number; height: number },
+  sourceBitrate: number): number {
+  if (slot === 'original') return Math.round(sourceBitrate * 2);
+  return Math.round(sourceBitrate * ((out.width * out.height) / (src.width * src.height)) ** 0.75);
 }
 
 export function planVideo(p: VideoPlanInput): VideoPlan {
@@ -86,10 +99,12 @@ export function planVideo(p: VideoPlanInput): VideoPlan {
     ? `scale_cuda=${width}:${height}:format=yuv420p`
     : [v.hdr ? toneMap(width, height) : `scale=${width}:${height},format=yuv420p`, up.filter].filter(Boolean).join(',');
   const input = gpu ? ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda', '-i', p.input] : [...up.input, '-i', p.input];
+  const cap = p.sourceBitrate ? bitrateCap(p.slot, v, { width, height }, p.sourceBitrate) : null;
+  const rate = cap ? ['-maxrate', String(cap), '-bufsize', String(cap * 2)] : [];
   return {
     copy: false, gpu, width, height,
     args: [...input, '-map', `0:${v.streamIndex}`, '-an', '-sn', '-dn', '-vf', filter,
-      ...encoderArgs(p.encoder, SLOT_QUALITY[p.slot]), ...keyframes, ...gop, ...hlsArgs(p.outDir)],
+      ...encoderArgs(p.encoder, SLOT_QUALITY[p.slot]), ...rate, ...keyframes, ...gop, ...hlsArgs(p.outDir)],
   };
 }
 

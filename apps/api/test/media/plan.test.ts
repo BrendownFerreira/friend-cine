@@ -84,6 +84,15 @@ describe('decisão de vídeo (§7.2)', () => {
     expect(after(plan({ codec: 'hevc' }, { keyframes: 'gop2' }).args, '-force_key_frames')).toBe('expr:gte(t,n_forced*2)');
   });
 
+  it('teto de taxa: gerada nunca passa da fonte proporcional à área; original gerada até 2×', () => {
+    const p = plan({}, { slot: '720p', sourceBitrate: 3_280_000 });
+    expect(Number(after(p.args, '-maxrate'))).toBe(Math.round(3_280_000 * ((1280 * 534) / (1920 * 800)) ** 0.75));
+    expect(Number(after(p.args, '-maxrate'))).toBeLessThan(3_280_000);
+    expect(after(p.args, '-bufsize')).toBe(String(Number(after(p.args, '-maxrate')) * 2));
+    expect(after(plan({ codec: 'hevc' }, { sourceBitrate: 1_000_000 }).args, '-maxrate')).toBe('2000000');
+    expect(plan({}, { sourceBitrate: 1_000_000 }).args).not.toContain('-maxrate'); // cópia não tem teto
+  });
+
   it('HLS fMP4 de 6 s', () => {
     expect(plan({}).args.join(' ')).toContain('-f hls -hls_time 6 -hls_playlist_type vod -hls_segment_type fmp4');
   });
