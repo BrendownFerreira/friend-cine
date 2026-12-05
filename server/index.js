@@ -7,6 +7,7 @@ import multer from 'multer';
 import { v4 as uuidv4 } from 'uuid';
 import { fileURLToPath, pathToFileURL } from 'url';
 import os from 'os';
+import { execFile } from 'child_process';
 import dotenv from 'dotenv';
 import helmet from 'helmet';
 
@@ -661,6 +662,19 @@ let importando = false;
 // Vídeo parado em storage/processing ao ligar = conversão interrompida (servidor fechado no meio).
 // Volta para importar/ e é convertido de novo.
 async function recuperarInterrompidos() {
+  // No Windows o FFmpeg pode sobreviver ao fechar a janela e manter o arquivo travado:
+  // encerra os que trabalham em storage\processing e cujo processo pai já morreu.
+  if (process.platform === 'win32') {
+    const script = "Get-CimInstance Win32_Process -Filter \"Name='ffmpeg.exe'\" | " +
+      "Where-Object { $_.CommandLine -like '*storage\processing*' -and -not (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue) } | " +
+      "ForEach-Object { Stop-Process -Id $_.ProcessId -Force; $_.ProcessId }";
+    const encerrados = await new Promise((resolve) =>
+      execFile('powershell', ['-NoProfile', '-Command', script], (erro, saida) => resolve(erro ? '' : saida.trim())));
+    if (encerrados) {
+      console.log(`🧹 FFmpeg órfão encerrado (PID ${encerrados.split(/\s+/).join(', ')})`);
+      await new Promise(r => setTimeout(r, 2000)); // Windows solta o arquivo logo depois
+    }
+  }
   const pastaProcessando = path.join(__dirname, '..', UPLOAD_CONFIG.PATHS.PROCESSING);
   if (!(await fs.pathExists(pastaProcessando))) return;
   await fs.ensureDir(pastaImportar);
