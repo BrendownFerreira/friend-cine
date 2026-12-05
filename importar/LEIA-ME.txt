@@ -1,0 +1,4 @@
+Cole aqui os filmes (mkv, mp4, avi, mov, webm...).
+Com o servidor ligado, eles sao convertidos automaticamente
+(na inicializacao e a cada 1 minuto) e aparecem na biblioteca.
+O arquivo sai desta pasta quando a conversao comeca.

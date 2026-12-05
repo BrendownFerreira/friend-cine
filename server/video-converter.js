@@ -1,6 +1,7 @@
 import ffmpeg from 'fluent-ffmpeg';
 import path from 'path';
 import fs from 'fs-extra';
+import { execFile } from 'child_process';
 import { VIDEO_CONFIG, UPLOAD_CONFIG } from '../src/utils/constants.js';
 import logger, { logVideoConversion } from '../src/utils/logger.js';
 import FileManager from './utils/file-manager.js';
@@ -17,6 +18,14 @@ export class VideoConverter {
     this.activeJobs = new Map(); // Jobs ativos com detalhes completos
     this.maxConcurrentJobs = this.config.PROCESSING.MAX_CONCURRENT_JOBS;
     this.io = io; // Socket.io para progresso em tempo real
+
+    // FFmpeg é processo filho: sem isso ele segue convertendo (e travando o arquivo) depois que o servidor fecha.
+    this.ativos = new Set();
+    const encerrar = () => {
+      for (const comando of this.ativos) comando.kill('SIGKILL');
+      process.exit();
+    };
+    for (const sinal of ['SIGINT', 'SIGHUP', 'SIGBREAK', 'SIGTERM']) process.on(sinal, encerrar);
     
     // Inicialização
     this.init();
@@ -25,6 +34,7 @@ export class VideoConverter {
   async init() {
     try {
       await this.validateFFmpeg();
+      await this.detectarNvenc();
       await this.cleanupOrphanedJobs();
       logger.info('🎬 VideoConverter inicializado com sucesso');
     } catch (error) {
@@ -41,6 +51,42 @@ export class VideoConverter {
         timestamp: new Date().toISOString()
       });
     }
+  }
+
+  /**
+   * Testa se a GPU NVIDIA codifica de verdade (o encoder pode existir no FFmpeg sem driver/placa).
+   * Desligue com ENABLE_HARDWARE_ACCELERATION=false.
+   */
+  async detectarNvenc() {
+    this.nvenc = false;
+    if (!this.ffmpegAvailable || process.env.ENABLE_HARDWARE_ACCELERATION === 'false') return;
+    // execFile direto: o fluent-ffmpeg recusa entrada lavfi
+    const testar = (codec) => new Promise((resolve) => {
+      execFile(process.env.FFMPEG_PATH || 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
+        '-i', 'color=black:s=256x256', '-frames:v', '1', '-pix_fmt', 'yuv420p', '-c:v', codec, '-f', 'null', '-'],
+        (erro) => resolve(!erro));
+    });
+    this.nvenc = (await testar('hevc_nvenc')) && (await testar('h264_nvenc'));
+    logger.info(this.nvenc ? '⚡ GPU NVIDIA (NVENC) será usada na conversão' : '🐢 NVENC indisponível: conversão na CPU');
+  }
+
+  /**
+   * Codec e opções de vídeo por tipo de saída, na GPU (NVENC) quando disponível.
+   * tipo: 'master' (HEVC) | 'mp4' (H.264 high) | 'mobile' (H.264 baseline)
+   */
+  opcoesVideo(tipo) {
+    const mkv = this.config.MKV_MASTER;
+    const mp4 = this.config.WEB_STREAMING.MP4;
+    if (this.nvenc) {
+      // -cq ≈ CRF do x264/x265; p5 = bom equilíbrio velocidade/qualidade no NVENC
+      const base = ['-preset p5', '-rc vbr', '-map 0:v:0'];
+      if (tipo === 'master') return { codec: 'hevc_nvenc', opcoes: [...base, `-cq ${mkv.CRF + 1}`, '-tag:v hev1'] };
+      if (tipo === 'mp4') return { codec: 'h264_nvenc', opcoes: [...base, `-cq ${mp4.CRF + 2}`, `-profile:v ${mp4.PROFILE}`, '-movflags +faststart', '-pix_fmt yuv420p'] };
+      return { codec: 'h264_nvenc', opcoes: [...base, '-cq 25', '-profile:v baseline', '-movflags +faststart', '-pix_fmt yuv420p'] };
+    }
+    if (tipo === 'master') return { codec: mkv.VIDEO_CODEC, opcoes: [`-crf ${mkv.CRF}`, `-preset ${mkv.PRESET}`, '-tag:v hev1', '-map 0:v:0'] };
+    if (tipo === 'mp4') return { codec: mp4.VIDEO_CODEC, opcoes: [`-crf ${mp4.CRF}`, `-preset ${mp4.PRESET}`, `-profile:v ${mp4.PROFILE}`, `-level ${mp4.LEVEL}`, '-movflags +faststart', '-map 0:v:0', '-pix_fmt yuv420p'] };
+    return { codec: 'libx264', opcoes: ['-crf 23', '-preset fast', '-profile:v baseline', '-level 3.1', '-movflags +faststart', '-map 0:v:0', '-pix_fmt yuv420p'] };
   }
 
   /**
@@ -200,15 +246,10 @@ export class VideoConverter {
       const qualityProfile = this.config.QUALITY_PROFILES[quality.toUpperCase()];
       const mkvConfig = this.config.MKV_MASTER;
 
+      const video = this.opcoesVideo('master');
       const command = ffmpeg(inputPath)
-        .videoCodec(mkvConfig.VIDEO_CODEC)
-        .outputOptions([
-          `-crf ${mkvConfig.CRF}`,
-          `-preset ${mkvConfig.PRESET}`,
-          `-tag:v hev1`, // Para compatibilidade H.265
-          `-movflags +faststart`,
-          `-map 0:v:0` // Mapear primeiro stream de vídeo
-        ])
+        .videoCodec(video.codec)
+        .outputOptions(video.opcoes)
         .size(`${qualityProfile.width}x${qualityProfile.height}`);
 
       // Mapear TODAS as trilhas de áudio preservando qualidade máxima
@@ -273,20 +314,7 @@ export class VideoConverter {
         .on('start', (commandLine) => {
           logger.info(`🚀 Comando FFmpeg: ${commandLine}`);
         })
-        .on('progress', (progress) => {
-          const percent = Math.round(progress.percent || 0);
-          if (percent % 5 === 0) { // Log a cada 5%
-            logger.info(`📊 Progresso MKV Master: ${percent}%`);
-            
-            // Emitir progresso detalhado da conversão MKV
-            this.emitProgress(fileInfo.fileId, {
-              status: 'converting_master',
-              step: `Convertendo MKV Master: ${percent}%`,
-              progress: 15 + (percent * 0.45), // 15% base + 45% da conversão
-              details: `H.265/HEVC ${quality} - ${percent}% concluído`
-            });
-          }
-        })
+        .on('progress', this.progressoEtapa(fileInfo.fileId, 'converting_master', 'Convertendo MKV Master', 15, 60, metadata))
         .on('end', async () => {
           try {
             logger.info(`✅ Conversão MKV Master concluída: ${outputFileName}`);
@@ -317,6 +345,9 @@ export class VideoConverter {
           logVideoConversion(fileInfo.originalName, outputFileName, false, null, err);
           reject(err);
         })
+        .on('start', () => this.ativos.add(command))
+        .on('end', () => this.ativos.delete(command))
+        .on('error', () => this.ativos.delete(command))
         .run();
     });
   }
@@ -333,8 +364,8 @@ export class VideoConverter {
       const mp4Version = await this.convertToWebMP4(masterInfo, metadata);
       webVersions.push(mp4Version);
 
-      // WebM para navegadores modernos (opcional)
-      try {
+      // WebM (VP9 só na CPU, muito lento em filme longo): só com GERAR_WEBM=true. O MP4 já toca em todo navegador.
+      if (process.env.GERAR_WEBM === 'true') try {
         logger.info('🌐 Gerando versão WebM...');
         const webmVersion = await this.convertToWebM(masterInfo, metadata);
         webVersions.push(webmVersion);
@@ -381,16 +412,8 @@ export class VideoConverter {
       const mp4Config = this.config.WEB_STREAMING.MP4;
 
       const command = ffmpeg(masterInfo.path)
-        .videoCodec(mp4Config.VIDEO_CODEC)
-        .outputOptions([
-          `-crf ${mp4Config.CRF}`,
-          `-preset ${mp4Config.PRESET}`,
-          `-profile:v ${mp4Config.PROFILE}`,
-          `-level ${mp4Config.LEVEL}`,
-          `-movflags +faststart`,
-          `-map 0:v:0`,
-          '-pix_fmt yuv420p' // navegadores só tocam 8-bit 4:2:0
-        ])
+        .videoCodec(this.opcoesVideo('mp4').codec)
+        .outputOptions(this.opcoesVideo('mp4').opcoes) // inclui yuv420p: navegadores só tocam 8-bit 4:2:0
         .videoBitrate(qualityProfile.bitrate)
         .size(`${qualityProfile.width}x${qualityProfile.height}`);
 
@@ -419,12 +442,7 @@ export class VideoConverter {
 
       command
         .output(tempOutputPath)
-        .on('progress', (progress) => {
-          const percent = Math.round(progress.percent || 0);
-          if (percent % 10 === 0) {
-            logger.info(`📊 Progresso MP4 Web: ${percent}%`);
-          }
-        })
+        .on('progress', this.progressoEtapa(masterInfo.fileId, 'generating_web_versions', 'Gerando MP4 web', 60, 72, metadata))
         .on('end', async () => {
           try {
             logger.info(`✅ Conversão MP4 Web concluída: ${outputFileName}`);
@@ -447,6 +465,9 @@ export class VideoConverter {
           await this.cleanup(lockFile, tempOutputPath);
           reject(err);
         })
+        .on('start', () => this.ativos.add(command))
+        .on('end', () => this.ativos.delete(command))
+        .on('error', () => this.ativos.delete(command))
         .run();
     });
   }
@@ -499,12 +520,7 @@ export class VideoConverter {
 
       command
         .output(tempOutputPath)
-        .on('progress', (progress) => {
-          const percent = Math.round(progress.percent || 0);
-          if (percent % 10 === 0) {
-            logger.info(`📊 Progresso WebM: ${percent}%`);
-          }
-        })
+        .on('progress', this.progressoEtapa(masterInfo.fileId, 'generating_web_versions', 'Gerando WebM', 72, 76, metadata))
         .on('end', async () => {
           try {
             logger.info(`✅ Conversão WebM concluída: ${outputFileName}`);
@@ -526,6 +542,9 @@ export class VideoConverter {
           await this.cleanup(lockFile, tempOutputPath);
           reject(err);
         })
+        .on('start', () => this.ativos.add(command))
+        .on('end', () => this.ativos.delete(command))
+        .on('error', () => this.ativos.delete(command))
         .run();
     });
   }
@@ -552,16 +571,8 @@ export class VideoConverter {
       const qualityProfile = this.config.QUALITY_PROFILES[targetQuality.toUpperCase()];
       
       const command = ffmpeg(masterInfo.path)
-        .videoCodec('libx264')
-        .outputOptions([
-          '-crf 23',
-          '-preset fast',
-          '-profile:v baseline',
-          '-level 3.1',
-          '-movflags +faststart',
-          '-map 0:v:0',
-          '-pix_fmt yuv420p'
-        ])
+        .videoCodec(this.opcoesVideo('mobile').codec)
+        .outputOptions(this.opcoesVideo('mobile').opcoes)
         .videoBitrate(qualityProfile.bitrate)
         .size(`${qualityProfile.width}x${qualityProfile.height}`);
 
@@ -579,6 +590,7 @@ export class VideoConverter {
 
       command
         .output(tempOutputPath)
+        .on('progress', this.progressoEtapa(masterInfo.fileId, 'generating_web_versions', 'Gerando versão móvel', 76, 80, metadata))
         .on('end', async () => {
           try {
             logger.info(`✅ Conversão Mobile concluída: ${outputFileName}`);
@@ -600,6 +612,9 @@ export class VideoConverter {
           await this.cleanup(lockFile, tempOutputPath);
           reject(err);
         })
+        .on('start', () => this.ativos.add(command))
+        .on('end', () => this.ativos.delete(command))
+        .on('error', () => this.ativos.delete(command))
         .run();
     });
   }
@@ -914,6 +929,31 @@ export class VideoConverter {
   }
 
   // Método auxiliar para atualizar progresso e estado interno
+  /**
+   * Handler de 'progress' do fluent-ffmpeg que mapeia 0-100% da etapa para [inicio, fim] do job
+   * e grava em activeJobs (o polling da fila lê dali; só emitir pelo socket não bastava).
+   */
+  progressoEtapa(fileId, status, rotulo, inicio, fim, metadata) {
+    let ultimo = -1;
+    return (progress) => {
+      let percent = progress.percent;
+      if (!(percent >= 0) && progress.timemark && metadata?.video?.duration) {
+        const [h, m, seg] = progress.timemark.split(':').map(Number);
+        percent = ((h * 3600 + m * 60 + seg) / metadata.video.duration) * 100;
+      }
+      percent = Math.min(100, Math.max(0, Math.floor(percent || 0)));
+      if (percent === ultimo) return; // um evento por ponto percentual
+      ultimo = percent;
+      if (percent % 10 === 0) logger.info(`📊 ${rotulo}: ${percent}%`);
+      this.updateJobProgress(fileId, {
+        status,
+        step: `${rotulo}: ${percent}%`,
+        progress: Math.round((inicio + (fim - inicio) * percent / 100) * 10) / 10,
+        details: progress.currentFps ? `${progress.currentFps} fps` : undefined
+      });
+    };
+  }
+
   updateJobProgress(fileId, updateData) {
     const job = this.activeJobs.get(fileId);
     if (job) {

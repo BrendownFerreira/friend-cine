@@ -75,23 +75,21 @@ const videoConverter = new VideoConverter(io);
 
 // Configuração do multer para upload de vídeos
 // Configuração melhorada do multer
+const uploadDir = process.env.UPLOAD_PATH || path.join(__dirname, '../public/videos');
+
+// Nome seguro e único: `${Date.now()}_nome_sem_acentos.ext` (o fileId do frontend vem do prefixo)
+const nomeSeguro = (original) => `${Date.now()}_${original
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '') // Remover acentos
+  .replace(/[^a-zA-Z0-9.-]/g, '_') // Apenas caracteres seguros
+  .toLowerCase()}`;
+
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    const uploadDir = process.env.UPLOAD_PATH || path.join(__dirname, '../public/videos');
     fs.ensureDirSync(uploadDir);
     cb(null, uploadDir);
   },
-  filename: (req, file, cb) => {
-    // Gerar nome seguro do arquivo
-    const safeName = file.originalname
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '') // Remover acentos
-      .replace(/[^a-zA-Z0-9.-]/g, '_') // Apenas caracteres seguros
-      .toLowerCase();
-    
-    const uniqueName = `${Date.now()}_${safeName}`;
-    cb(null, uniqueName);
-  }
+  filename: (req, file, cb) => cb(null, nomeSeguro(file.originalname))
 });
 
 const upload = multer({ 
@@ -655,6 +653,71 @@ if (await fs.pathExists(astroEntry)) {
   console.warn('⚠️ dist/ não encontrado: rode "npm run build" para servir o site nesta porta.');
 }
 
+// Pasta "importar/": filmes colados aqui entram na conversão sem passar pelo upload do navegador.
+const pastaImportar = path.join(__dirname, '../importar');
+const extensaoVideo = /\.(mp4|webm|ogg|avi|mov|wmv|flv|mkv)$/i;
+let importando = false;
+
+// Vídeo parado em storage/processing ao ligar = conversão interrompida (servidor fechado no meio).
+// Volta para importar/ e é convertido de novo.
+async function recuperarInterrompidos() {
+  const pastaProcessando = path.join(__dirname, '..', UPLOAD_CONFIG.PATHS.PROCESSING);
+  if (!(await fs.pathExists(pastaProcessando))) return;
+  await fs.ensureDir(pastaImportar);
+  for (const nome of await fs.readdir(pastaProcessando)) {
+    if (!extensaoVideo.test(nome)) continue;
+    const destino = path.join(pastaImportar, nome.replace(/^\d+_/, ''));
+    try {
+      await fs.move(path.join(pastaProcessando, nome), destino);
+      console.log(`♻️ Conversão interrompida volta para importar/: ${nome}`);
+    } catch (erro) {
+      console.error(`❌ Não foi possível recuperar ${nome}:`, erro.message);
+    }
+  }
+}
+
+async function importarPasta() {
+  if (importando) return; // um de cada vez: a fila converte em sequência
+  importando = true;
+  try {
+    await fs.ensureDir(pastaImportar);
+    await fs.ensureDir(uploadDir);
+    for (const nome of await fs.readdir(pastaImportar)) {
+      if (!extensaoVideo.test(nome)) continue;
+      const origem = path.join(pastaImportar, nome);
+      // Arquivo ainda sendo colado: tamanho muda ou o Windows trava o move. Fica para a próxima rodada.
+      const tamanho = (await fs.stat(origem)).size;
+      await new Promise(r => setTimeout(r, 5000));
+      if (!(await fs.pathExists(origem)) || (await fs.stat(origem)).size !== tamanho) continue;
+      const fileName = nomeSeguro(nome);
+      const destino = path.join(uploadDir, fileName);
+      try {
+        await fs.move(origem, destino);
+      } catch {
+        continue;
+      }
+      console.log(`📥 Importando da pasta: ${nome}`);
+      try {
+        await videoConverter.processVideo({
+          fileId: path.parse(fileName).name,
+          fileName,
+          originalName: nome,
+          path: destino,
+          uploadedAt: Date.now(),
+          size: tamanho
+        });
+        console.log(`✅ Importado e convertido: ${nome}`);
+      } catch (erro) {
+        console.error(`❌ Falha ao converter ${nome} (o original foi para public/videos):`, erro.message);
+      }
+    }
+  } catch (erro) {
+    console.error('❌ Erro ao ler a pasta importar/:', erro.message);
+  } finally {
+    importando = false;
+  }
+}
+
 // Middleware global de tratamento de erros (deve ser registrado após as rotas)
 app.use(handleMulterError);
 
@@ -666,5 +729,9 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`📁 Pasta de vídeos: ${path.join(__dirname, '../public/videos')}`);
   console.log(`🏠 Neste PC:     http://localhost:${PORT}`);
   ipsLan.forEach(ip => console.log(`🌐 Na rede local: http://${ip}:${PORT}`));
+  console.log(`📥 Filmes colados em ${pastaImportar} são convertidos automaticamente.`);
   console.log(`🚀 Pronto para receber conexões!`);
+  // Espera o VideoConverter detectar FFmpeg/GPU antes da primeira importação
+  setTimeout(() => recuperarInterrompidos().finally(importarPasta), 10000);
+  setInterval(importarPasta, 60000);
 });

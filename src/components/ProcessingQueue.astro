@@ -155,22 +155,17 @@
       }
 
       // Atualizar lista de jobs
+      // O servidor é a fonte da verdade; o socket só adianta entre um polling e outro.
       this.processingList.innerHTML = jobs.map(job => {
-        const existingJob = this.currentJobs.get(job.fileId);
-        const progress = existingJob?.progress || 0;
-        
-        return this.createJobElement(job, progress);
+        const progress = Math.max(job.progress || 0, this.currentJobs.get(job.fileId)?.progress || 0);
+        return this.createJobElement({ ...job, progress }, progress);
       }).join('');
 
-      // Atualizar mapa de jobs atuais
+      const ids = new Set(jobs.map(j => j.fileId));
+      for (const id of this.currentJobs.keys()) if (!ids.has(id)) this.currentJobs.delete(id);
       jobs.forEach(job => {
-        if (!this.currentJobs.has(job.fileId)) {
-          this.currentJobs.set(job.fileId, {
-            ...job,
-            progress: 0,
-            step: 'Iniciando...'
-          });
-        }
+        const atual = this.currentJobs.get(job.fileId);
+        this.currentJobs.set(job.fileId, { ...atual, ...job, progress: Math.max(job.progress || 0, atual?.progress || 0) });
       });
     }
 

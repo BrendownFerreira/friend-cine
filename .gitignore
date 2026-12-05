@@ -305,3 +305,7 @@ ffprobe-*
 
 # Scripts de migração executados
 migrations/executed/
+
+# Pasta de importação (filmes colados direto no servidor)
+importar/*
+!importar/LEIA-ME.txt

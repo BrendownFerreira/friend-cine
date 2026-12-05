@@ -7,10 +7,9 @@ if not exist node_modules (
   echo Primeira vez? Rodando instalar.bat...
   call instalar.bat || exit /b 1
 )
-if not exist dist\server\entry.mjs (
-  echo Gerando o site...
-  call npx astro build || (pause & exit /b 1)
-)
+rem Sempre regera o site (leva segundos) para nunca rodar uma versao velha do frontend
+echo Gerando o site...
+call npx astro build >nul || (call npx astro build & pause & exit /b 1)
 
 set NODE_ENV=production
 echo.
