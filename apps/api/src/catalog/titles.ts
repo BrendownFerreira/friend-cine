@@ -1,6 +1,8 @@
 import { routes, type EpisodeListItem } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import type { z } from 'zod';
+import type { Db } from '../db/index.js';
 import { recordActivity } from '../activity.js';
 import { requireActor } from '../actor.js';
 import { AppError } from '../errors.js';
@@ -20,6 +22,19 @@ function imageRel(input: string | null, size: 'w500' | 'w1280'): string | null {
   const own = OWN_URL.exec(input);
   if (own) return own[1]!;
   throw new AppError('VALIDATION', 'Caminho de imagem inválido', 400);
+}
+
+/** Insere um título novo (normaliza as imagens; caminho inválido → 400 e nada gravado); devolve o id. */
+export function insertTitle(db: Db, b: z.infer<typeof routes.createTitle.body>): number {
+  const poster = imageRel(b.posterPath ?? null, 'w500');
+  const backdrop = imageRel(b.backdropPath ?? null, 'w1280');
+  const now = new Date().toISOString();
+  return Number(db.prepare(
+    `INSERT INTO titles (kind, name, original_name, year, overview, poster_path, backdrop_path, genres,
+                         tmdb_id, tmdb_kind, runtime, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(b.kind, b.name, b.originalName ?? null, b.year ?? null, b.overview ?? null, poster, backdrop,
+    JSON.stringify(b.genres ?? []), b.tmdbId ?? null, b.tmdbKind ?? null, b.runtime ?? null, now, now).lastInsertRowid);
 }
 
 const group = (kind: string) => (kind === 'movie' || kind === 'other' ? 'single' : 'episodic');
@@ -105,16 +120,8 @@ export function titleRoutes(app: FastifyInstance) {
   }, async (req) => {
     const actor = requireActor(req);
     const b = req.body;
-    const poster = imageRel(b.posterPath ?? null, 'w500');
-    const backdrop = imageRel(b.backdropPath ?? null, 'w1280');
-    const now = new Date().toISOString();
     return db.transaction(() => {
-      const id = Number(db.prepare(
-        `INSERT INTO titles (kind, name, original_name, year, overview, poster_path, backdrop_path, genres,
-                             tmdb_id, tmdb_kind, runtime, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(b.kind, b.name, b.originalName ?? null, b.year ?? null, b.overview ?? null, poster, backdrop,
-        JSON.stringify(b.genres ?? []), b.tmdbId ?? null, b.tmdbKind ?? null, b.runtime ?? null, now, now).lastInsertRowid);
+      const id = insertTitle(db, b);
       const out = titleOut(getTitleRow(id)!);
       recordActivity(db, {
         actor, entity: 'title', entityId: id, action: 'create', before: null, after: out,

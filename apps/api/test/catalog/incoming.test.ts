@@ -1,0 +1,190 @@
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Db } from '../../src/db/index.js';
+import { insertIncoming, suggestFromFilename } from '../../src/catalog/incoming-store.js';
+import { closeApps, makeApp, seedEpisode, seedMovie } from './helpers.js';
+
+// ready() antes: a varredura inicial apaga linhas de importar/ sem arquivo, e os testes as criam depois
+const mkApp = async (...a: Parameters<typeof makeApp>) => {
+  const t = await makeApp(...a);
+  await t.app.ready();
+  return t;
+};
+
+afterEach(closeApps);
+
+const IN = '/api/v1/incoming';
+
+/** Cria o arquivo em disco e a linha de entrada. */
+function addIncoming(db: Db, dataDir: string, rel: string, name = path.basename(rel), content = 'video') {
+  const abs = path.join(dataDir, rel);
+  mkdirSync(path.dirname(abs), { recursive: true });
+  writeFileSync(abs, content);
+  return insertIncoming(db, { path: rel, originalName: name, size: content.length, ...suggestFromFilename(name) });
+}
+const count = (db: Db, table: string) => (db.prepare(`SELECT COUNT(*) n FROM ${table}`).get() as { n: number }).n;
+
+const tmdbFetch = (results: unknown[] | 'erro') =>
+  vi.fn(async () => (results === 'erro' ? new Response('x', { status: 500 }) : new Response(JSON.stringify({ results }))));
+const hit = { id: 438631, title: 'Duna', original_title: 'Dune', release_date: '2021-09-15', overview: 'o', poster_path: '/p.jpg' };
+
+describe('listIncoming', () => {
+  it('sem chave: sugestão do nome e tmdb null; pagina por id', async () => {
+    const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0 });
+    addIncoming(db, dataDir, 'importar/Duna.2021.mkv');
+    addIncoming(db, dataDir, 'importar/Dark.S01E02.mkv');
+    const res = await app.inject({ url: `${IN}?pageSize=1&page=2` });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.total).toBe(2);
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0]).toMatchObject({ filename: 'Dark.S01E02.mkv', suggestedKind: 'series', suggestion: { season: 1, episode: 2, tmdb: null } });
+  });
+  it('com chave: busca no TMDB (filme/tv), devolve e grava', async () => {
+    const fetch = tmdbFetch([hit]);
+    const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0, fetch: fetch as never }, { TMDB_API_KEY: 'k' });
+    addIncoming(db, dataDir, 'importar/Duna.2021.mkv');
+    const res = await app.inject({ url: IN });
+    expect(res.json().items[0].suggestion.tmdb).toMatchObject({ tmdbId: 438631, name: 'Duna', tmdbKind: 'movie' });
+    expect(String((fetch.mock.calls as unknown[][])[0]![0])).toContain('/search/movie');
+    const saved = JSON.parse((db.prepare('SELECT suggestion s FROM incoming_files').get() as { s: string }).s);
+    expect(saved.tmdb.tmdbId).toBe(438631);
+  });
+  it('TMDB falhando não derruba a lista', async () => {
+    const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0, fetch: tmdbFetch('erro') as never }, { TMDB_API_KEY: 'k' });
+    addIncoming(db, dataDir, 'importar/Duna.2021.mkv');
+    const res = await app.inject({ url: IN });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items[0].suggestion.tmdb).toBeNull();
+  });
+});
+
+describe('classifyIncoming', () => {
+  const classify = (app: import('fastify').FastifyInstance, id: number, payload: unknown, headers?: Record<string, string>) =>
+    app.inject({ method: 'POST', url: `${IN}/${id}/classify`, headers, payload: payload as never });
+
+  it('filme com título novo: move o arquivo, cria fonte e 5 versões, apaga a entrada, atividade e gancho', async () => {
+    const onSourceCreated = vi.fn();
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0, hooks: { onSourceCreated } });
+    const id = addIncoming(db, dataDir, 'importar/Duna.2021.MKV');
+    const res = await classify(app, id, { newTitle: { kind: 'movie', name: 'Duna', year: 2021, posterPath: '/p.jpg' } }, actorHeaders);
+    expect(res.statusCode).toBe(200);
+    const p = res.json();
+    expect(p).toMatchObject({ episodeId: null });
+    const src = db.prepare('SELECT * FROM sources').get() as { id: number; role: string; path: string; size: number; playable_id: number };
+    expect(src).toMatchObject({ role: 'original', path: `originals/${p.id}/${src.id}.mkv`, size: 5, playable_id: p.id });
+    expect(existsSync(path.join(dataDir, src.path))).toBe(true);
+    expect(existsSync(path.join(dataDir, 'importar/Duna.2021.MKV'))).toBe(false);
+    expect(db.prepare('SELECT slot, state, source_id s FROM versions ORDER BY id').all()).toEqual([
+      { slot: 'original', state: 'queued', s: src.id }, { slot: '2160p', state: 'off', s: null },
+      { slot: '1080p', state: 'off', s: null }, { slot: '720p', state: 'off', s: null }, { slot: '360p', state: 'off', s: null },
+    ]);
+    expect(count(db, 'incoming_files')).toBe(0);
+    expect(db.prepare('SELECT entity, action, entity_id e, actor, summary FROM activity').all()).toEqual([
+      { entity: 'incoming', action: 'classify', e: id, actor: 'Ana', summary: 'Arquivo "Duna.2021.MKV" classificado em "Duna"' },
+    ]);
+    expect(db.prepare('SELECT poster_path p FROM titles').get()).toEqual({ p: 'tmdb/w500/p.jpg' });
+    expect(onSourceCreated).toHaveBeenCalledWith({ id: src.id, playableId: p.id, role: 'original', slot: null });
+  });
+
+  it('episódio com titleId: cria temporada e episódio; o segundo reaproveita a temporada', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const { titleId } = seedEpisode(db, { season: 1, episode: 9, withPlayable: false });
+    db.prepare('DELETE FROM seasons').run();
+    const a = addIncoming(db, dataDir, 'importar/a.mp4');
+    const b = addIncoming(db, dataDir, 'importar/b.mp4');
+    const r1 = await classify(app, a, { titleId, seasonNumber: 2, episodeNumber: 1 }, actorHeaders);
+    const r2 = await classify(app, b, { titleId, seasonNumber: 2, episodeNumber: 2 }, actorHeaders);
+    expect([r1.statusCode, r2.statusCode]).toEqual([200, 200]);
+    expect(r1.json().episodeId).not.toBeNull();
+    expect(count(db, 'seasons')).toBe(1);
+    expect(db.prepare('SELECT number FROM episodes ORDER BY number').all()).toEqual([{ number: 1 }, { number: 2 }]);
+    expect(count(db, 'playables')).toBe(2);
+    expect(db.prepare('SELECT path FROM sources ORDER BY id').all()).toEqual([
+      { path: `originals/${r1.json().id}/1.mp4` }, { path: `originals/${r2.json().id}/2.mp4` },
+    ]);
+  });
+  it('episódio já existente sem playable reaproveita o episódio e cria o playable', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const { titleId, episodeId } = seedEpisode(db, { withPlayable: false });
+    const id = addIncoming(db, dataDir, 'importar/a');
+    const res = await classify(app, id, { titleId, seasonNumber: 1, episodeNumber: 1 }, actorHeaders);
+    expect(res.json().episodeId).toBe(episodeId);
+    expect(count(db, 'episodes')).toBe(1);
+    expect((db.prepare('SELECT path FROM sources').get() as { path: string }).path).toMatch(/\.mkv$/);
+  });
+  it('400 quando série/anime não traz temporada e episódio (nada gravado)', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const id = addIncoming(db, dataDir, 'importar/a.mkv');
+    for (const body of [{ newTitle: { kind: 'series', name: 'X' } }, { newTitle: { kind: 'anime', name: 'X' }, seasonNumber: 1 }]) {
+      const res = await classify(app, id, body, actorHeaders);
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error.code).toBe('VALIDATION');
+    }
+    expect(count(db, 'titles')).toBe(0);
+    expect(count(db, 'incoming_files')).toBe(1);
+  });
+  it('400 com titleId e newTitle juntos; 404 com titleId inexistente', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const id = addIncoming(db, dataDir, 'importar/a.mkv');
+    expect((await classify(app, id, { titleId: 1, newTitle: { kind: 'movie', name: 'X' } }, actorHeaders)).statusCode).toBe(400);
+    expect((await classify(app, id, { titleId: 99 }, actorHeaders)).statusCode).toBe(404);
+  });
+  it('409 quando o playable já tem original; nada muda', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const { titleId } = seedMovie(db);
+    const id = addIncoming(db, dataDir, 'importar/a.mkv');
+    const res = await classify(app, id, { titleId }, actorHeaders);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe('CONFLICT');
+    expect(count(db, 'incoming_files')).toBe(1);
+    expect(existsSync(path.join(dataDir, 'importar/a.mkv'))).toBe(true);
+  });
+  it('playable reaproveitado sem original: a original volta a queued com a nova fonte', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const { titleId, playableId, sourceId } = seedMovie(db);
+    db.prepare('DELETE FROM sources WHERE id = ?').run(sourceId);
+    const id = addIncoming(db, dataDir, 'importar/a.mkv');
+    expect((await classify(app, id, { titleId }, actorHeaders)).json().id).toBe(playableId);
+    const src = db.prepare('SELECT id FROM sources').get() as { id: number };
+    expect(db.prepare(`SELECT state, source_id s FROM versions WHERE slot = 'original'`).get()).toEqual({ state: 'queued', s: src.id });
+    expect(count(db, 'versions')).toBe(5);
+  });
+  it('409 com arquivo sumido e nada gravado', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const id = addIncoming(db, dataDir, 'importar/a.mkv');
+    rmSync(path.join(dataDir, 'importar/a.mkv'));
+    const res = await classify(app, id, { newTitle: { kind: 'movie', name: 'X' } }, actorHeaders);
+    expect(res.statusCode).toBe(409);
+    for (const t of ['titles', 'playables', 'sources', 'versions', 'activity']) expect(count(db, t), t).toBe(0);
+    expect(count(db, 'incoming_files')).toBe(1);
+  });
+  it('404 e 400 sem ator', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const id = addIncoming(db, dataDir, 'importar/a.mkv');
+    expect((await classify(app, 999, { titleId: 1 }, actorHeaders)).statusCode).toBe(404);
+    expect((await classify(app, id, { newTitle: { kind: 'movie', name: 'X' } })).statusCode).toBe(400);
+    expect(count(db, 'titles')).toBe(0);
+  });
+});
+
+describe('discardIncoming', () => {
+  it('apaga arquivo e linha e grava atividade', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const id = addIncoming(db, dataDir, 'importar/a.mkv');
+    const res = await app.inject({ method: 'DELETE', url: `${IN}/${id}`, headers: actorHeaders });
+    expect(res.json()).toEqual({ ok: true });
+    expect(existsSync(path.join(dataDir, 'importar/a.mkv'))).toBe(false);
+    expect(count(db, 'incoming_files')).toBe(0);
+    expect(db.prepare('SELECT entity, action, entity_id e FROM activity').all()).toEqual([{ entity: 'incoming', action: 'discard', e: id }]);
+  });
+  it('arquivo já ausente não é erro; 404; 400 sem ator', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const id = insertIncoming(db, { path: 'importar/some.mkv', originalName: 'some.mkv', size: 1, ...suggestFromFilename('some.mkv') });
+    expect((await app.inject({ method: 'DELETE', url: `${IN}/${id}` })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'DELETE', url: `${IN}/${id}`, headers: actorHeaders })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'DELETE', url: `${IN}/${id}`, headers: actorHeaders })).statusCode).toBe(404);
+    expect(dataDir).toBeTruthy();
+  });
+});

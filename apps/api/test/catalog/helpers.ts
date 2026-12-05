@@ -17,10 +17,10 @@ export async function closeApps() {
 
 export interface TestApp { app: FastifyInstance; db: Db; dataDir: string; actorHeaders: Record<string, string> }
 
-export async function makeApp(opts: CatalogOptions = {}): Promise<TestApp> {
+export async function makeApp(opts: CatalogOptions = {}, env: Record<string, string> = {}): Promise<TestApp> {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'fc-catalog-'));
   const db = openDb(':memory:');
-  const app = await buildApp({ config: loadConfig({ DATA_DIR: dataDir, LOG_LEVEL: 'silent' }), db });
+  const app = await buildApp({ config: loadConfig({ DATA_DIR: dataDir, LOG_LEVEL: 'silent', ...env }), db });
   app.addHook('onClose', async () => rmSync(dataDir, { recursive: true, force: true }));
   await app.register(catalogPlugin, opts);
   opened.push(app);

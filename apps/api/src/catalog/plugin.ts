@@ -5,6 +5,8 @@ import { tmdbRoutes } from '../tmdb/routes.js';
 import { activityRoutes } from './activity.js';
 import { deleteRoutes } from './delete.js';
 import { imageRoutes } from './images.js';
+import { incomingRoutes } from './incoming.js';
+import { createImportScanner } from './scanner.js';
 import { titleRoutes } from './titles.js';
 
 export interface CatalogHooks {
@@ -43,4 +45,25 @@ export const catalogPlugin: FastifyPluginAsync<CatalogOptions> = async (app, opt
   activityRoutes(app);
   tmdbRoutes(app, ctx.tmdb);
   imageRoutes(app, { dataDir: ctx.dataDir, fetch: opts.fetch });
+  incomingRoutes(app, ctx);
+
+  const scanner = createImportScanner(ctx, app.log);
+  let scanning = false;
+  const scan = async () => {
+    if (scanning) return; // sem sobrepor passadas
+    scanning = true;
+    try {
+      await scanner.scan();
+    } catch (err) {
+      app.log.warn({ err }, 'Falha na varredura da pasta de importação');
+    } finally {
+      scanning = false;
+    }
+  };
+  app.addHook('onReady', scan);
+  const interval = opts.scanIntervalMs ?? 10_000;
+  if (interval > 0) {
+    const timer = setInterval(scan, interval).unref();
+    app.addHook('onClose', async () => clearInterval(timer));
+  }
 };
