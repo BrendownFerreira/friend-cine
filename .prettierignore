@@ -1,0 +1,7 @@
+legacy/
+data/
+build/
+dist/
+.svelte-kit/
+package-lock.json
+.superpowers/

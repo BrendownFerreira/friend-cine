@@ -3,7 +3,6 @@ node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-package-lock.json
 
 # Environment Variables
 .env
@@ -326,3 +325,16 @@ legacy/logs/security/*
 legacy/logs/conversions/*
 legacy/logs/uploads/*
 legacy/storage/
+
+# Friend Cine 3 (monorepo)
+data/
+apps/*/build
+apps/*/dist
+.svelte-kit/
+CLAUDE.md
+.claude/
+AGENTS.md
+.superpowers/
+/*.mkv
+/*.mp4
+legacy/package-lock.json
