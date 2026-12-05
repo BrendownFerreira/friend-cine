@@ -23,8 +23,8 @@ await app.register(catalogPlugin, {
 
 | Gancho | Quando | Contrato |
 |---|---|---|
-| `beforeDeleteMedia({ playableIds, sourceIds })` | antes de apagar título/playable (`playableIds`) ou fonte e troca de original (`sourceIds`, `playableIds: []`) | async; cancelar os jobs e **esperar o processo terminar**. Se lançar, nada é apagado. |
-| `onSourceCreated({ id, playableId, role, slot })` | depois do commit de classificar, upload custom e troca de original | síncrono; erro só gera aviso no log. |
+| `beforeDeleteMedia({ playableIds, sourceIds })` | antes de apagar título/playable (`playableIds`) ou fonte e troca de original (`sourceIds`, `playableIds: []`) | async; cancelar os jobs e **esperar o processo terminar**, **sem apagar arquivos** (o catálogo ainda pode desistir com 409 depois do gancho; ele mesmo remove a mídia derivada após o commit). Se lançar, nada é apagado. |
+| `onSourceCreated({ id, playableId, role, slot, reactivate? })` | depois do commit de classificar, upload custom e troca de original | síncrono; erro só gera aviso no log. Na troca, `reactivate` lista as posições geradas que ficaram `queued` e precisam de job. |
 | `onPlayablesDeleted(ids)` | depois do commit de apagar título/playable | síncrono; erro só gera aviso no log. |
 
 ## Rotas
@@ -66,13 +66,14 @@ sumiu → 404), devolve cada arquivo de fonte para `incoming_files` com o mesmo 
 posições ativas ligadas à antiga, devolve o arquivo antigo para a entrada, apaga a fonte (o gatilho desliga as versões), insere
 a nova e põe `original` + as posições guardadas em `queued` → remove `media/<p>/<antiga>` → `onSourceCreated`.
 
-**Upload custom** (tus com `slot`): posição já ocupada → 409 na criação. No fim, se o estado mudou (playable sumiu, posição
+**Upload custom** (tus com `slot`): posição já ocupada por custom, ou ativa com versão gerada (desative antes) → 409 na criação. No fim, se o estado mudou (playable sumiu, posição
 ocupada), o arquivo vira item de entrada em vez de se perder.
 
 ## Decisões
 
 - Caminhos no banco são relativos com `/`: fontes e entrada a `DATA_DIR`, imagens a `DATA_DIR/images`. Todo caminho vindo de
-  entrada ou do banco passa por `resolveInside` (recusa `..`, absoluto e a própria base).
+  entrada ou do banco que é escrito, movido ou apagado passa por `resolveInside` (recusa `..`, absoluto e a própria base);
+  `/images/*` tem checagem equivalente própria. A atividade não grava caminhos de disco.
 - O SQLite reaproveita ids apagados: o destino `originals/<p>/<s>.<ext>` ganha `-2`, `-3`… se já existir (um arquivo devolvido
   à entrada pode estar lá).
 - Cache do TMDB em memória (24 h, 500 entradas); imagens em disco.
@@ -88,3 +89,9 @@ ocupada), o arquivo vira item de entrada em vez de se perder.
 - `DATA_DIR/importar` em outro disco (junção) faz o classify responder 409 (`EXDEV`); mover entre discos não é feito.
 - No Linux/macOS não há trava obrigatória de arquivo: só a estabilidade do tamanho entre duas passadas protege cópia em andamento.
 - Parser: `Show S2 - 2019` vira episódio 2019 (com a coordenação).
+- Se o registro do fim de um upload tus falhar (raro: o próprio desvio para a entrada falhou), `incoming/<id>` fica sem linha
+  e a expiração do tus não o limpa (upload completo). Falta registrar na inicialização os arquivos de `incoming/` sem linha.
+- `listTitles` faz uma consulta e dois `stat` por título (até 200 por página); trocar por uma consulta com `ROW_NUMBER()`
+  se pesar.
+- A mídia aceita `sources.path` absoluto; `returnSourceToIncoming` só devolve caminhos relativos a `DATA_DIR`. Importa só se a
+  migração do legado gravar caminho absoluto.

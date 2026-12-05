@@ -89,6 +89,13 @@ describe('upload tus: criação', () => {
 });
 
 describe('upload tus: protocolo', () => {
+  it('posição gerada ativa (não custom) → 409 na criação', async () => {
+    const { db, create } = await mk();
+    const { playableId } = seedMovie(db);
+    db.prepare(`UPDATE versions SET state = 'processing', origin = 'generated' WHERE playable_id = ? AND slot = '720p'`).run(playableId);
+    const res = await create({ filename: 'a.mkv', playableId: String(playableId), slot: '720p' }, 3);
+    expect(res.status).toBe(409);
+  });
   it('OPTIONS, HEAD e DELETE respondem pelo tus', async () => {
     const { base, create, send } = await mk();
     expect((await fetch(`${base}/uploads`, { method: 'OPTIONS', headers: { 'Tus-Resumable': '1.0.0' } })).status).toBe(204);
@@ -188,6 +195,9 @@ describe('upload tus: fim', () => {
     expect(existsSync(path.join(dataDir, 'media', String(playableId), String(oldId)))).toBe(false);
     expect(order).toEqual(['before', 'created']);
     expect(hooks.beforeDeleteMedia).toHaveBeenCalledWith({ playableIds: [], sourceIds: [oldId] });
+    expect(hooks.onSourceCreated).toHaveBeenCalledWith({ id: nova.id, playableId, role: 'original', slot: null, reactivate: ['1080p', '720p'] });
+    const act = rows<{ before: string; after: string }>(db, `SELECT before, after FROM activity WHERE action = 'replace'`)[0]!;
+    expect(act.before + act.after).not.toContain('originals/');
     expect(rows(db, `SELECT action FROM activity WHERE action = 'replace'`)).toHaveLength(1);
   });
 

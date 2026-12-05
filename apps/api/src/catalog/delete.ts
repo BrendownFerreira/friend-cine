@@ -22,7 +22,7 @@ import { resolveInside } from './paths.js';
 
 interface SourceRow { id: number; playable_id: number; role: 'original' | 'custom'; slot: string | null; path: string; size: number }
 
-const toSourceInfo = (s: SourceRow) => ({ id: s.id, playableId: s.playable_id, role: s.role, slot: s.slot, path: s.path, size: s.size });
+const toSourceInfo = (s: SourceRow) => ({ id: s.id, playableId: s.playable_id, role: s.role, slot: s.slot, size: s.size });
 
 export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
   const { db, dataDir, hooks } = ctx;
@@ -139,7 +139,8 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
     await hooks.beforeDeleteMedia?.({ playableIds: [], sourceIds: [row.id] });
     orConflict('Já existe um arquivo com esse caminho na entrada', () => db.transaction(() => {
       // outro pedido pode ter apagado a fonte durante o gancho
-      if (!db.prepare('SELECT 1 FROM sources WHERE id = ?').get(row.id)) throw notFound('Fonte');
+      // o SQLite reaproveita ids: confere o path para não apagar uma fonte nova com o mesmo id
+      if (!db.prepare('SELECT 1 FROM sources WHERE id = ? AND path = ?').get(row.id, row.path)) throw notFound('Fonte');
       giveBack(req, row);
       db.prepare('DELETE FROM sources WHERE id = ?').run(row.id);
       recordActivity(db, {

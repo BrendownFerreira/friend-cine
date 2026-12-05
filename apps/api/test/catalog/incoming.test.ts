@@ -178,6 +178,15 @@ describe('classifyIncoming', () => {
     expect(db.prepare(`SELECT state, source_id s FROM versions WHERE slot = 'original'`).get()).toEqual({ state: 'queued', s: src.id });
     expect(count(db, 'versions')).toBe(5);
   });
+  it('gancho onSourceCreated que lança não derruba o classify; atividade sem caminho de disco', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ hooks: { onSourceCreated: () => { throw new Error('x'); } } });
+    const id = addIncoming(db, dataDir, 'importar/a.mkv');
+    const res = await classify(app, id, { newTitle: { kind: 'movie', name: 'A' } }, actorHeaders);
+    expect(res.statusCode).toBe(200);
+    const act = db.prepare(`SELECT before FROM activity WHERE action = 'classify'`).get() as { before: string };
+    expect(JSON.parse(act.before)).toEqual({ id, filename: 'a.mkv', size: 5 });
+  });
+
   it('id reaproveitado depois de apagar não sobrescreve o arquivo devolvido à entrada', async () => {
     const { app, db, dataDir, actorHeaders } = await mkApp();
     const classify = (id: number, name: string) => app.inject({

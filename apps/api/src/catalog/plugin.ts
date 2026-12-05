@@ -11,12 +11,17 @@ import { createImportScanner } from './scanner.js';
 import { titleRoutes } from './titles.js';
 
 export interface CatalogHooks {
-  /** a fila (sessão mídia) cancela os jobs dos playables e espera os processos terminarem */
+  /**
+   * a fila (sessão mídia) cancela os jobs e espera os processos terminarem. NÃO apaga arquivos: o catálogo ainda pode
+   * desistir (409) depois do gancho, e quem remove a mídia derivada é ele, depois do commit.
+   */
   beforeDeleteMedia?(target: { playableIds: number[]; sourceIds: number[] }): Promise<void>;
   /** a sala encerra as salas desses playables */
   onPlayablesDeleted?(playableIds: number[]): void;
-  /** a mídia enfileira o probe da fonte nova */
-  onSourceCreated?(source: { id: number; playableId: number; role: 'original' | 'custom'; slot: string | null }): void;
+  /** a mídia enfileira o probe da fonte nova; `reactivate`: posições que a troca de original deixou em `queued` */
+  onSourceCreated?(source: {
+    id: number; playableId: number; role: 'original' | 'custom'; slot: string | null; reactivate?: string[];
+  }): void;
 }
 
 export interface CatalogOptions {

@@ -9,6 +9,7 @@ import { recordActivity } from '../activity.js';
 import { originalDestination } from '../catalog/originals.js';
 import { insertIncoming, returnSourceToIncoming, suggestFromFilename } from '../catalog/incoming-store.js';
 import { resolveInside } from '../catalog/paths.js';
+import { VIDEO_EXT } from '../catalog/scanner.js';
 import type { CatalogContext } from '../catalog/plugin.js';
 import { AppError } from '../errors.js';
 
@@ -34,6 +35,10 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
     db.prepare(`SELECT id, playable_id, path, size FROM sources WHERE playable_id = ? AND role = 'original'`).get(playableId) as SourceRow | undefined;
   const customAt = (playableId: number, slot: string) =>
     !!db.prepare(`SELECT 1 FROM sources WHERE playable_id = ? AND role = 'custom' AND slot = ?`).get(playableId, slot);
+  // posição gerada ativa: o job da mídia gravaria `ready` na linha que viraria custom
+  const slotBusy = (playableId: number, slot: string) =>
+    !!db.prepare(`SELECT 1 FROM versions WHERE playable_id = ? AND slot = ? AND state <> 'off' AND origin IS NOT 'custom'`).get(playableId, slot);
+  const BUSY = 'Essa posição está ativa com versão gerada; desative-a antes de enviar um arquivo próprio';
 
   /** Valida o que dá para validar já na criação; no fim o estado é conferido de novo. */
   function check(m: UploadMetadata) {
@@ -43,6 +48,7 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
     if (!playableExists(m.playableId)) throw new AppError('NOT_FOUND', 'Item não encontrado', 404);
     if (m.slot !== undefined && customAt(m.playableId, m.slot))
       throw new AppError('CONFLICT', 'Essa posição já tem um arquivo próprio; apague-o antes', 409);
+    if (m.slot !== undefined && slotBusy(m.playableId, m.slot)) throw new AppError('CONFLICT', BUSY, 409);
     if (m.replaceOriginal === true && !originalOf(m.playableId))
       throw new AppError('CONFLICT', 'Esse item não tem original para trocar', 409);
   }
@@ -81,7 +87,11 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
       `INSERT INTO sources (playable_id, role, slot, path, size, created_at, updated_at) VALUES (?, ?, ?, '', ?, ?, ?)`,
     ).run(playableId, role, slot, size, now, now).lastInsertRowid);
   };
-  const extOf = (filename: string) => /\.[A-Za-z0-9]+$/.exec(filename)?.[0].toLowerCase() ?? '.mkv';
+  // mesma regra do classify: só extensão de vídeo, senão .mkv
+  const extOf = (filename: string) => {
+    const e = /\.[A-Za-z0-9]+$/.exec(filename)?.[0].toLowerCase();
+    return e && VIDEO_EXT.has(e) ? e : '.mkv';
+  };
 
   function addCustom(actor: string, m: UploadMetadata, rel: string, size: number): SourceCreated {
     const playableId = m.playableId!;
@@ -89,6 +99,7 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
     const sourceId = db.transaction(() => {
       if (!playableExists(playableId)) throw new AppError('NOT_FOUND', 'Item não encontrado', 404);
       if (customAt(playableId, slot)) throw new AppError('CONFLICT', 'Essa posição já tem um arquivo próprio', 409);
+      if (slotBusy(playableId, slot)) throw new AppError('CONFLICT', BUSY, 409);
       const id = insertSource(playableId, 'custom', slot, size);
       const dest = originalDestination(dataDir, playableId, id, extOf(m.filename));
       db.prepare('UPDATE sources SET path = ? WHERE id = ?').run(dest, id);
@@ -114,7 +125,7 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
     if (!old) throw new AppError('CONFLICT', 'Esse item não tem original para trocar', 409);
     // só a fonte trocada: as posições custom das outras fontes seguem
     await hooks.beforeDeleteMedia?.({ playableIds: [], sourceIds: [old.id] });
-    const newId = db.transaction(() => {
+    const { newId, slots } = db.transaction(() => {
       // relê dentro da transação: durante o gancho outra troca pode ter vencido, e o SQLite reaproveita ids (por isso confere o path)
       const current = originalOf(playableId);
       if (!current || current.id !== old.id || current.path !== old.path)
@@ -137,18 +148,18 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
       for (const slot of ['original', ...slots]) up.run(id, now, playableId, slot);
       recordActivity(db, {
         actor, entity: 'source', entityId: id, action: 'replace',
-        before: { sourceId: old.id, path: old.path }, after: { sourceId: id, path: dest, slots },
+        before: { sourceId: old.id }, after: { sourceId: id, filename: m.filename, slots },
         summary: `Original trocada por "${m.filename}"`,
       });
       moveIn(rel, dest);
-      return id;
+      return { newId: id, slots };
     })();
     try {
       await rm(resolveInside(dataDir, `media/${playableId}/${old.id}`), { recursive: true, force: true });
     } catch (err) {
       app.log.warn({ err, playableId, sourceId: old.id }, 'Não foi possível remover a mídia da original antiga');
     }
-    return { id: newId, playableId, role: 'original', slot: null };
+    return { id: newId, playableId, role: 'original', slot: null, reactivate: slots };
   }
 
   const server = new Server({

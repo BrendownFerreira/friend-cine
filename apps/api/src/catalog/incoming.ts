@@ -13,6 +13,9 @@ import type { CatalogContext } from './plugin.js';
 import { originalDestination } from './originals.js';
 import { resolveInside } from './paths.js';
 import { VIDEO_EXT } from './scanner.js';
+
+// o caminho no servidor não sai pela API (nem pela atividade)
+const incomingInfo = (r: { id: number; original_name: string; size: number }) => ({ id: r.id, filename: r.original_name, size: r.size });
 import { insertTitle } from './titles.js';
 
 interface IncomingRow {
@@ -127,7 +130,7 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
       db.prepare('DELETE FROM incoming_files WHERE id = ?').run(row.id);
       const playable = toPlayable(db.prepare('SELECT * FROM playables WHERE id = ?').get(playableId) as PlayableRow);
       recordActivity(db, {
-        actor, entity: 'incoming', entityId: row.id, action: 'classify', before: row, after: playable,
+        actor, entity: 'incoming', entityId: row.id, action: 'classify', before: incomingInfo(row), after: playable,
         summary: `Arquivo "${row.original_name}" classificado em "${titleName}"`,
       });
       // último passo: se mover falhar, o banco volta
@@ -144,7 +147,11 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
       }
       return { playable, sourceId };
     })();
-    ctx.hooks.onSourceCreated?.({ id: sourceId, playableId: playable.id, role: 'original', slot: null });
+    try {
+      ctx.hooks.onSourceCreated?.({ id: sourceId, playableId: playable.id, role: 'original', slot: null });
+    } catch (err) {
+      req.log.warn({ err, sourceId }, 'Gancho onSourceCreated falhou');
+    }
     return playable;
   });
 
@@ -161,7 +168,7 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
         throw new AppError('CONFLICT', 'O arquivo está em uso por uma fonte', 409);
       db.prepare('DELETE FROM incoming_files WHERE id = ?').run(row.id);
       recordActivity(db, {
-        actor, entity: 'incoming', entityId: row.id, action: 'discard', before: row, after: null,
+        actor, entity: 'incoming', entityId: row.id, action: 'discard', before: incomingInfo(row), after: null,
         summary: `Arquivo "${row.original_name}" descartado`,
       });
     })();
