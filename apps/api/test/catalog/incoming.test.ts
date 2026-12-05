@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../src/db/index.js';
@@ -151,6 +151,23 @@ describe('classifyIncoming', () => {
     expect(db.prepare(`SELECT state, source_id s FROM versions WHERE slot = 'original'`).get()).toEqual({ state: 'queued', s: src.id });
     expect(count(db, 'versions')).toBe(5);
   });
+  it('id reaproveitado depois de apagar não sobrescreve o arquivo devolvido à entrada', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp();
+    const classify = (id: number, name: string) => app.inject({
+      method: 'POST', url: `${IN}/${id}/classify`, headers: actorHeaders, payload: { newTitle: { kind: 'movie', name } },
+    });
+    const a = await classify(addIncoming(db, dataDir, 'importar/a.mkv', 'a.mkv', 'PRIMEIRO'), 'A');
+    const pa = a.json().id as number;
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/playables/${pa}`, headers: actorHeaders })).statusCode).toBe(200);
+    const devolvido = db.prepare('SELECT id, path FROM incoming_files').get() as { id: number; path: string };
+    const b = await classify(addIncoming(db, dataDir, 'importar/b.mkv', 'b.mkv', 'SEGUNDO'), 'B');
+    expect(b.statusCode).toBe(200);
+    const novo = (db.prepare('SELECT path FROM sources WHERE playable_id = ?').get(b.json().id) as { path: string }).path;
+    expect(novo).not.toBe(devolvido.path);
+    expect(readFileSync(path.join(dataDir, devolvido.path), 'utf8')).toBe('PRIMEIRO');
+    expect(readFileSync(path.join(dataDir, novo), 'utf8')).toBe('SEGUNDO');
+  });
+
   it('409 com arquivo sumido e nada gravado', async () => {
     const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
     const id = addIncoming(db, dataDir, 'importar/a.mkv');

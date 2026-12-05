@@ -10,6 +10,7 @@ import { requireActor } from '../actor.js';
 import { AppError } from '../errors.js';
 import { toPlayable, type PlayableRow, type TitleRow } from './mappers.js';
 import type { CatalogContext } from './plugin.js';
+import { originalDestination } from './originals.js';
 import { resolveInside } from './paths.js';
 import { insertTitle } from './titles.js';
 
@@ -102,7 +103,7 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
         `INSERT INTO sources (playable_id, role, path, size, created_at, updated_at) VALUES (?, 'original', ?, ?, ?, ?)`,
       ).run(playableId, row.path, row.size, now, now).lastInsertRowid);
       const ext = /\.[A-Za-z0-9]+$/.exec(row.original_name)?.[0].toLowerCase() ?? '.mkv';
-      const destRel = `originals/${playableId}/${sourceId}${ext}`;
+      const destRel = originalDestination(ctx.dataDir, playableId, sourceId, ext);
       db.prepare('UPDATE sources SET path = ? WHERE id = ?').run(destRel, sourceId);
 
       // a original volta a `queued` com a nova fonte (playable reaproveitado); as demais posições não são tocadas se já existirem
