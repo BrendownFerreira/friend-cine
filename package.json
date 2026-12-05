@@ -11,9 +11,9 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "node -e \"console.log('Ainda não há apps para rodar (a Task 9 completa este script).')\"",
-    "build": "node -e \"console.log('Ainda não há apps para compilar (a Task 9 completa este script).')\"",
-    "start": "node -e \"console.log('Ainda não há apps para iniciar (a Task 9 completa este script).')\"",
+    "dev": "concurrently -n api,web -c blue,green \"tsx watch --conditions=development apps/api/src/index.ts\" \"npm -w @friend-cine/web run dev\"",
+    "build": "npm -w @friend-cine/shared run build && npm -w @friend-cine/web run build && npm -w @friend-cine/api run build",
+    "start": "node apps/api/dist/index.js",
     "check": "tsc -b && npm -w @friend-cine/web run check && eslint . && vitest run --passWithNoTests",
     "format": "prettier --write ."
   },
