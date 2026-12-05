@@ -119,7 +119,7 @@
 
     async loadProcessingStatus() {
       try {
-        const response = await fetch('http://localhost:4000/api/processing/status');
+        const response = await fetch('/api/processing/status');
         if (response.ok) {
           const jobs = await response.json();
           this.updateQueueDisplay({ active: jobs.length, jobs });
@@ -292,7 +292,7 @@
       }
       
       try {
-        this.socket = io('http://localhost:4000', {
+        this.socket = io({
           timeout: 5000,
           reconnection: true,
           reconnectionDelay: 2000,

@@ -228,7 +228,7 @@ import ProcessingQueue from '../components/ProcessingQueue.astro';
       uploadProgress.classList.remove('hidden');
       
       try {
-        const response = await fetch('http://localhost:4000/api/upload', {
+        const response = await fetch('/api/upload', {
           method: 'POST',
           body: formData
         });
@@ -264,7 +264,7 @@ import ProcessingQueue from '../components/ProcessingQueue.astro';
     function initializeSocket() {
       if (socket) return; // Já conectado
       
-      socket = io('http://localhost:4000');
+      socket = io();
       
       socket.on('connect', () => {
         console.log('✅ WebSocket conectado para monitoramento de progresso');
@@ -295,7 +295,7 @@ import ProcessingQueue from '../components/ProcessingQueue.astro';
       
       try {
         console.log('🔄 Carregando vídeos...');
-        const response = await fetch('http://localhost:4000/api/videos');
+        const response = await fetch('/api/videos');
         
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -371,7 +371,7 @@ import ProcessingQueue from '../components/ProcessingQueue.astro';
     async function loadRooms() {
       try {
         console.log('🔄 Carregando salas...');
-        const response = await fetch('http://localhost:4000/api/rooms');
+        const response = await fetch('/api/rooms');
         
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -437,7 +437,7 @@ import ProcessingQueue from '../components/ProcessingQueue.astro';
       }
       
       try {
-        const response = await fetch('http://localhost:4000/api/rooms', {
+        const response = await fetch('/api/rooms', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json'
@@ -487,7 +487,7 @@ import ProcessingQueue from '../components/ProcessingQueue.astro';
         
         console.log(`🔄 Iniciando conversão de: ${filename}`);
         
-        const response = await fetch(`http://localhost:4000/api/convert/${filename}`, {
+        const response = await fetch(`/api/convert/${filename}`, {
           method: 'POST'
         });
         
@@ -528,7 +528,7 @@ import ProcessingQueue from '../components/ProcessingQueue.astro';
         
         console.log(`🗑️ Deletando vídeo: ${filename}`);
         
-        const response = await fetch(`http://localhost:4000/api/videos/${filename}`, {
+        const response = await fetch(`/api/videos/${filename}`, {
           method: 'DELETE'
         });
         

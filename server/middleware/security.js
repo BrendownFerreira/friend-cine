@@ -1,6 +1,72 @@
 // Middleware de segurança para o servidor Friend Cine
 import rateLimit from 'express-rate-limit';
+import multer from 'multer';
 import { RateLimiter } from '../../src/utils/validation.js';
+import { UPLOAD_CONFIG } from '../../src/utils/constants.js';
+
+/**
+ * Detecta se um hostname é um IP de rede privada (LAN).
+ * Cobre os ranges RFC 1918: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16.
+ * Retorna false se o hostname for um domínio público ou localhost.
+ */
+export function isPrivateNetworkHost(hostname) {
+  if (!hostname) return false;
+
+  // IPv4 loopback e link-local
+  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1') return true;
+
+  const ipv4Match = hostname.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [, a, b] = ipv4Match.map(Number);
+    if (a === 10) return true;                          // 10.0.0.0/8
+    if (a === 172 && b >= 16 && b <= 31) return true;   // 172.16.0.0/12
+    if (a === 192 && b === 168) return true;            // 192.168.0.0/16
+    if (a === 169 && b === 254) return true;            // 169.254.0.0/16 (link-local)
+    return false;
+  }
+
+  // IPs IPv6 privados (fc00::/7, fe80::/10) — verificação simplificada
+  if (hostname.startsWith('fc') || hostname.startsWith('fd') || hostname.startsWith('fe80')) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Extrai o hostname de uma URL/Origin (ex: "http://192.168.0.144:3000" -> "192.168.0.144").
+ * Retorna string vazia se a entrada for inválida.
+ */
+export function extractHostname(origin) {
+  if (!origin || typeof origin !== 'string') return '';
+  try {
+    // Aceita tanto "http://host:port" quanto "host:port"
+    if (origin.includes('://')) {
+      return new URL(origin).hostname;
+    }
+    return origin.split(':')[0];
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Verifica se uma origem é permitida, considerando:
+ *  1. Lista explícita (allowedOrigins)
+ *  2. Ausência de origin (ex: mesma origem, requisições server-side)
+ *  3. Hostname de rede privada (apenas fora de produção)
+ */
+export function isOriginAllowed(origin, allowedOrigins, { allowPrivateNetworks = true } = {}) {
+  if (!origin) return true; // mesma origem, sem header Origin
+  if (allowedOrigins.includes(origin)) return true;
+
+  if (allowPrivateNetworks) {
+    const hostname = extractHostname(origin);
+    if (isPrivateNetworkHost(hostname)) return true;
+  }
+
+  return false;
+}
 
 // Rate limiting para uploads
 export const uploadRateLimit = rateLimit({
@@ -23,7 +89,7 @@ export const uploadRateLimit = rateLimit({
 // Rate limiting para API geral
 export const apiRateLimit = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutos
-  max: 100, // máximo 100 requisições por IP por janela
+  max: 1000, // a página faz polling (salas a cada 10s + fila); 100 estourava com uso normal
   message: {
     error: 'Muitas requisições. Tente novamente em alguns minutos.',
     retryAfter: 15 * 60
@@ -36,18 +102,26 @@ export const apiRateLimit = rateLimit({
 export const chatRateLimiter = new RateLimiter(60000, 30); // 30 mensagens por minuto
 
 // Validação de CORS
+// Aceita origens da lista `allowedOrigins` OU origens em rede privada (LAN)
+// quando NODE_ENV !== 'production'. Isso permite acessar o app via IP da rede
+// (ex: http://192.168.0.144:3000) sem editar .env a cada troca de IP.
 export function corsMiddleware(allowedOrigins) {
+  const allowPrivate = process.env.NODE_ENV !== 'production';
+
   return (req, res, next) => {
     const origin = req.headers.origin;
-    
-    if (allowedOrigins.includes(origin) || !origin) {
+
+    if (isOriginAllowed(origin, allowedOrigins, { allowPrivateNetworks: allowPrivate })) {
+      // Quando credenciais estão habilitadas, NÃO podemos retornar "*" — temos que
+      // ecoar o origin específico. Em dev/LAN, sempre ecoamos o origin recebido.
       res.header('Access-Control-Allow-Origin', origin || '*');
+      res.header('Vary', 'Origin');
     }
-    
+
     res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
     res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
     res.header('Access-Control-Allow-Credentials', 'true');
-    
+
     if (req.method === 'OPTIONS') {
       res.sendStatus(200);
     } else {
@@ -92,7 +166,7 @@ export function sanitizeInput(req, res, next) {
     
     // Substituir os valores originais um por um (mais seguro)
     for (const [key, value] of Object.entries(sanitizedQuery)) {
-      if (req.query.hasOwnProperty(key)) {
+      if (Object.hasOwn(req.query, key)) {
         try {
           req.query[key] = value;
         } catch (error) {
@@ -108,7 +182,7 @@ export function sanitizeInput(req, res, next) {
     try {
       const sanitizedParams = sanitize(req.params);
       for (const [key, value] of Object.entries(sanitizedParams)) {
-        if (req.params.hasOwnProperty(key)) {
+        if (Object.hasOwn(req.params, key)) {
           try {
             req.params[key] = value;
           } catch (error) {
@@ -134,7 +208,7 @@ export function validateFileMiddleware(req, res, next) {
 
   const file = req.file;
   const allowedTypes = /\.(mp4|webm|ogg|avi|mov|wmv|flv|mkv)$/i;
-  const maxSize = 2 * 1024 * 1024 * 1024; // 2GB
+  const maxSize = parseInt(process.env.MAX_FILE_SIZE) || UPLOAD_CONFIG.MAX_FILE_SIZE;
 
   // Verificar tipo
   if (!allowedTypes.test(file.originalname)) {
@@ -148,7 +222,7 @@ export function validateFileMiddleware(req, res, next) {
   if (file.size > maxSize) {
     return res.status(413).json({
       error: 'Arquivo muito grande',
-      maxSize: '2GB'
+      maxSize: `${Math.round(maxSize / (1024 * 1024 * 1024))}GB`
     });
   }
 
@@ -161,6 +235,47 @@ export function validateFileMiddleware(req, res, next) {
   }
 
   next();
+}
+
+// Middleware para tratar erros do Multer (incluindo LIMIT_FILE_SIZE)
+// Converte MulterError em respostas HTTP adequadas em vez de 500 com stack trace
+export function handleMulterError(err, req, res, next) {
+  if (err instanceof multer.MulterError) {
+    const maxSize = parseInt(process.env.MAX_FILE_SIZE) || UPLOAD_CONFIG.MAX_FILE_SIZE;
+    const maxSizeGB = Math.round(maxSize / (1024 * 1024 * 1024));
+
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({
+        error: 'Arquivo muito grande',
+        message: `O arquivo excede o limite de ${maxSizeGB}GB`,
+        maxSize: `${maxSizeGB}GB`,
+        field: err.field
+      });
+    }
+
+    if (err.code === 'LIMIT_FILE_COUNT') {
+      return res.status(400).json({
+        error: 'Muitos arquivos',
+        message: 'Envie apenas um arquivo por vez'
+      });
+    }
+
+    if (err.code === 'LIMIT_UNEXPECTED_FILE') {
+      return res.status(400).json({
+        error: 'Campo de arquivo inesperado',
+        message: `Campo esperado: ${err.field || 'video'}`
+      });
+    }
+
+    return res.status(400).json({
+      error: 'Erro no upload',
+      message: err.message,
+      code: err.code
+    });
+  }
+
+  // Para outros tipos de erro, manter o comportamento padrão
+  next(err);
 }
 
 // Middleware de logging de segurança
@@ -217,10 +332,11 @@ export function securityHeaders(req, res, next) {
   // Content Security Policy básico
   res.header('Content-Security-Policy', 
     "default-src 'self'; " +
-    "script-src 'self' 'unsafe-inline' https://cdn.socket.io https://vjs.zencdn.net https://cdnjs.cloudflare.com; " +
+    "script-src 'self' 'unsafe-inline' https://vjs.zencdn.net https://cdnjs.cloudflare.com; " +
     "style-src 'self' 'unsafe-inline' https://vjs.zencdn.net https://cdnjs.cloudflare.com; " +
     "img-src 'self' data: https:; " +
     "media-src 'self' blob:; " +
+    "font-src 'self' data: https://cdnjs.cloudflare.com https://vjs.zencdn.net; " +
     "connect-src 'self' ws: wss:;"
   );
 

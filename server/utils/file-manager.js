@@ -164,9 +164,9 @@ export class FileManager {
       
       await fs.copy(fileInfo.path, webPath);
       
-      // Criar link simbólico para acesso público
+      // Hard link para acesso público: symlink no Windows exige admin/modo desenvolvedor.
       const publicPath = path.join(this.paths.PUBLIC_VIDEOS, fileName);
-      await fs.ensureSymlink(webPath, publicPath);
+      await fs.ensureLink(webPath, publicPath).catch(() => fs.copy(webPath, publicPath));
       
       const webInfo = {
         ...fileInfo,

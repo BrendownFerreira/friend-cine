@@ -394,7 +394,8 @@ export class VideoConverter {
           `-profile:v ${mp4Config.PROFILE}`,
           `-level ${mp4Config.LEVEL}`,
           `-movflags +faststart`,
-          `-map 0:v:0`
+          `-map 0:v:0`,
+          '-pix_fmt yuv420p' // navegadores só tocam 8-bit 4:2:0
         ])
         .videoBitrate(qualityProfile.bitrate)
         .size(`${qualityProfile.width}x${qualityProfile.height}`);
@@ -409,15 +410,15 @@ export class VideoConverter {
           `-c:a ${mp4Config.AUDIO_CODEC}`,
           `-b:a ${mp4Config.AUDIO_BITRATE}`,
           `-ac 2`, // Forçar stereo para compatibilidade
-          `-metadata:s:a:0 language=${primaryAudio.language}`,
-          `-metadata:s:a:0 title="${primaryAudio.title}"`
+          '-metadata:s:a:0', `language=${primaryAudio.language}`,
+          '-metadata:s:a:0', `title=${primaryAudio.title}`
         ]);
       }
 
       // Metadados otimizados para web
       command.outputOptions([
-        `-metadata title="${metadata.globalMetadata.title || masterInfo.originalName}"`,
-        `-metadata encoder="Friend-Cine Web Optimized"`
+        '-metadata', `title=${metadata.globalMetadata.title || masterInfo.originalName}`,
+        '-metadata', 'encoder=Friend-Cine Web Optimized'
       ]);
 
       command
@@ -483,7 +484,8 @@ export class VideoConverter {
           `-crf ${webmConfig.CRF}`,
           `-speed 1`,
           `-row-mt 1`,
-          `-map 0:v:0`
+          `-map 0:v:0`,
+          '-pix_fmt yuv420p'
         ])
         .videoBitrate(qualityProfile.bitrate)
         .size(`${qualityProfile.width}x${qualityProfile.height}`);
@@ -561,7 +563,8 @@ export class VideoConverter {
           '-profile:v baseline',
           '-level 3.1',
           '-movflags +faststart',
-          '-map 0:v:0'
+          '-map 0:v:0',
+          '-pix_fmt yuv420p'
         ])
         .videoBitrate(qualityProfile.bitrate)
         .size(`${qualityProfile.width}x${qualityProfile.height}`);
@@ -739,6 +742,7 @@ export class VideoConverter {
    */
   async processVideo(uploadInfo) {
     const jobId = `job_${uploadInfo.fileId}_${Date.now()}`;
+    const caminhoOriginal = uploadInfo.path; // moveToProcessing altera uploadInfo.path
     
     try {
       logger.info(`🎬 Iniciando processamento completo: ${uploadInfo.originalName}`);
@@ -877,8 +881,14 @@ export class VideoConverter {
       });
       
       // Limpeza em caso de erro
+      // Devolve o original para a biblioteca em vez de apagá-lo: o upload continua tocável.
       try {
-        await this.fileManager.cleanupTemp(uploadInfo.path);
+        if (uploadInfo.path !== caminhoOriginal && await fs.pathExists(uploadInfo.path)) {
+          // Vai para public/videos (não para o destino do upload) para aparecer em /api/videos.
+          const destinoPublico = path.join(this.fileManager.paths.PUBLIC_VIDEOS, path.basename(caminhoOriginal));
+          await fs.move(uploadInfo.path, destinoPublico);
+          uploadInfo.path = destinoPublico;
+        }
       } catch (cleanupError) {
         logger.error('❌ Erro na limpeza após falha:', cleanupError);
       }

@@ -152,7 +152,7 @@ import Layout from '../layouts/Layout.astro';
 
     function connectToServer() {
       console.log('🔌 Conectando ao servidor...');
-      socket = io('http://localhost:4000');
+      socket = io();
 
       socket.on('connect', () => {
         console.log('✅ Conectado ao servidor');
@@ -633,7 +633,7 @@ import Layout from '../layouts/Layout.astro';
       
       // Verificar se existem versões convertidas
       try {
-        const response = await fetch(`http://localhost:4000/api/videos`);
+        const response = await fetch(`/api/videos`);
         const videos = await response.json();
         
         // Procurar por versões convertidas do mesmo arquivo
@@ -646,7 +646,7 @@ import Layout from '../layouts/Layout.astro';
           const convertedFile = convertedVersions.find(v => v.url.endsWith(`.${format}`));
           if (convertedFile) {
             sources.push({
-              src: `http://localhost:4000${convertedFile.url}`,
+              src: `${convertedFile.url}`,
               type: getMimeType(`.${format}`)
             });
           }
@@ -654,14 +654,14 @@ import Layout from '../layouts/Layout.astro';
         
         // Adicionar arquivo original como último recurso
         sources.push({
-          src: `http://localhost:4000${videoSrc}`,
+          src: `${videoSrc}`,
           type: getMimeType(videoSrc)
         });
         
       } catch (error) {
         console.log('⚠️ Erro ao buscar versões convertidas, usando original:', error);
         sources.push({
-          src: `http://localhost:4000${videoSrc}`,
+          src: `${videoSrc}`,
           type: getMimeType(videoSrc)
         });
       }
@@ -813,7 +813,7 @@ import Layout from '../layouts/Layout.astro';
         convertBtn.disabled = true;
         convertBtn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Convertendo...';
         
-        const response = await fetch(`http://localhost:4000/api/convert/${filename}`, {
+        const response = await fetch(`/api/convert/${filename}`, {
           method: 'POST'
         });
         

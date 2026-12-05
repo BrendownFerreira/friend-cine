@@ -5,10 +5,10 @@ import path from 'path';
 import fs from 'fs-extra';
 import multer from 'multer';
 import { v4 as uuidv4 } from 'uuid';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
+import os from 'os';
 import dotenv from 'dotenv';
 import helmet from 'helmet';
-import cors from 'cors';
 
 // Importar módulos personalizados
 import { VideoConverter } from './video-converter.js';
@@ -18,6 +18,7 @@ import {
   corsMiddleware,
   sanitizeInput,
   validateFileMiddleware,
+  handleMulterError,
   securityLogger,
   securityHeaders,
   validateSocketData,
@@ -47,18 +48,19 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const server = createServer(app);
 
-// Configuração do CORS baseada em variáveis de ambiente
-const allowedOrigins = process.env.ALLOWED_ORIGINS?.split(',') || [
-  "http://localhost:3000", 
-  "http://127.0.0.1:3000"
+// Configuração do CORS baseada em variáveis de ambiente.
+// Em desenvolvimento (NODE_ENV !== 'production'), origens em rede privada
+// (ex: http://192.168.0.144:3000) também são aceitas automaticamente —
+// ver `isOriginAllowed` em middleware/security.js.
+const allowedOrigins = process.env.ALLOWED_ORIGINS?.split(',').map(s => s.trim()).filter(Boolean) || [
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+  "http://0.0.0.0:3000"
 ];
 
+
+// Sem opção `cors`: frontend e socket estão na mesma origem (mesma porta).
 const io = new Server(server, {
-  cors: {
-    origin: allowedOrigins,
-    methods: ["GET", "POST"],
-    credentials: true
-  },
   maxHttpBufferSize: 1e8 // 100MB para upload via socket
 });
 
@@ -95,7 +97,7 @@ const storage = multer.diskStorage({
 const upload = multer({ 
   storage,
   limits: {
-    fileSize: parseInt(process.env.MAX_FILE_SIZE) || 2 * 1024 * 1024 * 1024, // 2GB padrão
+    fileSize: parseInt(process.env.MAX_FILE_SIZE) || UPLOAD_CONFIG.MAX_FILE_SIZE, // 5GB padrão (de UPLOAD_CONFIG)
     files: 1
   },
   fileFilter: (req, file, cb) => {
@@ -110,7 +112,8 @@ const upload = multer({
 
 // Middleware de segurança
 app.set('trust proxy', 1); // Para rate limiting atrás de proxy
-app.use(helmet()); // Headers de segurança
+// CSP vem de securityHeaders; COOP/HSTS/Origin-Agent-Cluster só geram avisos em http na LAN.
+app.use(helmet({ contentSecurityPolicy: false, crossOriginOpenerPolicy: false, originAgentCluster: false, strictTransportSecurity: false }));
 app.use(securityHeaders); // Headers customizados
 app.use(securityLogger); // Log de segurança
 app.use(logRequest); // Log de requisições
@@ -642,10 +645,26 @@ io.on('connection', (socket) => {
   });
 });
 
-server.listen(PORT, () => {
-  console.log(`🎬 Friend Cine Server rodando na porta ${PORT}`);
+// Frontend Astro (build em dist/) montado no mesmo servidor: uma porta só.
+const astroEntry = path.join(__dirname, '../dist/server/entry.mjs');
+if (await fs.pathExists(astroEntry)) {
+  const { handler } = await import(pathToFileURL(astroEntry).href);
+  app.use(express.static(path.join(__dirname, '../dist/client')));
+  app.use(handler);
+} else {
+  console.warn('⚠️ dist/ não encontrado: rode "npm run build" para servir o site nesta porta.');
+}
+
+// Middleware global de tratamento de erros (deve ser registrado após as rotas)
+app.use(handleMulterError);
+
+server.listen(PORT, '0.0.0.0', () => {
+  const ipsLan = Object.values(os.networkInterfaces()).flat()
+    .filter(i => i && i.family === 'IPv4' && !i.internal)
+    .map(i => i.address);
+  console.log(`🎬 Friend Cine rodando na porta ${PORT}`);
   console.log(`📁 Pasta de vídeos: ${path.join(__dirname, '../public/videos')}`);
-  console.log(`🌐 API disponível em: http://localhost:${PORT}`);
-  console.log(`🔗 CORS configurado para: http://localhost:3000`);
+  console.log(`🏠 Neste PC:     http://localhost:${PORT}`);
+  ipsLan.forEach(ip => console.log(`🌐 Na rede local: http://${ip}:${PORT}`));
   console.log(`🚀 Pronto para receber conexões!`);
-}); 
+});
