@@ -1,0 +1,81 @@
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildApp } from '../../src/app.js';
+import { imageRoutes } from '../../src/catalog/images.js';
+import { loadConfig } from '../../src/config.js';
+import { openDb } from '../../src/db/index.js';
+
+let open: Awaited<ReturnType<typeof buildApp>> | undefined;
+afterEach(async () => {
+  await open?.close();
+  open = undefined;
+});
+
+const make = async (fetchImpl: typeof fetch = vi.fn() as never) => {
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), 'fc-'));
+  writeFileSync(path.join(dataDir, 'segredo.txt'), 'segredo');
+  writeFileSync(path.join(dataDir, 'x.jpg'), 'CONTEUDO_EXTERNO');
+  const app = (open = await buildApp({ config: loadConfig({ DATA_DIR: dataDir, LOG_LEVEL: 'silent' }), db: openDb(':memory:') }));
+  imageRoutes(app, { dataDir, fetch: fetchImpl });
+  return { app, dataDir };
+};
+const png = () => new Response(Buffer.from('imagem'), { status: 200 });
+
+describe('images', () => {
+  it('serve arquivo existente com cache longo', async () => {
+    const { app, dataDir } = await make();
+    mkdirSync(path.join(dataDir, 'images', 'tmdb', 'w500'), { recursive: true });
+    writeFileSync(path.join(dataDir, 'images', 'tmdb', 'w500', 'a.jpg'), 'conteudo');
+    const res = await app.inject('/images/tmdb/w500/a.jpg');
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toBe('conteudo');
+    expect(res.headers['content-type']).toBe('image/jpeg');
+    expect(res.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+  });
+
+  it('baixa do TMDB uma vez e serve do disco depois', async () => {
+    const f = vi.fn(async () => png());
+    const { app, dataDir } = await make(f as never);
+    const a = await app.inject('/images/tmdb/w185/abc_D-1.webp');
+    expect(a.statusCode).toBe(200);
+    expect(a.headers['content-type']).toBe('image/webp');
+    expect(a.body).toBe('imagem');
+    expect((f.mock.calls[0] as unknown[])[0]).toBe('https://image.tmdb.org/t/p/w185/abc_D-1.webp');
+    expect(readFileSync(path.join(dataDir, 'images', 'tmdb', 'w185', 'abc_D-1.webp'), 'utf8')).toBe('imagem');
+    expect((await app.inject('/images/tmdb/w185/abc_D-1.webp')).statusCode).toBe(200);
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it('tamanho inválido, extensão estranha e caminho solto dão 404 sem baixar', async () => {
+    const f = vi.fn(async () => png());
+    const { app } = await make(f as never);
+    for (const url of ['/images/tmdb/w999/a.jpg', '/images/tmdb/w500/a.gif', '/images/outro/a.jpg', '/images/tmdb/w500/sub/a.jpg'])
+      expect((await app.inject(url)).statusCode, url).toBe(404);
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it('não vaza arquivo fora da pasta', async () => {
+    const f = vi.fn(async () => png());
+    const { app } = await make(f as never);
+    for (const url of ['/images/%2e%2e/segredo.txt', '/images/tmdb/w500/..%2f..%2fx.jpg', '/images/..%2f..%2fx.jpg', '/images/../x.jpg']) {
+      const res = await app.inject(url);
+      expect([403, 404], url).toContain(res.statusCode);
+      expect(res.body).not.toContain('segredo');
+      expect(res.body).not.toContain('CONTEUDO_EXTERNO');
+    }
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it('download falho vira 404 e não deixa arquivo', async () => {
+    const f = vi.fn(async () => new Response('x', { status: 500 }));
+    const { app, dataDir } = await make(f as never);
+    const res = await app.inject('/images/tmdb/w500/a.jpg');
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error.code).toBe('NOT_FOUND');
+    f.mockRejectedValueOnce(new Error('rede'));
+    expect((await app.inject('/images/tmdb/w500/b.jpg')).statusCode).toBe(404);
+    expect(() => readFileSync(path.join(dataDir, 'images', 'tmdb', 'w500', 'a.jpg'))).toThrow();
+  });
+});
