@@ -1,5 +1,9 @@
 import type { FastifyPluginAsync } from 'fastify';
+import type { Db } from '../db/index.js';
+import { createTmdbClient, type TmdbClient } from '../tmdb/client.js';
+import { tmdbRoutes } from '../tmdb/routes.js';
 import { activityRoutes } from './activity.js';
+import { imageRoutes } from './images.js';
 import { titleRoutes } from './titles.js';
 
 export interface CatalogHooks {
@@ -14,10 +18,27 @@ export interface CatalogHooks {
 export interface CatalogOptions {
   hooks?: CatalogHooks;
   fetch?: typeof fetch;
+  /** intervalo da varredura de DATA_DIR/importar; 0 desliga (padrão 10 s) */
   scanIntervalMs?: number;
 }
 
-export const catalogPlugin: FastifyPluginAsync<CatalogOptions> = async (app) => {
+/** O que os registradores de rota do catálogo recebem. */
+export interface CatalogContext {
+  db: Db;
+  dataDir: string;
+  hooks: CatalogHooks;
+  tmdb: TmdbClient;
+}
+
+export const catalogPlugin: FastifyPluginAsync<CatalogOptions> = async (app, opts) => {
+  const ctx: CatalogContext = {
+    db: app.db,
+    dataDir: app.config.DATA_DIR,
+    hooks: opts.hooks ?? {},
+    tmdb: createTmdbClient({ apiKey: app.config.TMDB_API_KEY, fetch: opts.fetch }),
+  };
   titleRoutes(app);
   activityRoutes(app);
+  tmdbRoutes(app, ctx.tmdb);
+  imageRoutes(app, { dataDir: ctx.dataDir, fetch: opts.fetch });
 };
