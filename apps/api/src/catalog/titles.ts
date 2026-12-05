@@ -46,6 +46,9 @@ const COLUMNS = {
 export function titleRoutes(app: FastifyInstance) {
   const { db } = app;
   const dataDir = app.config.DATA_DIR;
+  // NOCASE do SQLite só ignora caixa em ASCII: "Ação" iria para depois do Z e `q=acao` não acharia
+  db.function('fold', { deterministic: true }, (v: unknown) =>
+    typeof v === 'string' ? v.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase() : v);
   const typed = app.withTypeProvider<ZodTypeProvider>();
 
   const getTitleRow = (id: number) => db.prepare('SELECT * FROM titles WHERE id = ?').get(id) as TitleRow | undefined;
@@ -77,14 +80,14 @@ export function titleRoutes(app: FastifyInstance) {
     if (kind) { where.push('kind = ?'); args.push(kind); }
     if (genre) { where.push('EXISTS (SELECT 1 FROM json_each(genres) WHERE value = ?)'); args.push(genre); }
     if (q) {
-      where.push(`(name LIKE ? ESCAPE '\\' OR original_name LIKE ? ESCAPE '\\')`);
+      where.push(`(fold(name) LIKE fold(?) ESCAPE '\\' OR fold(original_name) LIKE fold(?) ESCAPE '\\')`);
       const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
       args.push(like, like);
     }
     if (year !== undefined) { where.push('year = ?'); args.push(year); }
     const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const order = {
-      name: 'name COLLATE NOCASE ASC, id', year: 'year IS NULL, year DESC, id', createdAt: 'created_at DESC, id DESC',
+      name: 'fold(name) ASC, id', year: 'year IS NULL, year DESC, id', createdAt: 'created_at DESC, id DESC',
     }[sort];
     const { n } = db.prepare(`SELECT COUNT(*) n FROM titles ${w}`).get(...args) as { n: number };
     const rows = db.prepare(`SELECT * FROM titles ${w} ORDER BY ${order} LIMIT ? OFFSET ?`)
@@ -148,8 +151,10 @@ export function titleRoutes(app: FastifyInstance) {
     return db.transaction(() => {
       const row = mustTitle(req.params.id);
       if (b.kind !== undefined && group(b.kind) !== group(row.kind)) {
-        const has = db.prepare('SELECT 1 FROM playables WHERE title_id = ? LIMIT 1').get(row.id);
-        if (has) throw new AppError('CONFLICT', 'Não é possível trocar entre filme/outro e série/anime com vídeos já classificados', 409);
+        const has = db.prepare(
+          'SELECT 1 FROM playables WHERE title_id = ? UNION ALL SELECT 1 FROM seasons WHERE title_id = ? LIMIT 1',
+        ).get(row.id, row.id);
+        if (has) throw new AppError('CONFLICT', 'Não é possível trocar entre filme/outro e série/anime com vídeos ou temporadas', 409);
       }
       const before = titleOut(row);
       const now = new Date().toISOString();

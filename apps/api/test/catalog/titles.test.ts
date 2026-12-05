@@ -95,6 +95,20 @@ describe('listTitles', () => {
     expect(p2.total).toBe(4);
     expect(p2.items).toHaveLength(1);
   });
+  it('ordena e busca ignorando acento e caixa', async () => {
+    const { app, db } = await makeApp();
+    for (const name of ['Zorro', 'Étoile', 'Ação', 'avatar', 'Órfãos', 'banana']) seedMovie(db, { name });
+    const names = async (qs: string) => (await app.inject(`${T}?${qs}`)).json().items.map((i: { name: string }) => i.name);
+    expect(await names('')).toEqual(['Ação', 'avatar', 'banana', 'Étoile', 'Órfãos', 'Zorro']);
+    expect(await names('q=acao')).toEqual(['Ação']);
+    expect(await names('q=%C3%81%C3%87%C3%83O')).toEqual(['Ação']);
+  });
+  it('409 ao trocar série com temporadas (sem vídeo) para filme', async () => {
+    const { app, db, actorHeaders } = await makeApp();
+    const { titleId } = seedEpisode(db, { withPlayable: false });
+    const res = await app.inject({ method: 'PATCH', url: `${T}/${titleId}`, headers: actorHeaders, payload: { kind: 'movie' } });
+    expect(res.statusCode).toBe(409);
+  });
   it('400 com query inválida', async () => {
     const { app } = await makeApp();
     expect((await app.inject(`${T}?kind=zzz`)).statusCode).toBe(400);
