@@ -2,7 +2,7 @@
 // Nenhum banco do app é tocado: o Prisma só aplica as migrações no DB_SHADOW_NAME (rascunho, que ele esvazia) para comparar.
 // As URLs, com a senha, só existem no env do processo filho.
 import { execFile } from 'node:child_process';
-import { mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +20,6 @@ try {
 const senha = process.env.DB_PASSWORD;
 const RAIZ_API = fileURLToPath(new URL('../', import.meta.url));
 const MIGRACOES = 'prisma/mysql/migrations';
-let pasta: string | undefined;
 try {
   const nome = process.argv[2];
   if (!nome || !/^[a-z0-9_]+$/.test(nome)) throw new Error('informe o nome da migração (minúsculas, números e _): npm run db:migracao -- <nome>');
@@ -35,29 +34,28 @@ try {
   if (sombra.toLowerCase() === config.DB_NAME?.toLowerCase())
     throw new Error('DB_SHADOW_NAME não pode ser o banco de DB_NAME: o Prisma o esvazia');
   const existentes = readdirSync(new URL(`../${MIGRACOES}/`, import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory());
-  pasta = `${MIGRACOES}/${String(existentes.length + 1).padStart(4, '0')}_${nome}`;
-  mkdirSync(new URL(`../${pasta}/`, import.meta.url));
+  const pasta = `${MIGRACOES}/${String(existentes.length + 1).padStart(4, '0')}_${nome}`;
   const cli = createRequire(import.meta.url).resolve('prisma/build/index.js');
-  const url = urlDoBanco({ ...config, DB_NAME: sombra });
+  // sem DATABASE_URL: o diff só precisa do rascunho, e o DB_NAME não chega nem ao processo do Prisma
+  const env: NodeJS.ProcessEnv = { ...process.env, SHADOW_DATABASE_URL: urlDoBanco({ ...config, DB_NAME: sombra }), PRISMA_HIDE_UPDATE_MESSAGE: '1' };
+  delete env.DATABASE_URL;
+  // o SQL sai no stdout; a pasta nova só nasce depois, senão o Prisma a lê como migração sem arquivo
   const { stdout, stderr } = await promisify(execFile)(
     process.execPath,
     [cli, 'migrate', 'diff', '--from-migrations', MIGRACOES, '--to-schema', 'prisma/schema.prisma', '--script',
-      '--output', `${pasta}/migration.sql`, '--config', 'prisma.mysql.config.ts'],
-    {
-      cwd: RAIZ_API,
-      // DATABASE_URL também no rascunho: o DB_NAME não chega nem ao processo do Prisma
-      env: { ...process.env, DATABASE_URL: url, SHADOW_DATABASE_URL: url, PRISMA_HIDE_UPDATE_MESSAGE: '1' },
-      windowsHide: true,
-    },
+      '--config', 'prisma.mysql.config.ts'],
+    { cwd: RAIZ_API, env, windowsHide: true },
   );
-  console.log(semSenha(stdout + stderr, senha).trim());
+  mkdirSync(new URL(`../${pasta}/`, import.meta.url));
+  writeFileSync(new URL(`../${pasta}/migration.sql`, import.meta.url), stdout);
+  console.log(semSenha(stderr, senha).trim());
   console.log(
     `Migração escrita em apps/api/${pasta}/migration.sql (nenhum banco foi alterado; o npm start a aplica).\n` +
-      'Revise antes de publicar: o Prisma não conhece colunas geradas, índices únicos parciais, collations, CHECKs nem gatilhos, e o arquivo\n' +
-      'gerado traz DROPs dessas regras mesmo sem mudança nelas. Apague essas linhas e deixe só a mudança que você fez.',
+      'Revise antes de publicar: o Prisma não conhece colunas geradas, índices únicos parciais, collations, CHECKs nem gatilhos, e o\n' +
+      'arquivo traz, mesmo sem mudança sua, linhas que os desfazem (DROP de colunas e índices, MODIFY ... JSON, chaves estrangeiras\n' +
+      'trocadas). Apague tudo que não é a sua mudança; sem mudança no esquema, o arquivo tem de ficar vazio.',
   );
 } catch (err) {
-  if (pasta) rmSync(new URL(`../${pasta}/`, import.meta.url), { recursive: true, force: true });
   const e = err as { stdout?: string; stderr?: string; message?: string };
   console.error(
     `Migração não criada: ${semSenha(((e.stderr ?? '') + (e.stdout ?? '')).trim() || (e.message ?? String(err)), senha)}`,

@@ -24,8 +24,9 @@
   --to-schema prisma/sqlite/schema.prisma --script --config prisma.sqlite.config.ts` (dentro de `apps/api`), salvo numa pasta nova com o
   mesmo nome. Não use `prisma migrate dev` contra o banco do `.env`: ele aplica as migrações pendentes nesse banco antes de criar a nova.
   Migração já publicada não se edita. As regras escritas à mão (colunas geradas, índices únicos parciais e collations binárias) o
-  Prisma não conhece: o arquivo gerado do MySQL traz `DROP` delas mesmo quando você não mexeu nelas. Apague essas linhas do
-  `migration.sql`, deixe só a sua mudança e confira que os CHECKs e gatilhos continuam.
+  Prisma não conhece: o arquivo gerado do MySQL traz, mesmo quando você não mexeu nelas, linhas que as desfazem (`DROP` das
+  colunas geradas e dos índices únicos parciais, `MODIFY ... JSON`, chaves estrangeiras apagadas e recriadas). Apague do
+  `migration.sql` tudo que não é a sua mudança (sem mudança no esquema ele fica vazio) e confira que os CHECKs e gatilhos continuam.
   `npm run test:mysql` roda a suíte da API no MariaDB (exige `DB_TEST_NAME`).
 - **Commits**: mensagens no formato `tipo(escopo): descrição` (`feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `style`).
 
