@@ -54,16 +54,20 @@ const bool = z.enum(['true', 'false']).transform((v) => v === 'true');
  */
 const deleteQuery = z.object({ deleteOriginals: bool.default(false) });
 
+/** Cabem nas colunas VARCHAR do MySQL (que recusa o que passa; o SQLite aceitaria): a API recusa antes, igual nos dois. */
+export const TITLE_NAME_MAX = 255;
+export const GENRE_MAX = 100;
+
 const TitleInput = z.object({
   kind: TitleKind,
-  name: z.string().trim().min(1),
-  originalName: z.string().nullable().optional(),
+  name: z.string().trim().min(1).max(TITLE_NAME_MAX),
+  originalName: z.string().max(TITLE_NAME_MAX).nullable().optional(),
   year: z.number().int().nullable().optional(),
   overview: z.string().nullable().optional(),
   // entrada: caminho da imagem escolhida (ex.: do TMDB); a API baixa, guarda relativo e expõe `posterUrl`
   posterPath: z.string().nullable().optional(),
   backdropPath: z.string().nullable().optional(),
-  genres: z.array(z.string()).optional(),
+  genres: z.array(z.string().max(GENRE_MAX)).optional(),
   tmdbId: z.number().int().nullable().optional(),
   tmdbKind: TmdbKind.nullable().optional(),
   runtime: z.number().int().nullable().optional(),

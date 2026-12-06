@@ -8,7 +8,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 - Banco pelo Prisma, escolhido por `DB_DRIVER`: SQLite (padrão) ou MariaDB/MySQL (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`), com migrações versionadas aplicadas na inicialização. `npm run db:copiar` leva os dados do `friend-cine.db` antigo (feita sozinha na primeira partida com SQLite) e `npm run test:mysql` roda os testes no MariaDB. `/api/v1/health` mostra `dbDriver`.
 - `iniciar.bat` e `iniciar.sh` reinstalam e remontam o app quando o `package-lock.json` muda (`npm ci` + montagem, uma vez por atualização).
-- `npm run db:migracao -- <nome>` cria a migração do MySQL usando `DB_SHADOW_NAME`.
+- `npm run db:migracao -- <nome>` escreve a próxima migração do MySQL com `prisma migrate diff`, sem alterar nenhum banco do app (só o rascunho `DB_SHADOW_NAME`).
 - Interface web nova (`apps/web`, SvelteKit): catálogo com destaque, filtros e prévia nos cartões; página do título com temporadas e episódios; "Assistir junto"; salas e sala com player sincronizado e chat; editor do título (TMDB, versões, áudios, legendas, envio próprio); entrada com envio de vários arquivos e classificação em lote; fila ao vivo por recurso; linha do tempo de atividade.
 - Player com HLS, qualidade adaptativa, miniaturas na barra, menus de áudio, legenda e qualidade, e Cast.
 - Sistema visual de plataforma de streaming, com layout de TV (`?tv=1`) e navegação por setas.

@@ -20,7 +20,9 @@ try {
     (-not (Test-Path -LiteralPath $selo) -or ((Get-Item -LiteralPath 'package-lock.json').LastWriteTime -gt (Get-Item -LiteralPath $selo).LastWriteTime))
   $montou = $false
   if ($atualizar) {
-    Invoke-Passo 'Atualizando dependências' npm @('ci') -DryRun:$DryRun
+    # com o Friend Cine aberto o Windows trava arquivos de node_modules e o npm ci para no meio
+    try { Invoke-Passo 'Atualizando dependências (feche o Friend Cine se ele estiver aberto)' npm @('ci') -DryRun:$DryRun }
+    catch { throw "$($_.Exception.Message) Se o Friend Cine estava aberto, feche-o (a outra janela do iniciar.bat ou o npm start) e inicie de novo." }
     Invoke-Passo 'Montando o aplicativo (versão nova)' npm @('run', 'build') -DryRun:$DryRun
     $montou = $true
   }

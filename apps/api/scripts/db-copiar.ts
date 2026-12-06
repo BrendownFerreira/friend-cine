@@ -26,7 +26,7 @@ try {
   const db = await createDb(config);
   try {
     const c = await copiarSqliteAntigo(origem, db, config.DB_DRIVER);
-    console.log(`Cópia concluída (incoming_files fica vazia; o scanner a refaz):\n${formatarContagens(c)}`);
+    console.log(`Cópia concluída:\n${formatarContagens(c)}`);
   } finally {
     await db.$disconnect();
   }

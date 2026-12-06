@@ -64,6 +64,20 @@ describe('createTitle', () => {
     }
     expect(await db.title.count()).toBe(0);
   });
+  it('títulos: nome e nome original até 255 e gênero até 100 entram; acima → 400 nos dois bancos', async () => {
+    const { app, db, actorHeaders } = await makeApp();
+    const post = (payload: object) => app.inject({ method: 'POST', url: T, headers: actorHeaders, payload: { kind: 'movie', ...payload } });
+    const ok = await post({ name: 'n'.repeat(255), originalName: 'o'.repeat(255), genres: ['g'.repeat(100)] });
+    expect(ok.statusCode).toBe(200);
+    for (const payload of [{ name: 'n'.repeat(256) }, { name: 'N', originalName: 'o'.repeat(256) }, { name: 'N', genres: ['g'.repeat(101)] }]) {
+      const res = await post(payload);
+      expect(res.statusCode, Object.keys(payload).join()).toBe(400);
+      expect(res.json().error.code).toBe('VALIDATION');
+    }
+    const patch = await app.inject({ method: 'PATCH', url: `${T}/${ok.json().id}`, headers: actorHeaders, payload: { originalName: 'o'.repeat(256) } });
+    expect(patch.statusCode).toBe(400);
+    expect(await db.title.count()).toBe(1);
+  });
 });
 
 describe('transação', () => {

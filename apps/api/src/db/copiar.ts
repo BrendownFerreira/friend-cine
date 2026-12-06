@@ -1,5 +1,6 @@
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { GENRE_MAX, TITLE_NAME_MAX } from '@friend-cine/shared';
 import Database from 'better-sqlite3';
 import { fold } from '../catalog/titles.js';
 import type { Config } from '../config.js';
@@ -14,9 +15,11 @@ type Delegate = { createMany(a: { data: Linha[] }): Promise<unknown>; count(): P
 const TABELAS = [
   ['titles', 'title'], ['title_genres', 'titleGenre'], ['seasons', 'season'], ['episodes', 'episode'],
   ['playables', 'playable'], ['sources', 'source'], ['versions', 'version'], ['audio_tracks', 'audioTrack'],
-  ['subtitle_tracks', 'subtitleTrack'], ['jobs', 'job'], ['activity', 'activity'],
+  ['subtitle_tracks', 'subtitleTrack'], ['jobs', 'job'], ['activity', 'activity'], ['incoming_files', 'incomingFile'],
 ] as const;
-const JSONS = new Set(['probe', 'payload', 'before', 'after']);
+const JSONS = new Set(['probe', 'payload', 'before', 'after', 'suggestion']);
+// os mesmos limites da API (packages/shared): o MySQL recusaria o que passa, e o SQLite guardaria um título que a API não edita
+const MAXIMOS: Record<string, number> = { name: TITLE_NAME_MAX, original_name: TITLE_NAME_MAX };
 const LOTE = 500;
 
 export type Contagens = Record<string, { origem: number; destino: number }>;
@@ -28,6 +31,8 @@ function converter(tabela: string, linha: Linha): Linha {
   const out: Linha = {};
   for (const [k, v] of Object.entries(linha)) {
     try {
+      if (tabela === 'titles' && typeof v === 'string' && v.length > (MAXIMOS[k] ?? Infinity))
+        throw new Error(`tem ${v.length} caracteres, o máximo é ${MAXIMOS[k]}; encurte no banco antigo e copie de novo`);
       if (v !== null && (k === 'at' || k.endsWith('_at'))) {
         const d = new Date(v as string);
         if (Number.isNaN(d.getTime())) throw new Error(`data inválida "${String(v)}"`);
@@ -54,7 +59,11 @@ function lerTabela(antigo: Database.Database, tabela: string): Linha[] {
         throw new Error(`Cópia: titles id ${id}, coluna genres: ${(err as Error).message}`, { cause: err });
       }
       if (!Array.isArray(nomes)) throw new Error(`Cópia: titles id ${id}, coluna genres não é uma lista`);
-      return nomes.map((name, position) => ({ titleId: id, position, name: String(name) }));
+      return nomes.map((name, position) => {
+        if (String(name).length > GENRE_MAX)
+          throw new Error(`Cópia: titles id ${id}, coluna genres: gênero com ${String(name).length} caracteres, o máximo é ${GENRE_MAX}; encurte no banco antigo e copie de novo`);
+        return { titleId: id, position, name: String(name) };
+      });
     });
   return antigo.prepare(`SELECT * FROM "${tabela}" ORDER BY id`).all().map((r) => {
     const linha = converter(tabela, r as Linha);
@@ -69,10 +78,13 @@ function lerTabela(antigo: Database.Database, tabela: string): Linha[] {
 
 const delegate = (db: Db | Prisma.TransactionClient, modelo: string) => (db as unknown as Record<string, Delegate>)[modelo]!;
 
-/** Linhas por tabela do banco novo, menos `incoming_files` (o scanner a refaz). */
+/**
+ * Linhas no banco novo, menos as de `incoming_files`: com as outras tabelas vazias, só o scanner gravou ali (envio e
+ * devolução à entrada gravam atividade junto), e o que ele gravou de importar/ ele refaz.
+ */
 async function contarDestino(db: Db | Prisma.TransactionClient): Promise<number> {
   let total = 0;
-  for (const [, modelo] of TABELAS) total += await delegate(db, modelo).count();
+  for (const [tabela, modelo] of TABELAS) if (tabela !== 'incoming_files') total += await delegate(db, modelo).count();
   return total;
 }
 
@@ -89,7 +101,8 @@ export class AjusteIdsFalhou extends Error {
 
 /**
  * Copia o SQLite antigo (aberto só para leitura) para o banco novo, numa transação só e com os mesmos ids.
- * Recusa se o destino tem linhas em qualquer tabela menos `incoming_files`, que não é copiada e fica vazia.
+ * Recusa se o destino tem linhas em qualquer tabela menos `incoming_files`: as linhas dela no destino (do scanner) dão
+ * lugar às do antigo, que trazem também os envios (incoming/) e as originais devolvidas (originals/) que o scanner não vê.
  */
 export async function copiarSqliteAntigo(origem: string, db: Db, driver: Config['DB_DRIVER']): Promise<Contagens> {
   const antigo = new Database(origem, { readonly: true, fileMustExist: true });
@@ -100,6 +113,7 @@ export async function copiarSqliteAntigo(origem: string, db: Db, driver: Config[
         // no SQLite uma consulta fora do `tx` esperaria o fim da transação: aqui dentro, só `tx`
         if ((await contarDestino(tx)) > 0)
           throw new AppError('CONFLICT', 'O banco de destino já tem dados; a cópia só roda num banco vazio', 409);
+        // trocar e não juntar: as do scanner têm ids que colidiriam com os do antigo, e ele refaz as de importar/ que faltarem
         await tx.incomingFile.deleteMany();
         const c: Contagens = {};
         for (const [tabela, modelo] of TABELAS) {
@@ -134,12 +148,17 @@ export async function copiarSqliteAntigo(origem: string, db: Db, driver: Config[
 export const formatarContagens = (c: Contagens): string =>
   Object.entries(c).map(([t, { origem, destino }]) => `  ${t.padEnd(16)} origem ${origem}  destino ${destino}`).join('\n');
 
+/** Gravada em DATA_DIR depois da cópia automática: um fcine.db que fique vazio depois não recebe o antigo de novo. */
+export const MARCA_COPIA = '.copiado-de-friend-cine';
+
 /**
- * Na partida: se `DATA_DIR/friend-cine.db` existe e o banco novo está vazio, copia (SQLite) ou só avisa (MySQL,
- * onde a cópia é pelo `npm run db:copiar`). Devolve as contagens quando copiou.
+ * Na partida: se `DATA_DIR/friend-cine.db` existe e o banco novo está vazio, copia (SQLite, uma vez só: depois fica
+ * a marca `MARCA_COPIA`) ou só avisa (MySQL, onde a cópia é pelo `npm run db:copiar`, que ignora a marca).
+ * Devolve as contagens quando copiou.
  */
 export async function copiaNaPartida(config: Config, db: Db, log: Pick<Console, 'log' | 'warn'> = console): Promise<Contagens | null> {
   const antigo = path.join(config.DATA_DIR, 'friend-cine.db');
+  const marca = path.join(config.DATA_DIR, MARCA_COPIA);
   if (!existsSync(antigo) || (await contarDestino(db)) > 0) return null;
   if (config.DB_DRIVER === 'mysql') {
     // o fcine.db existe se o app já rodou em SQLite depois da atualização: o que mudou desde então está nele
@@ -149,6 +168,10 @@ export async function copiaNaPartida(config: Config, db: Db, log: Pick<Console, 
     log.warn(
       `Há um banco antigo em ${antigo} e o MySQL está vazio. Para trazer os dados: pare o Friend Cine antes de copiar, rode "npm run db:copiar" e inicie depois.${novo}`,
     );
+    return null;
+  }
+  if (existsSync(marca)) {
+    log.log(`${antigo} já foi copiado antes (marca ${marca}); não copia de novo.`);
     return null;
   }
   log.log(`Copiando o banco antigo ${antigo} para ${config.DB_FILE}...`);
@@ -163,5 +186,10 @@ export async function copiaNaPartida(config: Config, db: Db, log: Pick<Console, 
     );
   }
   log.log(`Cópia concluída:\n${formatarContagens(c)}`);
+  try {
+    writeFileSync(marca, `${new Date().toISOString()} ${antigo} -> ${config.DB_FILE}\n`);
+  } catch (err) {
+    log.warn(`Não foi possível gravar ${marca}: se o banco novo ficar vazio, a próxima partida copia o antigo de novo (${(err as Error).message})`);
+  }
   return c;
 }

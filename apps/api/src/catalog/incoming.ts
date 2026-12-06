@@ -9,6 +9,7 @@ import type { Prisma } from '../generated/mysql/client.js';
 import { recordActivity } from '../activity.js';
 import { requireActor } from '../actor.js';
 import { AppError } from '../errors.js';
+import { isUniqueViolation, isWriteConflict, orConflict } from './conflict.js';
 import { toPlayable } from './mappers.js';
 import type { CatalogContext } from './plugin.js';
 import { originalDestination } from './originals.js';
@@ -79,7 +80,7 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     const row = await mustIncoming(req.params.id);
     // o arquivo é movido dentro da transação; se ela falhar depois (commit), o arquivo volta para a entrada
     let moved = null as { from: string; to: string } | null;
-    const { playable, sourceId } = await db.$transaction(async (tx) => {
+    const classificar = () => db.$transaction(async (tx) => {
       let titleId: number;
       let kind: string;
       if (b.titleId !== undefined) {
@@ -155,9 +156,14 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     }).catch((err) => {
       if (moved) {
         try { renameSync(moved.to, moved.from); } catch (e) { req.log.warn({ err: e, path: row.path }, 'Não foi possível devolver o arquivo à entrada após a falha'); }
+        moved = null;
       }
       throw err;
     });
+    // dois arquivos na mesma temporada nova ao mesmo tempo: no MariaDB o segundo esbarra na unicidade da temporada (P2002)
+    // ou num deadlock (P2034) e a transação volta inteira; repetir uma vez já enxerga a temporada que o primeiro criou
+    const { playable, sourceId } = await orConflict('Outro pedido mexeu no mesmo item; tente de novo', () =>
+      classificar().catch((err: unknown) => (isUniqueViolation(err) || isWriteConflict(err) ? classificar() : Promise.reject(err))));
     try {
       await ctx.hooks.onSourceCreated?.({ id: sourceId, playableId: playable.id, role: 'original', slot: null });
     } catch (err) {
@@ -174,7 +180,7 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     // nunca apaga fora das pastas de entrada/originais, nem arquivo que uma fonte usa
     if (!['importar/', 'incoming/', 'originals/'].some((p) => row.path.startsWith(p)))
       throw new AppError('CONFLICT', 'Caminho fora das pastas de entrada; não é possível descartar', 409);
-    await db.$transaction(async (tx) => {
+    await orConflict('Outro pedido mexeu no mesmo item; tente de novo', () => db.$transaction(async (tx) => {
       // apagar a linha vem primeiro (trava e, no MariaDB, evita ler com snapshot velho); 0 linhas: outro descarte ou a classificação já a levou
       if ((await tx.incomingFile.deleteMany({ where: { id: row.id } })).count === 0)
         throw new AppError('NOT_FOUND', 'Arquivo da entrada não encontrado', 404);
@@ -185,7 +191,7 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
         actor, entity: 'incoming', entityId: row.id, action: 'discard', before: incomingInfo(row), after: null,
         summary: `Arquivo "${row.originalName}" descartado`,
       });
-    });
+    }));
     // apaga o arquivo também: senão a varredura de importar/ o traria de volta
     try {
       await rm(resolveInside(dataDir, row.path), { force: true });

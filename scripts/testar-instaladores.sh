@@ -86,7 +86,7 @@ cp scripts/unix/comum.sh "$arv/scripts/unix/comum.sh"
 touch -t 202501010000 "$arv/package-lock.json"
 
 s="$(rodar "$temp/apt-get:$temp/pronto" "$arv/iniciar.sh")"
-espera "$s" "Atualizando dependências"
+espera "$s" "Atualizando dependências (feche o Friend Cine se ele estiver aberto)"
 espera "$s" "[simulação] npm ci"
 
 touch -t 202502010000 "$arv/node_modules/.fcine-montado"

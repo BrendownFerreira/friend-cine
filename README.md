@@ -52,7 +52,7 @@ O instalador cria o `.env` a partir do `.env.example`:
 | `DB_USER` | vazio | usuário (obrigatório com `mysql`) |
 | `DB_PASSWORD` | vazio | senha do usuário; nunca aparece em log nem em erro |
 | `DB_NAME` | vazio | banco da API (obrigatório com `mysql`) |
-| `DB_SHADOW_NAME` | vazio | só para criar migrações novas com `prisma migrate dev` (banco de rascunho) |
+| `DB_SHADOW_NAME` | vazio | só para criar migrações novas com `npm run db:migracao` (banco de rascunho, que o Prisma esvazia) |
 | `DB_TEST_NAME` | vazio | só para `npm run test:mysql` (banco de teste, esvaziado a cada teste) |
 | `TMDB_API_TOKEN` | vazio | token de leitura do TMDB (v4) para pôsteres e sinopses (opcional; vale sobre a chave) |
 | `TMDB_API_KEY` | vazio | chave da API do TMDB (v3), alternativa ao token |
@@ -68,7 +68,7 @@ usuário e preencha o `.env` (`DB_DRIVER=mysql` e as chaves `DB_*`):
 CREATE DATABASE IF NOT EXISTS fcine CHARACTER SET utf8mb4;
 CREATE USER 'fcine'@'%' IDENTIFIED BY 'troque-esta-senha';
 GRANT ALL ON fcine.* TO 'fcine'@'%';
--- só para quem desenvolve: rascunho do "prisma migrate dev" e banco do "npm run test:mysql"
+-- só para quem desenvolve: rascunho do "npm run db:migracao" e banco do "npm run test:mysql"
 CREATE DATABASE IF NOT EXISTS fcine_shadow CHARACTER SET utf8mb4;
 CREATE DATABASE IF NOT EXISTS fcine_test CHARACTER SET utf8mb4;
 GRANT ALL ON fcine_shadow.* TO 'fcine'@'%';
@@ -82,9 +82,11 @@ ou dê ao usuário o privilégio SUPER.
 - **Uma API por banco**: duas instâncias do Friend Cine apontadas para o mesmo banco não são suportadas.
 - **Versões**: as migrações foram testadas no MariaDB 12.2 e usam a collation `utf8mb4_nopad_bin`, que só existe no MariaDB;
   no MySQL 8 ela precisaria virar `utf8mb4_0900_bin`.
-- **Trazer os dados do SQLite antigo** (`friend-cine.db`): com o SQLite padrão a cópia acontece sozinha na primeira partida. Para
-  levá-los a um MariaDB, pare o Friend Cine, configure o `.env` e rode `npm run db:copiar` (aceita o caminho de outro arquivo).
-  A cópia vale uma vez, recusa um destino que já tem dados e não altera o arquivo antigo.
+- **Trazer os dados do SQLite antigo** (`friend-cine.db`): com o SQLite padrão a cópia acontece sozinha na primeira partida, uma
+  vez só (depois fica a marca `DATA_DIR/.copiado-de-friend-cine`). Para levá-los a um MariaDB, pare o Friend Cine, configure o `.env`
+  e rode `npm run db:copiar` (aceita o caminho de outro arquivo; não olha a marca). A cópia recusa um destino que já tem dados (a
+  entrada que o scanner preencheu não conta: ela é trocada pela do antigo), recusa sem gravar nada um nome de título com mais de
+  255 caracteres ou um gênero com mais de 100, e não altera o arquivo antigo.
 - **Testes no MariaDB**: com `DB_TEST_NAME` preenchido, `npm run test:mysql` roda a suíte da API nesse banco (os testes o esvaziam).
 
 ## Desenvolvimento

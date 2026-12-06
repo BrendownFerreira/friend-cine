@@ -121,7 +121,9 @@ direta pode baixar para a 12 e ficar uma cópia só.
 - SQLite: o arquivo novo tem outro nome (`fcine.db`), para o antigo (`friend-cine.db`) não ser migrado por
   cima. Com `DB_DRIVER=sqlite`, se o antigo existe e o banco novo está vazio, a inicialização roda a cópia
   sozinha antes de subir o scanner e o servidor (quem já instalou atualiza sem passo manual). Com
-  `DB_DRIVER=mysql` a cópia é sempre pelo comando, e a inicialização só avisa. (Decisão do construtor.)
+  `DB_DRIVER=mysql` a cópia é sempre pelo comando, e a inicialização só avisa. (Decisão do construtor.) Depois da cópia
+  automática fica a marca `DATA_DIR/.copiado-de-friend-cine`, e a partida não copia de novo se o `fcine.db` esvaziar;
+  o `db:copiar` não olha a marca.
 - `iniciar.bat`/`scripts/windows/iniciar.ps1` hoje só montam o app quando `dist` não existe
   (`iniciar.ps1:15-17`); passam a montar também quando as dependências mudaram, para uma instalação antiga
   receber o Prisma ao atualizar.
@@ -130,7 +132,10 @@ direta pode baixar para a 12 e ficar uma cópia só.
 
 `npm run db:copiar [caminho do SQLite antigo]` (padrão `DATA_DIR/friend-cine.db`):
 - Abre o antigo só para leitura; recusa se o banco de destino tem linhas em qualquer tabela, menos
-  `incoming_files`, que não é copiada: ela é esvaziada e o scanner a refaz a partir das pastas.
+  `incoming_files`. Ela também é copiada, com os mesmos ids: o scanner só refaz `importar/`, e os envios (`incoming/`) e as
+  originais devolvidas à entrada (`originals/`) ficariam no disco sem linha. As linhas que o destino já tiver nela (só o
+  scanner grava ali sem gravar atividade junto) são trocadas pelas do antigo na mesma transação; o scanner refaz as de
+  `importar/` que faltarem. (Correção de 2026-12-06, revisão final.)
 - Copia tabela por tabela na ordem das chaves estrangeiras, preservando os ids, e ajusta o autoincremento
   do MySQL ao maior id copiado. Converte gêneros para `title_genres` e textos ISO para `DateTime`.
 - Tudo numa transação no destino: falhou, nada fica gravado. No fim imprime a contagem por tabela de origem

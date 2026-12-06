@@ -31,12 +31,12 @@ fi
 # reinstala e remonta uma vez. O selo é do início/instalador, não do dist: o tsc não reescreve o que não mudou.
 selo=node_modules/.fcine-montado
 if [ -d node_modules ] && [ -f apps/api/dist/index.js ] && [ -f package-lock.json ] && { [ ! -f "$selo" ] || [ package-lock.json -nt "$selo" ]; }; then
-  echo "=== Atualizando dependências ==="
+  echo "=== Atualizando dependências (feche o Friend Cine se ele estiver aberto) ==="
   if [ "$SIMULAR" = 1 ]; then
     echo "[simulação] npm ci"
     echo "[simulação] npm run build"
   else
-    npm ci
+    npm ci || erro "Falhou: atualizar dependências. Se o Friend Cine estava aberto, feche-o (a outra janela do iniciar.sh ou o npm start) e inicie de novo."
     npm run build
     touch "$selo"
   fi

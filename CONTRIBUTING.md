@@ -18,10 +18,14 @@
 - **Idioma**: textos da interface, mensagens de erro, logs e comentários em português do Brasil; código e identificadores em inglês.
 - **Caminhos**: o banco guarda caminhos relativos ao `DATA_DIR`; a API só expõe URLs (`/media`, `/images`), nunca caminho de disco.
 - **Banco**: o esquema é `apps/api/prisma/schema.prisma` (escrito para MySQL). Depois de editá-lo, rode `npm run db:gerar` (deriva o
-  esquema do SQLite) e crie a migração para **os dois** bancos: a do MySQL com `npm run db:migracao -- <nome>` (usa `DB_SHADOW_NAME`
-  como banco de rascunho; cria sem aplicar) e a do SQLite com `prisma migrate dev` ou `prisma migrate diff` pelo `prisma.sqlite.config.ts`.
+  esquema do SQLite) e crie a migração para **os dois** bancos. A do MySQL: `npm run db:migracao -- <nome>` escreve
+  `prisma/mysql/migrations/<número>_<nome>/migration.sql` com `prisma migrate diff`; nenhum banco do app é alterado, só o
+  `DB_SHADOW_NAME` (rascunho, que o Prisma esvazia). A do SQLite: `prisma migrate diff --from-migrations prisma/sqlite/migrations
+  --to-schema prisma/sqlite/schema.prisma --script --config prisma.sqlite.config.ts` (dentro de `apps/api`), salvo numa pasta nova com o
+  mesmo nome. Não use `prisma migrate dev` contra o banco do `.env`: ele aplica as migrações pendentes nesse banco antes de criar a nova.
   Migração já publicada não se edita. As regras escritas à mão (colunas geradas, índices únicos parciais e collations binárias) o
-  Prisma não conhece: o `migrate dev` vai propor apagá-las. Revise cada `migration.sql` gerado e mantenha essas regras (e os CHECKs e gatilhos).
+  Prisma não conhece: o arquivo gerado do MySQL traz `DROP` delas mesmo quando você não mexeu nelas. Apague essas linhas do
+  `migration.sql`, deixe só a sua mudança e confira que os CHECKs e gatilhos continuam.
   `npm run test:mysql` roda a suíte da API no MariaDB (exige `DB_TEST_NAME`).
 - **Commits**: mensagens no formato `tipo(escopo): descrição` (`feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `style`).
 

@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { copiaNaPartida, copiarSqliteAntigo } from '../src/db/copiar.js';
+import { copiaNaPartida, copiarSqliteAntigo, MARCA_COPIA } from '../src/db/copiar.js';
 import type { Db } from '../src/db/index.js';
 import { AppError } from '../src/errors.js';
 import { novoBancoTeste } from './db.helpers.js';
@@ -48,7 +48,9 @@ function sqliteAntigo(extra = ''): { arquivo: string; pasta: string } {
       VALUES (51,'video','gpu','done',1,'{"slot":"original"}',2,'${T1}','${T2}','version',21,5,'${T1}','${T2}',3);
     INSERT INTO jobs (id,kind,resource,state,payload,created_at,updated_at) VALUES (52,'probe','io','queued',NULL,'${T1}','${T1}');
     INSERT INTO activity VALUES (61,'${T2}','Bruno','title',3,'create',NULL,'{"name":"Ação Final"}','Criou','${T2}','${T2}');
-    INSERT INTO incoming_files VALUES (71,'x/y.mkv','y.mkv',10,'movie','{}','${T1}','${T1}');
+    INSERT INTO incoming_files VALUES (71,'importar/y.mkv','y.mkv',10,'movie','{}','${T1}','${T1}');
+    INSERT INTO incoming_files VALUES (72,'incoming/abc123','Filme.2020.mkv',5000000000,'movie','{"title":"Filme","year":2020,"season":null,"episode":null,"tmdb":null}','${T1}','${T2}');
+    INSERT INTO incoming_files VALUES (73,'originals/5/11.mkv','Ação Final (2020).mkv',7,'series','{"title":"Ação Final","year":null,"season":1,"episode":2,"tmdb":null}','${T1}','${T1}');
     ${extra}
   `);
   a.close();
@@ -96,7 +98,7 @@ describe('cópia do SQLite antigo', () => {
       const ai = await db.$queryRaw<{ t: string; ai: bigint | number | null }[]>`
         SELECT table_name AS t, auto_increment AS ai FROM information_schema.tables WHERE table_schema = database()`;
       const contador = Object.fromEntries(ai.map((r) => [r.t, Number(r.ai)]));
-      const maiores = { titles: 7, seasons: 4, episodes: 9, playables: 6, sources: 12, versions: 22, audio_tracks: 31, subtitle_tracks: 41, jobs: 52, activity: 61 };
+      const maiores = { titles: 7, seasons: 4, episodes: 9, playables: 6, sources: 12, versions: 22, audio_tracks: 31, subtitle_tracks: 41, jobs: 52, activity: 61, incoming_files: 73 };
       for (const [t, m] of Object.entries(maiores)) expect(contador[t], t).toBeGreaterThan(m);
     }
     expect(await ids(db)).toEqual({
@@ -123,8 +125,9 @@ describe('cópia do SQLite antigo', () => {
     const { db, config } = await destino();
     const c = await copiarSqliteAntigo(sqliteAntigo().arquivo, db, config.DB_DRIVER);
     const esperado = { titles: 2, title_genres: 2, seasons: 1, episodes: 1, playables: 2, sources: 2, versions: 2, audio_tracks: 1, subtitle_tracks: 1, jobs: 2, activity: 1 };
-    expect(c).toEqual(Object.fromEntries(Object.entries(esperado).map(([k, n]) => [k, { origem: n, destino: n }])));
+    expect(c).toEqual(Object.fromEntries(Object.entries({ ...esperado, incoming_files: 3 }).map(([k, n]) => [k, { origem: n, destino: n }])));
     expect(await contar(db)).toEqual(esperado);
+    expect(await db.incomingFile.count()).toBe(3);
   }, 30_000);
 
   it('cópia: destino com dados → recusa e não grava nada', async () => {
@@ -151,12 +154,38 @@ describe('cópia do SQLite antigo', () => {
     expect(await db.incomingFile.count()).toBe(1);
   }, 30_000);
 
-  it('cópia: incoming_files não é copiada e é esvaziada', async () => {
+  it('cópia: incoming_files vem do antigo com os mesmos ids (envios e originais devolvidas) e toma o lugar das do scanner', async () => {
     const { db, config } = await destino();
+    // o scanner já rodou no banco novo: a linha dele (id 1) sai, e importar/ ele refaz na próxima passada
     await entrada(db);
-    const c = await copiarSqliteAntigo(sqliteAntigo().arquivo, db, config.DB_DRIVER);
-    expect(c).not.toHaveProperty('incoming_files');
-    expect(await db.incomingFile.count()).toBe(0);
+    await copiarSqliteAntigo(sqliteAntigo().arquivo, db, config.DB_DRIVER);
+    const linhas = await db.incomingFile.findMany({ orderBy: { id: 'asc' } });
+    expect(linhas.map((r) => [r.id, r.path])).toEqual([[71, 'importar/y.mkv'], [72, 'incoming/abc123'], [73, 'originals/5/11.mkv']]);
+    expect(linhas[1]).toMatchObject({
+      originalName: 'Filme.2020.mkv', size: 5_000_000_000n, suggestedKind: 'movie',
+      suggestion: { title: 'Filme', year: 2020, season: null, episode: null, tmdb: null },
+    });
+    expect(linhas[1]!.updatedAt.toISOString()).toBe(T2);
+    expect(linhas[2]).toMatchObject({ originalName: 'Ação Final (2020).mkv', suggestedKind: 'series', suggestion: { season: 1, episode: 2 } });
+    // ids novos continuam depois dos copiados
+    expect((await entrada(db)).id).toBeGreaterThan(73);
+  }, 30_000);
+
+  it('cópia: nome com mais de 255 ou gênero com mais de 100 caracteres → recusa citando tabela, id e coluna; nada gravado', async () => {
+    const { db, config } = await destino();
+    for (const [extra, msg] of [
+      [`UPDATE titles SET name = '${'n'.repeat(256)}' WHERE id = 7;`, 'Cópia: titles id 7, coluna name: tem 256 caracteres, o máximo é 255'],
+      [`UPDATE titles SET original_name = '${'o'.repeat(256)}' WHERE id = 3;`, 'Cópia: titles id 3, coluna original_name: tem 256 caracteres, o máximo é 255'],
+      [`UPDATE titles SET genres = '["${'g'.repeat(101)}"]' WHERE id = 7;`, 'Cópia: titles id 7, coluna genres: gênero com 101 caracteres, o máximo é 100'],
+    ] as const) {
+      await expect(copiarSqliteAntigo(sqliteAntigo(extra).arquivo, db, config.DB_DRIVER)).rejects.toThrow(msg);
+      expect(await contar(db)).toEqual(VAZIO);
+      expect(await db.incomingFile.count()).toBe(0);
+    }
+    // no limite, entra
+    const { arquivo } = sqliteAntigo(`UPDATE titles SET name = '${'n'.repeat(255)}', original_name = '${'o'.repeat(255)}', genres = '["${'g'.repeat(100)}"]' WHERE id = 7;`);
+    await copiarSqliteAntigo(arquivo, db, config.DB_DRIVER);
+    expect((await db.title.findUniqueOrThrow({ where: { id: 7 } })).name).toHaveLength(255);
   }, 30_000);
 
   it('cópia: name_fold preenchido e datas ISO viram DateTime iguais', async () => {
@@ -192,6 +221,23 @@ describe('cópia do SQLite antigo', () => {
     // sem o antigo: nada a fazer
     const vazio = await destino();
     expect(await copiaNaPartida({ ...vazio.config, DATA_DIR: path.join(pasta, 'nada') }, vazio.db, log)).toBeNull();
+  }, 30_000);
+
+  it('partida: depois da cópia automática fica a marca, e um banco novo que esvazie não recebe o antigo de novo; db:copiar ignora a marca', async () => {
+    const { db, config } = await destino();
+    if (config.DB_DRIVER === 'mysql') return; // no MySQL a partida não copia
+    const { arquivo, pasta } = sqliteAntigo();
+    const antes = sha256(arquivo);
+    const log = { log: vi.fn(), warn: vi.fn() };
+    expect(await copiaNaPartida({ ...config, DATA_DIR: pasta }, db, log)).not.toBeNull();
+    expect(existsSync(path.join(pasta, MARCA_COPIA))).toBe(true);
+    // o fcine.db ficou vazio (apagado, trocado): a partida não traz o antigo de volta
+    const vazio = await destino();
+    expect(await copiaNaPartida({ ...vazio.config, DATA_DIR: pasta }, vazio.db, log)).toBeNull();
+    expect(await contar(vazio.db)).toEqual(VAZIO);
+    expect(sha256(arquivo)).toBe(antes);
+    // o comando manual não olha a marca
+    expect((await copiarSqliteAntigo(arquivo, vazio.db, vazio.config.DB_DRIVER)).titles).toEqual({ origem: 2, destino: 2 });
   }, 30_000);
 
   it('partida no MySQL: só avisa, manda parar o Friend Cine e cita o fcine.db quando ele existe', async () => {

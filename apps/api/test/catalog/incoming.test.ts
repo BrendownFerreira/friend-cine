@@ -147,6 +147,17 @@ describe('classifyIncoming', () => {
       { path: `originals/${r1.json().id}/1.mp4` }, { path: `originals/${r2.json().id}/2.mp4` },
     ]);
   });
+  // só morde no MariaDB (npm run test:mysql): lá as duas transações correm juntas e a segunda esbarra na temporada da primeira
+  it('dois arquivos ao mesmo tempo na mesma temporada nova: os dois entram, uma temporada só', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const { titleId } = await seedEpisode(db, { season: 1, episode: 1, withPlayable: false });
+    const ids = [await addIncoming(db, dataDir, 'importar/a.mkv'), await addIncoming(db, dataDir, 'importar/b.mkv')];
+    const res = await Promise.all(ids.map((id, i) => classify(app, id, { titleId, seasonNumber: 2, episodeNumber: i + 1 }, actorHeaders)));
+    expect(res.map((r) => r.statusCode)).toEqual([200, 200]);
+    expect(await db.season.count({ where: { titleId, number: 2 } })).toBe(1);
+    expect(await db.playable.count()).toBe(2);
+    expect(await db.incomingFile.count()).toBe(0);
+  });
   it('episódio já existente sem playable reaproveita o episódio e cria o playable', async () => {
     const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
     const { titleId, episodeId } = await seedEpisode(db, { withPlayable: false });
