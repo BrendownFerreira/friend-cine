@@ -172,10 +172,6 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
     expect((await ctx.app.inject('/api/v1/playables/999/master.m3u8')).statusCode).toBe(404);
   });
 
-  it('releasePlayable cancela, espera e apaga a mídia derivada do playable', async () => {
-    await media.releasePlayable(ids.playableId);
-    expect(existsSync(path.join(dir, 'data', 'media', String(ids.playableId)))).toBe(false);
-  });
 });
 
 describe('fonte recusada', () => {
@@ -238,7 +234,6 @@ describe('fonte HEVC 10-bit', () => {
       expect(m.body.match(/#EXT-X-STREAM-INF/g)).toHaveLength(1);
       expect((await ctx.app.inject(`/api/v1/playables/${ids.playableId}/master.m3u8`)).body).not.toContain(`/${custom}/`);
       expect((await ctx.app.inject({ method: 'POST', url: `/api/v1/playables/${ids.playableId}/versions/360p/deactivate`, headers: actor })).statusCode).toBe(409);
-      expect(await ctx.media.releaseSource(custom)).toEqual([]);
     } finally {
       await ctx.app.close();
       rmSync(dir, { recursive: true, force: true, maxRetries: 5 });

@@ -176,21 +176,6 @@ export class MediaService {
   }
 
   /**
-   * Antes de apagar/trocar uma fonte: cancela os jobs dela (faixas, versões que dependem dela), espera os processos
-   * terminarem e apaga a pasta de mídia. Devolve as posições geradas que estavam ativas (passar em `sourceAdded` da nova
-   * original para regerar).
-   */
-  async releaseSource(sourceId: number): Promise<Slot[]> {
-    const src = this.source(sourceId);
-    const active = (this.db.prepare(
-      "SELECT slot FROM versions WHERE source_id = ? AND origin = 'generated' AND slot != 'original' AND state != 'off'",
-    ).all(sourceId) as { slot: Slot }[]).map((r) => r.slot);
-    await this.cancelSourceJobs(sourceId);
-    this.remove(`${src.playable_id}/${src.id}`);
-    return active;
-  }
-
-  /**
    * Gancho `beforeDeleteMedia` do catálogo: só cancela os jobs e espera os processos. Não apaga nada, porque o catálogo
    * ainda pode desistir (409) e é ele quem remove a mídia derivada depois do commit.
    */
@@ -207,12 +192,6 @@ export class MediaService {
        OR (target_type = 'version' AND target_id IN (SELECT id FROM versions WHERE source_id = ?))`,
       sourceId, sourceId, sourceId, sourceId,
     );
-  }
-
-  /** Antes de apagar título/playable: cancela os jobs do playable, espera os processos e apaga a mídia derivada. */
-  async releasePlayable(playableId: number): Promise<void> {
-    await this.queue.cancelWhere('playable_id = ?', playableId);
-    this.remove(String(playableId));
   }
 
   // ───────────────────────────── posições e faixas ─────────────────────────────

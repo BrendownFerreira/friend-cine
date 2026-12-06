@@ -55,14 +55,14 @@ Cache do estático: `.m3u8`/`.vtt` `no-cache`; segmentos, init, imagens e prévi
 - Recursos: `gpu` 1, `cpu` `max(2, núcleos/4)`, `io` 1. Ordem `priority DESC, id ASC` (original, faixas e miniaturas = 10; posições ativadas = 0).
 - Ao iniciar: `running` → `queued`; o PID gravado é encerrado **só se ainda for ffmpeg/ffprobe** (o SO reaproveita PIDs).
 - Ao encerrar (`onClose` do Fastify e `exit` do processo): mata a árvore (`taskkill /T /F` no Windows, grupo de processos no Unix) e devolve os jobs para `queued`.
-- Antes de apagar: `media.releasePlayable(id)` / `media.releaseSource(id)` cancelam, esperam os processos saírem e apagam a pasta derivada.
+- Antes de apagar: `media.cancelFor({ playableIds, sourceIds })` (gancho `beforeDeleteMedia`) só cancela os jobs e espera os processos; quem apaga a mídia derivada é o catálogo, depois do commit.
 
 ## Integração (para quem registra o plugin)
 
 ```ts
 const media = createMedia({ db, config, log: app.log });
 await app.register(mediaPlugin, { media });
-// catálogo: media.sourceAdded(sourceId, { reactivate }) · await media.releaseSource(id) · await media.releasePlayable(id)
+// catálogo: media.sourceAdded(sourceId, { reactivate }) · await media.cancelFor({ playableIds, sourceIds })
 // health: media.encoder
 ```
 
