@@ -1,0 +1,152 @@
+import { mkdtempSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildApp } from '../../src/app.js';
+import { loadConfig } from '../../src/config.js';
+import { openDb } from '../../src/db/index.js';
+import { createTmdbClient } from '../../src/tmdb/client.js';
+import { tmdbRoutes } from '../../src/tmdb/routes.js';
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const movie = { id: 1, title: 'Filme', original_title: 'Movie', release_date: '2010-05-01', overview: '', poster_path: '/p.jpg' };
+const show = { id: 2, name: 'Série', original_name: 'Show', first_air_date: '2012-01-01', overview: 'Sinopse', poster_path: null };
+
+let open: Awaited<ReturnType<typeof buildApp>> | undefined;
+afterEach(async () => {
+  await open?.close();
+  open = undefined;
+});
+
+const make = async (fetchImpl: typeof fetch, apiKey?: string) => {
+  const tmdb = createTmdbClient({ apiKey, fetch: fetchImpl });
+  const app = (open = await buildApp({
+    config: loadConfig({ DATA_DIR: mkdtempSync(path.join(os.tmpdir(), 'fc-')), LOG_LEVEL: 'silent' }),
+    db: openDb(':memory:'),
+  }));
+  tmdbRoutes(app, tmdb);
+  return { app, tmdb };
+};
+const urlOf = (f: ReturnType<typeof vi.fn>, i = 0) => new URL(String(f.mock.calls[i]![0]));
+
+describe('tmdb', () => {
+  it('descarta item fora do contrato, corpo nulo vira lista vazia e runtime 0 vira null', async () => {
+    const f = vi.fn(async (u: URL) =>
+      String(u).includes('/search/') ? json({ results: [null, { ...movie, id: undefined }, { ...movie, id: 1.5 }, movie] })
+      : json({ ...movie, runtime: 0, genres: [null, { name: 'Drama' }] }));
+    const { app } = await make(f as never, 'k3y');
+    const s = await app.inject('/api/v1/tmdb/search?q=filme&kind=movie');
+    expect(s.statusCode).toBe(200);
+    expect(s.json().items.map((i: { tmdbId: number }) => i.tmdbId)).toEqual([1]);
+    const d = await app.inject('/api/v1/tmdb/movie/1');
+    expect(d.json()).toMatchObject({ runtime: null, genres: ['Drama'] });
+    const g = vi.fn(async () => new Response('null'));
+    const { app: app2 } = await make(g as never, 'k3y');
+    expect((await app2.inject('/api/v1/tmdb/search?q=x')).json()).toEqual({ items: [] });
+  });
+
+  it('busca filme com ano e mapeia', async () => {
+    const f = vi.fn(async () => json({ results: [movie] }));
+    const { app } = await make(f as never, 'k3y');
+    const res = await app.inject('/api/v1/tmdb/search?q=filme&kind=movie&year=2010');
+    expect(res.json().items).toEqual([
+      { tmdbId: 1, tmdbKind: 'movie', name: 'Filme', originalName: 'Movie', year: 2010, overview: null, posterPath: '/p.jpg' },
+    ]);
+    const u = urlOf(f);
+    expect(u.pathname).toBe('/3/search/movie');
+    expect(u.searchParams.get('year')).toBe('2010');
+    expect(u.searchParams.get('language')).toBe('pt-BR');
+    expect(u.searchParams.get('api_key')).toBe('k3y');
+  });
+
+  it('busca série usa first_air_date_year', async () => {
+    const f = vi.fn(async () => json({ results: [show] }));
+    const { tmdb } = await make(f as never, 'k3y');
+    const r = await tmdb.search('serie', { kind: 'tv', year: 2012 });
+    expect(r[0]).toMatchObject({ tmdbKind: 'tv', name: 'Série', originalName: 'Show', year: 2012, overview: 'Sinopse', posterPath: null });
+    expect(urlOf(f).searchParams.get('first_air_date_year')).toBe('2012');
+  });
+
+  it('multi filtra media_type e ano localmente', async () => {
+    const f = vi.fn(async () =>
+      json({ results: [{ ...movie, media_type: 'movie' }, { ...show, media_type: 'tv' }, { id: 3, name: 'Fulano', media_type: 'person' }] }),
+    );
+    const { tmdb } = await make(f as never, 'k3y');
+    expect((await tmdb.search('x')).map((r) => r.tmdbId)).toEqual([1, 2]);
+    expect(urlOf(f).pathname).toBe('/3/search/multi');
+    expect((await tmdb.search('x', { year: 2012 })).map((r) => r.tmdbId)).toEqual([2]);
+  });
+
+  it('detalhes de filme e de série', async () => {
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(json({ ...movie, runtime: 120, genres: [{ id: 1, name: 'Ação' }], backdrop_path: '/b.jpg' }))
+      .mockResolvedValueOnce(json({ ...show, episode_run_time: [45], genres: [] }));
+    const { app } = await make(f as never, 'k3y');
+    const m = await app.inject('/api/v1/tmdb/movie/1');
+    expect(m.json()).toMatchObject({ tmdbId: 1, genres: ['Ação'], runtime: 120, backdropPath: '/b.jpg' });
+    const t = await app.inject('/api/v1/tmdb/tv/2');
+    expect(t.json()).toMatchObject({ tmdbId: 2, tmdbKind: 'tv', runtime: 45, backdropPath: null });
+  });
+
+  it('cacheia por URL e só sucesso', async () => {
+    const f = vi.fn(async () => json({ results: [movie] }));
+    const { tmdb } = await make(f as never, 'k3y');
+    await tmdb.search('a', { kind: 'movie' });
+    await tmdb.search('a', { kind: 'movie' });
+    expect(f).toHaveBeenCalledTimes(1);
+    f.mockResolvedValueOnce(json({}, 500));
+    await expect(tmdb.search('b', { kind: 'movie' })).rejects.toMatchObject({ status: 503 });
+    await tmdb.search('b', { kind: 'movie' });
+    expect(f).toHaveBeenCalledTimes(3);
+  });
+
+  it('limite de entradas descarta a mais antiga', async () => {
+    const f = vi.fn(async () => json({ results: [] }));
+    const tmdb = createTmdbClient({ apiKey: 'k', fetch: f as never, maxEntries: 1 });
+    await tmdb.search('a', { kind: 'tv' });
+    await tmdb.search('b', { kind: 'tv' });
+    await tmdb.search('a', { kind: 'tv' });
+    expect(f).toHaveBeenCalledTimes(3);
+  });
+
+  it('token v4 vai em Bearer, sem api_key', async () => {
+    const f = vi.fn(async () => json({ results: [] }));
+    const { tmdb } = await make(f as never, 'eyJabc');
+    await tmdb.search('x');
+    expect(((f.mock.calls[0] as unknown as [unknown, { headers: Record<string, string> }])[1].headers.Authorization)).toBe('Bearer eyJabc');
+    expect(urlOf(f).searchParams.has('api_key')).toBe(false);
+  });
+
+  it('sem chave: 503 TMDB_UNAVAILABLE e não chama fetch', async () => {
+    const f = vi.fn();
+    const { app, tmdb } = await make(f as never, undefined);
+    expect(tmdb.available).toBe(false);
+    const res = await app.inject('/api/v1/tmdb/search?q=x');
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error.code).toBe('TMDB_UNAVAILABLE');
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it('500, 401 e erro de rede viram 503; 404 vira 404', async () => {
+    const f = vi.fn();
+    const { app } = await make(f as never, 'k3y');
+    f.mockResolvedValueOnce(json({}, 500));
+    expect((await app.inject('/api/v1/tmdb/movie/1')).statusCode).toBe(503);
+    f.mockResolvedValueOnce(json({}, 401));
+    expect((await app.inject('/api/v1/tmdb/movie/1')).statusCode).toBe(503);
+    f.mockRejectedValueOnce(new Error('rede'));
+    expect((await app.inject('/api/v1/tmdb/movie/1')).json().error.code).toBe('TMDB_UNAVAILABLE');
+    f.mockResolvedValueOnce(json({}, 404));
+    const nf = await app.inject('/api/v1/tmdb/movie/1');
+    expect(nf.statusCode).toBe(404);
+    expect(nf.json().error.code).toBe('NOT_FOUND');
+  });
+
+  it('query e params inválidos dão 400', async () => {
+    const { app } = await make(vi.fn() as never, 'k3y');
+    expect((await app.inject('/api/v1/tmdb/search')).statusCode).toBe(400);
+    expect((await app.inject('/api/v1/tmdb/search?q=x&kind=anime')).statusCode).toBe(400);
+    expect((await app.inject('/api/v1/tmdb/movie/abc')).statusCode).toBe(400);
+  });
+});

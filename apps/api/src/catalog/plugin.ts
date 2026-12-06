@@ -1,0 +1,76 @@
+import type { FastifyPluginAsync } from 'fastify';
+import type { Db } from '../db/index.js';
+import { createTmdbClient, type TmdbClient } from '../tmdb/client.js';
+import { tmdbRoutes } from '../tmdb/routes.js';
+import { uploadRoutes } from '../uploads/tus.js';
+import { activityRoutes } from './activity.js';
+import { deleteRoutes } from './delete.js';
+import { imageRoutes } from './images.js';
+import { incomingRoutes } from './incoming.js';
+import { createImportScanner } from './scanner.js';
+import { titleRoutes } from './titles.js';
+
+export interface CatalogHooks {
+  /**
+   * a fila (sessão mídia) cancela os jobs e espera os processos terminarem. NÃO apaga arquivos: o catálogo ainda pode
+   * desistir (409) depois do gancho, e quem remove a mídia derivada é ele, depois do commit.
+   */
+  beforeDeleteMedia?(target: { playableIds: number[]; sourceIds: number[] }): Promise<void>;
+  /** a sala encerra as salas desses playables */
+  onPlayablesDeleted?(playableIds: number[]): void;
+  /** a mídia enfileira o probe da fonte nova; `reactivate`: posições que a troca de original deixou em `queued` */
+  onSourceCreated?(source: {
+    id: number; playableId: number; role: 'original' | 'custom'; slot: string | null; reactivate?: string[];
+  }): void;
+}
+
+export interface CatalogOptions {
+  hooks?: CatalogHooks;
+  fetch?: typeof fetch;
+  /** intervalo da varredura de DATA_DIR/importar; 0 desliga (padrão 10 s) */
+  scanIntervalMs?: number;
+}
+
+/** O que os registradores de rota do catálogo recebem. */
+export interface CatalogContext {
+  db: Db;
+  dataDir: string;
+  hooks: CatalogHooks;
+  tmdb: TmdbClient;
+}
+
+export const catalogPlugin: FastifyPluginAsync<CatalogOptions> = async (app, opts) => {
+  const ctx: CatalogContext = {
+    db: app.db,
+    dataDir: app.config.DATA_DIR,
+    hooks: opts.hooks ?? {},
+    tmdb: createTmdbClient({ apiKey: app.config.TMDB_API_KEY, fetch: opts.fetch }),
+  };
+  titleRoutes(app);
+  deleteRoutes(app, ctx);
+  activityRoutes(app);
+  tmdbRoutes(app, ctx.tmdb);
+  imageRoutes(app, { dataDir: ctx.dataDir, fetch: opts.fetch });
+  incomingRoutes(app, ctx);
+  uploadRoutes(app, ctx);
+
+  const scanner = createImportScanner(ctx, app.log);
+  let scanning = false;
+  const scan = async () => {
+    if (scanning) return; // sem sobrepor passadas
+    scanning = true;
+    try {
+      await scanner.scan();
+    } catch (err) {
+      app.log.warn({ err }, 'Falha na varredura da pasta de importação');
+    } finally {
+      scanning = false;
+    }
+  };
+  app.addHook('onReady', scan);
+  const interval = opts.scanIntervalMs ?? 10_000;
+  if (interval > 0) {
+    const timer = setInterval(scan, interval).unref();
+    app.addHook('onClose', async () => clearInterval(timer));
+  }
+};
