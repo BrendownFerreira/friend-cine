@@ -25,8 +25,12 @@ function serverMessage(err: unknown): string | null {
   }
 }
 
-/** Envia o arquivo por tus em UPLOAD_PATH (retoma sozinho depois de queda). `cancel` interrompe o envio. */
-export function startUpload(file: File, meta: UploadMetadata, handlers: UploadHandlers): { cancel: () => void } {
+/**
+ * Envia o arquivo por tus em UPLOAD_PATH. Retoma sozinho depois de queda e continua o envio anterior do mesmo arquivo.
+ * `cancel` só interrompe (pausa, ou sair da tela): o parcial fica no servidor para retomar.
+ * `discard` descarta o envio: termina no servidor e apaga o parcial.
+ */
+export function startUpload(file: File, meta: UploadMetadata, handlers: UploadHandlers): { cancel: () => void; discard: () => void } {
   const checked = buildUploadMetadata(meta);
   // tus só carrega texto nos metadados
   const metadata = Object.fromEntries(Object.entries(checked).map(([k, v]) => [k, String(v)]));
@@ -35,10 +39,31 @@ export function startUpload(file: File, meta: UploadMetadata, handlers: UploadHa
     metadata,
     headers: { [ACTOR_HEADER]: encodeActor(get(nickname)) },
     retryDelays: [0, 1000, 3000],
+    // a URL do envio fica guardada para o "Retomar"; quando termina, sai (arquivo igual enviado de novo começa do zero)
+    storeFingerprintForResuming: true,
+    removeFingerprintOnSuccess: true,
     onProgress: (sent, total) => handlers.onProgress?.(sent, total),
     onSuccess: () => handlers.onSuccess?.(),
     onError: (err) => handlers.onError?.(serverMessage(err) ?? 'O envio falhou. Confira a conexão com o servidor e tente de novo.'),
   });
-  upload.start();
-  return { cancel: () => void upload.abort() };
+  let stopped = false;
+  void (async () => {
+    try {
+      const [previous] = await upload.findPreviousUploads();
+      if (previous) upload.resumeFromPreviousUpload(previous);
+    } catch {
+      // sem armazenamento de URLs: envia do início
+    }
+    if (!stopped) upload.start();
+  })();
+  return {
+    cancel: () => {
+      stopped = true;
+      void upload.abort();
+    },
+    discard: () => {
+      stopped = true;
+      void upload.abort(true).catch(() => undefined); // sem rede o parcial expira sozinho em 24 h
+    },
+  };
 }

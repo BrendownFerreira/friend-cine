@@ -1,16 +1,28 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const created = vi.hoisted(() => ({ options: [] as Record<string, unknown>[], starts: 0, aborts: 0 }));
+const created = vi.hoisted(() => ({
+  options: [] as Record<string, unknown>[], starts: 0, aborts: [] as (boolean | undefined)[],
+  calls: [] as string[], previous: [] as { uploadUrl: string }[],
+}));
 vi.mock('tus-js-client', () => ({
   Upload: class {
     constructor(_file: unknown, options: Record<string, unknown>) {
       created.options.push(options);
     }
+    findPreviousUploads() {
+      created.calls.push('find');
+      return Promise.resolve(created.previous);
+    }
+    resumeFromPreviousUpload(prev: unknown) {
+      created.calls.push(`resume:${(prev as { uploadUrl: string }).uploadUrl}`);
+    }
     start() {
       created.starts++;
+      created.calls.push('start');
     }
-    abort() {
-      created.aborts++;
+    abort(shouldTerminate?: boolean) {
+      created.aborts.push(shouldTerminate);
+      return Promise.resolve();
     }
   },
 }));
@@ -20,7 +32,9 @@ import { buildUploadMetadata, startUpload } from './upload';
 
 const file = new File(['x'], 'a.mkv');
 
-beforeEach(() => Object.assign(created, { options: [], starts: 0, aborts: 0 }));
+beforeEach(() => Object.assign(created, { options: [], starts: 0, aborts: [], calls: [], previous: [] }));
+/** `start()` sai depois de procurar envios anteriores (assíncrono). */
+const started = () => vi.waitFor(() => expect(created.starts).toBe(1));
 
 describe('buildUploadMetadata', () => {
   it('aceita arquivo para uma posição de um playable', () => {
@@ -43,8 +57,9 @@ describe('startUpload', () => {
     expect(created.options).toHaveLength(0);
     expect(created.starts).toBe(0);
   });
-  it('envia ao endpoint tus com os metadados em texto', () => {
+  it('envia ao endpoint tus com os metadados em texto', async () => {
     startUpload(file, { filename: 'a.mkv', playableId: 3, replaceOriginal: true }, {});
+    await started();
     expect(created.options[0]).toMatchObject({ endpoint: '/uploads', metadata: { filename: 'a.mkv', playableId: '3', replaceOriginal: 'true' } });
     expect(created.starts).toBe(1);
   });
@@ -61,9 +76,38 @@ describe('startUpload', () => {
     fail(new Error('rede'));
     expect(onError.mock.calls.map((c) => c[0])).toEqual(['Arquivo grande demais', expect.stringContaining('O envio falhou')]);
   });
-  it('cancelar aborta o envio', () => {
+  it('guarda a URL do envio para retomar e a esquece quando termina', () => {
+    startUpload(file, { filename: 'a.mkv' }, {});
+    expect(created.options[0]).toMatchObject({ storeFingerprintForResuming: true, removeFingerprintOnSuccess: true });
+  });
+  it('retomar continua o envio anterior do mesmo arquivo, antes do start', async () => {
+    created.previous = [{ uploadUrl: '/uploads/abc' }, { uploadUrl: '/uploads/velho' }];
+    startUpload(file, { filename: 'a.mkv' }, {});
+    await started();
+    expect(created.calls).toEqual(['find', 'resume:/uploads/abc', 'start']);
+  });
+  it('sem envio anterior começa do zero', async () => {
+    startUpload(file, { filename: 'a.mkv' }, {});
+    await started();
+    expect(created.calls).toEqual(['find', 'start']);
+  });
+  it('cancel pausa: aborta sem terminar no servidor, para o parcial poder ser retomado', async () => {
+    const { cancel } = startUpload(file, { filename: 'a.mkv' }, {});
+    await started();
+    cancel();
+    expect(created.aborts).toEqual([undefined]);
+  });
+  it('discard descarta o envio: aborta e termina no servidor', async () => {
+    const { discard } = startUpload(file, { filename: 'a.mkv' }, {});
+    await started();
+    discard();
+    expect(created.aborts).toEqual([true]);
+  });
+  it('parar antes de a busca terminar não deixa o envio começar', async () => {
     const { cancel } = startUpload(file, { filename: 'a.mkv' }, {});
     cancel();
-    expect(created.aborts).toBe(1);
+    await vi.waitFor(() => expect(created.calls).toContain('find'));
+    await Promise.resolve();
+    expect(created.starts).toBe(0);
   });
 });

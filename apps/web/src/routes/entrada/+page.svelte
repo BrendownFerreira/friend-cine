@@ -20,7 +20,7 @@
   let notice = $state('');
   let uploads = $state<UploadItem[]>([]);
   // arquivo e função de cancelar não são estado de tela
-  const handles = new SvelteMap<number, { file: File; cancel?: () => void }>();
+  const handles = new SvelteMap<number, { file: File; stop?: { cancel: () => void; discard: () => void } }>();
   let seq = 0;
 
   const message = (e: unknown) => (e instanceof ApiClientError ? e.message : 'Algo deu errado.');
@@ -51,7 +51,7 @@
   }
   onMount(() => {
     void load();
-    return () => handles.forEach((h) => h.cancel?.()); // o tus retoma depois; sair da tela só interrompe
+    return () => handles.forEach((h) => h.stop?.cancel()); // o tus retoma depois; sair da tela só interrompe
   });
 
   // --- envios ---
@@ -64,7 +64,7 @@
     const fail = (text: string) => Object.assign(item, { phase: 'error', message: text, speed: 0 });
     Object.assign(item, { phase: 'sending', message: '', speed: 0 });
     try {
-      h.cancel = startUpload(h.file, { filename: h.file.name }, {
+      h.stop = startUpload(h.file, { filename: h.file.name }, {
         onProgress: (sent, total) => {
           const now = performance.now();
           item.size = total;
@@ -80,7 +80,7 @@
           void load();
         },
         onError: fail,
-      }).cancel;
+      });
     } catch {
       fail('Não foi possível iniciar o envio deste arquivo.');
     }
@@ -95,12 +95,12 @@
     notice = `${files.length} ${files.length === 1 ? 'arquivo' : 'arquivos'} na lista de envios.`;
   }
   const pause = (id: number) => {
-    handles.get(id)?.cancel?.();
+    handles.get(id)?.stop?.cancel(); // o parcial fica para o "Retomar"
     const u = uploads.find((x) => x.id === id);
     if (u) Object.assign(u, { phase: 'paused', speed: 0 });
   };
   const drop = (id: number) => {
-    handles.get(id)?.cancel?.();
+    handles.get(id)?.stop?.discard(); // tirar da lista descarta o parcial no servidor
     handles.delete(id);
     uploads = uploads.filter((u) => u.id !== id);
   };

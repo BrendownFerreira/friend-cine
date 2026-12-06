@@ -25,7 +25,7 @@
   let asking = $state(false);
   let root: HTMLElement | undefined = $state();
   let input: HTMLInputElement | undefined = $state();
-  let cancelUpload: (() => void) | null = null;
+  let stopUpload: { cancel: () => void; discard: () => void } | null = null;
 
   const percent = $derived(total ? Math.min(100, Math.round((sent / total) * 100)) : 0);
 
@@ -48,13 +48,13 @@
     total = file.size;
     message = '';
     const end = (next: 'idle' | 'done' | 'error', text: string) => {
-      cancelUpload = null;
+      stopUpload = null;
       phase = next;
       message = text;
       void refocus();
     };
     try {
-      cancelUpload = startUpload(
+      stopUpload = startUpload(
         file,
         { filename: file.name, playableId, ...(slot ? { slot } : {}), ...(replaceOriginal ? { replaceOriginal: true } : {}) },
         {
@@ -62,20 +62,20 @@
           onSuccess: () => (end('done', 'Enviado. O processamento entra na fila.'), onfinished()),
           onError: (m) => end('error', m),
         },
-      ).cancel;
+      );
     } catch {
       end('error', 'Não foi possível iniciar o envio deste arquivo.');
     }
     if (input) input.value = '';
   }
   function cancel() {
-    cancelUpload?.();
-    cancelUpload = null;
+    stopUpload?.discard(); // "Cancelar" descarta o parcial no servidor
+    stopUpload = null;
     phase = 'idle';
     message = 'Envio cancelado.';
     void refocus();
   }
-  $effect(() => () => cancelUpload?.());
+  $effect(() => () => stopUpload?.cancel()); // sair da tela só interrompe
 </script>
 
 <div class="upload" bind:this={root}>
