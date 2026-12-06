@@ -97,6 +97,10 @@
   const watchEpisode = (e: EpisodeListItem, opener: HTMLElement) =>
     e.playableId && (target = { playableId: e.playableId, label: `${title?.name}, T${season?.number}:E${e.number}`, opener });
 
+  // ação principal da série: o primeiro episódio da temporada aberta que já dá para assistir
+  const firstWatchable = $derived(episodes.find((e) => e.playableId && watchState({ originalState: e.state }).canWatch) ?? null);
+  const startEpisode = (opener: HTMLElement) => firstWatchable && watchEpisode(firstWatchable, opener);
+
   let backdropOk = $state(false);
   let backdropBroken = $state(false);
   let posterBroken = $state(false);
@@ -158,6 +162,16 @@
               {#each versionChips as chip (chip)}<li>{chip}</li>{/each}
             </ul>
           {/if}
+        {/if}
+        {#if isEpisodic}
+          <div class="actions">
+            {#if firstWatchable}
+              <Button variant="primary" icon="play" onclick={(e) => startEpisode(e.currentTarget as HTMLElement)}>Assistir junto, T{season?.number}:E{firstWatchable.number}</Button>
+            {:else}
+              <Button variant="primary" icon="play" aria-disabled="true" aria-describedby="serie-why" onclick={(e) => e.preventDefault()}>Assistir junto</Button>
+              {#if epStatus === 'ready'}<p class="why" id="serie-why">Versões em preparo</p>{/if}
+            {/if}
+          </div>
         {/if}
         <a class="edit" href={`/titulo/${title.id}/editar`}>Editar</a>
       </div>

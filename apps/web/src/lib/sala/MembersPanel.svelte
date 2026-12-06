@@ -55,8 +55,8 @@
   .tag {
     padding: 2px 8px;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--accent) 16%, transparent);
-    color: var(--accent);
+    background: var(--raised);
+    color: var(--muted);
     font-size: var(--text-sm);
     font-weight: 600;
   }

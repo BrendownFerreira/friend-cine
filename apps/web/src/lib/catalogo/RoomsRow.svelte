@@ -122,6 +122,22 @@
     color: var(--muted);
     font-size: 0.9375rem;
   }
+  :global(:root[data-tv]) li {
+    flex-basis: 560px;
+  }
+  :global(:root[data-tv]) .room {
+    grid-template-columns: 120px 1fr;
+    gap: 6px 22px;
+    padding: 18px;
+  }
+  :global(:root[data-tv]) .room-name {
+    font-size: var(--text-xl);
+  }
+  :global(:root[data-tv]) .what,
+  :global(:root[data-tv]) .ep,
+  :global(:root[data-tv]) .who {
+    font-size: 1.125rem;
+  }
   .enter {
     display: inline-flex;
     align-items: center;

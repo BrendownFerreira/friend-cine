@@ -29,7 +29,7 @@
 <style>
   ul {
     display: grid;
-    gap: 8px;
+    gap: 0;
     margin: 0;
     padding: 0;
     list-style: none;

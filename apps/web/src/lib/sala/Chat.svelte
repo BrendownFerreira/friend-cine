@@ -71,7 +71,7 @@
   }
   .msg.mine {
     align-self: flex-end;
-    background: color-mix(in srgb, var(--accent) 14%, var(--raised));
+    background: color-mix(in srgb, var(--text) 10%, var(--raised));
   }
   .head {
     display: flex;
@@ -116,7 +116,9 @@
     cursor: pointer;
   }
   button:disabled {
-    opacity: 0.4;
+    background: var(--raised);
+    color: var(--muted);
+    opacity: 1;
     cursor: not-allowed;
   }
 </style>

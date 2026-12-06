@@ -62,7 +62,7 @@
     padding: 0;
     border: 0;
     background: none;
-    color: var(--accent);
+    color: var(--text);
     font-size: var(--text-sm);
     font-weight: 600;
     cursor: pointer;
@@ -73,6 +73,7 @@
   }
   .chev {
     display: inline-grid;
+    color: var(--muted);
     transform: rotate(45deg);
     transition: transform 0.2s var(--ease);
   }

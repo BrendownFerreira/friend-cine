@@ -62,7 +62,7 @@
 <style>
   ul {
     display: grid;
-    gap: 8px;
+    gap: 0;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -70,10 +70,8 @@
   li {
     display: grid;
     gap: 8px;
-    padding: 14px 16px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--raised);
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
   }
   .head {
     display: flex;

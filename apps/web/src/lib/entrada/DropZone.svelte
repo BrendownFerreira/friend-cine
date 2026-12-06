@@ -59,8 +59,8 @@
       background-color 0.2s var(--ease);
   }
   .zone.dragging {
-    border-color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+    border-color: var(--text);
+    background: color-mix(in srgb, var(--text) 8%, var(--surface));
   }
   .icon {
     display: grid;
@@ -69,7 +69,7 @@
     height: 72px;
     border-radius: 50%;
     background: var(--raised);
-    color: var(--accent);
+    color: var(--muted);
   }
   h2 {
     font-size: var(--text-xl);

@@ -901,7 +901,7 @@
   .vol input {
     width: 84px;
     height: 24px; /* área de toque do controle */
-    accent-color: var(--accent);
+    accent-color: var(--text);
   }
   @media (hover: none), (max-width: 620px) {
     .vol input {
@@ -955,7 +955,7 @@
   .tick {
     display: grid;
     width: 20px;
-    color: var(--accent);
+    color: var(--text);
   }
 
   /* celular em retrato: o player é baixo, o menu vira grade que ocupa a área toda */

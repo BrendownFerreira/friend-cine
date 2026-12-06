@@ -110,7 +110,6 @@
     margin-top: 8px;
   }
   .hero :global(.off) {
-    opacity: 0.55;
     cursor: not-allowed;
   }
   .why {
@@ -129,5 +128,18 @@
     h2 {
       font-size: clamp(var(--text-3xl), 4.4vw, var(--text-5xl));
     }
+  }
+  :global(:root[data-tv]) .text {
+    max-width: 1200px;
+    gap: 18px;
+  }
+  :global(:root[data-tv]) .overview {
+    max-width: 90ch;
+    font-size: 1.5rem;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+  }
+  :global(:root[data-tv]) .meta {
+    font-size: 1.25rem;
   }
 </style>

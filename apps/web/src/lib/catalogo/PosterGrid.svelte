@@ -44,6 +44,12 @@
   .sentinel {
     height: 1px;
   }
+  @media (max-width: 599px) {
+    .grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px 8px;
+    }
+  }
   @media (min-width: 720px) {
     .grid {
       gap: 32px 16px;

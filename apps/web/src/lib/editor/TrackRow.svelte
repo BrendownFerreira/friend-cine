@@ -89,10 +89,8 @@
   .row {
     display: grid;
     gap: 8px;
-    padding: 14px 16px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--raised);
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
   }
   .id {
     display: flex;

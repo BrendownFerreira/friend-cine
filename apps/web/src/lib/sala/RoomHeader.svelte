@@ -21,12 +21,10 @@
 <header class="room-head">
   <div class="what">
     <h1>{name}</h1>
-    <div class="line">
-      <p>{subtitle}</p>
-      {#if sync}<span class="sync" data-level={sync}><i aria-hidden="true"></i>{sync === 'ok' ? 'Em sincronia' : 'Ajustando'}</span>{/if}
-    </div>
+    <p>{subtitle}</p>
   </div>
   <div class="actions">
+    {#if sync}<span class="sync" data-level={sync}><i aria-hidden="true"></i>{sync === 'ok' ? 'Em sincronia' : 'Ajustando'}</span>{/if}
     <Button onclick={copy}>Copiar link</Button>
     <Button variant="ghost" onclick={onleave}>Sair</Button>
     <Button variant="ghost" onclick={onclose}>Encerrar sala</Button>
@@ -42,7 +40,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px 16px;
-    padding-bottom: 12px;
+    padding: 12px 0 4px;
   }
   .what {
     min-width: 0;
@@ -54,12 +52,6 @@
     font-size: var(--text-xl);
     font-weight: 800;
     letter-spacing: -0.02em;
-  }
-  .line {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 2px 14px;
   }
   .what p {
     color: var(--muted);
@@ -83,7 +75,11 @@
   .actions {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 8px;
+  }
+  .sync {
+    margin-right: 8px;
   }
   .toast {
     position: absolute;

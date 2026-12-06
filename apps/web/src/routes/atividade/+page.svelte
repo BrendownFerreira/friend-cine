@@ -115,7 +115,6 @@
 <style>
   .wrap {
     max-width: 860px;
-    margin-inline: auto;
     padding-bottom: 96px;
   }
   .lede {

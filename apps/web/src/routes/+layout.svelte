@@ -14,10 +14,9 @@
 
   let shell: HTMLElement | undefined = $state();
   let scrolled = $state(false);
-  let menuOpen = $state(false);
+  let menuOpen = $state<'manage' | 'me' | null>(null);
   let changing = $state(false);
-  let menuButton: HTMLButtonElement | undefined = $state();
-  let menu: HTMLElement | undefined = $state();
+  let menuButton: HTMLElement | undefined;
 
   const path = $derived(page.url.pathname);
   const onSala = $derived(path === '/salas' || path.startsWith('/salas/') || path.startsWith('/sala/'));
@@ -47,15 +46,15 @@
   $effect(() => {
     if (!menuOpen) return;
     const away = (e: Event) => {
-      if (e.target instanceof Node && !menu?.contains(e.target) && !menuButton?.contains(e.target)) menuOpen = false;
+      if (!(e.target instanceof Element && e.target.closest('[data-menu]'))) menuOpen = null;
     };
     document.addEventListener('pointerdown', away);
     return () => document.removeEventListener('pointerdown', away);
   });
-  $effect(() => {
-    menu?.addEventListener('nav:close', closeMenu);
-    return () => menu?.removeEventListener('nav:close', closeMenu);
-  });
+  function navClose(node: HTMLElement) {
+    node.addEventListener('nav:close', closeMenu);
+    return { destroy: () => node.removeEventListener('nav:close', closeMenu) };
+  }
 
   // primeira vez: sem o apelido o gate era o único foco; ao salvar, o foco vai para o conteúdo
   let firstNickname = !$nickname;
@@ -67,17 +66,22 @@
     document.getElementById('conteudo')?.focus({ preventScroll: true });
   }
   function closeMenu() {
-    menuOpen = false;
+    menuOpen = null;
     menuButton?.focus();
   }
-  function toggleMenu() {
-    menuOpen = !menuOpen;
-    if (menuOpen) queueMicrotask(() => menu?.querySelector<HTMLElement>('a')?.focus());
+  function toggleMenu(which: 'manage' | 'me', e: MouseEvent) {
+    menuButton = e.currentTarget as HTMLElement;
+    menuOpen = menuOpen === which ? null : which;
+    if (menuOpen) queueMicrotask(() => menuButton?.parentElement?.querySelector<HTMLElement>('.menu a, .menu button')?.focus());
+  }
+  function changeNickname() {
+    menuOpen = null;
+    changing = true;
   }
 
   // Trocou de rota: o foco volta para o conteúdo em vez de ficar num elemento que sumiu
   afterNavigate(() => {
-    menuOpen = false;
+    menuOpen = null;
     if (!document.activeElement || document.activeElement === document.body) document.getElementById('conteudo')?.focus({ preventScroll: true });
   });
 </script>
@@ -94,22 +98,13 @@
     </nav>
 
     <div class="tools">
-      <div class="manage">
-        <button
-          bind:this={menuButton}
-          class="tool"
-          class:active={onManage}
-          type="button"
-          aria-expanded={menuOpen}
-          aria-controls="menu-gerenciar"
-          aria-label="Gerenciar"
-          onclick={toggleMenu}
-        >
+      <div class="manage" data-menu>
+        <button class="tool" class:active={onManage} type="button" aria-expanded={menuOpen === 'manage'} aria-controls="menu-gerenciar" aria-label="Gerenciar" onclick={(e) => toggleMenu('manage', e)}>
           <Icon name="manage" />
           <span class="wide">Gerenciar</span>
         </button>
-        {#if menuOpen}
-          <div class="menu" id="menu-gerenciar" bind:this={menu} data-nav-layer>
+        {#if menuOpen === 'manage'}
+          <div class="menu" id="menu-gerenciar" data-nav-layer use:navClose>
             {#each manage as item (item.href)}
               <a href={item.href} aria-current={path.startsWith(item.href) ? 'page' : undefined}><Icon name={item.icon} />{item.label}</a>
             {/each}
@@ -118,13 +113,16 @@
       </div>
 
       {#if $nickname}
-        <div class="me">
-          <span class="avatar" aria-hidden="true">{initial}</span>
-          <span class="nick wide">{$nickname}</span>
-          <button class="tool trocar" type="button" aria-label={`Trocar apelido, atual: ${$nickname}`} onclick={() => (changing = true)}>
-            <span class="wide">Trocar</span>
-            <span class="narrow" aria-hidden="true">{initial}</span>
+        <div class="manage me" data-menu>
+          <button class="tool profile" type="button" aria-expanded={menuOpen === 'me'} aria-controls="menu-eu" aria-label={`Menu de ${$nickname}`} onclick={(e) => toggleMenu('me', e)}>
+            <span class="avatar" aria-hidden="true">{initial}</span>
+            <span class="nick wide">{$nickname}</span>
           </button>
+          {#if menuOpen === 'me'}
+            <div class="menu" id="menu-eu" data-nav-layer use:navClose>
+              <button type="button" onclick={changeNickname}><Icon name="user" />Trocar apelido</button>
+            </div>
+          {/if}
         </div>
       {/if}
     </div>
@@ -177,8 +175,7 @@
     box-shadow: 0 1px 0 var(--line);
   }
   .primary,
-  .tools,
-  .me {
+  .tools {
     display: flex;
     align-items: center;
   }
@@ -243,36 +240,44 @@
     background: var(--surface);
     box-shadow: 0 16px 40px rgb(0 0 0 / 0.5);
   }
-  .menu a {
+  .menu a,
+  .menu button {
     display: flex;
     align-items: center;
     gap: 12px;
     min-height: var(--tap);
     padding: 0 12px;
     border-radius: var(--radius);
-    text-decoration: none;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
     font-weight: 500;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
   }
   .menu a:hover,
+  .menu button:hover,
   .menu a[aria-current='page'] {
     background: var(--raised);
   }
-  .me {
-    gap: 8px;
-    padding-left: 8px;
+  .profile {
+    padding: 0 6px;
   }
   .avatar {
-    display: none;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: var(--raised);
+    border: 1px solid var(--line);
+    color: var(--text);
+    font-weight: 700;
   }
   .nick {
-    font-weight: 600;
-  }
-  .trocar {
-    padding: 0 8px;
-    font-weight: 500;
-  }
-  .narrow {
-    display: none;
+    color: var(--text);
   }
   main {
     min-height: 100dvh;
@@ -298,21 +303,6 @@
     }
     .link {
       padding: 0 8px;
-    }
-    .trocar {
-      width: var(--tap);
-      justify-content: center;
-      padding: 0;
-      border: 1px solid var(--line);
-      border-radius: 50%;
-      background: var(--raised);
-      color: var(--text);
-    }
-    .narrow {
-      display: inline;
-    }
-    .me {
-      padding-left: 0;
     }
   }
 </style>

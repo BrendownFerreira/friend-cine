@@ -54,7 +54,7 @@
   .all input {
     width: 20px;
     height: 20px;
-    accent-color: var(--accent);
+    accent-color: var(--text);
   }
   .count {
     color: var(--muted);

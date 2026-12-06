@@ -174,7 +174,6 @@
 {:else if room && detail}
   <section class="sala page-x" class:open={panelOpen}>
     <div class="main">
-      <RoomHeader name={room.name} {subtitle} sync={syncLevel} onleave={() => goto('/')} onclose={openConfirm} />
       {#if syncError}
         <div class="band" role="alert">
           <p>{syncError.message}</p>
@@ -191,6 +190,7 @@
           <Button href={`/titulo/${detail.title.id}`}>Abrir o título</Button>
         </EmptyState>
       {/if}
+      <RoomHeader name={room.name} {subtitle} sync={syncLevel} onleave={() => goto('/')} onclose={openConfirm} />
       <button class="toggle" type="button" bind:this={toggle} aria-expanded={panelOpen} aria-controls="painel" onclick={() => (panelOpen = !panelOpen)}>
         {panelOpen ? 'Fechar pessoas e chat' : 'Pessoas e chat'}
       </button>
@@ -235,7 +235,7 @@
   .sala {
     display: grid;
     gap: 16px;
-    padding-top: calc(var(--header-h) + 8px);
+    padding-top: var(--header-h);
     padding-bottom: 24px;
   }
   .main {
@@ -244,7 +244,8 @@
     min-width: 0;
   }
   .frame {
-    width: 100%;
+    /* vídeo de borda a borda no celular */
+    margin-inline: calc(-1 * var(--gutter));
   }
   .band {
     display: flex;
@@ -252,7 +253,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px 16px;
-    margin: 0 0 12px;
+    margin: 8px 0;
     padding: 10px 14px;
     border-radius: var(--radius);
     border: 1px solid color-mix(in srgb, var(--bad) 40%, var(--line));
@@ -355,7 +356,8 @@
     }
     .frame {
       /* o vídeo cabe na altura sem cortar os controles */
-      width: min(100%, calc((100dvh - var(--header-h) - 130px) * 16 / 9));
+      width: min(100%, calc((100dvh - var(--header-h) - 110px) * 16 / 9));
+      margin-inline: 0;
     }
     .tabs {
       display: none;
@@ -380,7 +382,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
   :global(:root[data-tv]) .frame {
-    width: min(100%, calc((100dvh - var(--header-h) - 250px) * 16 / 9));
+    width: min(100%, calc((100dvh - var(--header-h) - 190px) * 16 / 9));
   }
   :global(:root[data-tv]) .side {
     display: none;

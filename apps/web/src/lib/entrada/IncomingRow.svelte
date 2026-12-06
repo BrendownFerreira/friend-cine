@@ -157,7 +157,7 @@
     background: var(--surface);
   }
   .row.selected {
-    border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+    border-color: color-mix(in srgb, var(--text) 45%, var(--line));
   }
   .check {
     display: grid;
@@ -173,7 +173,7 @@
   input[type='radio'] {
     width: 20px;
     height: 20px;
-    accent-color: var(--accent);
+    accent-color: var(--text);
   }
   .name {
     overflow-wrap: anywhere;
@@ -273,9 +273,9 @@
     cursor: pointer;
   }
   .kinds button[aria-pressed='true'] {
-    border-color: var(--accent);
-    background: var(--accent);
-    color: var(--on-accent);
+    border-color: var(--text);
+    background: var(--text);
+    color: var(--bg);
     font-weight: 700;
   }
   .msg {

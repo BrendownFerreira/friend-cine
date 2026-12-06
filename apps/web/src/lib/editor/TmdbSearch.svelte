@@ -211,7 +211,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    color: var(--accent);
+    color: var(--text);
     font-weight: 700;
   }
 </style>

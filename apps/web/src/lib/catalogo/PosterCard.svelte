@@ -178,6 +178,19 @@
     font-weight: 600;
     line-height: 1.3;
   }
+  @media (max-width: 599px) {
+    .card {
+      gap: 6px;
+    }
+    .name {
+      font-size: var(--text-sm);
+      line-height: 1.25;
+    }
+    .fallback {
+      padding: 6px;
+      font-size: var(--text-sm);
+    }
+  }
   .card:hover .name,
   .card:focus-visible .name {
     color: var(--text);

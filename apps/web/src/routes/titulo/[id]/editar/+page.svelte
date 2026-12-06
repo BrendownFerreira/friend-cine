@@ -266,7 +266,6 @@
     }
     .wrap {
       max-width: 1440px;
-      margin-inline: auto;
       width: 100%;
     }
   }

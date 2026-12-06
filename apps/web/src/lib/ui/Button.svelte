@@ -72,6 +72,13 @@
     background: var(--raised);
     color: var(--text);
   }
+  .primary:disabled,
+  .primary[aria-disabled='true'] {
+    background: var(--raised);
+    color: var(--muted);
+    opacity: 1;
+    cursor: not-allowed;
+  }
   .btn:disabled {
     opacity: 0.5;
     cursor: not-allowed;
