@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { recordActivity } from '../../src/activity.js';
+import { WITH_GENRES } from '../../src/catalog/mappers.js';
 import { closeApps, makeApp, seedEpisode, seedMovie, touch } from './helpers.js';
 import type { Db } from '../../src/db/index.js';
 import { isUniqueViolation, orConflict } from '../../src/catalog/conflict.js';
@@ -168,6 +169,8 @@ describe('listTitles', () => {
     await db.titleGenre.create({ data: { titleId, position: 0, name: 'Primeiro' } });
     expect((await app.inject(`${T}/${titleId}`)).json().genres).toEqual(['Primeiro', 'Segundo']);
     expect((await app.inject(T)).json().items[0].genres).toEqual(['Primeiro', 'Segundo']);
+    // o índice único (title_id, position) já devolve nessa ordem por acaso; o contrato é o orderBy explícito
+    expect(WITH_GENRES.genres.orderBy).toEqual({ position: 'asc' });
   });
   it('títulos: o filtro de gênero é exato (caixa, acento e espaço não casam)', async () => {
     const { app, db } = await makeApp();
