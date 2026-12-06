@@ -62,7 +62,8 @@
       if (items.length >= RAIL_MIN) out.push({ id: `trilho-${k.kind}`, title: k.title, items: items.slice(0, RAIL_MAX), more: link({ kind: k.kind }) });
     }
     // os gêneros com mais títulos viram trilhos próprios
-    const byGenre: Record<string, TitleListItem[]> = {};
+    // sem protótipo: um gênero digitado como "constructor" ou "__proto__" não pode virar chave herdada
+    const byGenre: Record<string, TitleListItem[]> = Object.create(null);
     for (const t of titles) for (const g of t.genres) (byGenre[g] ??= []).push(t);
     Object.entries(byGenre)
       .filter(([, list]) => list.length >= RAIL_MIN)
