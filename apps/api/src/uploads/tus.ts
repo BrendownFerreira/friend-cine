@@ -8,6 +8,7 @@ import path from 'node:path';
 import { recordActivity } from '../activity.js';
 import { originalDestination } from '../catalog/originals.js';
 import { insertIncoming, returnSourceToIncoming, suggestFromFilename } from '../catalog/incoming-store.js';
+import { lockPlayable, type Tx } from '../catalog/mappers.js';
 import { resolveInside } from '../catalog/paths.js';
 import { VIDEO_EXT } from '../catalog/scanner.js';
 import type { CatalogContext } from '../catalog/plugin.js';
@@ -25,7 +26,8 @@ const CODE_BY_STATUS: Record<number, string> = {
 
 type SourceCreated = Parameters<NonNullable<CatalogContext['hooks']['onSourceCreated']>>[0];
 
-interface SourceRow { id: number; playable_id: number; path: string; size: number }
+/** `origin IS NOT 'custom'`: NULL também conta (o `not` do Prisma sozinho deixaria NULL de fora) */
+const NOT_CUSTOM = { OR: [{ origin: null }, { origin: { not: 'custom' } }] };
 
 /** A pasta já foi criada (mkdirSync) em uploadRoutes; o mkdir assíncrono do construtor lançaria ENOENT fora de qualquer try se DATA_DIR sumisse logo depois. */
 // @ts-expect-error o método é private no tipo, mas o construtor o chama pelo protótipo
@@ -36,26 +38,27 @@ class SyncDirFileStore extends FileStore {
 export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
   const { db, dataDir, hooks } = ctx;
 
-  const playableExists = (id: number) => !!db.prepare('SELECT 1 FROM playables WHERE id = ?').get(id);
-  const originalOf = (playableId: number) =>
-    db.prepare(`SELECT id, playable_id, path, size FROM sources WHERE playable_id = ? AND role = 'original'`).get(playableId) as SourceRow | undefined;
-  const customAt = (playableId: number, slot: string) =>
-    !!db.prepare(`SELECT 1 FROM sources WHERE playable_id = ? AND role = 'custom' AND slot = ?`).get(playableId, slot);
+  const select = { id: true } as const;
+  const playableExists = async (id: number) => !!(await db.playable.findUnique({ where: { id }, select }));
+  const originalOf = (tx: Tx, playableId: number) =>
+    tx.source.findFirst({ where: { playableId, role: 'original' }, select: { id: true, playableId: true, path: true, size: true } });
+  const customAt = async (tx: Tx, playableId: number, slot: string) =>
+    !!(await tx.source.findFirst({ where: { playableId, role: 'custom', slot }, select }));
   // posição gerada ativa: o job da mídia gravaria `ready` na linha que viraria custom
-  const slotBusy = (playableId: number, slot: string) =>
-    !!db.prepare(`SELECT 1 FROM versions WHERE playable_id = ? AND slot = ? AND state <> 'off' AND origin IS NOT 'custom'`).get(playableId, slot);
+  const slotBusy = async (tx: Tx, playableId: number, slot: string) =>
+    !!(await tx.version.findFirst({ where: { playableId, slot, state: { not: 'off' }, ...NOT_CUSTOM }, select }));
   const BUSY = 'Essa posição está ativa com versão gerada; desative-a antes de enviar um arquivo próprio';
 
   /** Valida o que dá para validar já na criação; no fim o estado é conferido de novo. */
-  function check(m: UploadMetadata) {
+  async function check(m: UploadMetadata) {
     if (m.playableId === undefined) return;
     if (m.slot === undefined && m.replaceOriginal !== true)
       throw new AppError('VALIDATION', 'Informe a posição ou a troca da original', 400);
-    if (!playableExists(m.playableId)) throw new AppError('NOT_FOUND', 'Item não encontrado', 404);
-    if (m.slot !== undefined && customAt(m.playableId, m.slot))
+    if (!(await playableExists(m.playableId))) throw new AppError('NOT_FOUND', 'Item não encontrado', 404);
+    if (m.slot !== undefined && (await customAt(db, m.playableId, m.slot)))
       throw new AppError('CONFLICT', 'Essa posição já tem um arquivo próprio; apague-o antes', 409);
-    if (m.slot !== undefined && slotBusy(m.playableId, m.slot)) throw new AppError('CONFLICT', BUSY, 409);
-    if (m.replaceOriginal === true && !originalOf(m.playableId))
+    if (m.slot !== undefined && (await slotBusy(db, m.playableId, m.slot))) throw new AppError('CONFLICT', BUSY, 409);
+    if (m.replaceOriginal === true && !(await originalOf(db, m.playableId)))
       throw new AppError('CONFLICT', 'Esse item não tem original para trocar', 409);
   }
 
@@ -72,13 +75,13 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
   mkdirSync(incomingDir, { recursive: true });
 
   const addIncoming = (actor: string, filename: string, rel: string, size: number) =>
-    db.transaction(() => {
-      const id = insertIncoming(db, { path: rel, originalName: filename, size, ...suggestFromFilename(filename) });
-      recordActivity(db, {
+    db.$transaction(async (tx) => {
+      const id = await insertIncoming(tx, { path: rel, originalName: filename, size, ...suggestFromFilename(filename) });
+      await recordActivity(tx, {
         actor, entity: 'incoming', entityId: id, action: 'upload', before: null, after: { filename, size },
         summary: `Arquivo "${filename}" enviado para a entrada`,
       });
-    })();
+    });
 
   /** Rename como último passo da transação: se falhar, o banco volta. */
   const moveIn = (fromRel: string, toRel: string) => {
@@ -87,11 +90,11 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
     renameSync(resolveInside(dataDir, fromRel), to);
   };
 
-  const insertSource = (playableId: number, role: 'original' | 'custom', slot: string | null, size: number) => {
-    const now = new Date().toISOString();
-    return Number(db.prepare(
-      `INSERT INTO sources (playable_id, role, slot, path, size, created_at, updated_at) VALUES (?, ?, ?, '', ?, ?, ?)`,
-    ).run(playableId, role, slot, size, now, now).lastInsertRowid);
+  const insertSource = async (tx: Tx, playableId: number, role: 'original' | 'custom', slot: string | null, size: number) => {
+    const now = new Date();
+    return (await tx.source.create({
+      data: { playableId, role, slot, path: '', size: BigInt(size), createdAt: now, updatedAt: now }, select,
+    })).id;
   };
   // mesma regra do classify: só extensão de vídeo, senão .mkv
   const extOf = (filename: string) => {
@@ -99,68 +102,70 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
     return e && VIDEO_EXT.has(e) ? e : '.mkv';
   };
 
-  function addCustom(actor: string, m: UploadMetadata, rel: string, size: number): SourceCreated {
+  async function addCustom(actor: string, m: UploadMetadata, rel: string, size: number): Promise<SourceCreated> {
     const playableId = m.playableId!;
     const slot = m.slot!;
-    const sourceId = db.transaction(() => {
-      if (!playableExists(playableId)) throw new AppError('NOT_FOUND', 'Item não encontrado', 404);
-      if (customAt(playableId, slot)) throw new AppError('CONFLICT', 'Essa posição já tem um arquivo próprio', 409);
-      if (slotBusy(playableId, slot)) throw new AppError('CONFLICT', BUSY, 409);
-      const id = insertSource(playableId, 'custom', slot, size);
+    const sourceId = await db.$transaction(async (tx) => {
+      // trava o playable antes de conferir: no MariaDB outro envio, a ativação da posição ou a troca esperam aqui
+      if (!(await lockPlayable(tx, playableId))) throw new AppError('NOT_FOUND', 'Item não encontrado', 404);
+      if (await customAt(tx, playableId, slot)) throw new AppError('CONFLICT', 'Essa posição já tem um arquivo próprio', 409);
+      if (await slotBusy(tx, playableId, slot)) throw new AppError('CONFLICT', BUSY, 409);
+      const id = await insertSource(tx, playableId, 'custom', slot, size);
       const dest = originalDestination(dataDir, playableId, id, extOf(m.filename));
-      db.prepare('UPDATE sources SET path = ? WHERE id = ?').run(dest, id);
-      const now = new Date().toISOString();
-      db.prepare(
-        `INSERT INTO versions (playable_id, slot, state, origin, source_id, created_at, updated_at) VALUES (?, ?, 'queued', 'custom', ?, ?, ?)
-         ON CONFLICT(playable_id, slot) DO UPDATE SET state = 'queued', origin = 'custom', source_id = excluded.source_id,
-           hls_dir = NULL, error = NULL, updated_at = excluded.updated_at`,
-      ).run(playableId, slot, id, now, now);
-      recordActivity(db, {
+      await tx.source.update({ where: { id }, data: { path: dest } });
+      const now = new Date();
+      await tx.version.upsert({
+        where: { playableId_slot: { playableId, slot } },
+        create: { playableId, slot, state: 'queued', origin: 'custom', sourceId: id, createdAt: now, updatedAt: now },
+        update: { state: 'queued', origin: 'custom', sourceId: id, hlsDir: null, error: null, updatedAt: now },
+      });
+      await recordActivity(tx, {
         actor, entity: 'source', entityId: id, action: 'upload', before: null, after: { playableId, slot, filename: m.filename, size },
         summary: `Arquivo próprio "${m.filename}" enviado para ${slot}`,
       });
       moveIn(rel, dest);
       return id;
-    })();
+    });
     return { id: sourceId, playableId, role: 'custom', slot };
   }
 
   async function replaceOriginal(actor: string, m: UploadMetadata, rel: string, size: number): Promise<SourceCreated> {
     const playableId = m.playableId!;
-    const old = originalOf(playableId);
+    const old = await originalOf(db, playableId);
     if (!old) throw new AppError('CONFLICT', 'Esse item não tem original para trocar', 409);
     // lê antes do gancho: cancelar o job de uma posição gerada a desliga, e ela sairia da lista
-    const slots = (db.prepare(
-      `SELECT slot FROM versions WHERE playable_id = ? AND origin = 'generated' AND slot <> 'original' AND state <> 'off'`,
-    ).all(playableId) as { slot: string }[]).map((r) => r.slot);
+    const slots = (await db.version.findMany({
+      where: { playableId, origin: 'generated', slot: { not: 'original' }, state: { not: 'off' } }, select: { slot: true }, orderBy: { id: 'asc' },
+    })).map((r) => r.slot);
     // só a fonte trocada: as posições custom das outras fontes seguem
     await hooks.beforeDeleteMedia?.({ playableIds: [], sourceIds: [old.id] });
-    const newId = db.transaction(() => {
-      // relê dentro da transação: durante o gancho outra troca pode ter vencido, e o SQLite reaproveita ids (por isso confere o path)
-      const current = originalOf(playableId);
-      if (!current || current.id !== old.id || current.path !== old.path)
-        throw new AppError('CONFLICT', 'A original mudou durante a troca', 409);
+    const changed = new AppError('CONFLICT', 'A original mudou durante a troca', 409);
+    const newId = await db.$transaction(async (tx) => {
+      // trava o playable e relê: durante o gancho outra troca pode ter vencido (confere id e path)
+      if (!(await lockPlayable(tx, playableId))) throw changed;
+      const current = await originalOf(tx, playableId);
+      if (!current || current.id !== old.id || current.path !== old.path) throw changed;
       // as posições geradas ativas seguem para a nova; o gatilho do DELETE as desliga
-      if (returnSourceToIncoming(db, dataDir, current) === null)
+      if (await returnSourceToIncoming(tx, dataDir, current) === null)
         app.log.warn({ playableId, sourceId: current.id, path: current.path }, 'Arquivo da original antiga não está no disco; nada voltou à entrada');
-      db.prepare('DELETE FROM sources WHERE id = ?').run(old.id);
-      const id = insertSource(playableId, 'original', null, size);
+      await tx.source.delete({ where: { id: old.id } });
+      const id = await insertSource(tx, playableId, 'original', null, size);
       const dest = originalDestination(dataDir, playableId, id, extOf(m.filename));
-      db.prepare('UPDATE sources SET path = ? WHERE id = ?').run(dest, id);
-      const now = new Date().toISOString();
-      const up = db.prepare(
-        `UPDATE versions SET state = 'queued', source_id = ?, origin = NULL, hls_dir = NULL, error = NULL, updated_at = ?
-          WHERE playable_id = ? AND slot = ? AND origin IS NOT 'custom'`,
-      );
-      for (const slot of ['original', ...slots]) up.run(id, now, playableId, slot);
-      recordActivity(db, {
+      await tx.source.update({ where: { id }, data: { path: dest } });
+      const now = new Date();
+      for (const slot of ['original', ...slots])
+        await tx.version.updateMany({
+          where: { playableId, slot, ...NOT_CUSTOM },
+          data: { state: 'queued', sourceId: id, origin: null, hlsDir: null, error: null, updatedAt: now },
+        });
+      await recordActivity(tx, {
         actor, entity: 'source', entityId: id, action: 'replace',
         before: { sourceId: old.id }, after: { sourceId: id, filename: m.filename, slots },
         summary: `Original trocada por "${m.filename}"`,
       });
       moveIn(rel, dest);
       return id;
-    })();
+    });
     try {
       await rm(resolveInside(dataDir, `media/${playableId}/${old.id}`), { recursive: true, force: true });
     } catch (err) {
@@ -193,7 +198,7 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
       const actor = actorOf(req);
       const meta = parseMeta(upload.metadata);
       try {
-        check(meta);
+        await check(meta);
       } catch (err) {
         if (err instanceof AppError) fromApp(err);
         throw err;
@@ -207,15 +212,15 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
       const size = upload.size ?? upload.offset;
       let created: SourceCreated | undefined;
       try {
-        if (meta.playableId === undefined) addIncoming(actor, meta.filename, rel, size);
+        if (meta.playableId === undefined) await addIncoming(actor, meta.filename, rel, size);
         else {
           try {
-            created = meta.slot !== undefined ? addCustom(actor, meta, rel, size) : await replaceOriginal(actor, meta, rel, size);
+            created = meta.slot !== undefined ? await addCustom(actor, meta, rel, size) : await replaceOriginal(actor, meta, rel, size);
           } catch (err) {
             // qualquer falha: se o arquivo ainda está no disco, ele não se perde, vai para a entrada
             if (!existsSync(resolveInside(dataDir, rel))) throw err;
             app.log.warn({ err, uploadId: upload.id }, 'Envio concluído, mas não coube no destino; arquivo foi para a entrada');
-            addIncoming(actor, meta.filename, rel, size);
+            await addIncoming(actor, meta.filename, rel, size);
           }
         }
       } catch (err) {
@@ -225,7 +230,7 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
       // o commit já aconteceu: falha de gancho não desfaz nem muda a resposta
       if (created) {
         try {
-          hooks.onSourceCreated?.(created);
+          await hooks.onSourceCreated?.(created);
         } catch (err) {
           app.log.warn({ err, uploadId: upload.id }, 'Gancho onSourceCreated falhou');
         }

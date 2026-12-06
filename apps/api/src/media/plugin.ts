@@ -49,9 +49,9 @@ export async function mediaPlugin(app: FastifyInstance, { media }: MediaPluginOp
     return cors(reply).header('Cache-Control', 'no-cache').type('application/vnd.apple.mpegurl').send(body);
   };
   r.get('/api/v1/playables/:id/master.m3u8', { schema: { params: z.object({ id }) } },
-    async (req, reply) => sendMaster(reply, media.master(req.params.id)));
+    async (req, reply) => sendMaster(reply, await media.master(req.params.id)));
   r.get('/api/v1/playables/:id/sources/:sourceId/master.m3u8', { schema: { params: z.object({ id, sourceId: id }) } },
-    async (req, reply) => sendMaster(reply, media.master(req.params.id, req.params.sourceId)));
+    async (req, reply) => sendMaster(reply, await media.master(req.params.id, req.params.sourceId)));
 
   const d = routes;
   r.get(d.getPlayable.path, { schema: { params: d.getPlayable.params, response: { 200: d.getPlayable.response } } },

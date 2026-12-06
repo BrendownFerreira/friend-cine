@@ -16,36 +16,33 @@ async function setup() {
 }
 
 /** O que o catálogo deixa depois de trocar a original: as posições reativadas voltam `queued`, ligadas à fonte nova. */
-const queueLikeReplace = (db: Db, playableId: number, sourceId: number, slots: string[]) => {
-  for (const slot of slots)
-    db.prepare("UPDATE versions SET state = 'queued', source_id = ?, origin = NULL WHERE playable_id = ? AND slot = ?")
-      .run(sourceId, playableId, slot);
-};
+const queueLikeReplace = (db: Db, playableId: number, sourceId: number, slots: string[]) =>
+  db.version.updateMany({ where: { playableId, slot: { in: slots } }, data: { state: 'queued', sourceId, origin: null } });
 const stateOf = (db: Db, playableId: number, slot: string) =>
-  db.prepare('SELECT state, origin, source_id FROM versions WHERE playable_id = ? AND slot = ?').get(playableId, slot);
+  db.version.findUnique({ where: { playableId_slot: { playableId, slot } }, select: { state: true, origin: true, sourceId: true } });
 
 describe('reativar posições depois da troca da original', () => {
   it('posição que a fonte nova não comporta termina off, nunca presa em queued', async () => {
     const { dir, db, media } = await setup();
-    const ids = seed(db, makeHevc10(dir, 2)); // 640x360: não comporta 2160p
-    queueLikeReplace(db, ids.playableId, ids.sourceId, ['2160p']);
-    media.sourceAdded(ids.sourceId, { reactivate: ['2160p'] });
+    const ids = await seed(db, makeHevc10(dir, 2)); // 640x360: não comporta 2160p
+    await queueLikeReplace(db, ids.playableId, ids.sourceId, ['2160p']);
+    await media.sourceAdded(ids.sourceId, { reactivate: ['2160p'] });
     await drain(db, media.queue);
-    expect(stateOf(db, ids.playableId, '2160p')).toEqual({ state: 'off', origin: null, source_id: null });
-    expect(db.prepare("SELECT count(*) n FROM jobs WHERE kind = 'video'").get()).toEqual({ n: 1 }); // só a original
+    expect(await stateOf(db, ids.playableId, '2160p')).toEqual({ state: 'off', origin: null, sourceId: null });
+    expect(await db.job.count({ where: { kind: 'video' } })).toBe(1); // só a original
   }, 60_000);
 
   it('probe da fonte nova que falha desliga as posições reativadas', async () => {
     const { dir, db, media } = await setup();
     const bad = path.join(dir, 'ruim.mkv');
     writeFileSync(bad, 'isto não é um vídeo');
-    const ids = seed(db, bad);
-    queueLikeReplace(db, ids.playableId, ids.sourceId, ['720p', '1080p']);
-    media.sourceAdded(ids.sourceId, { reactivate: ['720p', '1080p'] });
+    const ids = await seed(db, bad);
+    await queueLikeReplace(db, ids.playableId, ids.sourceId, ['720p', '1080p']);
+    await media.sourceAdded(ids.sourceId, { reactivate: ['720p', '1080p'] });
     await drain(db, media.queue);
-    expect(db.prepare("SELECT state FROM jobs WHERE kind = 'probe'").get()).toEqual({ state: 'failed' });
-    expect(stateOf(db, ids.playableId, '720p')).toEqual({ state: 'off', origin: null, source_id: null });
-    expect(stateOf(db, ids.playableId, '1080p')).toEqual({ state: 'off', origin: null, source_id: null });
-    expect(stateOf(db, ids.playableId, 'original')).toMatchObject({ state: 'failed' });
+    expect(await db.job.findFirst({ where: { kind: 'probe' }, select: { state: true } })).toEqual({ state: 'failed' });
+    expect(await stateOf(db, ids.playableId, '720p')).toEqual({ state: 'off', origin: null, sourceId: null });
+    expect(await stateOf(db, ids.playableId, '1080p')).toEqual({ state: 'off', origin: null, sourceId: null });
+    expect(await stateOf(db, ids.playableId, 'original')).toMatchObject({ state: 'failed' });
   }, 60_000);
 });

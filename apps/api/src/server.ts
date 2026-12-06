@@ -49,7 +49,9 @@ export async function createServer(opts: ServerOptions): Promise<Server> {
     fetch: opts.fetch,
     hooks: {
       beforeDeleteMedia: (target) => m.cancelFor(target),
-      onSourceCreated: (s) => void m.sourceAdded(s.id, { reactivate: s.reactivate as Slot[] | undefined }),
+      onSourceCreated: async (s) => {
+        await m.sourceAdded(s.id, { reactivate: s.reactivate as Slot[] | undefined });
+      },
       onPlayablesDeleted: (ids) => {
         for (const id of ids) app.rooms.closeByPlayable(id);
       },

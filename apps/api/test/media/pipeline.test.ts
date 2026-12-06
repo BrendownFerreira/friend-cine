@@ -2,26 +2,14 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import { ACTOR_HEADER, encodeActor, routes } from '@friend-cine/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildApp } from '../../src/app.js';
-import { loadConfig } from '../../src/config.js';
-import { openDb } from '../../src/db/index.js';
-import { mediaPlugin } from '../../src/media/plugin.js';
-import { createMedia, type MediaService } from '../../src/media/service.js';
-import { drain, makeH264, makeHevc10, seed, tempDir } from './fixtures.js';
+import type { MediaService } from '../../src/media/service.js';
+import { drain, makeH264, makeHevc10, openMedia, seed, tempDir } from './fixtures.js';
 
 const actor = { [ACTOR_HEADER]: encodeActor('Bruno') };
 const segDurations = (file: string) =>
   readFileSync(file, 'utf8').split('\n').filter((l) => l.startsWith('#EXTINF:')).map((l) => Number.parseFloat(l.slice(8)));
 
-async function setup(dataDir: string) {
-  const db = openDb(':memory:');
-  const config = loadConfig({ DATA_DIR: dataDir, LOG_LEVEL: 'silent', HW_ENCODER: 'cpu' });
-  const media = createMedia({ db, config, encoder: 'cpu' });
-  const app = await buildApp({ config, db });
-  await app.register(mediaPlugin, { media });
-  await app.ready();
-  return { db, app, media };
-}
+const setup = openMedia;
 
 describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
   let dir: string;
@@ -34,8 +22,8 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
     const file = makeH264(dir);
     ctx = await setup(path.join(dir, 'data'));
     media = ctx.media;
-    ids = seed(ctx.db, file);
-    media.sourceAdded(ids.sourceId);
+    ids = await seed(ctx.db, file);
+    await media.sourceAdded(ids.sourceId);
     await drain(ctx.db, media.queue);
   }, 120_000);
 
@@ -102,7 +90,7 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
     const sub = await ctx.app.inject({ method: 'PATCH', url: `/api/v1/subtitle-tracks/${after.subtitleTracks[0]!.id}`, headers: actor, payload: { forced: false } });
     expect(sub.json()).toMatchObject({ forced: false });
     expect((await ctx.app.inject({ method: 'PATCH', url: `/api/v1/audio-tracks/${eng!.id}`, payload: { enabled: true } })).statusCode).toBe(400);
-    const acts = ctx.db.prepare("SELECT entity, action FROM activity WHERE entity IN ('audio_track','subtitle_track')").all();
+    const acts = await ctx.db.activity.findMany({ where: { entity: { in: ['audio_track', 'subtitle_track'] } } });
     expect(acts).toHaveLength(4);
   });
 
@@ -144,18 +132,19 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
 
     // cancela (na fila ou já rodando) e tenta de novo
     await ctx.app.inject({ method: 'POST', url: `/api/v1/playables/${ids.playableId}/versions/360p/activate`, headers: actor });
-    const job = ctx.db.prepare("SELECT id FROM jobs WHERE kind = 'video' ORDER BY id DESC LIMIT 1").get() as { id: number };
+    const job = await ctx.db.job.findFirstOrThrow({ where: { kind: 'video' }, orderBy: { id: 'desc' }, select: { id: true } });
     const canceled = await ctx.app.inject({ method: 'POST', url: `/api/v1/jobs/${job.id}/cancel`, headers: actor });
     expect(canceled.json()).toMatchObject({ state: 'canceled', label: 'Filme Teste — 360p' });
-    expect(ctx.db.prepare("SELECT state FROM versions WHERE playable_id = ? AND slot = '360p'").get(ids.playableId)).toEqual({ state: 'off' });
+    const v360 = { playableId_slot: { playableId: ids.playableId, slot: '360p' } };
+    expect(await ctx.db.version.findUnique({ where: v360, select: { state: true } })).toEqual({ state: 'off' });
     const retried = await ctx.app.inject({ method: 'POST', url: `/api/v1/jobs/${job.id}/retry`, headers: actor });
     expect(retried.json()).toMatchObject({ state: 'queued' });
-    const requeued = ctx.db.prepare("SELECT state, source_id FROM versions WHERE playable_id = ? AND slot = '360p'").get(ids.playableId) as { state: string; source_id: number };
-    expect(requeued.source_id).toBe(ids.sourceId);
+    const requeued = await ctx.db.version.findUniqueOrThrow({ where: v360 });
+    expect(requeued.sourceId).toBe(ids.sourceId);
     expect(['queued', 'processing']).toContain(requeued.state);
     await drain(ctx.db, media.queue);
-    expect(ctx.db.prepare("SELECT state FROM versions WHERE playable_id = ? AND slot = '360p'").get(ids.playableId)).toEqual({ state: 'ready' });
-    const acts = ctx.db.prepare("SELECT action FROM activity WHERE entity IN ('version','job') ORDER BY id").all().map((r) => (r as { action: string }).action);
+    expect(await ctx.db.version.findUnique({ where: v360, select: { state: true } })).toEqual({ state: 'ready' });
+    const acts = (await ctx.db.activity.findMany({ where: { entity: { in: ['version', 'job'] } }, orderBy: { id: 'asc' } })).map((r) => r.action);
     expect(acts).toEqual(['activate', 'deactivate', 'activate', 'cancel', 'retry']);
   }, 120_000);
 
@@ -188,15 +177,16 @@ describe('fonte recusada', () => {
 ${makeHevc10(dir, 2)}
 #EXT-X-ENDLIST
 `);
-      const ids = seed(ctx.db, fake);
-      ctx.media.sourceAdded(ids.sourceId);
+      const ids = await seed(ctx.db, fake);
+      await ctx.media.sourceAdded(ids.sourceId);
       await drain(ctx.db, ctx.media.queue);
-      const job = ctx.db.prepare("SELECT state, error FROM jobs WHERE kind = 'probe'").get() as { state: string; error: string };
+      const job = await ctx.db.job.findFirstOrThrow({ where: { kind: 'probe' } });
       expect(job.state).toBe('failed');
       expect(job.error).not.toContain(dir);
       expect(job.error).toContain('DATA_DIR');
-      expect(ctx.db.prepare("SELECT count(*) n FROM jobs WHERE kind != 'probe'").get()).toEqual({ n: 0 });
-      expect(ctx.db.prepare("SELECT state FROM versions WHERE playable_id = ? AND slot = 'original'").get(ids.playableId)).toEqual({ state: 'failed' });
+      expect(await ctx.db.job.count({ where: { kind: { not: 'probe' } } })).toBe(0);
+      expect(await ctx.db.version.findUnique({ where: { playableId_slot: { playableId: ids.playableId, slot: 'original' } }, select: { state: true } }))
+        .toEqual({ state: 'failed' });
     } finally {
       await ctx.app.close();
       rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
@@ -209,26 +199,28 @@ describe('fonte HEVC 10-bit', () => {
     const dir = tempDir();
     const ctx = await setup(path.join(dir, 'data'));
     try {
-      const ids = seed(ctx.db, makeHevc10(dir));
-      ctx.media.sourceAdded(ids.sourceId);
+      const ids = await seed(ctx.db, makeHevc10(dir));
+      await ctx.media.sourceAdded(ids.sourceId);
       await drain(ctx.db, ctx.media.queue);
-      const v = ctx.db.prepare("SELECT * FROM versions WHERE playable_id = ? AND slot = 'original'").get(ids.playableId) as Record<string, unknown>;
+      const slotOf = (slot: string) => ({ playableId_slot: { playableId: ids.playableId, slot } });
+      const v = await ctx.db.version.findUniqueOrThrow({ where: slotOf('original') });
       expect(v, String(v.error)).toMatchObject({ state: 'ready', origin: 'generated', width: 640, height: 360 });
       expect(v.codec).toMatch(/^avc1\.64/);
-      const src = ctx.db.prepare('SELECT video_codec, pix_fmt FROM sources WHERE id = ?').get(ids.sourceId);
-      expect(src).toEqual({ video_codec: 'hevc', pix_fmt: 'yuv420p10le' });
+      const src = await ctx.db.source.findUnique({ where: { id: ids.sourceId }, select: { videoCodec: true, pixFmt: true } });
+      expect(src).toEqual({ videoCodec: 'hevc', pixFmt: 'yuv420p10le' });
       // GOP fixo de 2 s na original gerada
       const segs = segDurations(path.join(dir, 'data', 'media', String(ids.playableId), String(ids.sourceId), 'video', 'original', 'index.m3u8'));
       expect(segs.length).toBeGreaterThan(0);
 
       // custom 360p: mesmo arquivo como "arquivo próprio" → origin custom e master na URL da fonte
-      const t = new Date().toISOString();
-      const custom = Number(ctx.db.prepare("INSERT INTO sources (playable_id, role, slot, path, size, created_at, updated_at) VALUES (?, 'custom', '360p', ?, 1, ?, ?)")
-        .run(ids.playableId, makeHevc10(dir, 3), t, t).lastInsertRowid);
-      ctx.media.sourceAdded(custom);
+      const t = new Date();
+      const { id: custom } = await ctx.db.source.create({
+        data: { playableId: ids.playableId, role: 'custom', slot: '360p', path: makeHevc10(dir, 3), size: 1n, createdAt: t, updatedAt: t },
+      });
+      await ctx.media.sourceAdded(custom);
       await drain(ctx.db, ctx.media.queue);
-      expect(ctx.db.prepare("SELECT state, origin, source_id FROM versions WHERE playable_id = ? AND slot = '360p'").get(ids.playableId))
-        .toEqual({ state: 'ready', origin: 'custom', source_id: custom });
+      expect(await ctx.db.version.findUnique({ where: slotOf('360p'), select: { state: true, origin: true, sourceId: true } }))
+        .toEqual({ state: 'ready', origin: 'custom', sourceId: custom });
       const m = await ctx.app.inject(`/api/v1/playables/${ids.playableId}/sources/${custom}/master.m3u8`);
       expect(m.statusCode).toBe(200);
       expect(m.body.match(/#EXT-X-STREAM-INF/g)).toHaveLength(1);

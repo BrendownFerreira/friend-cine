@@ -1,5 +1,6 @@
 import { normalizeLanguage } from '@friend-cine/shared';
 import type { Db } from '../db/index.js';
+import type { Prisma } from '../generated/mysql/client.js';
 
 interface RawStream {
   index: number;
@@ -158,29 +159,30 @@ export function parseProbe(json: unknown): ParsedProbe {
 }
 
 /** Grava o probe na fonte e recria as faixas (idempotente: tentar de novo não duplica). */
-export function applyProbe(db: Db, sourceId: number, json: unknown, parsed: ParsedProbe): void {
-  const now = new Date().toISOString();
+export async function applyProbe(db: Db, sourceId: number, json: unknown, parsed: ParsedProbe): Promise<void> {
+  const now = new Date();
   const v = parsed.video;
-  db.transaction(() => {
-    db.prepare(
-      `UPDATE sources SET probe = ?, duration = ?, video_codec = ?, width = ?, height = ?, pix_fmt = ?, hdr = ?, updated_at = ?
-       WHERE id = ?`,
-    ).run(JSON.stringify(stripProbe(json)), parsed.duration, v?.codec ?? null, v?.width ?? null, v?.height ?? null,
-      v?.pixFmt ?? null, v?.hdr ? 1 : 0, now, sourceId);
-    db.prepare('DELETE FROM audio_tracks WHERE source_id = ?').run(sourceId);
-    db.prepare('DELETE FROM subtitle_tracks WHERE source_id = ?').run(sourceId);
-    const insA = db.prepare(
-      `INSERT INTO audio_tracks (source_id, stream_index, language, label, codec, channels, is_original, is_default, state, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`,
-    );
-    for (const a of parsed.audio)
-      insA.run(sourceId, a.streamIndex, a.language, a.label, a.codec, a.channels, +a.isOriginal, +a.isOriginal, now, now);
-    const insS = db.prepare(
-      `INSERT INTO subtitle_tracks (source_id, stream_index, language, label, format, forced, is_default, supported, state, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    for (const s of parsed.subtitles)
-      insS.run(sourceId, s.streamIndex, s.language, s.label, s.format, +s.forced, +s.isDefault, +s.supported,
-        s.supported ? 'queued' : 'unsupported', now, now);
-  })();
+  await db.$transaction(async (tx) => {
+    await tx.source.update({
+      where: { id: sourceId },
+      data: {
+        probe: stripProbe(json) as Prisma.InputJsonValue, duration: parsed.duration, videoCodec: v?.codec ?? null,
+        width: v?.width ?? null, height: v?.height ?? null, pixFmt: v?.pixFmt ?? null, hdr: v?.hdr ? 1 : 0, updatedAt: now,
+      },
+    });
+    await tx.audioTrack.deleteMany({ where: { sourceId } });
+    await tx.subtitleTrack.deleteMany({ where: { sourceId } });
+    await tx.audioTrack.createMany({
+      data: parsed.audio.map((a) => ({
+        sourceId, streamIndex: a.streamIndex, language: a.language, label: a.label, codec: a.codec, channels: a.channels,
+        isOriginal: +a.isOriginal, isDefault: +a.isOriginal, state: 'queued', createdAt: now, updatedAt: now,
+      })),
+    });
+    await tx.subtitleTrack.createMany({
+      data: parsed.subtitles.map((s) => ({
+        sourceId, streamIndex: s.streamIndex, language: s.language, label: s.label, format: s.format, forced: +s.forced,
+        isDefault: +s.isDefault, supported: +s.supported, state: s.supported ? 'queued' : 'unsupported', createdAt: now, updatedAt: now,
+      })),
+    });
+  });
 }

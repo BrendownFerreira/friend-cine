@@ -8,6 +8,12 @@ import type {
 
 /** Cliente ou transação: o que as funções de escrita do catálogo aceitam. */
 export type Tx = Prisma.TransactionClient | Db;
+/**
+ * Trava a linha do playable (pai das fontes e versões) antes de ler o que decide a escrita: no MariaDB outro pedido
+ * no mesmo playable espera aqui, e as leituras seguintes já veem o que ele gravou. Falso = o playable sumiu.
+ */
+export const lockPlayable = async (tx: Tx, id: number): Promise<boolean> =>
+  (await tx.playable.updateMany({ where: { id }, data: { updatedAt: new Date() } })).count === 1;
 /** `include` que traz os gêneros na ordem gravada (`position`). */
 export const WITH_GENRES = { genres: { select: { name: true }, orderBy: { position: 'asc' } } } satisfies Prisma.TitleInclude;
 

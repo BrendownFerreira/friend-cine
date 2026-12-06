@@ -83,7 +83,7 @@ const PROGRESS_WRITE_MS = 1000;
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
 /** Linha do Prisma no formato que a fila e a API usam (snake_case, datas ISO, payload já como JSON). */
-const toRow = (j: Job): JobRow => ({
+export const toRow = (j: Job): JobRow => ({
   id: j.id, kind: j.kind as JobKind, resource: j.resource as JobResource, state: j.state as JobState, progress: j.progress,
   fps: j.fps, eta_seconds: j.etaSeconds, payload: j.payload, error: j.error, pid: j.pid, attempts: j.attempts,
   started_at: iso(j.startedAt), finished_at: iso(j.finishedAt), target_type: j.targetType as JobTargetType | null,
@@ -143,18 +143,27 @@ export class JobQueue {
     return j ? toRow(j) : undefined;
   }
 
-  async enqueue(input: EnqueueInput): Promise<JobRow> {
+  /**
+   * Grava o job. Com `tx`, ele entra na transação de quem chama (no SQLite, uma consulta fora do `tx` esperaria o fim
+   * da transação), e quem chama avisa com `enqueued()` depois do commit: antes dele o pump não enxergaria o job.
+   */
+  async enqueue(input: EnqueueInput, tx?: Prisma.TransactionClient): Promise<JobRow> {
     const t = new Date();
-    const job = toRow(await this.db.job.create({
+    const job = toRow(await (tx ?? this.db).job.create({
       data: {
         kind: input.kind, resource: input.resource, state: 'queued', payload: input.payload as Prisma.InputJsonValue | undefined,
         targetType: input.targetType, targetId: input.targetId, playableId: input.playableId,
         priority: input.priority ?? PRIORITY.manual, createdAt: t, updatedAt: t,
       },
     }));
-    this.changed(job);
-    queueMicrotask(() => void this.pump());
+    if (!tx) this.enqueued([job]);
     return job;
+  }
+
+  /** Avisa e escalona jobs gravados por `enqueue(input, tx)`, depois do commit da transação. */
+  enqueued(jobs: JobRow[]): void {
+    for (const job of jobs) this.changed(job);
+    queueMicrotask(() => void this.pump());
   }
 
   /**

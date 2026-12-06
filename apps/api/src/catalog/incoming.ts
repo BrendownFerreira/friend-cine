@@ -159,7 +159,7 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
       throw err;
     });
     try {
-      ctx.hooks.onSourceCreated?.({ id: sourceId, playableId: playable.id, role: 'original', slot: null });
+      await ctx.hooks.onSourceCreated?.({ id: sourceId, playableId: playable.id, role: 'original', slot: null });
     } catch (err) {
       req.log.warn({ err, sourceId }, 'Gancho onSourceCreated falhou');
     }

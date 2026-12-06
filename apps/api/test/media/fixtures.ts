@@ -4,10 +4,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/app.js';
-import { loadConfig } from '../../src/config.js';
-import { openDb, type Db } from '../../src/db/index.js';
+import { fold } from '../../src/catalog/titles.js';
+import { loadConfig, type Config } from '../../src/config.js';
+import type { Db } from '../../src/db/index.js';
 import { mediaPlugin } from '../../src/media/plugin.js';
 import { createMedia, type MediaService } from '../../src/media/service.js';
+import { novoBancoTeste } from '../db.helpers.js';
 
 export const tempDir = () => mkdtempSync(path.join(tmpdir(), 'friend-cine-midia-'));
 
@@ -44,17 +46,17 @@ export function makeHevc10(dir: string, seconds = 4): string {
 }
 
 /** Título, playable, a fonte original e as 5 versões, como o catálogo cria. */
-export function seed(db: Db, file: string): { playableId: number; sourceId: number } {
-  const t = new Date().toISOString();
-  const title = db.prepare("INSERT INTO titles (kind, name, created_at, updated_at) VALUES ('movie', 'Filme Teste', ?, ?)").run(t, t);
-  const pl = db.prepare('INSERT INTO playables (title_id, created_at, updated_at) VALUES (?, ?, ?)').run(title.lastInsertRowid, t, t);
-  const playableId = Number(pl.lastInsertRowid);
-  const src = db.prepare("INSERT INTO sources (playable_id, role, path, size, created_at, updated_at) VALUES (?, 'original', ?, 1, ?, ?)")
-    .run(playableId, file, t, t);
+export async function seed(db: Db, file: string): Promise<{ playableId: number; sourceId: number }> {
+  const t = new Date();
+  const name = 'Filme Teste';
+  const title = await db.title.create({ data: { kind: 'movie', name, nameFold: fold(name), createdAt: t, updatedAt: t } });
+  const { id: playableId } = await db.playable.create({ data: { titleId: title.id, createdAt: t, updatedAt: t } });
+  const { id: sourceId } = await db.source.create({
+    data: { playableId, role: 'original', path: file, size: 1n, createdAt: t, updatedAt: t },
+  });
   for (const slot of ['original', '2160p', '1080p', '720p', '360p'])
-    db.prepare('INSERT INTO versions (playable_id, slot, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-      .run(playableId, slot, slot === 'original' ? 'queued' : 'off', t, t);
-  return { playableId, sourceId: Number(src.lastInsertRowid) };
+    await db.version.create({ data: { playableId, slot, state: slot === 'original' ? 'queued' : 'off', createdAt: t, updatedAt: t } });
+  return { playableId, sourceId };
 }
 
 /** Espera a fila esvaziar (jobs encadeados entram depois do anterior terminar). */
@@ -62,8 +64,7 @@ export async function drain(db: Db, queue: { idle(): Promise<void> }, timeoutMs 
   const until = Date.now() + timeoutMs;
   for (;;) {
     await queue.idle();
-    const { n } = db.prepare("SELECT count(*) n FROM jobs WHERE state IN ('queued','running')").get() as { n: number };
-    if (!n) return;
+    if (!(await db.job.count({ where: { state: { in: ['queued', 'running'] } } }))) return;
     if (Date.now() > until) throw new Error('fila não esvaziou');
     await new Promise((r) => setTimeout(r, 20));
   }
@@ -77,15 +78,29 @@ export function makeClip(dir: string, name: string, width: number, height: numbe
   return out;
 }
 
-/** Banco em memória, mídia (codificador CPU) e app com o plugin; `close()` apaga a pasta temporária. */
-export async function setupMedia(): Promise<{ dir: string; db: Db; media: MediaService; app: FastifyInstance; close(): Promise<void> }> {
-  const dir = tempDir();
-  const db: Db = openDb(':memory:');
-  const config = loadConfig({ DATA_DIR: path.join(dir, 'data'), LOG_LEVEL: 'silent', HW_ENCODER: 'cpu' });
+/** Banco de teste novo e a config da API (codificador CPU) apontando para ele, com DATA_DIR à parte. */
+export async function mediaDb(dataDir: string): Promise<{ db: Db; config: Config }> {
+  const { db, config: dbConfig } = await novoBancoTeste();
+  const { DB_DRIVER, DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, DB_FILE } = dbConfig;
+  const config = loadConfig({ DATA_DIR: dataDir, LOG_LEVEL: 'silent', HW_ENCODER: 'cpu' });
+  return { db, config: { ...config, DB_DRIVER, DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, DB_FILE } };
+}
+
+/** App com o plugin de mídia (codificador CPU) num banco de teste novo; fechar o app fecha o banco. */
+export async function openMedia(dataDir: string): Promise<{ db: Db; media: MediaService; app: FastifyInstance }> {
+  const { db, config } = await mediaDb(dataDir);
   const media = createMedia({ db, config, encoder: 'cpu' });
   const app = await buildApp({ config, db });
+  app.addHook('onClose', async () => db.$disconnect());
   await app.register(mediaPlugin, { media });
   await app.ready();
+  return { db, media, app };
+}
+
+/** Banco de teste, mídia (codificador CPU) e app com o plugin; `close()` apaga a pasta temporária. */
+export async function setupMedia(): Promise<{ dir: string; db: Db; media: MediaService; app: FastifyInstance; close(): Promise<void> }> {
+  const dir = tempDir();
+  const { db, media, app } = await openMedia(path.join(dir, 'data'));
   const close = async () => {
     await app.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });

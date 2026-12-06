@@ -19,10 +19,13 @@ export interface CatalogHooks {
   beforeDeleteMedia?(target: { playableIds: number[]; sourceIds: number[] }): Promise<void>;
   /** a sala encerra as salas desses playables */
   onPlayablesDeleted?(playableIds: number[]): void;
-  /** a mídia enfileira o probe da fonte nova; `reactivate`: posições que a troca de original deixou em `queued` */
+  /**
+   * a mídia enfileira o probe da fonte nova; `reactivate`: posições que a troca de original deixou em `queued`.
+   * A resposta espera a promessa: quem recebe o 201/204 já encontra o job na fila.
+   */
   onSourceCreated?(source: {
     id: number; playableId: number; role: 'original' | 'custom'; slot: string | null; reactivate?: string[];
-  }): void;
+  }): void | Promise<void>;
 }
 
 export interface CatalogOptions {

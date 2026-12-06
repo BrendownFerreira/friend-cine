@@ -9,13 +9,14 @@ afterEach(async () => {
 it('só com uma versão custom pronta: a original não tem masterUrl (o master dela dá 404), a custom tem', async () => {
   const t = await setupMedia();
   cleanup.push(t.close);
-  const { playableId, sourceId } = seed(t.db, 'originals/1/1.mkv'); // a original segue na fila
-  const now = new Date().toISOString();
-  const custom = Number(t.db.prepare(
-    "INSERT INTO sources (playable_id, role, slot, path, size, created_at, updated_at) VALUES (?, 'custom', '360p', 'originals/1/2.mkv', 1, ?, ?)",
-  ).run(playableId, now, now).lastInsertRowid);
-  t.db.prepare("UPDATE versions SET state = 'ready', origin = 'custom', source_id = ?, hls_dir = ? WHERE playable_id = ? AND slot = '360p'")
-    .run(custom, `${playableId}/${custom}/video/360p`, playableId);
+  const { playableId, sourceId } = await seed(t.db, 'originals/1/1.mkv'); // a original segue na fila
+  const now = new Date();
+  const { id: custom } = await t.db.source.create({
+    data: { playableId, role: 'custom', slot: '360p', path: 'originals/1/2.mkv', size: 1n, createdAt: now, updatedAt: now },
+  });
+  await t.db.version.updateMany({
+    where: { playableId, slot: '360p' }, data: { state: 'ready', origin: 'custom', sourceId: custom, hlsDir: `${playableId}/${custom}/video/360p` },
+  });
 
   const res = await t.app.inject(`/api/v1/playables/${playableId}`);
   expect(res.statusCode).toBe(200);

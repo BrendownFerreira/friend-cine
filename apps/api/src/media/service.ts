@@ -1,18 +1,25 @@
 import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  IMAGES_PREFIX, generatableSlots, type AudioTrack, type Job, type JobKind, type JobState, type PlayableDetailSchema,
+  generatableSlots, type AudioTrack, type Job, type JobKind, type JobState, type JobTargetType, type PlayableDetailSchema,
   type Slot, type SubtitleTrack, type Version, type VersionOrigin,
 } from '@friend-cine/shared';
 import type { z } from 'zod';
 import { recordActivity } from '../activity.js';
+import { orConflict } from '../catalog/conflict.js';
+import { lockPlayable, toPlayable, toTitle, WITH_GENRES, type Tx } from '../catalog/mappers.js';
 import type { Config } from '../config.js';
 import type { Db } from '../db/index.js';
 import { AppError } from '../errors.js';
-import { JobQueue, PRIORITY, type JobEvent, type JobHandler, type JobRow, type QueueOptions } from '../jobs/queue.js';
+import type {
+  AudioTrack as AudioRow, Prisma, Source as SourceRow, SubtitleTrack as SubtitleRow, Version as VersionRow,
+} from '../generated/mysql/client.js';
+import {
+  JobQueue, PRIORITY, toRow, type EnqueueInput, type JobEvent, type JobHandler, type JobRow, type QueueOptions,
+} from '../jobs/queue.js';
 import { detectEncoder, type Encoder } from './encoder.js';
 import { CanceledError, ffprobeJson, runFfmpeg, type RunOptions } from './ffmpeg.js';
-import { avc1, buildMaster, measureHls, mediaUrl, type MasterAudio, type MasterSubtitle, type MasterVersion } from './hls.js';
+import { avc1, buildMaster, measureHls, mediaUrl } from './hls.js';
 import { applyProbe, cleanLabel, isVideoContainer, parseProbe, type ParsedProbe, type VideoInfo } from './probe.js';
 import {
   isCopyable, planAudio, planPoster, planPreview, planSubtitle, planThumbs, planVideo, subtitlePlaylist, thumbsVtt,
@@ -20,79 +27,11 @@ import {
 
 type PlayableDetail = z.infer<typeof PlayableDetailSchema>;
 
-interface SourceRow {
-  id: number;
-  playable_id: number;
-  role: 'original' | 'custom';
-  slot: Exclude<Slot, 'original'> | null;
-  path: string;
-  size: number;
-  probe: string | null;
-  duration: number | null;
-  video_codec: string | null;
-  width: number | null;
-  height: number | null;
-  pix_fmt: string | null;
-  hdr: number;
-  thumbs_vtt_path: string | null;
-  preview_path: string | null;
-  poster_path: string | null;
-  created_at: string;
-  updated_at: string;
+interface JobLabelInfo {
+  kind: JobKind; titleName: string | null; seasonNo: number | null; episodeNo: number | null;
+  vSlot: string | null; aLang: string | null; sLang: string | null;
 }
-interface VersionRow {
-  id: number;
-  playable_id: number;
-  slot: Slot;
-  state: Version['state'];
-  origin: VersionOrigin | null;
-  source_id: number | null;
-  codec: string | null;
-  width: number | null;
-  height: number | null;
-  bitrate: number | null;
-  peak_bitrate: number | null;
-  hls_dir: string | null;
-  error: string | null;
-  created_at: string;
-  updated_at: string;
-}
-interface AudioRow {
-  id: number;
-  source_id: number;
-  stream_index: number;
-  language: string;
-  label: string | null;
-  codec: string | null;
-  channels: number | null;
-  is_original: number;
-  enabled: number;
-  is_default: number;
-  rendition_dir: string | null;
-  state: AudioTrack['state'];
-  created_at: string;
-  updated_at: string;
-}
-interface SubtitleRow {
-  id: number;
-  source_id: number;
-  stream_index: number;
-  language: string;
-  label: string | null;
-  format: string | null;
-  forced: number;
-  enabled: number;
-  is_default: number;
-  supported: number;
-  vtt_path: string | null;
-  state: SubtitleTrack['state'];
-  created_at: string;
-  updated_at: string;
-}
-type JobLabelRow = JobRow & {
-  title_name: string | null; season_no: number | null; episode_no: number | null;
-  v_slot: Slot | null; a_lang: string | null; s_lang: string | null;
-};
+interface JobSegment { where: Prisma.JobWhereInput; orderBy: Prisma.JobOrderByWithRelationInput[] }
 
 interface VideoPayload { slot: Slot; sourceId: number; origin: VersionOrigin }
 interface ProbePayload { reactivate?: Slot[] }
@@ -106,8 +45,14 @@ export interface MediaOptions {
   encoder?: Encoder;
 }
 
-const now = () => new Date().toISOString();
+const now = () => new Date();
 const bool = (n: number) => n === 1;
+const ACTIVE = ['queued', 'running'];
+const SLOT_ORDER: Record<string, number> = { original: 0, '2160p': 1, '1080p': 2, '720p': 3 };
+/** rótulo do job: título, temporada e episódio do playable */
+const LABEL_INCLUDE = {
+  playable: { select: { title: { select: { name: true } }, episode: { select: { number: true, season: { select: { number: true } } } } } },
+} satisfies Prisma.JobInclude;
 
 const KIND_LABEL: Record<JobKind, string> = {
   probe: 'análise', video: 'vídeo', audio: 'áudio', subtitle: 'legenda', thumbnails: 'miniaturas', preview: 'prévia',
@@ -153,10 +98,11 @@ export class MediaService {
     this.emitter = fn;
   }
 
-  start(): void {
+  /** Só resolve depois da recuperação da fila: quem abre o HTTP espera por ele, para nada cancelar antes. */
+  async start(): Promise<void> {
     mkdirSync(this.mediaRoot, { recursive: true });
     this.encoderReady ??= detectEncoder(this.opts.config.HW_ENCODER).then((e) => (this.encoderValue = e));
-    this.queue.start();
+    await this.queue.start();
   }
 
   close(): Promise<void> {
@@ -166,11 +112,11 @@ export class MediaService {
   // ───────────────────────────── entrada do catálogo ─────────────────────────────
 
   /** Fonte nova chegou (upload, importar/, custom ou troca da original): analisa e prepara. */
-  sourceAdded(sourceId: number, opts: { reactivate?: Slot[] } = {}): Job {
-    const src = this.source(sourceId);
+  async sourceAdded(sourceId: number, opts: { reactivate?: Slot[] } = {}): Promise<Job> {
+    const src = await this.source(sourceId);
     const payload: ProbePayload = opts.reactivate?.length ? { reactivate: opts.reactivate } : {};
-    return this.toJob(this.queue.enqueue({
-      kind: 'probe', resource: 'io', targetType: 'source', targetId: sourceId, playableId: src.playable_id,
+    return this.toLabeledJob(await this.queue.enqueue({
+      kind: 'probe', resource: 'io', targetType: 'source', targetId: sourceId, playableId: src.playableId,
       payload, priority: PRIORITY.original,
     }));
   }
@@ -180,214 +126,222 @@ export class MediaService {
    * ainda pode desistir (409) e é ele quem remove a mídia derivada depois do commit.
    */
   async cancelFor({ playableIds, sourceIds }: { playableIds: number[]; sourceIds: number[] }): Promise<void> {
-    for (const id of playableIds) await this.queue.cancelWhere('playable_id = ?', id);
+    for (const id of playableIds) await this.queue.cancelWhere({ playableId: id });
     for (const id of sourceIds) await this.cancelSourceJobs(id);
   }
 
-  private cancelSourceJobs(sourceId: number): Promise<void> {
-    return this.queue.cancelWhere(
-      `(target_type = 'source' AND target_id = ?)
-       OR (target_type = 'audio_track' AND target_id IN (SELECT id FROM audio_tracks WHERE source_id = ?))
-       OR (target_type = 'subtitle_track' AND target_id IN (SELECT id FROM subtitle_tracks WHERE source_id = ?))
-       OR (target_type = 'version' AND target_id IN (SELECT id FROM versions WHERE source_id = ?))`,
-      sourceId, sourceId, sourceId, sourceId,
-    );
+  private async cancelSourceJobs(sourceId: number): Promise<void> {
+    const ids = (rows: { id: number }[]) => ({ in: rows.map((r) => r.id) });
+    const select = { id: true } as const;
+    const [audio, subs, versions] = await Promise.all([
+      this.db.audioTrack.findMany({ where: { sourceId }, select }),
+      this.db.subtitleTrack.findMany({ where: { sourceId }, select }),
+      this.db.version.findMany({ where: { sourceId }, select }),
+    ]);
+    await this.queue.cancelWhere({
+      OR: [
+        { targetType: 'source', targetId: sourceId },
+        { targetType: 'audio_track', targetId: ids(audio) },
+        { targetType: 'subtitle_track', targetId: ids(subs) },
+        { targetType: 'version', targetId: ids(versions) },
+      ],
+    });
   }
 
   // ───────────────────────────── posições e faixas ─────────────────────────────
 
   async activateVersion(playableId: number, slot: Slot, actor: string): Promise<Version> {
     if (slot === 'original') throw new AppError('VALIDATION', 'A versão original é preparada automaticamente', 400);
-    const v = this.version(playableId, slot);
+    const v = await this.version(playableId, slot);
     if (v.origin === 'custom') throw new AppError('CONFLICT', 'Esta posição usa um arquivo próprio', 409);
     if (v.state !== 'off' && v.state !== 'failed') return this.toVersion(v);
-    const src = this.db.prepare("SELECT * FROM sources WHERE playable_id = ? AND role = 'original'").get(playableId) as SourceRow | undefined;
+    const src = await this.db.source.findFirst({ where: { playableId, role: 'original' } });
     if (!src?.width || !src.height) throw new AppError('CONFLICT', 'A fonte original ainda não foi analisada', 409);
     if (!generatableSlots(src.width, src.height).includes(slot as Exclude<Slot, 'original'>))
       throw new AppError('CONFLICT', 'Posição acima da resolução da fonte: envie um arquivo próprio', 409);
     const encoder = await this.encoderOrDetect();
     const payload: VideoPayload = { slot, sourceId: src.id, origin: 'generated' };
-    this.db.transaction(() => {
-      // reler depois do await: a original pode ter sido trocada ou apagada (o SQLite reaproveita ids, por isso confere o path)
-      const original = this.db.prepare("SELECT id, path FROM sources WHERE playable_id = ? AND role = 'original'").get(playableId) as
-        { id: number; path: string } | undefined;
-      if (original?.id !== src.id || original.path !== src.path) throw new AppError('CONFLICT', 'A original mudou, tente de novo', 409);
+    const changed = new AppError('CONFLICT', 'A original mudou, tente de novo', 409);
+    const job = await orConflict('Esta posição mudou; recarregue', () => this.db.$transaction(async (tx) => {
+      // trava o playable e só então relê: outra ativação, um arquivo próprio ou a troca da original esperam aqui
+      if (!(await lockPlayable(tx, playableId))) throw changed;
+      // a original pode ter sido trocada ou apagada durante o await: confere id e path
+      const original = await tx.source.findFirst({ where: { playableId, role: 'original' }, select: { id: true, path: true } });
+      if (original?.id !== src.id || original.path !== src.path) throw changed;
       // idem para outra requisição que ativou ou enviou arquivo próprio nesse meio-tempo
-      const cur = this.version(playableId, slot);
-      if (cur.origin === 'custom' || (cur.state !== 'off' && cur.state !== 'failed') || this.activeJobFor(v.id))
+      const cur = await this.version(playableId, slot, tx);
+      if (cur.origin === 'custom' || (cur.state !== 'off' && cur.state !== 'failed') || (await this.activeJobFor(tx, cur.id)))
         throw new AppError('CONFLICT', 'Esta posição mudou; recarregue', 409);
-      this.setVersionQueued(v.id, payload);
-      this.queue.enqueue({
-        kind: 'video', resource: encoder === 'cpu' ? 'cpu' : 'gpu', targetType: 'version', targetId: v.id,
+      await this.setVersionQueued(tx, cur.id, payload);
+      const j = await this.queue.enqueue({
+        kind: 'video', resource: encoder === 'cpu' ? 'cpu' : 'gpu', targetType: 'version', targetId: cur.id,
         playableId, payload, priority: PRIORITY.manual,
-      });
-      recordActivity(this.db, {
-        actor, entity: 'version', entityId: v.id, action: 'activate', before: { state: v.state },
+      }, tx);
+      await recordActivity(tx, {
+        actor, entity: 'version', entityId: cur.id, action: 'activate', before: { state: cur.state },
         after: { state: 'queued' }, summary: `Ativou a versão ${slot}`,
       });
-    })();
-    return this.toVersion(this.version(playableId, slot));
+      return j;
+    }));
+    this.queue.enqueued([job]);
+    return this.toVersion(await this.version(playableId, slot));
   }
 
   async deactivateVersion(playableId: number, slot: Slot, actor: string): Promise<Version> {
     if (slot === 'original') throw new AppError('VALIDATION', 'A versão original não pode ser desligada', 400);
-    const v = this.version(playableId, slot);
+    const v = await this.version(playableId, slot);
     if (v.origin === 'custom') throw new AppError('CONFLICT', 'Apague o arquivo próprio para liberar esta posição', 409);
     if (v.state === 'off') return this.toVersion(v);
-    await this.queue.cancelWhere("target_type = 'version' AND target_id = ?", v.id);
-    this.db.transaction(() => {
-      this.setVersionOff(v.id);
-      recordActivity(this.db, {
+    await this.queue.cancelWhere({ targetType: 'version', targetId: v.id });
+    await this.db.$transaction(async (tx) => {
+      await this.setVersionOff(tx, v.id);
+      await recordActivity(tx, {
         actor, entity: 'version', entityId: v.id, action: 'deactivate', before: { state: v.state },
         after: { state: 'off' }, summary: `Desativou a versão ${slot}`,
       });
-    })();
-    if (v.hls_dir) this.remove(v.hls_dir);
-    return this.toVersion(this.version(playableId, slot));
+    });
+    if (v.hlsDir) this.remove(v.hlsDir);
+    return this.toVersion(await this.version(playableId, slot));
   }
 
-  updateAudioTrack(id: number, body: { enabled?: boolean; isDefault?: boolean; label?: string | null }, actor: string): AudioTrack {
-    const before = this.db.prepare('SELECT * FROM audio_tracks WHERE id = ?').get(id) as AudioRow | undefined;
-    if (!before) throw new AppError('NOT_FOUND', 'Faixa de áudio não encontrada', 404);
-    this.db.transaction(() => {
-      if (body.isDefault) this.db.prepare('UPDATE audio_tracks SET is_default = 0 WHERE source_id = ?').run(before.source_id);
-      this.patch('audio_tracks', id, {
-        enabled: body.enabled, is_default: body.isDefault, label: body.label === undefined ? undefined : cleanLabel(body.label),
-      });
-      const after = this.toAudio(this.db.prepare('SELECT * FROM audio_tracks WHERE id = ?').get(id) as AudioRow);
-      recordActivity(this.db, {
+  async updateAudioTrack(id: number, body: { enabled?: boolean; isDefault?: boolean; label?: string | null }, actor: string): Promise<AudioTrack> {
+    const before = await this.db.audioTrack.findUnique({ where: { id } });
+    const notFound = () => new AppError('NOT_FOUND', 'Faixa de áudio não encontrada', 404);
+    if (!before) throw notFound();
+    const data = fields({ enabled: body.enabled, isDefault: body.isDefault, label: body.label === undefined ? undefined : cleanLabel(body.label) });
+    return this.db.$transaction(async (tx) => {
+      if (body.isDefault) await tx.audioTrack.updateMany({ where: { sourceId: before.sourceId }, data: { isDefault: 0 } });
+      if (data) await tx.audioTrack.updateMany({ where: { id }, data });
+      const row = await tx.audioTrack.findUnique({ where: { id } });
+      if (!row) throw notFound(); // a fonte foi trocada no meio-tempo
+      const after = this.toAudio(row);
+      await recordActivity(tx, {
         actor, entity: 'audio_track', entityId: id, action: 'update', before: this.toAudio(before), after,
         summary: `Alterou a faixa de áudio ${after.label ?? after.language}`,
       });
-    })();
-    return this.toAudio(this.db.prepare('SELECT * FROM audio_tracks WHERE id = ?').get(id) as AudioRow);
+      return after;
+    });
   }
 
-  updateSubtitleTrack(
+  async updateSubtitleTrack(
     id: number, body: { enabled?: boolean; isDefault?: boolean; forced?: boolean; label?: string | null }, actor: string,
-  ): SubtitleTrack {
-    const before = this.db.prepare('SELECT * FROM subtitle_tracks WHERE id = ?').get(id) as SubtitleRow | undefined;
-    if (!before) throw new AppError('NOT_FOUND', 'Legenda não encontrada', 404);
-    this.db.transaction(() => {
-      if (body.isDefault) this.db.prepare('UPDATE subtitle_tracks SET is_default = 0 WHERE source_id = ?').run(before.source_id);
-      this.patch('subtitle_tracks', id, {
-        enabled: body.enabled, is_default: body.isDefault, forced: body.forced,
-        label: body.label === undefined ? undefined : cleanLabel(body.label),
-      });
-      const after = this.toSubtitle(this.db.prepare('SELECT * FROM subtitle_tracks WHERE id = ?').get(id) as SubtitleRow);
-      recordActivity(this.db, {
+  ): Promise<SubtitleTrack> {
+    const before = await this.db.subtitleTrack.findUnique({ where: { id } });
+    const notFound = () => new AppError('NOT_FOUND', 'Legenda não encontrada', 404);
+    if (!before) throw notFound();
+    const data = fields({
+      enabled: body.enabled, isDefault: body.isDefault, forced: body.forced,
+      label: body.label === undefined ? undefined : cleanLabel(body.label),
+    });
+    return this.db.$transaction(async (tx) => {
+      if (body.isDefault) await tx.subtitleTrack.updateMany({ where: { sourceId: before.sourceId }, data: { isDefault: 0 } });
+      if (data) await tx.subtitleTrack.updateMany({ where: { id }, data });
+      const row = await tx.subtitleTrack.findUnique({ where: { id } });
+      if (!row) throw notFound();
+      const after = this.toSubtitle(row);
+      await recordActivity(tx, {
         actor, entity: 'subtitle_track', entityId: id, action: 'update', before: this.toSubtitle(before), after,
         summary: `Alterou a legenda ${after.label ?? after.language}`,
       });
-    })();
-    return this.toSubtitle(this.db.prepare('SELECT * FROM subtitle_tracks WHERE id = ?').get(id) as SubtitleRow);
+      return after;
+    });
   }
 
   // ───────────────────────────── leitura ─────────────────────────────
 
-  getPlayable(id: number): PlayableDetail {
-    const p = this.db.prepare('SELECT * FROM playables WHERE id = ?').get(id) as
-      | { id: number; title_id: number; episode_id: number | null; created_at: string; updated_at: string } | undefined;
+  async getPlayable(id: number): Promise<PlayableDetail> {
+    const p = await this.db.playable.findUnique({ where: { id }, include: { title: { include: WITH_GENRES } } });
     if (!p) throw new AppError('NOT_FOUND', 'Item não encontrado', 404);
-    const t = this.db.prepare('SELECT * FROM titles WHERE id = ?').get(p.title_id) as Record<string, unknown>;
-    const sources = this.db.prepare('SELECT * FROM sources WHERE playable_id = ? ORDER BY id').all(id) as SourceRow[];
+    const sources = await this.db.source.findMany({ where: { playableId: id }, orderBy: { id: 'asc' } });
     const original = sources.find((s) => s.role === 'original');
-    const ids = sources.map((s) => s.id);
-    const inIds = ids.length ? ids.join(',') : 'NULL'; // ids inteiros vindos do banco
-    // mesma condição do master(): sem versão pronta a URL daria 404
-    const playing = new Set((this.db.prepare(
-      "SELECT DISTINCT source_id FROM versions WHERE playable_id = ? AND state = 'ready' AND hls_dir IS NOT NULL",
-    ).all(id) as { source_id: number }[]).map((r) => r.source_id));
+    const inIds = { in: sources.map((s) => s.id) };
+    const byTrack = [{ sourceId: 'asc' }, { streamIndex: 'asc' }] as const;
+    const [ready, versions, audio, subs, jobs] = await Promise.all([
+      // mesma condição do master(): sem versão pronta a URL daria 404
+      this.db.version.findMany({ where: { playableId: id, state: 'ready', hlsDir: { not: null } }, select: { sourceId: true } }),
+      this.db.version.findMany({ where: { playableId: id } }),
+      this.db.audioTrack.findMany({ where: { sourceId: inIds }, orderBy: [...byTrack] }),
+      this.db.subtitleTrack.findMany({ where: { sourceId: inIds }, orderBy: [...byTrack] }),
+      this.jobsPage([{ where: { playableId: id, state: { in: ACTIVE } }, orderBy: [{ id: 'asc' }] }], 1000, 0),
+    ]);
+    const playing = new Set(ready.map((r) => r.sourceId));
     return {
-      playable: { id: p.id, titleId: p.title_id, episodeId: p.episode_id, createdAt: p.created_at, updatedAt: p.updated_at },
-      title: {
-        id: t.id as number, kind: t.kind as PlayableDetail['title']['kind'], name: t.name as string,
-        originalName: (t.original_name as string | null) ?? null, year: (t.year as number | null) ?? null,
-        overview: (t.overview as string | null) ?? null,
-        posterUrl: t.poster_path ? `${IMAGES_PREFIX}/${String(t.poster_path)}` : original?.poster_path ? mediaUrl(original.poster_path) : null,
-        backdropUrl: t.backdrop_path ? `${IMAGES_PREFIX}/${String(t.backdrop_path)}` : null,
-        genres: JSON.parse((t.genres as string | null) ?? '[]') as string[],
-        tmdbId: (t.tmdb_id as number | null) ?? null, tmdbKind: (t.tmdb_kind as 'movie' | 'tv' | null) ?? null,
-        runtime: (t.runtime as number | null) ?? null, createdAt: t.created_at as string, updatedAt: t.updated_at as string,
-      },
+      playable: toPlayable(p),
+      title: toTitle(p.title, original?.posterPath ? mediaUrl(original.posterPath) : null),
       sources: sources.map((s) => ({
-        id: s.id, playableId: s.playable_id, role: s.role, slot: s.slot, size: s.size,
-        probe: s.probe ? (JSON.parse(s.probe) as unknown) : null, duration: s.duration, videoCodec: s.video_codec,
-        width: s.width, height: s.height, pixFmt: s.pix_fmt, hdr: bool(s.hdr), createdAt: s.created_at, updatedAt: s.updated_at,
+        id: s.id, playableId: s.playableId, role: s.role as 'original' | 'custom', slot: s.slot as Exclude<Slot, 'original'> | null,
+        size: Number(s.size), probe: s.probe ?? null, duration: s.duration, videoCodec: s.videoCodec,
+        width: s.width, height: s.height, pixFmt: s.pixFmt, hdr: bool(s.hdr), createdAt: s.createdAt.toISOString(),
+        updatedAt: s.updatedAt.toISOString(),
         masterUrl: playing.has(s.id) ? masterUrl(s) : null,
-        thumbsUrl: s.thumbs_vtt_path ? mediaUrl(s.thumbs_vtt_path) : null,
-        previewUrl: s.preview_path ? mediaUrl(s.preview_path) : null,
+        thumbsUrl: s.thumbsVttPath ? mediaUrl(s.thumbsVttPath) : null,
+        previewUrl: s.previewPath ? mediaUrl(s.previewPath) : null,
       })),
-      versions: (this.db.prepare(
-        "SELECT * FROM versions WHERE playable_id = ? ORDER BY CASE slot WHEN 'original' THEN 0 WHEN '2160p' THEN 1 WHEN '1080p' THEN 2 WHEN '720p' THEN 3 ELSE 4 END",
-      ).all(id) as VersionRow[]).map((v) => this.toVersion(v)),
-      audioTracks: (this.db.prepare(`SELECT * FROM audio_tracks WHERE source_id IN (${inIds}) ORDER BY source_id, stream_index`)
-        .all() as AudioRow[]).map((a) => this.toAudio(a)),
-      subtitleTracks: (this.db.prepare(`SELECT * FROM subtitle_tracks WHERE source_id IN (${inIds}) ORDER BY source_id, stream_index`)
-        .all() as SubtitleRow[]).map((s) => this.toSubtitle(s)),
-      activeJobs: this.jobsWhere("j.playable_id = ? AND j.state IN ('queued','running')", [id], 'j.id', 1000, 0).items,
+      versions: versions.sort((a, b) => (SLOT_ORDER[a.slot] ?? 4) - (SLOT_ORDER[b.slot] ?? 4)).map((v) => this.toVersion(v)),
+      audioTracks: audio.map((a) => this.toAudio(a)),
+      subtitleTracks: subs.map((s) => this.toSubtitle(s)),
+      activeJobs: jobs.items,
     };
   }
 
   /** Master da fonte original (sem `sourceId`) ou de uma fonte custom. Nulo se não há versão pronta. */
-  master(playableId: number, sourceId?: number): string | null {
-    const src = (sourceId === undefined
-      ? this.db.prepare("SELECT * FROM sources WHERE playable_id = ? AND role = 'original'").get(playableId)
-      : this.db.prepare('SELECT * FROM sources WHERE id = ? AND playable_id = ?').get(sourceId, playableId)) as SourceRow | undefined;
+  async master(playableId: number, sourceId?: number): Promise<string | null> {
+    const src = await this.db.source.findFirst({ where: sourceId === undefined ? { playableId, role: 'original' } : { id: sourceId, playableId } });
     if (!src) return null;
-    const versions = this.db.prepare(
-      "SELECT * FROM versions WHERE source_id = ? AND state = 'ready' AND hls_dir IS NOT NULL",
-    ).all(src.id) as (MasterVersion & VersionRow)[];
+    const versions = await this.db.version.findMany({ where: { sourceId: src.id, state: 'ready', hlsDir: { not: null } } });
     if (!versions.length) return null;
-    const audio = this.db.prepare(
-      "SELECT * FROM audio_tracks WHERE source_id = ? AND enabled = 1 AND state = 'ready' AND rendition_dir IS NOT NULL ORDER BY stream_index",
-    ).all(src.id) as MasterAudio[];
-    const subs = this.db.prepare(
-      "SELECT * FROM subtitle_tracks WHERE source_id = ? AND enabled = 1 AND state = 'ready' AND vtt_path IS NOT NULL ORDER BY stream_index",
-    ).all(src.id) as MasterSubtitle[];
-    return buildMaster(versions, audio, subs);
+    const [audio, subs] = await Promise.all([
+      this.db.audioTrack.findMany({
+        where: { sourceId: src.id, enabled: 1, state: 'ready', renditionDir: { not: null } }, orderBy: { streamIndex: 'asc' },
+      }),
+      this.db.subtitleTrack.findMany({
+        where: { sourceId: src.id, enabled: 1, state: 'ready', vttPath: { not: null } }, orderBy: { streamIndex: 'asc' },
+      }),
+    ]);
+    return buildMaster(
+      versions.map((v) => ({ width: v.width, height: v.height, codec: v.codec, bitrate: v.bitrate, peak_bitrate: v.peakBitrate, hls_dir: v.hlsDir! })),
+      audio.map((a) => ({ language: a.language, label: a.label, is_default: a.isDefault, is_original: a.isOriginal, rendition_dir: a.renditionDir! })),
+      subs.map((s) => ({ language: s.language, label: s.label, forced: s.forced, is_default: s.isDefault, vtt_path: s.vttPath! })),
+    );
   }
 
   listJobs(q: { page: number; pageSize: number; state?: JobState; kind?: JobKind; playableId?: number }) {
-    const filters = ([['j.state = ?', q.state], ['j.kind = ?', q.kind], ['j.playable_id = ?', q.playableId]] as const)
-      .filter(([, v]) => v !== undefined);
-    const where = filters.map(([sql]) => sql);
-    const params = filters.map(([, v]) => v);
+    const base: Prisma.JobWhereInput = { state: q.state, kind: q.kind, playableId: q.playableId };
+    const inQueue: Prisma.JobOrderByWithRelationInput[] = [{ priority: 'desc' }, { id: 'asc' }];
     // rodando, depois a fila na ordem em que vai rodar, depois o histórico mais recente
-    const order = `CASE j.state WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,
-      CASE WHEN j.state IN ('running','queued') THEN -j.priority ELSE 0 END,
-      CASE WHEN j.state IN ('running','queued') THEN j.id ELSE -j.id END`;
-    return this.jobsWhere(where.join(' AND ') || '1', params, order, q.pageSize, (q.page - 1) * q.pageSize);
+    return this.jobsPage([
+      { where: { AND: [base, { state: 'running' }] }, orderBy: inQueue },
+      { where: { AND: [base, { state: 'queued' }] }, orderBy: inQueue },
+      { where: { AND: [base, { state: { notIn: ACTIVE } }] }, orderBy: [{ id: 'desc' }] },
+    ], q.pageSize, (q.page - 1) * q.pageSize);
   }
 
   async cancelJob(id: number, actor: string): Promise<Job> {
-    const before = this.queue.get(id);
-    const job = await this.queue.cancel(id);
-    recordActivity(this.db, {
+    const before = await this.queue.get(id);
+    const job = await this.toLabeledJob(await this.queue.cancel(id));
+    await recordActivity(this.db, {
       actor, entity: 'job', entityId: id, action: 'cancel', before: { state: before?.state }, after: { state: job.state },
-      summary: `Cancelou ${this.label(id)}`,
+      summary: `Cancelou ${job.label}`,
     });
-    return this.toJob(job);
+    return job;
   }
 
-  retryJob(id: number, actor: string): Job {
-    const before = this.queue.get(id);
-    if (before) this.assertJobStillValid(before);
+  async retryJob(id: number, actor: string): Promise<Job> {
+    const before = await this.queue.get(id);
+    if (before) await this.assertJobStillValid(before);
     if (before?.kind === 'video' && before.target_id) {
-      const v = this.db.prepare('SELECT origin FROM versions WHERE id = ?').get(before.target_id) as { origin: VersionOrigin | null } | undefined;
+      const v = await this.db.version.findUnique({ where: { id: before.target_id }, select: { origin: true } });
       // o job antigo de uma posição gerada não pode passar por cima do arquivo próprio enviado depois
-      if (v?.origin === 'custom' && (JSON.parse(before.payload!) as VideoPayload).origin !== 'custom')
+      if (v?.origin === 'custom' && (before.payload as VideoPayload).origin !== 'custom')
         throw new AppError('CONFLICT', 'Esta posição agora usa um arquivo próprio', 409);
     }
-    const job = this.db.transaction(() => {
-      const j = this.queue.retry(id);
-      recordActivity(this.db, {
-        actor, entity: 'job', entityId: id, action: 'retry', before: { state: before?.state }, after: { state: j.state },
-        summary: `Tentou de novo ${this.label(id)}`,
-      });
-      return j;
-    })();
-    return this.toJob(job);
+    // a fila serializa o "tentar de novo" e não aceita transação de fora: a atividade vai logo depois
+    const job = await this.toLabeledJob(await this.queue.retry(id));
+    await recordActivity(this.db, {
+      actor, entity: 'job', entityId: id, action: 'retry', before: { state: before?.state }, after: { state: job.state },
+      summary: `Tentou de novo ${job.label}`,
+    });
+    return job;
   }
 
   // ───────────────────────────── executores ─────────────────────────────
@@ -395,82 +349,99 @@ export class MediaService {
   private probeHandler(): JobHandler {
     return {
       run: async (job, ctx) => {
-        const src = this.source(job.target_id!);
+        const src = await this.source(job.target_id!);
         const json = await ffprobeJson(this.input(src), [], ctx.signal);
         const parsed = parseProbe(json);
         if (!isVideoContainer(parsed.container)) throw new Error(`Formato de arquivo não aceito: ${parsed.container || 'desconhecido'}`);
         if (!parsed.video) throw new Error('O arquivo não tem faixa de vídeo');
-        applyProbe(this.db, src.id, json, parsed);
+        await applyProbe(this.db, src.id, json, parsed);
         const encoder = await this.encoderOrDetect();
         // cancelado durante a detecção do codificador (ex.: título apagado): não enfileira os derivados
         if (ctx.signal.aborted) throw new CanceledError();
-        this.prepareSource(this.source(src.id), parsed, encoder, (JSON.parse(job.payload ?? '{}') as ProbePayload).reactivate ?? []);
+        await this.prepareSource(src.playableId, src.id, parsed, encoder, (job.payload as ProbePayload | null)?.reactivate ?? []);
       },
-      settle: (job, outcome, error) => {
-        if (outcome === 'done') return;
-        const src = this.db.prepare('SELECT * FROM sources WHERE id = ?').get(job.target_id) as SourceRow | undefined;
-        if (!src) return;
-        // sem análise não há o que regerar: as posições da troca da original não podem ficar `queued`
-        for (const s of (JSON.parse(job.payload ?? '{}') as ProbePayload).reactivate ?? []) {
-          const rv = this.db.prepare('SELECT * FROM versions WHERE playable_id = ? AND slot = ?').get(src.playable_id, s) as VersionRow | undefined;
-          if (rv && rv.origin !== 'custom' && rv.state === 'queued' && rv.source_id === src.id) this.setVersionOff(rv.id);
-        }
-        this.db.prepare("UPDATE versions SET state = 'failed', error = ?, updated_at = ? WHERE playable_id = ? AND slot = ?")
-          .run(outcome === 'canceled' ? 'Cancelado' : `Falha ao analisar o arquivo: ${error ?? ''}`.trim(), now(),
-            src.playable_id, src.role === 'original' ? 'original' : src.slot);
+      settle: async (job, outcome, error) => {
+        if (outcome === 'done' || job.target_id === null) return;
+        const sourceId = job.target_id;
+        const playableId = (await this.db.source.findUnique({ where: { id: sourceId }, select: { playableId: true } }))?.playableId;
+        if (playableId === undefined) return;
+        await this.db.$transaction(async (tx) => {
+          await lockPlayable(tx, playableId);
+          const src = await tx.source.findUnique({ where: { id: sourceId } });
+          if (!src) return;
+          // sem análise não há o que regerar: as posições da troca da original não podem ficar `queued`
+          for (const s of (job.payload as ProbePayload | null)?.reactivate ?? []) {
+            const rv = await tx.version.findUnique({ where: { playableId_slot: { playableId, slot: s } } });
+            if (rv && rv.origin !== 'custom' && rv.state === 'queued' && rv.sourceId === src.id) await this.setVersionOff(tx, rv.id);
+          }
+          await tx.version.updateMany({
+            where: { playableId, slot: src.role === 'original' ? 'original' : src.slot! },
+            data: { state: 'failed', error: outcome === 'canceled' ? 'Cancelado' : `Falha ao analisar o arquivo: ${error ?? ''}`.trim(), updatedAt: now() },
+          });
+        });
       },
     };
   }
 
   /** Depois do probe: vídeo da versão da fonte, cada faixa, legendas suportadas, miniaturas e prévia (§7.1). */
-  private prepareSource(src: SourceRow, parsed: ParsedProbe, encoder: Encoder, reactivate: Slot[]): void {
+  private async prepareSource(playableId: number, sourceId: number, parsed: ParsedProbe, encoder: Encoder, reactivate: Slot[]): Promise<void> {
     const video = parsed.video!;
-    const slot: Slot = src.role === 'original' ? 'original' : src.slot!;
-    const copy = slot === 'original' && isCopyable(video);
-    const origin: VersionOrigin = src.role === 'custom' ? 'custom' : copy ? 'passthrough' : 'generated';
     const encodeResource = encoder === 'cpu' ? 'cpu' : 'gpu';
-    const base = { playableId: src.playable_id, priority: PRIORITY.original };
-    this.db.transaction(() => {
-      const v = this.version(src.playable_id, slot);
+    const base = { playableId, priority: PRIORITY.original };
+    const jobs = await this.db.$transaction(async (tx) => {
+      // trava o playable e relê a fonte: a troca da original ou o apagar podem ter vencido durante o probe
+      await lockPlayable(tx, playableId);
+      const src = await this.source(sourceId, tx);
+      const out: JobRow[] = [];
+      const add = async (input: Omit<EnqueueInput, 'playableId'> & { playableId?: number }) =>
+        out.push(await this.queue.enqueue({ ...base, ...input }, tx));
+      const slot: Slot = src.role === 'original' ? 'original' : (src.slot as Slot);
+      const copy = slot === 'original' && isCopyable(video);
+      const origin: VersionOrigin = src.role === 'custom' ? 'custom' : copy ? 'passthrough' : 'generated';
+      const v = await this.version(playableId, slot, tx);
       const payload: VideoPayload = { slot, sourceId: src.id, origin };
-      this.setVersionQueued(v.id, payload);
-      this.queue.enqueue({ ...base, kind: 'video', resource: copy ? 'io' : encodeResource, targetType: 'version', targetId: v.id, payload });
-      for (const a of this.db.prepare('SELECT id FROM audio_tracks WHERE source_id = ?').all(src.id) as { id: number }[])
-        this.queue.enqueue({ ...base, kind: 'audio', resource: 'cpu', targetType: 'audio_track', targetId: a.id });
-      for (const s of this.db.prepare('SELECT id FROM subtitle_tracks WHERE source_id = ? AND supported = 1').all(src.id) as { id: number }[])
-        this.queue.enqueue({ ...base, kind: 'subtitle', resource: 'cpu', targetType: 'subtitle_track', targetId: s.id });
-      this.queue.enqueue({ ...base, kind: 'thumbnails', resource: 'cpu', targetType: 'source', targetId: src.id });
-      this.queue.enqueue({ ...base, kind: 'preview', resource: encodeResource, targetType: 'source', targetId: src.id });
-      if (src.role !== 'original') return;
+      await this.setVersionQueued(tx, v.id, payload);
+      await add({ kind: 'video', resource: copy ? 'io' : encodeResource, targetType: 'version', targetId: v.id, payload });
+      for (const a of await tx.audioTrack.findMany({ where: { sourceId: src.id }, select: { id: true }, orderBy: { id: 'asc' } }))
+        await add({ kind: 'audio', resource: 'cpu', targetType: 'audio_track', targetId: a.id });
+      for (const s of await tx.subtitleTrack.findMany({ where: { sourceId: src.id, supported: 1 }, select: { id: true }, orderBy: { id: 'asc' } }))
+        await add({ kind: 'subtitle', resource: 'cpu', targetType: 'subtitle_track', targetId: s.id });
+      await add({ kind: 'thumbnails', resource: 'cpu', targetType: 'source', targetId: src.id });
+      await add({ kind: 'preview', resource: encodeResource, targetType: 'source', targetId: src.id });
+      if (src.role !== 'original') return out;
       const allowed = generatableSlots(video.width, video.height);
       for (const s of reactivate) {
         if (s === 'original') continue;
-        const rv = this.version(src.playable_id, s);
+        const rv = await this.version(playableId, s, tx);
         if (rv.origin === 'custom') continue;
         // a fonte nova não comporta a posição: sem job ela ficaria `queued` para sempre
         if (!allowed.includes(s)) {
-          this.setVersionOff(rv.id);
+          await this.setVersionOff(tx, rv.id);
           continue;
         }
         const p: VideoPayload = { slot: s, sourceId: src.id, origin: 'generated' };
-        this.setVersionQueued(rv.id, p);
-        this.queue.enqueue({ ...base, priority: PRIORITY.manual, kind: 'video', resource: encodeResource, targetType: 'version', targetId: rv.id, payload: p });
+        await this.setVersionQueued(tx, rv.id, p);
+        await add({ priority: PRIORITY.manual, kind: 'video', resource: encodeResource, targetType: 'version', targetId: rv.id, payload: p });
       }
-    })();
+      return out;
+    });
+    this.queue.enqueued(jobs);
   }
 
   private videoHandler(): JobHandler {
     return {
-      started: (job) => this.db.prepare("UPDATE versions SET state = 'processing', updated_at = ? WHERE id = ?").run(now(), job.target_id),
+      started: async (job) => {
+        await this.db.version.updateMany({ where: { id: job.target_id! }, data: { state: 'processing', updatedAt: now() } });
+      },
       run: async (job, ctx) => {
-        const { slot, sourceId } = JSON.parse(job.payload!) as VideoPayload;
-        const src = this.source(sourceId);
+        const { slot, sourceId } = job.payload as VideoPayload;
+        const src = await this.source(sourceId);
         const video = this.videoInfo(src);
-        const original = this.db.prepare("SELECT * FROM sources WHERE playable_id = ? AND role = 'original'").get(src.playable_id) as SourceRow | undefined;
+        const original = await this.db.source.findFirst({ where: { playableId: src.playableId, role: 'original' } });
         // geradas a partir de original copiada seguem os quadros-chave da fonte; o resto, GOP fixo de 2 s (§7.2)
         const keyframes = slot !== 'original' && src.role === 'original' && original?.probe && isCopyable(this.videoInfo(original))
           ? 'source' : 'gop2';
-        const rel = `${src.playable_id}/${src.id}/video/${slot}`;
+        const rel = `${src.playableId}/${src.id}/video/${slot}`;
         const outDir = this.fresh(rel);
         const encoder = await this.encoderOrDetect();
         const sourceBitrate = src.duration ? (statSync(this.input(src)).size * 8) / src.duration : null;
@@ -489,61 +460,68 @@ export class MediaService {
         }
         const init = parseProbe(await ffprobeJson(path.join(outDir, 'init.mp4'), [], ctx.signal)).video;
         const { average, peak } = measureHls(outDir);
-        this.db.prepare(
-          'UPDATE versions SET codec = ?, width = ?, height = ?, bitrate = ?, peak_bitrate = ?, hls_dir = ?, updated_at = ? WHERE id = ?',
-        ).run(avc1(init?.profile, init?.level), init?.width ?? plan.width, init?.height ?? plan.height, average, peak, rel, now(), job.target_id);
+        await this.db.version.updateMany({
+          where: { id: job.target_id! },
+          data: {
+            codec: avc1(init?.profile, init?.level), width: init?.width ?? plan.width, height: init?.height ?? plan.height,
+            bitrate: average, peakBitrate: peak, hlsDir: rel, updatedAt: now(),
+          },
+        });
       },
-      settle: (job, outcome, error) => {
-        const v = this.db.prepare('SELECT * FROM versions WHERE id = ?').get(job.target_id) as VersionRow | undefined;
+      settle: async (job, outcome, error) => {
+        const v = await this.db.version.findUnique({ where: { id: job.target_id! } });
         if (!v) return;
         if (outcome === 'done') {
-          this.db.prepare("UPDATE versions SET state = 'ready', error = NULL, updated_at = ? WHERE id = ?").run(now(), v.id);
+          await this.db.version.updateMany({ where: { id: v.id }, data: { state: 'ready', error: null, updatedAt: now() } });
         } else if (outcome === 'canceled' && v.slot !== 'original' && v.origin === 'generated') {
-          this.setVersionOff(v.id);
-          this.remove(`${v.playable_id}/${(JSON.parse(job.payload!) as VideoPayload).sourceId}/video/${v.slot}`);
+          await this.setVersionOff(this.db, v.id);
+          this.remove(`${v.playableId}/${(job.payload as VideoPayload).sourceId}/video/${v.slot}`);
         } else {
-          this.db.prepare("UPDATE versions SET state = 'failed', error = ?, updated_at = ? WHERE id = ?")
-            .run(outcome === 'canceled' ? 'Cancelado' : error, now(), v.id);
+          await this.db.version.updateMany({
+            where: { id: v.id }, data: { state: 'failed', error: outcome === 'canceled' ? 'Cancelado' : error, updatedAt: now() },
+          });
         }
       },
-      requeued: (job) => {
-        if (job.target_id) this.setVersionQueued(job.target_id, JSON.parse(job.payload!) as VideoPayload);
+      requeued: async (job) => {
+        if (job.target_id) await this.setVersionQueued(this.db, job.target_id, job.payload as VideoPayload);
       },
     };
   }
 
   private audioHandler(): JobHandler {
-    return this.trackHandler('audio_tracks', async (job, ctx) => {
-      const t = this.db.prepare('SELECT * FROM audio_tracks WHERE id = ?').get(job.target_id) as AudioRow | undefined;
+    return this.trackHandler('audio', async (job, ctx) => {
+      const t = await this.db.audioTrack.findUnique({ where: { id: job.target_id! } });
       if (!t) throw new Error('A faixa foi removida');
-      const src = this.source(t.source_id);
-      const info = parseProbe(JSON.parse(src.probe!)).audio.find((a) => a.streamIndex === t.stream_index);
-      const rel = `${src.playable_id}/${src.id}/audio/${t.id}`;
+      const src = await this.source(t.sourceId);
+      const info = parseProbe(src.probe).audio.find((a) => a.streamIndex === t.streamIndex);
+      const rel = `${src.playableId}/${src.id}/audio/${t.id}`;
       const outDir = this.fresh(rel);
-      const plan = planAudio({ input: this.input(src), outDir, streamIndex: t.stream_index, codec: info?.codec ?? t.codec,
+      const plan = planAudio({ input: this.input(src), outDir, streamIndex: t.streamIndex, codec: info?.codec ?? t.codec,
         profile: info?.profile ?? null, channels: t.channels });
       await runFfmpeg(plan.args, this.runOpts(ctx, src.duration));
-      this.db.prepare('UPDATE audio_tracks SET rendition_dir = ?, updated_at = ? WHERE id = ?').run(rel, now(), t.id);
+      await this.db.audioTrack.updateMany({ where: { id: t.id }, data: { renditionDir: rel, updatedAt: now() } });
     });
   }
 
   private subtitleHandler(): JobHandler {
-    return this.trackHandler('subtitle_tracks', async (job, ctx) => {
-      const t = this.db.prepare('SELECT * FROM subtitle_tracks WHERE id = ?').get(job.target_id) as SubtitleRow | undefined;
+    return this.trackHandler('subtitle', async (job, ctx) => {
+      const t = await this.db.subtitleTrack.findUnique({ where: { id: job.target_id! } });
       if (!t) throw new Error('A legenda foi removida');
-      const src = this.source(t.source_id);
-      const dir = `${src.playable_id}/${src.id}/subs`;
+      const src = await this.source(t.sourceId);
+      const dir = `${src.playableId}/${src.id}/subs`;
       mkdirSync(this.abs(dir), { recursive: true });
       const rel = `${dir}/${t.id}.vtt`;
-      await runFfmpeg(planSubtitle(this.input(src), t.stream_index, this.abs(rel)), this.runOpts(ctx, src.duration));
+      await runFfmpeg(planSubtitle(this.input(src), t.streamIndex, this.abs(rel)), this.runOpts(ctx, src.duration));
       writeFileSync(this.abs(`${dir}/${t.id}.m3u8`), subtitlePlaylist(`${t.id}.vtt`, src.duration ?? 1));
-      this.db.prepare('UPDATE subtitle_tracks SET vtt_path = ?, updated_at = ? WHERE id = ?').run(rel, now(), t.id);
+      await this.db.subtitleTrack.updateMany({ where: { id: t.id }, data: { vttPath: rel, updatedAt: now() } });
     });
   }
 
-  private trackHandler(table: 'audio_tracks' | 'subtitle_tracks', run: JobHandler['run']): JobHandler {
-    const set = (id: number | null, state: string) =>
-      this.db.prepare(`UPDATE ${table} SET state = ?, updated_at = ? WHERE id = ?`).run(state, now(), id);
+  private trackHandler(kind: 'audio' | 'subtitle', run: JobHandler['run']): JobHandler {
+    const set = async (id: number | null, state: string) => {
+      const args = { where: { id: id! }, data: { state, updatedAt: now() } };
+      await (kind === 'audio' ? this.db.audioTrack.updateMany(args) : this.db.subtitleTrack.updateMany(args));
+    };
     return {
       run,
       started: (job) => set(job.target_id, 'processing'),
@@ -555,17 +533,16 @@ export class MediaService {
   private thumbnailsHandler(): JobHandler {
     return {
       run: async (job, ctx) => {
-        const src = this.source(job.target_id!);
+        const src = await this.source(job.target_id!);
         const video = this.videoInfo(src);
         const duration = src.duration ?? 1;
-        const rel = `${src.playable_id}/${src.id}/thumbs`;
+        const rel = `${src.playableId}/${src.id}/thumbs`;
         const dir = this.fresh(rel);
         await runFfmpeg(planThumbs(this.input(src), dir, video), { signal: ctx.signal, onSpawn: ctx.setPid });
         writeFileSync(path.join(dir, 'thumbs.vtt'), thumbsVtt(duration, video));
-        const poster = `${src.playable_id}/${src.id}/poster.jpg`;
+        const poster = `${src.playableId}/${src.id}/poster.jpg`;
         await runFfmpeg(planPoster(this.input(src), this.abs(poster), video, duration), { signal: ctx.signal, onSpawn: ctx.setPid });
-        this.db.prepare('UPDATE sources SET thumbs_vtt_path = ?, poster_path = ?, updated_at = ? WHERE id = ?')
-          .run(`${rel}/thumbs.vtt`, poster, now(), src.id);
+        await this.db.source.updateMany({ where: { id: src.id }, data: { thumbsVttPath: `${rel}/thumbs.vtt`, posterPath: poster, updatedAt: now() } });
       },
     };
   }
@@ -573,14 +550,14 @@ export class MediaService {
   private previewHandler(): JobHandler {
     return {
       run: async (job, ctx) => {
-        const src = this.source(job.target_id!);
-        const rel = `${src.playable_id}/${src.id}/preview.mp4`;
+        const src = await this.source(job.target_id!);
+        const rel = `${src.playableId}/${src.id}/preview.mp4`;
         mkdirSync(path.dirname(this.abs(rel)), { recursive: true });
         const encoder = await this.encoderOrDetect();
         const duration = src.duration ?? 1;
         await runFfmpeg(planPreview(this.input(src), this.abs(rel), this.videoInfo(src), duration, encoder),
           this.runOpts(ctx, duration >= 16 ? 12 : Math.min(duration, 12)));
-        this.db.prepare('UPDATE sources SET preview_path = ?, updated_at = ? WHERE id = ?').run(rel, now(), src.id);
+        await this.db.source.updateMany({ where: { id: src.id }, data: { previewPath: rel, updatedAt: now() } });
       },
     };
   }
@@ -596,20 +573,20 @@ export class MediaService {
     return { duration, signal: ctx.signal, onSpawn: ctx.setPid, onProgress: ctx.progress };
   }
 
-  private source(id: number): SourceRow {
-    const s = this.db.prepare('SELECT * FROM sources WHERE id = ?').get(id) as SourceRow | undefined;
+  private async source(id: number, db: Tx = this.db): Promise<SourceRow> {
+    const s = await db.source.findUnique({ where: { id } });
     if (!s) throw new AppError('NOT_FOUND', 'Fonte não encontrada', 404);
     return s;
   }
 
-  private version(playableId: number, slot: Slot): VersionRow {
-    const v = this.db.prepare('SELECT * FROM versions WHERE playable_id = ? AND slot = ?').get(playableId, slot) as VersionRow | undefined;
+  private async version(playableId: number, slot: Slot, db: Tx = this.db): Promise<VersionRow> {
+    const v = await db.version.findUnique({ where: { playableId_slot: { playableId, slot } } });
     if (!v) throw new AppError('NOT_FOUND', 'Versão não encontrada', 404);
     return v;
   }
 
   private videoInfo(src: SourceRow): VideoInfo {
-    const v = src.probe ? parseProbe(JSON.parse(src.probe)).video : null;
+    const v = src.probe ? parseProbe(src.probe).video : null;
     if (!v) throw new Error('A fonte ainda não foi analisada');
     return v;
   }
@@ -639,112 +616,138 @@ export class MediaService {
   }
 
   /** Playable, alvo e fonte do job precisam existir: refazer um trabalho órfão estouraria um gatilho do banco (500). */
-  private assertJobStillValid(job: JobRow): void {
-    const exists = (table: string, id: number | null) => this.db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id) !== undefined;
-    const table = { source: 'sources', version: 'versions', audio_track: 'audio_tracks', subtitle_track: 'subtitle_tracks' } as const;
-    if (job.playable_id === null || (job.target_type && !exists(table[job.target_type], job.target_id))
-      || (job.kind === 'video' && !exists('sources', (JSON.parse(job.payload!) as VideoPayload).sourceId)))
+  private async assertJobStillValid(job: JobRow): Promise<void> {
+    const select = { id: true } as const;
+    const find: Record<JobTargetType, (id: number) => Promise<unknown>> = {
+      source: (id) => this.db.source.findUnique({ where: { id }, select }),
+      version: (id) => this.db.version.findUnique({ where: { id }, select }),
+      audio_track: (id) => this.db.audioTrack.findUnique({ where: { id }, select }),
+      subtitle_track: (id) => this.db.subtitleTrack.findUnique({ where: { id }, select }),
+    };
+    if (job.playable_id === null || (job.target_type && (job.target_id === null || !(await find[job.target_type](job.target_id))))
+      || (job.kind === 'video' && !(await find.source((job.payload as VideoPayload).sourceId))))
       throw new AppError('CONFLICT', 'Este trabalho não vale mais', 409);
   }
 
-  private activeJobFor(versionId: number): boolean {
-    return Boolean(this.db.prepare(
-      "SELECT 1 FROM jobs WHERE target_type = 'version' AND target_id = ? AND state IN ('queued','running')",
-    ).get(versionId));
+  private async activeJobFor(tx: Tx, versionId: number): Promise<boolean> {
+    return Boolean(await tx.job.findFirst({ where: { targetType: 'version', targetId: versionId, state: { in: ACTIVE } }, select: { id: true } }));
   }
 
-  private setVersionQueued(id: number, p: VideoPayload): void {
-    this.db.prepare(
-      "UPDATE versions SET state = 'queued', origin = ?, source_id = ?, error = NULL, updated_at = ? WHERE id = ?",
-    ).run(p.origin, p.sourceId, now(), id);
+  private async setVersionQueued(db: Tx, id: number, p: VideoPayload): Promise<void> {
+    await db.version.updateMany({ where: { id }, data: { state: 'queued', origin: p.origin, sourceId: p.sourceId, error: null, updatedAt: now() } });
   }
 
-  private setVersionOff(id: number): void {
-    this.db.prepare(
-      `UPDATE versions SET state = 'off', origin = NULL, source_id = NULL, hls_dir = NULL, codec = NULL, width = NULL,
-       height = NULL, bitrate = NULL, peak_bitrate = NULL, error = NULL, updated_at = ? WHERE id = ?`,
-    ).run(now(), id);
+  private async setVersionOff(db: Tx, id: number): Promise<void> {
+    await db.version.updateMany({
+      where: { id },
+      data: {
+        state: 'off', origin: null, sourceId: null, hlsDir: null, codec: null, width: null, height: null, bitrate: null,
+        peakBitrate: null, error: null, updatedAt: now(),
+      },
+    });
   }
 
-  /** UPDATE só dos campos informados (nomes de coluna fixos no código, nunca vindos da entrada). */
-  private patch(table: 'audio_tracks' | 'subtitle_tracks', id: number, fields: Record<string, boolean | string | null | undefined>) {
-    const entries = Object.entries(fields).filter(([, v]) => v !== undefined);
-    if (!entries.length) return;
-    const sets = entries.map(([k]) => `${k} = ?`).join(', ');
-    const values = entries.map(([, v]) => (typeof v === 'boolean' ? +v : v));
-    this.db.prepare(`UPDATE ${table} SET ${sets}, updated_at = ? WHERE id = ?`).run(...values, now(), id);
+  /**
+   * Página de jobs com rótulo, juntando os segmentos em ordem (cada um com sua ordenação): o Prisma não ordena por
+   * CASE, então "rodando, fila, histórico" vira três consultas emendadas.
+   */
+  private jobsPage(segments: JobSegment[], limit: number, offset: number): Promise<{ items: Job[]; total: number }> {
+    // numa transação: no MariaDB as consultas veem a mesma foto (um job que passa de queued a running no meio não some)
+    return this.db.$transaction((tx) => this.jobsPageIn(tx, segments, limit, offset));
   }
 
-  private jobsWhere(where: string, params: unknown[], order: string, limit: number, offset: number) {
-    const from = `FROM jobs j
-      LEFT JOIN playables p ON p.id = j.playable_id
-      LEFT JOIN titles t ON t.id = p.title_id
-      LEFT JOIN episodes e ON e.id = p.episode_id
-      LEFT JOIN seasons se ON se.id = e.season_id
-      LEFT JOIN versions v ON j.target_type = 'version' AND v.id = j.target_id
-      LEFT JOIN audio_tracks a ON j.target_type = 'audio_track' AND a.id = j.target_id
-      LEFT JOIN subtitle_tracks st ON j.target_type = 'subtitle_track' AND st.id = j.target_id
-      WHERE ${where}`;
-    const rows = this.db.prepare(
-      `SELECT j.*, t.name title_name, se.number season_no, e.number episode_no, v.slot v_slot, a.language a_lang, st.language s_lang
-       ${from} ORDER BY ${order} LIMIT ? OFFSET ?`,
-    ).all(...params, limit, offset) as JobLabelRow[];
-    const { total } = this.db.prepare(`SELECT count(*) total ${from}`).get(...params) as { total: number };
-    return { items: rows.map((r) => this.toJob(r, jobLabel(r))), total };
+  private async jobsPageIn(db: Tx, segments: JobSegment[], limit: number, offset: number): Promise<{ items: Job[]; total: number }> {
+    const counts = await Promise.all(segments.map((s) => db.job.count({ where: s.where })));
+    const rows: Prisma.JobGetPayload<{ include: typeof LABEL_INCLUDE }>[] = [];
+    let skip = offset;
+    let take = limit;
+    for (const [i, s] of segments.entries()) {
+      if (take <= 0) break;
+      if (skip >= counts[i]!) {
+        skip -= counts[i]!;
+        continue;
+      }
+      const part = await db.job.findMany({ where: s.where, orderBy: s.orderBy, skip, take, include: LABEL_INCLUDE });
+      rows.push(...part);
+      take -= part.length;
+      skip = 0;
+    }
+    const targets = (type: JobTargetType) => ({ in: rows.filter((r) => r.targetType === type && r.targetId !== null).map((r) => r.targetId!) });
+    const [vs, as, ss] = await Promise.all([
+      db.version.findMany({ where: { id: targets('version') }, select: { id: true, slot: true } }),
+      db.audioTrack.findMany({ where: { id: targets('audio_track') }, select: { id: true, language: true } }),
+      db.subtitleTrack.findMany({ where: { id: targets('subtitle_track') }, select: { id: true, language: true } }),
+    ]);
+    const pick = <T extends { id: number }>(list: T[], type: JobTargetType, r: { targetType: string | null; targetId: number | null }) =>
+      r.targetType === type ? list.find((x) => x.id === r.targetId) : undefined;
+    const items = rows.map((r) => this.toJob(toRow(r), jobLabel({
+      kind: r.kind as JobKind, titleName: r.playable?.title.name ?? null,
+      seasonNo: r.playable?.episode?.season.number ?? null, episodeNo: r.playable?.episode?.number ?? null,
+      vSlot: pick(vs, 'version', r)?.slot ?? null, aLang: pick(as, 'audio_track', r)?.language ?? null,
+      sLang: pick(ss, 'subtitle_track', r)?.language ?? null,
+    })));
+    return { items, total: counts.reduce((a, b) => a + b, 0) };
   }
 
-  private label(id: number): string {
-    return this.jobsWhere('j.id = ?', [id], 'j.id', 1, 0).items[0]?.label ?? `job ${id}`;
+  private async toLabeledJob(j: JobRow): Promise<Job> {
+    const label = (await this.jobsPage([{ where: { id: j.id }, orderBy: [{ id: 'asc' }] }], 1, 0)).items[0]?.label;
+    return this.toJob(j, label ?? `job ${j.id}`);
   }
 
-  private toJob(j: JobRow, label?: string): Job {
+  private toJob(j: JobRow, label: string): Job {
     return {
       id: j.id, kind: j.kind, resource: j.resource, state: j.state, progress: j.progress, fps: j.fps,
-      etaSeconds: j.eta_seconds, payload: j.payload ? (JSON.parse(j.payload) as unknown) : null, error: j.error,
+      etaSeconds: j.eta_seconds, payload: j.payload ?? null, error: j.error,
       pid: j.pid, attempts: j.attempts, startedAt: j.started_at, finishedAt: j.finished_at, targetType: j.target_type,
-      targetId: j.target_id, playableId: j.playable_id, label: label ?? this.label(j.id),
-      createdAt: j.created_at, updatedAt: j.updated_at,
+      targetId: j.target_id, playableId: j.playable_id, label, createdAt: j.created_at, updatedAt: j.updated_at,
     };
   }
 
   private toVersion(v: VersionRow): Version {
     return {
-      id: v.id, playableId: v.playable_id, slot: v.slot, state: v.state, origin: v.origin, sourceId: v.source_id,
-      codec: v.codec, width: v.width, height: v.height, bitrate: v.bitrate, error: v.error,
-      createdAt: v.created_at, updatedAt: v.updated_at,
+      id: v.id, playableId: v.playableId, slot: v.slot as Slot, state: v.state as Version['state'], origin: v.origin as VersionOrigin | null,
+      sourceId: v.sourceId, codec: v.codec, width: v.width, height: v.height, bitrate: v.bitrate, error: v.error,
+      createdAt: v.createdAt.toISOString(), updatedAt: v.updatedAt.toISOString(),
     };
   }
 
   private toAudio(a: AudioRow): AudioTrack {
     return {
-      id: a.id, sourceId: a.source_id, streamIndex: a.stream_index, language: a.language, label: a.label, codec: a.codec,
-      channels: a.channels, isOriginal: bool(a.is_original), enabled: bool(a.enabled), isDefault: bool(a.is_default),
-      state: a.state, createdAt: a.created_at, updatedAt: a.updated_at,
+      id: a.id, sourceId: a.sourceId, streamIndex: a.streamIndex, language: a.language, label: a.label, codec: a.codec,
+      channels: a.channels, isOriginal: bool(a.isOriginal), enabled: bool(a.enabled), isDefault: bool(a.isDefault),
+      state: a.state as AudioTrack['state'], createdAt: a.createdAt.toISOString(), updatedAt: a.updatedAt.toISOString(),
     };
   }
 
   private toSubtitle(s: SubtitleRow): SubtitleTrack {
     return {
-      id: s.id, sourceId: s.source_id, streamIndex: s.stream_index, language: s.language, label: s.label, format: s.format,
-      forced: bool(s.forced), enabled: bool(s.enabled), isDefault: bool(s.is_default), supported: bool(s.supported),
-      vttUrl: s.vtt_path ? mediaUrl(s.vtt_path) : null, state: s.state, createdAt: s.created_at, updatedAt: s.updated_at,
+      id: s.id, sourceId: s.sourceId, streamIndex: s.streamIndex, language: s.language, label: s.label, format: s.format,
+      forced: bool(s.forced), enabled: bool(s.enabled), isDefault: bool(s.isDefault), supported: bool(s.supported),
+      vttUrl: s.vttPath ? mediaUrl(s.vttPath) : null, state: s.state as SubtitleTrack['state'],
+      createdAt: s.createdAt.toISOString(), updatedAt: s.updatedAt.toISOString(),
     };
   }
 }
 
-export const masterUrl = (s: { id: number; playable_id: number; role: string }) =>
+/** Só os campos informados, com booleano como 0/1 e `updatedAt`; nulo se nada foi informado. */
+function fields<T extends Record<string, boolean | string | null | undefined>>(f: T) {
+  const entries = Object.entries(f).filter(([, v]) => v !== undefined).map(([k, v]) => [k, typeof v === 'boolean' ? +v : v]);
+  return entries.length ? { ...Object.fromEntries(entries), updatedAt: now() } : null;
+}
+
+export const masterUrl = (s: { id: number; playableId: number; role: string }) =>
   s.role === 'original'
-    ? `/api/v1/playables/${s.playable_id}/master.m3u8`
-    : `/api/v1/playables/${s.playable_id}/sources/${s.id}/master.m3u8`;
+    ? `/api/v1/playables/${s.playableId}/master.m3u8`
+    : `/api/v1/playables/${s.playableId}/sources/${s.id}/master.m3u8`;
 
 /** "Jogos Vorazes — 720p", "Série T1E3 — áudio por". */
-function jobLabel(r: JobLabelRow): string {
-  const who = r.title_name
-    ? r.episode_no !== null ? `${r.title_name} T${r.season_no ?? '?'}E${r.episode_no}` : r.title_name
+function jobLabel(r: JobLabelInfo): string {
+  const who = r.titleName
+    ? r.episodeNo !== null ? `${r.titleName} T${r.seasonNo ?? '?'}E${r.episodeNo}` : r.titleName
     : 'Item removido';
-  const what = r.kind === 'video' && r.v_slot ? (r.v_slot === 'original' ? 'versão original' : r.v_slot)
-    : r.kind === 'audio' && r.a_lang ? `áudio ${r.a_lang}`
-      : r.kind === 'subtitle' && r.s_lang ? `legenda ${r.s_lang}`
+  const what = r.kind === 'video' && r.vSlot ? (r.vSlot === 'original' ? 'versão original' : r.vSlot)
+    : r.kind === 'audio' && r.aLang ? `áudio ${r.aLang}`
+      : r.kind === 'subtitle' && r.sLang ? `legenda ${r.sLang}`
         : KIND_LABEL[r.kind];
   return `${who} — ${what}`;
 }

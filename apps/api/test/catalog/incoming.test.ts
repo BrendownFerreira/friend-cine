@@ -208,7 +208,7 @@ describe('classifyIncoming', () => {
     expect(act.before).toEqual({ id, filename: 'a.mkv', size: 5 });
   });
 
-  it('id reaproveitado depois de apagar não sobrescreve o arquivo devolvido à entrada', async () => {
+  it('classificar depois de apagar não sobrescreve o arquivo devolvido à entrada', async () => {
     const { app, db, dataDir, actorHeaders } = await mkApp();
     const classify = (id: number, name: string) => app.inject({
       method: 'POST', url: `${IN}/${id}/classify`, headers: actorHeaders, payload: { newTitle: { kind: 'movie', name } },
