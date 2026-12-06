@@ -74,4 +74,28 @@ describe('spatialNav', () => {
     press('Escape');
     expect(closed).toBe(true);
   });
+
+  it('dentro de uma camada fora do root, a seta parte do alvo: Salvar vai a Cancelar', () => {
+    const layer = document.createElement('div');
+    layer.dataset.navLayer = '';
+    const mk = (label: string, left: number, top: number) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.getBoundingClientRect = () => ({ left, top, width: 100, height: 40, right: left + 100, bottom: top + 40, x: left, y: top, toJSON: () => ({}) });
+      return b;
+    };
+    const input = document.createElement('input');
+    input.getBoundingClientRect = () => ({ left: 0, top: 300, width: 220, height: 40, right: 220, bottom: 340, x: 0, y: 300, toJSON: () => ({}) });
+    const cancelar = mk('Cancelar', 0, 400);
+    const salvar = mk('Salvar', 120, 400);
+    layer.append(input, cancelar, salvar);
+    document.body.append(layer); // fora do root, como o <dialog> modal
+    salvar.focus();
+    press('ArrowLeft');
+    expect(document.activeElement).toBe(cancelar);
+    input.focus();
+    press('ArrowDown');
+    expect(document.activeElement).toBe(cancelar);
+    layer.remove();
+  });
 });

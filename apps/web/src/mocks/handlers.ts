@@ -12,10 +12,14 @@ class Fail extends Error {
     super(message);
   }
 }
-const notFound = (what: string) => new Fail('NOT_FOUND', `${what} não encontrado`, 404);
-const must = <T>(value: T | undefined, what: string): T => {
-  if (value === undefined) throw notFound(what);
+// a mensagem inteira vem de quem chama, com o gênero certo ("Sala não encontrada")
+const must = <T>(value: T | undefined, message: string): T => {
+  if (value === undefined) throw new Fail('NOT_FOUND', message, 404);
   return value;
+};
+// titles e playables são lidos por fixtures.ts como constantes: mutam no lugar, nunca são reatribuídos
+const removeWhere = <T>(list: T[], drop: (item: T) => boolean) => {
+  for (let i = list.length - 1; i >= 0; i--) if (drop(list[i] as T)) list.splice(i, 1);
 };
 
 // o contexto vem validado pelos schemas da rota; os tipos de cada rota não valem o custo aqui
@@ -27,13 +31,14 @@ const nextId = (list: { id: number }[]) => Math.max(0, ...list.map((i) => i.id))
 const ok = { ok: true } as const;
 const log = (c: Ctx, entity: string, entityId: number | null, action: string, summary: string, before: unknown = null, after: unknown = null) => {
   const at = now();
+  [before, after] = [before && structuredClone(before), after && structuredClone(after)]; // o log guarda o retrato, não o objeto vivo
   fixtures.activity.unshift({ id: nextId(fixtures.activity), at, actor: c.actor, entity, entityId, action, before, after, summary, createdAt: at, updatedAt: at } as never);
 };
 
-const playableOf = (id: number) => must(fixtures.playables.find((p) => p.playable.id === id), 'Vídeo');
-const titleOf = (id: number) => must(fixtures.titles.find((t) => t.id === id), 'Título');
-const jobOf = (id: number) => must(fixtures.jobs.find((j) => j.id === id), 'Tarefa');
-const versionOf = (id: number, slot: Slot) => must(playableOf(id).versions.find((v) => v.slot === slot), 'Versão');
+const playableOf = (id: number) => must(fixtures.playables.find((p) => p.playable.id === id), 'Vídeo não encontrado');
+const titleOf = (id: number) => must(fixtures.titles.find((t) => t.id === id), 'Título não encontrado');
+const jobOf = (id: number) => must(fixtures.jobs.find((j) => j.id === id), 'Tarefa não encontrada');
+const versionOf = (id: number, slot: Slot) => must(playableOf(id).versions.find((v) => v.slot === slot), 'Versão não encontrada');
 
 function createTitle(body: any) {
   const t = {
@@ -47,7 +52,7 @@ function createTitle(body: any) {
 }
 
 function removePlayable(id: number, deleteOriginals: boolean, name: string) {
-  fixtures.playables = fixtures.playables.filter((p) => p.playable.id !== id);
+  removeWhere(fixtures.playables, (p) => p.playable.id === id);
   fixtures.rooms = fixtures.rooms.filter((r) => r.playableId !== id);
   const ep = fixtures.episodes.find((e) => e.playableId === id);
   if (ep) Object.assign(ep, { playableId: null, state: null, previewUrl: null });
@@ -68,7 +73,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
       .sort((a, b) => (q.sort === 'year' ? (b.year ?? 0) - (a.year ?? 0) : q.sort === 'createdAt' ? b.createdAt.localeCompare(a.createdAt) : a.name.localeCompare(b.name, 'pt-BR')));
     return page(list, q);
   },
-  getTitle: ({ params }) => must(fixtures.titleDetails.find((d) => d.id === params.id) && titleDetail(params.id), 'Título'),
+  getTitle: ({ params }) => must(fixtures.titleDetails.find((d) => d.id === params.id) && titleDetail(params.id), 'Título não encontrado'),
   createTitle: ({ body }) => createTitle(body),
   updateTitle: (c) => {
     const t = titleOf(c.params.id);
@@ -86,18 +91,18 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const seasonIds = fixtures.seasons.filter((s) => s.titleId === t.id).map((s) => s.id);
     fixtures.episodes = fixtures.episodes.filter((e) => !seasonIds.includes(e.seasonId));
     fixtures.seasons = fixtures.seasons.filter((s) => s.titleId !== t.id);
-    fixtures.titles = fixtures.titles.filter((x) => x.id !== t.id);
+    removeWhere(fixtures.titles, (x) => x.id === t.id);
     fixtures.titleDetails = fixtures.titleDetails.filter((d) => d.id !== t.id);
     log(c, 'title', t.id, 'delete', `Título "${t.name}" apagado`, t, null);
     return ok;
   },
   listSeasons: ({ params, query }) => (titleOf(params.id), page(fixtures.seasons.filter((s) => s.titleId === params.id).sort((a, b) => a.number - b.number), query)),
   listEpisodes: ({ params, query }) => {
-    must(fixtures.seasons.find((s) => s.id === params.id), 'Temporada');
+    must(fixtures.seasons.find((s) => s.id === params.id), 'Temporada não encontrada');
     return page(fixtures.episodes.filter((e) => e.seasonId === params.id).sort((a, b) => a.number - b.number), query);
   },
   updateEpisode: (c) => {
-    const e = must(fixtures.episodes.find((x) => x.id === c.params.id), 'Episódio');
+    const e = must(fixtures.episodes.find((x) => x.id === c.params.id), 'Episódio não encontrado');
     Object.assign(e, c.body, { updatedAt: now() });
     log(c, 'episode', e.id, 'update', `Episódio ${e.number} editado`);
     return e;
@@ -114,7 +119,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   }),
   listIncoming: ({ query }) => page(fixtures.incoming, query),
   classifyIncoming: (c) => {
-    const f = must(fixtures.incoming.find((i) => i.id === c.params.id), 'Arquivo');
+    const f = must(fixtures.incoming.find((i) => i.id === c.params.id), 'Arquivo não encontrado');
     const title = c.body.newTitle ? createTitle(c.body.newTitle) : titleOf(c.body.titleId);
     let episodeId: number | null = null;
     if (c.body.seasonNumber != null && c.body.episodeNumber != null) {
@@ -141,7 +146,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     return detail.playable;
   },
   discardIncoming: (c) => {
-    const f = must(fixtures.incoming.find((i) => i.id === c.params.id), 'Arquivo');
+    const f = must(fixtures.incoming.find((i) => i.id === c.params.id), 'Arquivo não encontrado');
     fixtures.incoming = fixtures.incoming.filter((i) => i.id !== f.id);
     log(c, 'incoming', f.id, 'discard', `Arquivo "${f.filename}" descartado`, f, null);
     return ok;
@@ -155,7 +160,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     return ok;
   },
   deleteSource: (c) => {
-    const p = must(fixtures.playables.find((x) => x.sources.some((s) => s.id === c.params.id)), 'Fonte');
+    const p = must(fixtures.playables.find((x) => x.sources.some((s) => s.id === c.params.id)), 'Fonte não encontrada');
     if (p.sources.find((s) => s.id === c.params.id)?.role === 'original') throw new Fail('CONFLICT', 'A fonte original não se apaga solta, só se troca', 409);
     p.sources = p.sources.filter((s) => s.id !== c.params.id);
     log(c, 'source', c.params.id, 'delete', `Fonte personalizada de "${p.title.name}" apagada`);
@@ -174,12 +179,12 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     return v;
   },
   updateAudioTrack: (c) => {
-    const t = must(fixtures.playables.flatMap((p) => p.audioTracks).find((x) => x.id === c.params.id), 'Faixa de áudio');
+    const t = must(fixtures.playables.flatMap((p) => p.audioTracks).find((x) => x.id === c.params.id), 'Faixa de áudio não encontrada');
     Object.assign(t, c.body, { updatedAt: now() });
     return t;
   },
   updateSubtitleTrack: (c) => {
-    const t = must(fixtures.playables.flatMap((p) => p.subtitleTracks).find((x) => x.id === c.params.id), 'Legenda');
+    const t = must(fixtures.playables.flatMap((p) => p.subtitleTracks).find((x) => x.id === c.params.id), 'Legenda não encontrada');
     Object.assign(t, c.body, { updatedAt: now() });
     return t;
   },
@@ -201,7 +206,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   listActivity: ({ query: q }) =>
     page(fixtures.activity.filter((a) => (!q.entity || a.entity === q.entity) && (q.entityId === undefined || a.entityId === q.entityId) && (!q.actor || a.actor === q.actor)), q),
   listRooms: ({ query }) => page(fixtures.rooms, query),
-  getRoom: ({ params }) => must(fixtures.rooms.find((r) => r.id === params.id), 'Sala'),
+  getRoom: ({ params }) => must(fixtures.rooms.find((r) => r.id === params.id), 'Sala não encontrada'),
   createRoom: (c) => {
     const p = playableOf(c.body.playableId);
     const ep = fixtures.episodes.find((e) => e.playableId === p.playable.id);
@@ -215,7 +220,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     return room;
   },
   closeRoom: (c) => {
-    const r = must(fixtures.rooms.find((x) => x.id === c.params.id), 'Sala');
+    const r = must(fixtures.rooms.find((x) => x.id === c.params.id), 'Sala não encontrada');
     fixtures.rooms = fixtures.rooms.filter((x) => x.id !== r.id);
     log(c, 'room', null, 'delete', `Sala "${r.name}" fechada`, r, null);
     return ok;

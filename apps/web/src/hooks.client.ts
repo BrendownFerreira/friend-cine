@@ -6,5 +6,10 @@ export const init: ClientInit = async () => {
   if (import.meta.env.MODE !== 'mock') return;
   const [{ startMocks }, { jobsSocketMock }] = await Promise.all([import('./mocks/browser'), import('./mocks/jobs-socket')]);
   useMockJobsSocket(jobsSocketMock as unknown as JobsSocket);
-  await startMocks();
+  try {
+    await startMocks();
+  } catch (e) {
+    // o service worker exige contexto seguro (localhost ou https): aberto por IP da rede, o app sobe sem mocks
+    console.error('Modo simulado indisponível: não foi possível registrar o service worker (use localhost ou https). O app abre sem dados simulados.', e);
+  }
 };

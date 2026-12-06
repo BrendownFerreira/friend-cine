@@ -23,7 +23,8 @@ export default tseslint.config(
     languageOptions: { parserOptions: { parser: tseslint.parser } },
     rules: {
       'no-undef': 'off', // o TypeScript já checa os globais do navegador
-      'svelte/no-navigation-without-resolve': 'off', // SPA estático na raiz do domínio: sem base path para resolver
+      // SPA estático servido na raiz do domínio (sem paths.base), então resolve() não teria o que resolver
+      'svelte/no-navigation-without-resolve': 'off',
     },
   },
   prettier,

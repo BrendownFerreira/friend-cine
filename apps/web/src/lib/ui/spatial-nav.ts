@@ -53,8 +53,11 @@ export function spatialNav(root: HTMLElement): () => void {
       return;
     }
     if (!ARROWS.includes(e.key) || e.shiftKey) return;
-    if (target?.closest('input,textarea,select,[contenteditable="true"],[data-nav-trap]')) return;
-    const current = target?.matches(FOCUSABLE) && root.contains(target) ? target : null;
+    // campo de linha única não usa ArrowUp/ArrowDown: deixa sair
+    const singleLine = target instanceof HTMLInputElement && (target.type === 'text' || target.type === 'search') && (e.key === 'ArrowUp' || e.key === 'ArrowDown');
+    if (!singleLine && target?.closest('input,textarea,select,[contenteditable="true"],[data-nav-trap]')) return;
+    // o <dialog> modal fica fora do root: o alvo vale como atual também dentro de uma camada aberta
+    const current = target?.matches(FOCUSABLE) && (root.contains(target) || target.closest(OPEN_LAYER)) ? target : null;
     // dentro de um modal ou menu aberto, as setas ficam na camada
     const scope = current?.closest(OPEN_LAYER) ?? document.querySelector(OPEN_LAYER) ?? root;
     const next = current ? neighbor(current, e.key, scope) : focusables(scope)[0];

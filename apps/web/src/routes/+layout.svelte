@@ -4,7 +4,7 @@
   import '../lib/ui/base.css';
   import { afterNavigate } from '$app/navigation';
   import { page } from '$app/state';
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import { nickname } from '../lib/nickname';
   import Icon from '../lib/ui/Icon.svelte';
   import NicknameGate from '../lib/ui/NicknameGate.svelte';
@@ -20,7 +20,7 @@
   let menu: HTMLElement | undefined = $state();
 
   const path = $derived(page.url.pathname);
-  const onSala = $derived(path === '/salas' || path.startsWith('/salas/'));
+  const onSala = $derived(path === '/salas' || path.startsWith('/salas/') || path.startsWith('/sala/'));
   const onHome = $derived(path === '/');
   const initial = $derived(($nickname.trim()[0] ?? '?').toLocaleUpperCase('pt-BR'));
   const manage = [
@@ -33,9 +33,16 @@
   $effect(() => {
     if (shell) return spatialNav(shell);
   });
-  // ?tv=1 liga o layout de 10 pés (a mesma regra vale sozinha em telas de TV)
+  // ?tv=1 liga o layout de 10 pés e vale pela sessão (a mesma regra vale sozinha em telas de TV)
   $effect(() => {
-    document.documentElement.toggleAttribute('data-tv', page.url.searchParams.get('tv') === '1');
+    let tv = page.url.searchParams.get('tv') === '1';
+    try {
+      if (tv) sessionStorage.setItem('friend-cine:tv', '1');
+      else tv = sessionStorage.getItem('friend-cine:tv') === '1';
+    } catch {
+      /* sem armazenamento: vale só enquanto o parâmetro estiver na URL */
+    }
+    document.documentElement.toggleAttribute('data-tv', tv);
   });
   $effect(() => {
     if (!menuOpen) return;
@@ -50,6 +57,15 @@
     return () => menu?.removeEventListener('nav:close', closeMenu);
   });
 
+  // primeira vez: sem o apelido o gate era o único foco; ao salvar, o foco vai para o conteúdo
+  let firstNickname = !$nickname;
+  async function closeGate() {
+    changing = false;
+    if (!firstNickname || !$nickname) return;
+    firstNickname = false;
+    await tick();
+    document.getElementById('conteudo')?.focus({ preventScroll: true });
+  }
   function closeMenu() {
     menuOpen = false;
     menuButton?.focus();
@@ -119,7 +135,7 @@
   </main>
 </div>
 
-<NicknameGate open={!$nickname || changing} required={!$nickname} onclose={() => (changing = false)} />
+<NicknameGate open={!$nickname || changing} required={!$nickname} onclose={closeGate} />
 
 <style>
   .shell {
@@ -170,6 +186,9 @@
     gap: 4px;
   }
   .logo {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--tap);
     margin-right: 8px;
     font-size: 1.0625rem;
     font-weight: 800;
@@ -272,6 +291,10 @@
   @media (max-width: 719px) {
     .wide {
       display: none;
+    }
+    .tool {
+      min-width: var(--tap);
+      justify-content: center;
     }
     .link {
       padding: 0 8px;

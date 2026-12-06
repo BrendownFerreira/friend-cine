@@ -76,8 +76,11 @@ const titles = specs.map((s) =>
   TitleListItemSchema.parse({ ...titleBase(s), previewUrl: playableSpecs.some((p) => p.titleId === s.id && p.state === 'ready') ? PREVIEW : null }),
 );
 
-const slotStates = (state: VersionState): [Slot, VersionState][] =>
-  state === 'ready' ? [['original', 'ready'], ['1080p', 'ready'], ['720p', 'ready'], ['360p', 'queued']] : [['original', state], ['720p', 'off']];
+// uma linha por posição, como no contrato; 2160p só ligada no filme em 2160p (id 2)
+const slotStates = (state: VersionState, id: number): [Slot, VersionState][] =>
+  state === 'ready'
+    ? [['original', 'ready'], ['2160p', id === 2 ? 'ready' : 'off'], ['1080p', 'ready'], ['720p', 'ready'], ['360p', 'queued']]
+    : [['original', state], ['2160p', 'off'], ['1080p', 'off'], ['720p', 'off'], ['360p', 'off']];
 export const stamp = { createdAt: ago(300), updatedAt: ago(20) };
 const source = (id: number, role: 'original' | 'custom', slot: Slot | null) => ({
   id, playableId: id % 1000, role, slot, size: 2_400_000_000, probe: { simulated: true }, duration: 120, videoCodec: 'h264', width: 1920, height: 1080, pixFmt: 'yuv420p', hdr: false, ...stamp,
@@ -92,7 +95,7 @@ export const buildPlayable = (p: { id: number; titleId: number; episodeId: numbe
     playable: { id: p.id, titleId: p.titleId, episodeId: p.episodeId, ...stamp },
     title,
     sources: ready ? sources : sources.map((s) => ({ ...s, thumbsUrl: null, previewUrl: null })),
-    versions: slotStates(p.state).map(([slot, state], i) =>
+    versions: slotStates(p.state, p.id).map(([slot, state], i) =>
       VersionSchema.parse({
         id: p.id * 10 + i, playableId: p.id, slot, state, origin: state === 'off' ? null : slot === 'original' ? 'passthrough' : slot === '720p' && p.id === 1 ? 'custom' : 'generated',
         sourceId: slot === '720p' && p.id === 1 ? 1001 : p.id, codec: state === 'ready' ? 'h264' : null,
@@ -130,11 +133,17 @@ export const titleDetail = (titleId: number) =>
       }),
   });
 
+// o alvo segue o tipo da tarefa: faixa de áudio, legenda, fonte (análise, miniaturas, prévia) ou versão
+const target = (kind: Job['kind'], pid: number): Pick<Job, 'targetType' | 'targetId'> =>
+  kind === 'audio' ? { targetType: 'audio_track', targetId: pid * 10 + 2 }
+  : kind === 'subtitle' ? { targetType: 'subtitle_track', targetId: pid * 10 + 1 }
+  : kind === 'video' ? { targetType: 'version', targetId: pid * 10 + 3 }
+  : { targetType: 'source', targetId: pid };
 const job = (id: number, kind: Job['kind'], resource: Job['resource'], state: Job['state'], pid: number | null, label: string, extra: Partial<Job> = {}) =>
   JobSchema.parse({
     id, kind, resource, state, progress: state === 'done' ? 1 : 0, fps: null, etaSeconds: null, payload: { simulated: true }, error: null, pid: null, attempts: 1,
     startedAt: state === 'queued' ? null : ago(2), finishedAt: ['done', 'failed', 'canceled'].includes(state) ? ago(1) : null,
-    targetType: pid ? 'version' : null, targetId: pid ? pid * 10 : null, playableId: pid, label, createdAt: ago(3), updatedAt: ago(1), ...extra,
+    ...(pid ? target(kind, pid) : { targetType: null, targetId: null }), playableId: pid, label, createdAt: ago(3), updatedAt: ago(1), ...extra,
   });
 const jobs: Job[] = [
   job(1, 'video', 'gpu', 'running', pidOf(3, 1, 3), 'Noites de Cobre T1:E3, 720p (SIMULADO)', { progress: 0.42, fps: 88, etaSeconds: 640 }),
