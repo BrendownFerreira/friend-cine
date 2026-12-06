@@ -1,0 +1,51 @@
+// Stand-in local da biblioteca de sincronia da Sala (mesma assinatura): sem rede, só o próprio player.
+import { writable, type Readable } from 'svelte/store';
+import type { Socket } from 'socket.io-client';
+import type { ChatMessage, Member, RoomState } from '@friend-cine/shared';
+
+export interface PlayerAdapter {
+  getTime(): number;
+  isPaused(): boolean;
+  play(): void | Promise<void>;
+  pause(): void;
+  seek(t: number): void;
+  setRate(r: number): void;
+  on(event: 'play' | 'pause' | 'seeked' | 'waiting' | 'playing', cb: () => void): () => void;
+}
+
+export type SyncState = RoomState & { offsetMs: number; drift: number };
+export type SyncError = { code: string; message: string };
+
+export interface RoomSync {
+  state: Readable<SyncState>;
+  members: Readable<Member[]>;
+  chat: Readable<ChatMessage[]>;
+  me: Readable<Member | null>;
+  error: Readable<SyncError | null>;
+  play(): void;
+  pause(): void;
+  seek(t: number): void;
+  sendChat(text: string): void;
+  destroy(): void;
+}
+
+export function createRoomSync(opts: { socket: Socket; roomId: string; nickname: string; player: PlayerAdapter }): RoomSync {
+  const { player, nickname } = opts;
+  const self: Member = { id: 'local', nickname, buffering: false };
+  const snapshot = (): SyncState => ({ playing: !player.isPaused(), position: player.getTime(), at: Date.now(), rate: 1, waitingFor: [], offsetMs: 0, drift: 0 });
+  const state = writable(snapshot());
+  const chat = writable<ChatMessage[]>([]);
+  const offs = (['play', 'pause', 'seeked'] as const).map((e) => player.on(e, () => state.set(snapshot())));
+  return {
+    state,
+    members: writable([self]),
+    chat,
+    me: writable(self),
+    error: writable(null),
+    play: () => void player.play(),
+    pause: () => player.pause(),
+    seek: (t) => player.seek(t),
+    sendChat: (text) => chat.update((m) => [...m, { id: `${Date.now()}-${m.length}`, memberId: self.id, nickname, text, at: Date.now() }]),
+    destroy: () => offs.forEach((off) => off()),
+  };
+}

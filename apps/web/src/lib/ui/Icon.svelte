@@ -13,6 +13,15 @@
     close: 'm6 6 12 12M18 6 6 18',
     search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13ZM20 20l-4.8-4.8',
     refresh: 'M19.5 12a7.5 7.5 0 1 1-2.3-5.4M19.5 4.5v4h-4',
+    pause: 'M8.5 5.5v13M15.5 5.5v13',
+    volume: 'M4 9.5h3.5L12 6v12l-4.5-3.5H4v-5ZM15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11',
+    muted: 'M4 9.5h3.5L12 6v12l-4.5-3.5H4v-5ZM16 9.5l5 5M21 9.5l-5 5',
+    expand: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
+    shrink: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
+    audio: 'M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v5H4v-5ZM20 14h-3v5h3v-5Z',
+    subtitles: 'M4 6h16v12H4V6ZM7.5 11h3M13.5 11h3M7.5 14.5h5M15 14.5h1.5',
+    gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2 2M16 16l2 2M18 6l-2 2M8 16l-2 2',
+    cast: 'M4 8V6h16v12h-6M4 12a6 6 0 0 1 6 6M4 16a2 2 0 0 1 2 2',
   } as const;
 
   export type IconName = keyof typeof paths;
