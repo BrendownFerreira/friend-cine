@@ -13,6 +13,7 @@ export default tseslint.config(
       '**/.svelte-kit/**',
       'data/**',
       '.superpowers/**',
+      '.claude/**',
     ],
   },
   js.configs.recommended,
