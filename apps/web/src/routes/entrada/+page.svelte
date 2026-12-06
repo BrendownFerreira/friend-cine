@@ -1,0 +1,229 @@
+<script lang="ts">
+  import { onMount, tick } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
+  import { ApiClientError, apiCall } from '../../lib/api';
+  import { startUpload } from '../../lib/editor/upload';
+  import Confirm from '../../lib/editor/Confirm.svelte';
+  import DropZone from '../../lib/entrada/DropZone.svelte';
+  import IncomingList from '../../lib/entrada/IncomingList.svelte';
+  import { mergeRows, smoothSpeed, toClassify, validateRow, type Row, type UploadItem } from '../../lib/entrada/incoming-view';
+  import UploadList from '../../lib/entrada/UploadList.svelte';
+  import EmptyState from '../../lib/ui/EmptyState.svelte';
+  import ErrorState from '../../lib/ui/ErrorState.svelte';
+  import Skeleton from '../../lib/ui/Skeleton.svelte';
+
+  let rows = $state<Row[]>([]);
+  let loading = $state(true);
+  let loadError = $state('');
+  let working = $state(false);
+  let asking = $state(false);
+  let notice = $state('');
+  let uploads = $state<UploadItem[]>([]);
+  // arquivo e função de cancelar não são estado de tela
+  const handles = new SvelteMap<number, { file: File; cancel?: () => void }>();
+  let seq = 0;
+
+  const message = (e: unknown) => (e instanceof ApiClientError ? e.message : 'Algo deu errado.');
+
+  async function load() {
+    try {
+      const page = await apiCall('listIncoming', { query: { pageSize: 200 } });
+      rows = mergeRows(rows, page.items);
+      loadError = '';
+    } catch (e) {
+      loadError = message(e);
+    } finally {
+      loading = false;
+    }
+  }
+  onMount(() => {
+    void load();
+    return () => handles.forEach((h) => h.cancel?.()); // o tus retoma depois; sair da tela só interrompe
+  });
+
+  // --- envios ---
+  function begin(id: number) {
+    const h = handles.get(id);
+    const item = uploads.find((u) => u.id === id);
+    if (!h || !item) return;
+    let lastT = performance.now();
+    let lastSent = item.sent;
+    const fail = (text: string) => Object.assign(item, { phase: 'error', message: text, speed: 0 });
+    Object.assign(item, { phase: 'sending', message: '', speed: 0 });
+    try {
+      h.cancel = startUpload(h.file, { filename: h.file.name }, {
+        onProgress: (sent, total) => {
+          const now = performance.now();
+          item.size = total;
+          if (now - lastT >= 500) {
+            item.speed = smoothSpeed(item.speed, sent - lastSent, now - lastT);
+            [lastT, lastSent] = [now, sent];
+          }
+          item.sent = sent;
+        },
+        onSuccess: () => {
+          Object.assign(item, { phase: 'done', sent: item.size, speed: 0 });
+          handles.delete(id);
+          void load();
+        },
+        onError: fail,
+      }).cancel;
+    } catch {
+      fail('Não foi possível iniciar o envio deste arquivo.');
+    }
+  }
+  function add(files: File[]) {
+    for (const file of files) {
+      const id = ++seq;
+      handles.set(id, { file });
+      uploads.push({ id, name: file.name, size: file.size, sent: 0, speed: 0, phase: 'sending', message: '' });
+      begin(id);
+    }
+    notice = `${files.length} ${files.length === 1 ? 'arquivo' : 'arquivos'} na lista de envios.`;
+  }
+  const pause = (id: number) => {
+    handles.get(id)?.cancel?.();
+    const u = uploads.find((x) => x.id === id);
+    if (u) Object.assign(u, { phase: 'paused', speed: 0 });
+  };
+  const drop = (id: number) => {
+    handles.get(id)?.cancel?.();
+    handles.delete(id);
+    uploads = uploads.filter((u) => u.id !== id);
+  };
+  async function cancelUpload(id: number) {
+    const name = uploads.find((u) => u.id === id)?.name;
+    drop(id);
+    notice = `Envio de ${name} cancelado.`;
+    await settleFocus();
+  }
+  async function dismiss(id: number) {
+    drop(id);
+    await settleFocus();
+  }
+
+  // o foco só é movido se se perdeu para o body (o botão que o tinha sumiu)
+  async function settleFocus() {
+    await tick();
+    if (document.activeElement === document.body) document.getElementById('conteudo')?.focus({ preventScroll: true });
+  }
+
+  // --- classificação em lote e descarte ---
+  async function confirmSelected() {
+    working = true;
+    const chosen = rows.filter((r) => r.selected);
+    let done = 0;
+    for (const r of chosen) {
+      const problem = validateRow(r);
+      if (problem) {
+        Object.assign(r, { status: 'error', message: problem });
+        continue;
+      }
+      Object.assign(r, { status: 'busy', message: '' });
+      try {
+        await apiCall('classifyIncoming', { params: { id: r.id }, body: toClassify(r) });
+        rows = rows.filter((x) => x.id !== r.id);
+        done++;
+      } catch (e) {
+        Object.assign(r, { status: 'error', message: message(e) });
+      }
+    }
+    const failed = chosen.length - done;
+    notice = `${done} ${done === 1 ? 'arquivo classificado' : 'arquivos classificados'}${failed ? `, ${failed} com erro` : ''}.`;
+    working = false;
+    await settleFocus();
+  }
+  async function discardSelected() {
+    asking = false;
+    working = true;
+    const chosen = rows.filter((r) => r.selected);
+    let done = 0;
+    for (const r of chosen) {
+      Object.assign(r, { status: 'busy', message: '' });
+      try {
+        await apiCall('discardIncoming', { params: { id: r.id } });
+        rows = rows.filter((x) => x.id !== r.id);
+        done++;
+      } catch (e) {
+        Object.assign(r, { status: 'error', message: message(e) });
+      }
+    }
+    const failed = chosen.length - done;
+    notice = `${done} ${done === 1 ? 'arquivo descartado' : 'arquivos descartados'}${failed ? `, ${failed} com erro` : ''}.`;
+    working = false;
+    await settleFocus();
+  }
+  const selectedCount = $derived(rows.filter((r) => r.selected).length);
+</script>
+
+<svelte:head><title>Entrada, Friend Cine</title></svelte:head>
+
+<div class="page-top page-x wrap">
+  <h1>Entrada</h1>
+  <p class="lede">Envie os vídeos e diga o que cada um é. Eles entram no catálogo depois de classificados.</p>
+
+  <DropZone onfiles={add} />
+
+  {#if uploads.length}
+    <section class="block" aria-labelledby="envios">
+      <h2 id="envios">Envios</h2>
+      <UploadList items={uploads} onpause={pause} onresume={begin} oncancel={cancelUpload} ondismiss={dismiss} />
+    </section>
+  {/if}
+
+  <section class="block" aria-labelledby="pendentes">
+    <h2 id="pendentes">Esperando classificação</h2>
+    {#if loading}
+      <div class="skeletons" aria-busy="true" aria-label="Carregando a entrada">
+        {#each [0, 1, 2] as i (i)}<Skeleton height="120px" />{/each}
+      </div>
+    {:else if loadError && rows.length === 0}
+      <ErrorState message={loadError} onretry={load} />
+    {:else if rows.length === 0}
+      <EmptyState icon="inbox" title="Nada esperando classificação." text="Arraste arquivos aqui." />
+    {:else}
+      {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
+      <IncomingList bind:rows {working} onconfirm={confirmSelected} ondiscard={() => (asking = true)} />
+    {/if}
+  </section>
+</div>
+
+<p class="visually-hidden" role="status">{notice}</p>
+
+<Confirm
+  open={asking}
+  title={selectedCount === 1 ? 'Descartar este arquivo?' : `Descartar ${selectedCount} arquivos?`}
+  text="Eles saem da Entrada e deixam de esperar classificação. Esta ação não pode ser desfeita."
+  confirmLabel="Descartar"
+  danger
+  onconfirm={discardSelected}
+  oncancel={() => (asking = false)}
+/>
+
+<style>
+  .wrap {
+    max-width: 1100px;
+    margin-inline: auto;
+    padding-bottom: 96px;
+  }
+  .lede {
+    margin: 8px 0 28px;
+    color: var(--muted);
+  }
+  .block {
+    margin-top: 40px;
+  }
+  .block h2 {
+    margin-bottom: 16px;
+    font-size: var(--text-lg);
+    font-weight: 800;
+  }
+  .skeletons {
+    display: grid;
+    gap: 12px;
+  }
+  .alert {
+    margin-bottom: 16px;
+    color: var(--bad);
+  }
+</style>
