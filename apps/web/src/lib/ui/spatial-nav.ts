@@ -19,14 +19,14 @@ export function spatialNav(root: HTMLElement): () => void {
     });
 
   // vizinho na direção: o centro cai no semiplano e vence quem tem menor distância (eixo cruzado pesa mais)
-  function neighbor(from: HTMLElement, key: string, scope: ParentNode): HTMLElement | undefined {
+  function neighbor(from: HTMLElement, key: string, scope: ParentNode, skip?: Element): HTMLElement | undefined {
     const a = center(from.getBoundingClientRect());
     const horizontal = key === 'ArrowLeft' || key === 'ArrowRight';
     const sign = key === 'ArrowRight' || key === 'ArrowDown' ? 1 : -1;
     let best: HTMLElement | undefined;
     let bestScore = Infinity;
     for (const el of focusables(scope)) {
-      if (el === from) continue;
+      if (el === from || skip?.contains(el)) continue;
       const b = center(el.getBoundingClientRect());
       const main = (horizontal ? b.x - a.x : b.y - a.y) * sign;
       const cross = Math.abs(horizontal ? b.y - a.y : b.x - a.x);
@@ -66,6 +66,13 @@ export function spatialNav(root: HTMLElement): () => void {
     next.focus();
   }
 
+  // O player (data-nav-trap) fica com as setas; pelas bordas ele pede "nav:leave" com a direção em detail
+  // e o foco vai ao vizinho mais próximo fora dele.
+  const onLeave = (e: Event) => {
+    if (!(e.target instanceof HTMLElement)) return;
+    neighbor(e.target, (e as CustomEvent<string>).detail, root, e.target.closest('[data-nav-trap]') ?? undefined)?.focus();
+  };
+
   // Foco de revisão 3: o focado saiu da tela (rota, menu, modal fechado). O foco vai ao vizinho mais próximo.
   let last: { el: HTMLElement; at: Point } | undefined;
   const onFocusIn = (e: FocusEvent) => {
@@ -84,10 +91,12 @@ export function spatialNav(root: HTMLElement): () => void {
 
   document.addEventListener('keydown', onKeydown);
   root.addEventListener('focusin', onFocusIn);
+  root.addEventListener('nav:leave', onLeave);
   observer.observe(root, { childList: true, subtree: true });
   return () => {
     document.removeEventListener('keydown', onKeydown);
     root.removeEventListener('focusin', onFocusIn);
+    root.removeEventListener('nav:leave', onLeave);
     observer.disconnect();
   };
 }

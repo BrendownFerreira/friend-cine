@@ -16,12 +16,15 @@
     poster?: string | null;
     title?: string;
     adapter?: PlayerAdapter;
+    /** Dispara uma vez por montagem, na primeira vez que o vídeo fica pronto; "Tentar de novo" não dispara de novo. */
     onready?: (adapter: PlayerAdapter) => void;
   };
   let { src, thumbs = null, poster = null, title = '', adapter = $bindable(), onready }: Props = $props();
 
   type Menu = 'audio' | 'subs' | 'quality';
   const HIDE_MS = 3000;
+  const STALL_MS = 1500; // igual ao do abr.ts: reavalia quando a trava completa esse tempo
+  const MAX_RETRIES = 3;
 
   let root = $state<HTMLDivElement>();
   let video = $state<HTMLVideoElement>();
@@ -42,6 +45,7 @@
   let menu = $state<Menu | null>(null);
   let toastText = $state('');
   let castAvail = $state(false);
+  let cc = $state('');
 
   let levels = $state<{ height: number; bitrate: number }[]>([]);
   let playingLevel = $state(-1);
@@ -53,13 +57,20 @@
 
   let cues = $state<ThumbCue[]>([]);
   let scrub = $state<number | null>(null);
-  let hover = $state<{ x: number; t: number } | null>(null);
+  let hover = $state<{ x: number; t: number; w: number } | null>(null);
   let dragging = false;
 
   let hls: Hls | null = null;
   let topLevel = -1;
   let target = -1;
-  let stalled = false;
+  // ABR: só vale travar depois do primeiro "playing" (a espera de um seek ou da partida não é falta de banda)
+  let settled = false;
+  let stalledSince = 0;
+  let downAt = 0;
+  let stallTimer: ReturnType<typeof setTimeout> | undefined;
+  // posição a retomar quando "Tentar de novo" recarrega; onready dispara uma vez por montagem
+  let resumeAt = 0;
+  let readyFired = false;
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -88,12 +99,31 @@
   };
 
   function evaluate() {
-    if (!hls || pinned !== null) return;
-    const next = decideLevel({ levels, current: target, bufferAhead: bufferAhead(), waiting: stalled, pinned });
-    if (next !== target) {
-      target = next;
-      hls.nextLevel = next; // sem descarregar o buffer
-    }
+    if (!hls || !video || pinned !== null) return;
+    const next = decideLevel({
+      levels,
+      current: target,
+      bufferAhead: bufferAhead(),
+      stalledMs: stalledSince ? Date.now() - stalledSince : 0,
+      seeking: video.seeking,
+      bandwidthEstimate: hls.bandwidthEstimate,
+      msSinceDown: downAt ? Date.now() - downAt : Infinity,
+      pinned,
+    });
+    if (next === target) return;
+    const lower = (levels[next]!.height - levels[target]!.height || levels[next]!.bitrate - levels[target]!.bitrate) < 0;
+    target = next;
+    if (lower) {
+      downAt = Date.now();
+      hls.currentLevel = next; // aborta o fragmento lento
+    } else hls.loadLevel = next; // nextLevel descartaria o buffer à frente
+  }
+
+  function ready() {
+    status = 'ready';
+    if (readyFired) return;
+    readyFired = true;
+    onready?.(adapter!);
   }
 
   function load(url: string, el: HTMLVideoElement) {
@@ -102,12 +132,28 @@
     audioTracks = subTracks = [];
     pinned = null;
     playingLevel = -1;
+    settled = false;
+    stalledSince = downAt = 0;
+    cc = '';
+    const startAt = resumeAt;
+    resumeAt = 0;
     if (!Hls.isSupported()) {
       // Safari/iOS sem MSE: HLS nativo, sem menus de qualidade/áudio
+      const onMeta = () => {
+        if (startAt) el.currentTime = startAt;
+        ready();
+      };
+      const onErr = () => (status = 'error');
+      el.addEventListener('loadedmetadata', onMeta);
+      el.addEventListener('error', onErr);
       el.src = url;
-      return () => el.removeAttribute('src');
+      return () => {
+        el.removeEventListener('loadedmetadata', onMeta);
+        el.removeEventListener('error', onErr);
+        el.removeAttribute('src');
+      };
     }
-    const h = new Hls({ capLevelToPlayerSize: false, maxBufferLength: 60, autoStartLoad: false });
+    const h = new Hls({ capLevelToPlayerSize: false, maxBufferLength: 60, autoStartLoad: false, preserveManualLevelOnError: true, startPosition: startAt || -1 });
     hls = h;
     let retries = 0;
     h.on(Hls.Events.MANIFEST_PARSED, (_e, d) => {
@@ -115,10 +161,9 @@
       topLevel = levels.reduce((best, l, i) => (l.height > levels[best]!.height || (l.height === levels[best]!.height && l.bitrate > levels[best]!.bitrate) ? i : best), 0);
       target = topLevel;
       h.startLevel = topLevel;
-      h.nextLevel = topLevel; // modo manual: o "Auto" é o decideLevel, não o do hls.js
-      h.startLoad();
-      status = 'ready';
-      onready?.(adapter!);
+      h.loadLevel = topLevel; // modo manual: o "Auto" é o decideLevel, não o do hls.js
+      h.startLoad(startAt || -1);
+      ready();
     });
     h.on(Hls.Events.LEVEL_SWITCHED, (_e, d) => (playingLevel = d.level));
     h.on(Hls.Events.FRAG_BUFFERED, () => {
@@ -133,16 +178,21 @@
     h.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_e, d) => (audioIdx = d.id));
     h.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_e, d) => {
       subTracks = d.subtitleTracks.map((t) => t.name);
-      h.subtitleDisplay = true;
+      h.subtitleDisplay = false; // a legenda é desenhada aqui (.cc), não pelo navegador
       h.subtitleTrack = -1;
       subIdx = -1;
     });
     h.on(Hls.Events.ERROR, (_e, d) => {
+      // legenda, áudio e chave que falham sem ser fatais não interrompem o vídeo
+      const sideTrack = [Hls.ErrorDetails.SUBTITLE_LOAD_ERROR, Hls.ErrorDetails.SUBTITLE_TRACK_LOAD_TIMEOUT, Hls.ErrorDetails.AUDIO_TRACK_LOAD_ERROR, Hls.ErrorDetails.AUDIO_TRACK_LOAD_TIMEOUT].includes(d.details);
       if (d.type === Hls.ErrorTypes.NETWORK_ERROR) {
-        if (!d.fatal) status = 'reconnecting';
-        else if (++retries <= 5) {
+        if (!d.fatal) {
+          if (!sideTrack) status = 'reconnecting';
+        } else if (++retries <= MAX_RETRIES) {
           status = 'reconnecting';
-          setTimeout(() => hls === h && h.startLoad(), 1000 * retries);
+          // sem manifesto não há o que retomar: recarrega a fonte
+          const noManifest = d.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR || d.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT || !levels.length;
+          setTimeout(() => hls === h && (noManifest ? h.loadSource(url) : h.startLoad(video?.currentTime ?? -1)), 1000 * retries);
         } else status = 'error';
       } else if (d.fatal) {
         if (d.type === Hls.ErrorTypes.MEDIA_ERROR && ++retries <= 2) h.recoverMediaError();
@@ -193,6 +243,29 @@
       document.removeEventListener('fullscreenchange', onFs);
       clearTimeout(hideTimer);
       clearTimeout(toastTimer);
+      clearTimeout(tapTimer);
+      clearTimeout(stallTimer);
+    };
+  });
+
+  // Legenda própria: o hls.js só carrega as cues; quem desenha é o .cc
+  function refreshCc() {
+    const tracks = [...(video?.textTracks ?? [])].filter((t) => t.mode !== 'disabled' && (t.kind === 'subtitles' || t.kind === 'captions'));
+    cc = subIdx < 0 ? '' : tracks.flatMap((t) => [...(t.activeCues ?? [])].map((c) => (c as VTTCue).text.replace(/<[^>]+>/g, ''))).join('\n');
+  }
+  $effect(() => {
+    const list = video?.textTracks;
+    if (!list) return;
+    const hook = () => {
+      for (const t of list) t.oncuechange = refreshCc;
+      refreshCc();
+    };
+    list.addEventListener('addtrack', hook);
+    list.addEventListener('change', hook);
+    hook();
+    return () => {
+      list.removeEventListener('addtrack', hook);
+      list.removeEventListener('change', hook);
     };
   });
 
@@ -245,7 +318,9 @@
     say(subIdx === -1 ? 'Legenda desligada' : `Legenda: ${subTracks[subIdx]}`);
   }
   function selectSub(i: number) {
-    if (hls) hls.subtitleTrack = subIdx = i;
+    if (!hls) return;
+    hls.subtitleTrack = subIdx = i;
+    refreshCc();
   }
   function selectAudio(i: number) {
     if (hls) hls.audioTrack = i;
@@ -283,9 +358,10 @@
   function atX(e: PointerEvent) {
     const r = bar!.getBoundingClientRect();
     const x = clamp(e.clientX - r.left, 0, r.width);
-    return { x, t: (x / r.width) * finite(duration) };
+    return { x, t: (x / r.width) * finite(duration), w: r.width };
   }
   function barDown(e: PointerEvent) {
+    if (e.button !== 0) return;
     dragging = true;
     bar!.setPointerCapture(e.pointerId);
     const p = atX(e);
@@ -334,6 +410,15 @@
     }
     const arrow = k.startsWith('Arrow');
     const remote = remoteMode();
+    if (arrow && wasVisible && remote && ((onBar && k === 'ArrowUp') || (onButton && k === 'ArrowDown'))) {
+      // bordas do player: o foco sai para o que está em cima ou embaixo dele
+      e.preventDefault();
+      return void t.dispatchEvent(new CustomEvent('nav:leave', { bubbles: true, detail: k }));
+    }
+    if (onBar && (k === 'Home' || k === 'End') && video) {
+      e.preventDefault();
+      return void (video.currentTime = k === 'Home' ? 0 : finite(video.duration));
+    }
     if (arrow && wasVisible && remote) {
       // setas navegam entre os controles: barra em cima, botões embaixo
       const list = buttons();
@@ -379,6 +464,7 @@
   let tapTimer: ReturnType<typeof setTimeout> | undefined;
   function surfaceUp(e: PointerEvent) {
     pointerType = e.pointerType;
+    if (menu) return closeMenu(); // o toque que fecha o menu não pausa
     if (e.pointerType === 'mouse') {
       if (e.button === 0) toggle();
       return;
@@ -403,7 +489,6 @@
   }
 
   const cue = $derived(hover ? cueAt(cues, hover.t) : undefined);
-  const barWidth = $derived(bar?.clientWidth ?? 0);
   const pct = (n: number) => (duration ? `${clamp((n / duration) * 100, 0, 100)}%` : '0%');
 </script>
 
@@ -446,14 +531,22 @@
     ondurationchange={() => (duration = finite(video!.duration))}
     onprogress={() => (bufferedEnd = bufferAhead() + video!.currentTime)}
     onvolumechange={() => ([volume, muted] = [video!.volume, video!.muted])}
+    onseeking={() => {
+      settled = false;
+      stalledSince = 0;
+      clearTimeout(stallTimer);
+    }}
     onwaiting={() => {
       buffering = true;
-      stalled = true;
-      evaluate();
+      if (!settled || video!.seeking || stalledSince) return;
+      stalledSince = Date.now();
+      stallTimer = setTimeout(evaluate, STALL_MS + 50);
     }}
     onplaying={() => {
       buffering = false;
-      stalled = false;
+      settled = true;
+      stalledSince = 0;
+      clearTimeout(stallTimer);
     }}
     oncanplay={() => (buffering = false)}
   ></video>
@@ -468,9 +561,13 @@
   {#if status === 'error'}
     <div class="overlay solid">
       <p>Não foi possível carregar o vídeo.</p>
-      <Button variant="primary" icon="refresh" onclick={() => attempt++}>Tentar de novo</Button>
+      <Button variant="primary" icon="refresh" onclick={() => {
+          resumeAt = video?.currentTime ?? 0;
+          attempt++;
+        }}>Tentar de novo</Button>
     </div>
   {/if}
+  {#if cc}<div class="cc" aria-hidden="true">{cc}</div>{/if}
   <div class="toast" aria-live="polite">{toastText}</div>
   {#if levels[playingLevel]}<div class="badge" aria-hidden="true">{levelName(playingLevel)}</div>{/if}
 
@@ -498,7 +595,7 @@
       </div>
       <div class="knob" style:left={pct(shown)}></div>
       {#if hover}
-        <div class="preview" style:left="{clamp(hover.x, (cue?.w ?? 0) / 2 || 40, Math.max(barWidth - (cue?.w ?? 0) / 2, 40))}px">
+        <div class="preview" style:left="{clamp(hover.x, (cue?.w ?? 0) / 2 || 40, Math.max(hover.w - (cue?.w ?? 0) / 2, 40))}px">
           {#if cue}<div class="frame" style:width="{cue.w}px" style:height="{cue.h}px" style:background="url({cue.url}) -{cue.x}px -{cue.y}px no-repeat"></div>{/if}
           <span>{fmt(hover.t)}</span>
         </div>
@@ -547,7 +644,7 @@
           {/if}
         </span>
       {/if}
-      {#if castAvail}{@render ctl('cast', 'Transmitir para a TV', () => void castTo(src, title).catch(() => {}))}{/if}
+      {#if castAvail}{@render ctl('cast', 'Transmitir para a TV', () => void castTo(src, title, video?.currentTime ?? 0).then(() => video?.pause()).catch(() => {}))}{/if}
       {@render ctl(fullscreen ? 'shrink' : 'expand', fullscreen ? 'Sair da tela cheia' : 'Tela cheia', toggleFullscreen)}
     </div>
   </div>
@@ -628,6 +725,28 @@
     transform: translateX(-50%);
     font-size: var(--text-md);
     pointer-events: none;
+  }
+
+  .cc {
+    position: absolute;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    max-width: 80%;
+    padding: 2px 10px;
+    background: color-mix(in srgb, #000 62%, transparent);
+    border-radius: var(--radius);
+    font-size: clamp(14px, 4cqh, 28px);
+    line-height: 1.3;
+    text-align: center;
+    white-space: pre-line;
+    text-shadow: 0 1px 3px #000;
+    pointer-events: none;
+    transition: bottom 0.2s var(--ease);
+  }
+  /* com os controles à mostra, a legenda sobe para não ficar embaixo da barra */
+  .player:not(.idle) .cc {
+    bottom: calc(var(--tap) * 2 + 24px);
   }
 
   .controls {
@@ -806,7 +925,23 @@
     color: var(--accent);
   }
 
+  /* celular em retrato: o player é baixo, o menu vira grade que ocupa a área toda */
+  @container (max-height: 320px) {
+    .menu-wrap {
+      position: static;
+    }
+    .menu {
+      inset: auto 6px 6px auto;
+      max-height: calc(100cqh - 12px);
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-content: start;
+      width: min(320px, calc(100cqw - 12px));
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
+    .cc,
     .controls,
     .badge,
     .track {

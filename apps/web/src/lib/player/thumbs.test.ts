@@ -26,4 +26,8 @@ describe('thumbs', () => {
   it('mantém a origem quando o vtt é absoluto', () => {
     expect(parseThumbsVtt(vtt, 'https://x.test/m/t.vtt')[0]!.url).toBe('https://x.test/m/sprite-0.jpg');
   });
+  it('mantém a query do sprite quando o vtt é relativo', () => {
+    const c = parseThumbsVtt('00:00:00.000 --> 00:00:10.000\nsprite-0.jpg?sig=abc#xywh=0,0,240,135\n', '/m/t.vtt');
+    expect(c[0]!.url).toBe('/m/sprite-0.jpg?sig=abc');
+  });
 });

@@ -30,16 +30,21 @@ export function initCast(onAvailable: (available: boolean) => void): () => void 
     s.onerror = () => onAvailable(false);
     document.head.append(s);
   } else if (g.cast?.framework) g.__onGCastApiAvailable(true);
-  return () => off();
+  return () => {
+    off();
+    delete g.__onGCastApiAvailable;
+  };
 }
 
-/** Abre o seletor de aparelho e manda a URL absoluta do master. */
-export async function castTo(masterUrl: string, title: string): Promise<void> {
+/** Abre o seletor de aparelho e manda a URL absoluta do master, já na posição atual. */
+export async function castTo(masterUrl: string, title: string, currentTime: number): Promise<void> {
   const g = window as unknown as G;
   const ctx = g.cast.framework.CastContext.getInstance();
   await ctx.requestSession();
   const info = new g.chrome.cast.media.MediaInfo(new URL(masterUrl, location.href).href, 'application/x-mpegurl');
   info.metadata = new g.chrome.cast.media.GenericMediaMetadata();
   info.metadata.title = title;
-  await ctx.getCurrentSession().loadMedia(new g.chrome.cast.media.LoadRequest(info));
+  const req = new g.chrome.cast.media.LoadRequest(info);
+  req.currentTime = currentTime;
+  await ctx.getCurrentSession().loadMedia(req);
 }

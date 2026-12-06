@@ -7,7 +7,7 @@ export function createPlayerAdapter(video: HTMLVideoElement): PlayerAdapter {
   return {
     getTime: () => video.currentTime,
     isPaused: () => video.paused,
-    play: () => video.play(),
+    play: () => video.play().catch(() => {}), // autoplay bloqueado não é erro
     pause: () => video.pause(),
     seek: (t) => {
       video.currentTime = t;

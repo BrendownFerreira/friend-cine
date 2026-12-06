@@ -14,7 +14,7 @@ export function parseThumbsVtt(text: string, baseUrl: string): ThumbCue[] {
     const [, file, x, y, w, h] = target;
     // sem a origem de mentira quando o vtt veio relativo
     const resolved = new URL(file!, base);
-    const url = /^https?:/.test(baseUrl) ? resolved.href : resolved.pathname;
+    const url = /^https?:/.test(baseUrl) ? resolved.href : resolved.pathname + resolved.search;
     cues.push({ start: toSeconds(t[1]!), end: toSeconds(t[2]!), url, x: +x!, y: +y!, w: +w!, h: +h! });
   }
   return cues;

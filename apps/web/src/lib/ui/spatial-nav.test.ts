@@ -98,4 +98,16 @@ describe('spatialNav', () => {
     expect(document.activeElement).toBe(cancelar);
     layer.remove();
   });
+
+  it('nav:leave tira o foco de dentro do data-nav-trap para o vizinho de fora', () => {
+    const trap = document.createElement('div');
+    trap.dataset.navTrap = '';
+    root.append(trap);
+    const inside = document.createElement('button');
+    inside.getBoundingClientRect = () => ({ left: 0, top: 120, width: 100, height: 40, right: 100, bottom: 160, x: 0, y: 120, toJSON: () => ({}) });
+    trap.append(inside);
+    inside.focus();
+    inside.dispatchEvent(new CustomEvent('nav:leave', { bubbles: true, detail: 'ArrowUp' }));
+    expect(document.activeElement).toBe(btn[2]);
+  });
 });
