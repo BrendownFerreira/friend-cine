@@ -4,25 +4,28 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src/app.js';
 import { loadConfig } from '../../src/config.js';
-import { openDb } from '../../src/db/index.js';
 import { createTmdbClient } from '../../src/tmdb/client.js';
 import { tmdbRoutes } from '../../src/tmdb/routes.js';
+import { testDb } from '../db.helpers.js';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const movie = { id: 1, title: 'Filme', original_title: 'Movie', release_date: '2010-05-01', overview: '', poster_path: '/p.jpg' };
 const show = { id: 2, name: 'Série', original_name: 'Show', first_air_date: '2012-01-01', overview: 'Sinopse', poster_path: null };
 
 let open: Awaited<ReturnType<typeof buildApp>> | undefined;
+let openDb: Awaited<ReturnType<typeof testDb>> | undefined;
 afterEach(async () => {
   await open?.close();
+  await openDb?.$disconnect();
   open = undefined;
+  openDb = undefined;
 });
 
 const make = async (fetchImpl: typeof fetch, apiKey?: string) => {
   const tmdb = createTmdbClient({ apiKey, fetch: fetchImpl });
   const app = (open = await buildApp({
     config: loadConfig({ DATA_DIR: mkdtempSync(path.join(os.tmpdir(), 'fc-')), LOG_LEVEL: 'silent' }),
-    db: openDb(':memory:'),
+    db: (openDb = await testDb()),
   }));
   tmdbRoutes(app, tmdb);
   return { app, tmdb };

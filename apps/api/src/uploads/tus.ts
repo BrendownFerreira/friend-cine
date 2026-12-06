@@ -27,6 +27,12 @@ type SourceCreated = Parameters<NonNullable<CatalogContext['hooks']['onSourceCre
 
 interface SourceRow { id: number; playable_id: number; path: string; size: number }
 
+/** A pasta já foi criada (mkdirSync) em uploadRoutes; o mkdir assíncrono do construtor lançaria ENOENT fora de qualquer try se DATA_DIR sumisse logo depois. */
+// @ts-expect-error o método é private no tipo, mas o construtor o chama pelo protótipo
+class SyncDirFileStore extends FileStore {
+  checkOrCreateDirectory(): void {}
+}
+
 export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
   const { db, dataDir, hooks } = ctx;
 
@@ -165,7 +171,7 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
 
   const server = new Server({
     path: UPLOAD_PATH,
-    datastore: new FileStore({ directory: incomingDir, expirationPeriodInMilliseconds: 24 * 3600_000 }),
+    datastore: new SyncDirFileStore({ directory: incomingDir, expirationPeriodInMilliseconds: 24 * 3600_000 }),
     // remux 4K passa de 80 GB
     maxSize: 200 * 1024 ** 3,
     // o arquivo concluído é gerenciado pelo catálogo; DELETE do cliente não pode apagá-lo

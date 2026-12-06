@@ -63,7 +63,7 @@ export function createImportScanner(ctx: CatalogContext, log: FastifyBaseLogger)
           seen.set(rel, size);
           if (size === 0 || previous !== size || !(await unlocked(abs, log))) continue;
           const name = path.basename(abs);
-          insertIncoming(ctx.db, { path: rel, originalName: name, size, ...suggestFromFilename(name) });
+          await insertIncoming(ctx.db, { path: rel, originalName: name, size, ...suggestFromFilename(name) });
           log.info({ path: rel }, 'Arquivo novo na entrada');
         } catch (err) {
           if (!isUniqueViolation(err)) log.warn({ err, path: rel }, 'Falha ao ler arquivo da pasta de importação');
@@ -71,10 +71,11 @@ export function createImportScanner(ctx: CatalogContext, log: FastifyBaseLogger)
       }
       for (const rel of seen.keys()) if (!current.has(rel)) seen.delete(rel);
       // arquivo que sumiu de importar/ não pode ficar na entrada
-      const rows = ctx.db.prepare(`SELECT id, path FROM incoming_files WHERE substr(path, 1, ?) = ?`)
-        .all(DIR.length + 1, `${DIR}/`) as { id: number; path: string }[];
-      for (const r of rows)
-        if (!existsSync(resolveInside(ctx.dataDir, r.path))) ctx.db.prepare('DELETE FROM incoming_files WHERE id = ?').run(r.id);
+      // o startsWith do banco ignora a caixa no MariaDB: o filtro exato fica em JS
+      const rows = (await ctx.db.incomingFile.findMany({ where: { path: { startsWith: `${DIR}/` } }, select: { id: true, path: true } }))
+        .filter((r) => r.path.startsWith(`${DIR}/`));
+      const gone = rows.filter((r) => !existsSync(resolveInside(ctx.dataDir, r.path))).map((r) => r.id);
+      if (gone.length) await ctx.db.incomingFile.deleteMany({ where: { id: { in: gone } } });
     },
   };
 }

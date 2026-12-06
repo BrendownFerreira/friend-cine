@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -33,22 +33,26 @@ async function setup() {
     writeFileSync(abs, content);
     return abs;
   };
-  const rows = () => t.db.prepare('SELECT path, original_name, size, suggested_kind, suggestion FROM incoming_files ORDER BY id').all() as
-    { path: string; original_name: string; size: number; suggested_kind: string; suggestion: string }[];
+  const rows = () => t.db.incomingFile.findMany({ orderBy: { id: 'asc' } });
   return { ...t, scanner, put, rows };
 }
 
 describe('varredura de importar/', () => {
+  it('fechar logo depois de criar o app não deixa erro solto nem recria DATA_DIR (corrida do mkdir do tus)', async () => {
+    const { dataDir } = await makeApp();
+    await closeApps();
+    expect(existsSync(dataDir)).toBe(false);
+  });
   it('cria a pasta; arquivo só entra na 2ª passada com o mesmo tamanho, com sugestão do nome', async () => {
     const { scanner, put, rows, dataDir } = await setup();
     await scanner.scan();
     put('importar/Dark.S01E02.mkv');
     await scanner.scan();
-    expect(rows()).toEqual([]);
+    expect(await rows()).toEqual([]);
     await scanner.scan();
-    const [r] = rows();
-    expect(r).toMatchObject({ path: 'importar/Dark.S01E02.mkv', original_name: 'Dark.S01E02.mkv', size: 5, suggested_kind: 'series' });
-    expect(JSON.parse(r!.suggestion)).toMatchObject({ season: 1, episode: 2, tmdb: null });
+    const [r] = await rows();
+    expect(r).toMatchObject({ path: 'importar/Dark.S01E02.mkv', originalName: 'Dark.S01E02.mkv', size: 5n, suggestedKind: 'series' });
+    expect(r!.suggestion).toMatchObject({ season: 1, episode: 2, tmdb: null });
     expect(dataDir).toBeTruthy();
   });
   it('tamanho mudando adia; extensão não-vídeo é ignorada; subpasta entra', async () => {
@@ -59,42 +63,42 @@ describe('varredura de importar/', () => {
     await scanner.scan();
     writeFileSync(growing, '12');
     await scanner.scan();
-    expect(rows().map((r) => r.path)).toEqual(['importar/sub/b.MP4']);
+    expect((await rows()).map((r) => r.path)).toEqual(['importar/sub/b.MP4']);
     await scanner.scan();
-    expect(rows().map((r) => r.path).sort()).toEqual(['importar/a.mkv', 'importar/sub/b.MP4']);
+    expect((await rows()).map((r) => r.path).sort()).toEqual(['importar/a.mkv', 'importar/sub/b.MP4']);
   });
   it('arquivo vazio não entra', async () => {
     const { scanner, put, rows } = await setup();
     put('importar/vazio.mkv', '');
     await scanner.scan();
     await scanner.scan();
-    expect(rows()).toEqual([]);
+    expect(await rows()).toEqual([]);
   });
   it('arquivo já registrado não duplica e linha de arquivo sumido é removida (só em importar/)', async () => {
     const { scanner, put, rows, db } = await setup();
     const abs = put('importar/a.mkv');
     for (let i = 0; i < 4; i++) await scanner.scan();
-    expect(rows()).toHaveLength(1);
-    db.prepare(`INSERT INTO incoming_files (path, original_name, size, suggestion, created_at, updated_at) VALUES ('incoming/xyz', 'x.mkv', 1, '{}', 'n', 'n')`).run();
+    expect(await rows()).toHaveLength(1);
+    await db.incomingFile.create({ data: { path: 'incoming/xyz', originalName: 'x.mkv', size: 1n, suggestion: {}, createdAt: new Date(), updatedAt: new Date() } });
     rmSync(abs);
     await scanner.scan();
-    expect(rows().map((r) => r.path)).toEqual(['incoming/xyz']);
+    expect((await rows()).map((r) => r.path)).toEqual(['incoming/xyz']);
   });
   it('pasta ilegível é ignorada, as demais entram e a limpeza de linhas sumidas ainda roda', async () => {
     const { scanner, put, rows, db } = await setup();
     put('importar/ok.mkv');
     put('importar/trancada/x.mkv');
-    db.prepare(`INSERT INTO incoming_files (path, original_name, size, suggestion, created_at, updated_at) VALUES ('importar/sumiu.mkv', 's.mkv', 1, '{}', 'n', 'n')`).run();
+    await db.incomingFile.create({ data: { path: 'importar/sumiu.mkv', originalName: 's.mkv', size: 1n, suggestion: {}, createdAt: new Date(), updatedAt: new Date() } });
     ilegiveis.add('trancada');
     await scanner.scan();
     await scanner.scan();
-    expect(rows().map((r) => r.path)).toEqual(['importar/ok.mkv']);
+    expect((await rows()).map((r) => r.path)).toEqual(['importar/ok.mkv']);
   });
   it('arquivo somente-leitura não conta como travado', async () => {
     const { scanner, put, rows } = await setup();
     chmodSync(put('importar/ro.mkv'), 0o444);
     await scanner.scan();
     await scanner.scan();
-    expect(rows().map((r) => r.path)).toEqual(['importar/ro.mkv']);
+    expect((await rows()).map((r) => r.path)).toEqual(['importar/ro.mkv']);
   });
 });

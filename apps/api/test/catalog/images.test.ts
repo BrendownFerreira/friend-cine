@@ -5,19 +5,22 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src/app.js';
 import { imageRoutes } from '../../src/catalog/images.js';
 import { loadConfig } from '../../src/config.js';
-import { openDb } from '../../src/db/index.js';
+import { testDb } from '../db.helpers.js';
 
 let open: Awaited<ReturnType<typeof buildApp>> | undefined;
+let openDb: Awaited<ReturnType<typeof testDb>> | undefined;
 afterEach(async () => {
   await open?.close();
+  await openDb?.$disconnect();
   open = undefined;
+  openDb = undefined;
 });
 
 const make = async (fetchImpl: typeof fetch = vi.fn() as never) => {
   const dataDir = mkdtempSync(path.join(os.tmpdir(), 'fc-'));
   writeFileSync(path.join(dataDir, 'segredo.txt'), 'segredo');
   writeFileSync(path.join(dataDir, 'x.jpg'), 'CONTEUDO_EXTERNO');
-  const app = (open = await buildApp({ config: loadConfig({ DATA_DIR: dataDir, LOG_LEVEL: 'silent' }), db: openDb(':memory:') }));
+  const app = (open = await buildApp({ config: loadConfig({ DATA_DIR: dataDir, LOG_LEVEL: 'silent' }), db: (openDb = await testDb()) }));
   imageRoutes(app, { dataDir, fetch: fetchImpl });
   return { app, dataDir };
 };
