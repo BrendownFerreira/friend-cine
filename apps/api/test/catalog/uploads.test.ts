@@ -171,7 +171,7 @@ describe('upload tus: fim', () => {
     const other = Number(db.prepare(
       `INSERT INTO sources (playable_id, role, slot, path, size, created_at, updated_at) VALUES (?, 'custom', '2160p', 'originals/x/9.mkv', 1, ?, ?)`,
     ).run(playableId, now, now).lastInsertRowid);
-    db.prepare(`UPDATE versions SET state = 'ready', source_id = ? WHERE playable_id = ? AND slot IN ('720p','1080p')`).run(oldId, playableId);
+    db.prepare(`UPDATE versions SET state = 'ready', origin = 'generated', source_id = ? WHERE playable_id = ? AND slot IN ('720p','1080p')`).run(oldId, playableId);
     db.prepare(`UPDATE versions SET state = 'ready', origin = 'custom', source_id = ? WHERE playable_id = ? AND slot = '2160p'`).run(other, playableId);
     const oldPath = `originals/${playableId}/1.mkv`;
     mkdirSync(path.join(dataDir, 'originals', String(playableId)), { recursive: true });

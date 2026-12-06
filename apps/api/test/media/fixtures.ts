@@ -63,3 +63,11 @@ export async function drain(db: Db, queue: { idle(): Promise<void> }, timeoutMs 
     await new Promise((r) => setTimeout(r, 20));
   }
 }
+
+/** H.264 8-bit com tamanho e duração à escolha (preset ultrafast), sem legenda. */
+export function makeClip(dir: string, name: string, width: number, height: number, seconds: number): string {
+  const out = path.join(dir, name);
+  ff(['-f', 'lavfi', '-i', `testsrc2=s=${width}x${height}:r=24:d=${seconds}`, '-f', 'lavfi', '-i', `sine=d=${seconds}`,
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', out]);
+  return out;
+}

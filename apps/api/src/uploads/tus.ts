@@ -123,17 +123,18 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
     const playableId = m.playableId!;
     const old = originalOf(playableId);
     if (!old) throw new AppError('CONFLICT', 'Esse item não tem original para trocar', 409);
+    // lê antes do gancho: cancelar o job de uma posição gerada a desliga, e ela sairia da lista
+    const slots = (db.prepare(
+      `SELECT slot FROM versions WHERE playable_id = ? AND origin = 'generated' AND slot <> 'original' AND state <> 'off'`,
+    ).all(playableId) as { slot: string }[]).map((r) => r.slot);
     // só a fonte trocada: as posições custom das outras fontes seguem
     await hooks.beforeDeleteMedia?.({ playableIds: [], sourceIds: [old.id] });
-    const { newId, slots } = db.transaction(() => {
+    const newId = db.transaction(() => {
       // relê dentro da transação: durante o gancho outra troca pode ter vencido, e o SQLite reaproveita ids (por isso confere o path)
       const current = originalOf(playableId);
       if (!current || current.id !== old.id || current.path !== old.path)
         throw new AppError('CONFLICT', 'A original mudou durante a troca', 409);
-      // as posições ativas ligadas à antiga seguem para a nova; o gatilho do DELETE as desliga
-      const slots = (db.prepare(
-        `SELECT slot FROM versions WHERE playable_id = ? AND source_id = ? AND state <> 'off' AND slot <> 'original'`,
-      ).all(playableId, old.id) as { slot: string }[]).map((r) => r.slot);
+      // as posições geradas ativas seguem para a nova; o gatilho do DELETE as desliga
       if (returnSourceToIncoming(db, dataDir, current) === null)
         app.log.warn({ playableId, sourceId: current.id, path: current.path }, 'Arquivo da original antiga não está no disco; nada voltou à entrada');
       db.prepare('DELETE FROM sources WHERE id = ?').run(old.id);
@@ -143,7 +144,7 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
       const now = new Date().toISOString();
       const up = db.prepare(
         `UPDATE versions SET state = 'queued', source_id = ?, origin = NULL, hls_dir = NULL, error = NULL, updated_at = ?
-          WHERE playable_id = ? AND slot = ?`,
+          WHERE playable_id = ? AND slot = ? AND origin IS NOT 'custom'`,
       );
       for (const slot of ['original', ...slots]) up.run(id, now, playableId, slot);
       recordActivity(db, {
@@ -152,7 +153,7 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
         summary: `Original trocada por "${m.filename}"`,
       });
       moveIn(rel, dest);
-      return { newId: id, slots };
+      return id;
     })();
     try {
       await rm(resolveInside(dataDir, `media/${playableId}/${old.id}`), { recursive: true, force: true });

@@ -422,6 +422,11 @@ export class MediaService {
         if (outcome === 'done') return;
         const src = this.db.prepare('SELECT * FROM sources WHERE id = ?').get(job.target_id) as SourceRow | undefined;
         if (!src) return;
+        // sem análise não há o que regerar: as posições da troca da original não podem ficar `queued`
+        for (const s of (JSON.parse(job.payload ?? '{}') as ProbePayload).reactivate ?? []) {
+          const rv = this.db.prepare('SELECT * FROM versions WHERE playable_id = ? AND slot = ?').get(src.playable_id, s) as VersionRow | undefined;
+          if (rv && rv.origin !== 'custom' && rv.state === 'queued' && rv.source_id === src.id) this.setVersionOff(rv.id);
+        }
         this.db.prepare("UPDATE versions SET state = 'failed', error = ?, updated_at = ? WHERE playable_id = ? AND slot = ?")
           .run(outcome === 'canceled' ? 'Cancelado' : `Falha ao analisar o arquivo: ${error ?? ''}`.trim(), now(),
             src.playable_id, src.role === 'original' ? 'original' : src.slot);
@@ -451,9 +456,14 @@ export class MediaService {
       if (src.role !== 'original') return;
       const allowed = generatableSlots(video.width, video.height);
       for (const s of reactivate) {
-        if (s === 'original' || !allowed.includes(s)) continue;
+        if (s === 'original') continue;
         const rv = this.version(src.playable_id, s);
         if (rv.origin === 'custom') continue;
+        // a fonte nova não comporta a posição: sem job ela ficaria `queued` para sempre
+        if (!allowed.includes(s)) {
+          this.setVersionOff(rv.id);
+          continue;
+        }
         const p: VideoPayload = { slot: s, sourceId: src.id, origin: 'generated' };
         this.setVersionQueued(rv.id, p);
         this.queue.enqueue({ ...base, priority: PRIORITY.manual, kind: 'video', resource: encodeResource, targetType: 'version', targetId: rv.id, payload: p });
