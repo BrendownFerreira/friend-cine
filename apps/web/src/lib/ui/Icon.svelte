@@ -21,6 +21,7 @@
     audio: 'M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v5H4v-5ZM20 14h-3v5h3v-5Z',
     subtitles: 'M4 6h16v12H4V6ZM7.5 11h3M13.5 11h3M7.5 14.5h5M15 14.5h1.5',
     gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2 2M16 16l2 2M18 6l-2 2M8 16l-2 2',
+    upload: 'M12 15V4M7.5 8.5 12 4l4.5 4.5M4 15v4h16v-4',
     cast: 'M4 8V6h16v12h-6M4 12a6 6 0 0 1 6 6M4 16a2 2 0 0 1 2 2',
   } as const;
 

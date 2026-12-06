@@ -88,7 +88,7 @@
       <Button type="button" variant="ghost" onclick={cancel}>Cancelar</Button>
     </div>
   {:else}
-    <Button type="button" icon="manage" data-upload-trigger onclick={() => (confirm ? (asking = true) : pick())}>{label}</Button>
+    <Button type="button" icon="upload" data-upload-trigger onclick={() => (confirm ? (asking = true) : pick())}>{label}</Button>
   {/if}
   {#if message}
     <p class="msg" class:bad={phase === 'error'} role={phase === 'error' ? 'alert' : 'status'}>{message}</p>

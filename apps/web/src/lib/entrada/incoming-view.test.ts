@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fixtures } from '../../mocks/fixtures';
-import { mergeRows, toClassify, toRow, validateRow } from './incoming-view';
+import { matchExisting, mergeRows, toClassify, toRow, validateRow } from './incoming-view';
 
 const base = fixtures.incoming[0]!;
 const withName = (filename: string) => toRow({ ...base, filename });
@@ -64,5 +64,16 @@ describe('mergeRows', () => {
   it('tira as que sumiram do servidor', () => {
     const [a, b] = fixtures.incoming;
     expect(mergeRows([toRow(a!), toRow(b!)], [b!]).map((r) => r.id)).toEqual([b!.id]);
+  });
+});
+
+describe('matchExisting', () => {
+  const titles = [{ id: 3, name: 'Noites de Cobre (SIMULADO)', kind: 'series' as const }];
+  it('escolhe o título existente de mesmo nome, sem acento nem caixa', () => {
+    const row = matchExisting({ ...toRow(base), title: 'noites de cóbre' }, titles);
+    expect(row).toMatchObject({ mode: 'existing', titleId: 3, titleKind: 'series' });
+  });
+  it('mantém título novo quando nada bate', () => {
+    expect(matchExisting({ ...toRow(base), title: 'Outro' }, titles).mode).toBe('new');
   });
 });

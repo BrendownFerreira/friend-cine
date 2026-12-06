@@ -58,6 +58,14 @@ export function toRow(f: IncomingFile): Row {
   };
 }
 
+const norm = (v: string) => v.replace(/\([^)]*\)/g, '').normalize('NFD').replace(/\p{M}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** Se algum título do acervo tem o mesmo nome da sugestão (sem acento, caixa nem observação entre parênteses, como o ano), a linha já vem apontando para ele. */
+export function matchExisting(row: Row, titles: { id: number; name: string; kind: TitleKind }[]): Row {
+  const hit = titles.find((t) => norm(t.name) === norm(row.title));
+  return hit ? { ...row, mode: 'existing', titleId: hit.id, titleKind: hit.kind, title: hit.name } : row;
+}
+
 /** Recarga depois de um envio: linhas conhecidas mantêm a edição, novas entram, as que sumiram saem. */
 export function mergeRows(prev: Row[], items: IncomingFile[]): Row[] {
   const known = new Map(prev.map((r) => [r.id, r]));

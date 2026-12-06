@@ -6,7 +6,7 @@
   import Confirm from '../../lib/editor/Confirm.svelte';
   import DropZone from '../../lib/entrada/DropZone.svelte';
   import IncomingList from '../../lib/entrada/IncomingList.svelte';
-  import { mergeRows, smoothSpeed, toClassify, validateRow, type Row, type UploadItem } from '../../lib/entrada/incoming-view';
+  import { matchExisting, mergeRows, smoothSpeed, toClassify, validateRow, type Row, type UploadItem } from '../../lib/entrada/incoming-view';
   import UploadList from '../../lib/entrada/UploadList.svelte';
   import EmptyState from '../../lib/ui/EmptyState.svelte';
   import ErrorState from '../../lib/ui/ErrorState.svelte';
@@ -28,7 +28,20 @@
   async function load() {
     try {
       const page = await apiCall('listIncoming', { query: { pageSize: 200 } });
+      const known = new Set(rows.map((r) => r.id));
       rows = mergeRows(rows, page.items);
+      // só as linhas novas procuram título igual; a busca que falha deixa a sugestão como está
+      rows = await Promise.all(
+        rows.map(async (r) => {
+          if (known.has(r.id) || !r.title.trim()) return r;
+          try {
+            const { items } = await apiCall('listTitles', { query: { q: r.title, pageSize: 8 } });
+            return matchExisting(r, items);
+          } catch {
+            return r;
+          }
+        }),
+      );
       loadError = '';
     } catch (e) {
       loadError = message(e);

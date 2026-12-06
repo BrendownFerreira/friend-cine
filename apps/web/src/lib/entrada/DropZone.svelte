@@ -41,7 +41,7 @@
     <p>Pode soltar vários arquivos de uma vez, em qualquer parte da página.</p>
   </div>
   <input bind:this={input} class="visually-hidden" type="file" multiple accept="video/*,.mkv" tabindex="-1" aria-hidden="true" data-file-input onchange={chosen} />
-  <Button variant="primary" icon="manage" onclick={() => input?.click()}>Escolher arquivos</Button>
+  <Button variant="primary" icon="upload" onclick={() => input?.click()}>Escolher arquivos</Button>
 </div>
 
 <style>
