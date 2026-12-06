@@ -140,7 +140,7 @@
     confirmBusy = true;
     try {
       const ownerKey = ownerKeyOf(room.id);
-      await apiCall('closeRoom', { params: { id: room.id }, query: ownerKey ? { ownerKey } : {} });
+      await apiCall('closeRoom', { params: { id: room.id }, ...(ownerKey && { body: { ownerKey } }) });
       await goto('/salas?aviso=encerrada');
     } catch (e) {
       confirmError = e instanceof ApiClientError ? e.message : 'Não foi possível encerrar a sala.';

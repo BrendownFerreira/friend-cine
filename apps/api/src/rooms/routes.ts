@@ -65,12 +65,12 @@ export function roomsPlugin(app: FastifyInstance, registry = new RoomRegistry())
       return room;
     });
 
-  api.delete(routes.closeRoom.path, { schema: { params: routes.closeRoom.params, querystring: routes.closeRoom.query, response: { 200: routes.closeRoom.response } } },
+  api.delete(routes.closeRoom.path, { schema: { params: routes.closeRoom.params, body: routes.closeRoom.body, response: { 200: routes.closeRoom.response } } },
     async (req) => {
       const actor = requireActor(req);
       const room = registry.get(req.params.id);
       if (!room) throw notFound();
-      if (!registry.canClose(room.id, req.query.ownerKey)) throw new AppError('FORBIDDEN', 'Só o dono da sala pode encerrar', 403);
+      if (!registry.canClose(room.id, req.body?.ownerKey)) throw new AppError('FORBIDDEN', 'Só o dono da sala pode encerrar', 403);
       registry.close(room.id, 'closed');
       recordActivity(app.db, {
         actor, entity: 'room', entityId: null, action: 'delete', before: room, after: null,

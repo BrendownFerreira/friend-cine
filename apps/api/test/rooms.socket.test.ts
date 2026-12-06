@@ -431,7 +431,8 @@ describe('dono da sala', () => {
     const negado = await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${id}`, headers });
     expect(negado.statusCode).toBe(403);
     expect(negado.json().error.code).toBe('FORBIDDEN');
-    expect((await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${id}?ownerKey=${ownerKey}`, headers })).statusCode).toBe(200);
+    const comChave = await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${id}`, headers, payload: { ownerKey } });
+    expect(comChave.statusCode).toBe(200);
     void dono;
 
     const outra = await create();
