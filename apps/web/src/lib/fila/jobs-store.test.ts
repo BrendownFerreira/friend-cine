@@ -50,5 +50,16 @@ describe('jobs-store', () => {
     store.destroy();
     expect(socket.off).toHaveBeenCalledWith('jobs:progress', expect.any(Function));
     expect(socket.off).toHaveBeenCalledWith('jobs:changed', expect.any(Function));
+    expect(socket.disconnect).toHaveBeenCalled();
+  });
+
+  it('recarrega ao reconectar, mas não na primeira conexão', async () => {
+    const { handlers, load } = setup([job(1)]);
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    handlers.get('connect')?.(undefined);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(load).toHaveBeenCalledTimes(1);
+    handlers.get('connect')?.(undefined);
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
   });
 });

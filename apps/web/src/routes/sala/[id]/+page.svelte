@@ -10,6 +10,7 @@
   import RoomHeader from '../../../lib/sala/RoomHeader.svelte';
   import { createRoomSync, type PlayerAdapter, type RoomSync } from '../../../lib/sala/sync';
   import { connectSocket } from '../../../lib/socket';
+  import { watchState } from '../../../lib/titulo/playable-state';
   import Button from '../../../lib/ui/Button.svelte';
   import EmptyState from '../../../lib/ui/EmptyState.svelte';
   import ErrorState from '../../../lib/ui/ErrorState.svelte';
@@ -38,8 +39,9 @@
   let confirmError = $state('');
   let dialog = $state<HTMLDialogElement>();
   let opener: HTMLElement | null = null;
+  let toggle = $state<HTMLButtonElement>();
 
-  const source = $derived(detail?.sources.find((s) => s.masterUrl) ?? null);
+  const source = $derived(detail && watchState({ originalState: null, versions: detail.versions }).canWatch ? (detail.sources.find((s) => s.masterUrl) ?? null) : null);
   const subtitle = $derived(room ? [room.titleName, room.episodeLabel].filter(Boolean).join(', ') : '');
 
   $effect(() => {
@@ -52,6 +54,12 @@
     const mine = ++seq;
     status = 'loading';
     room = detail = null;
+    // a sala anterior sai por inteiro: o efeito da sincronia destrói a conexão quando sync vira nulo
+    sync = null;
+    members = [];
+    messages = [];
+    meId = undefined;
+    syncError = null;
     try {
       const r = await apiCall('getRoom', { params: { id } });
       const d = await loadPlayable(r.playableId);
@@ -91,10 +99,10 @@
   });
   // a sala acabou: avisa em /salas
   $effect(() => {
-    const m = syncError?.message ?? '';
-    if (/encerrad/i.test(m)) void goto('/salas?aviso=encerrada');
-    else if (/vazia/i.test(m)) void goto('/salas?aviso=vazia');
-    else if (syncError?.code === 'ROOM_NOT_FOUND') status = 'missing';
+    if (syncError?.code === 'ROOM_CLOSED') {
+      const m = syncError.message.toLowerCase();
+      void goto(`/salas?aviso=${m.includes('apagado') ? 'apagado' : m.includes('vazia') ? 'vazia' : 'encerrada'}`);
+    } else if (syncError?.code === 'ROOM_NOT_FOUND') status = 'missing';
   });
 
   async function openConfirm() {
@@ -121,6 +129,17 @@
       confirmBusy = false;
     }
   }
+  // TV: Voltar/Escape com o painel aberto recolhe e devolve o foco ao botão
+  async function closePanel() {
+    panelOpen = false;
+    await tick();
+    toggle?.focus();
+  }
+  const onpanelkey = (e: KeyboardEvent) => {
+    if (!panelOpen || !['Escape', 'BrowserBack', 'GoBack'].includes(e.key)) return;
+    e.preventDefault();
+    void closePanel();
+  };
   $effect(() => {
     dialog?.addEventListener('nav:close', dismiss);
     return () => dialog?.removeEventListener('nav:close', dismiss);
@@ -153,12 +172,13 @@
           <Button href={`/titulo/${detail.title.id}`}>Abrir o título</Button>
         </EmptyState>
       {/if}
-      <button class="toggle" type="button" aria-expanded={panelOpen} aria-controls="painel" onclick={() => (panelOpen = !panelOpen)}>
+      <button class="toggle" type="button" bind:this={toggle} aria-expanded={panelOpen} aria-controls="painel" onclick={() => (panelOpen = !panelOpen)}>
         {panelOpen ? 'Fechar pessoas e chat' : 'Pessoas e chat'}
       </button>
     </div>
 
-    <aside id="painel" class="side" aria-label="Pessoas e chat">
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <aside id="painel" class="side" aria-label="Pessoas e chat" onkeydown={onpanelkey}>
       <div class="tabs" role="tablist" aria-label="Painel da sala">
         <button role="tab" id="t-pessoas" aria-selected={tab === 'pessoas'} aria-controls="p-pessoas" type="button" onclick={() => (tab = 'pessoas')}>Pessoas ({members.length})</button>
         <button role="tab" id="t-chat" aria-selected={tab === 'chat'} aria-controls="p-chat" type="button" onclick={() => (tab = 'chat')}>Chat</button>
@@ -169,7 +189,7 @@
       </div>
       <div class="panel talk" id="p-chat" role="tabpanel" aria-labelledby="t-chat" hidden={tab !== 'chat'}>
         <h2>Chat</h2>
-        <Chat {messages} {meId} onsend={(t) => sync?.sendChat(t)} />
+        <Chat {messages} {meId} disabled={!sync} onsend={(t) => sync?.sendChat(t)} />
       </div>
     </aside>
   </section>
@@ -261,7 +281,7 @@
   .talk {
     display: flex;
     flex-direction: column;
-    height: 380px;
+    flex: 0 0 min(42dvh, 420px);
   }
   .talk :global(.chat) {
     flex: 1;
@@ -324,7 +344,6 @@
       display: block;
     }
     .talk {
-      height: auto;
       border-top: 1px solid var(--line);
     }
     .people {
@@ -342,13 +361,11 @@
   :global(:root[data-tv]) .side {
     display: none;
   }
+  :global(:root[data-tv]) .open {
+    grid-template-columns: minmax(0, 1fr) 440px;
+  }
   :global(:root[data-tv]) .open .side {
     display: grid;
-    position: fixed;
-    inset: var(--header-h) var(--gutter) 16px auto;
-    z-index: 10;
-    width: min(440px, 90vw);
-    box-shadow: 0 24px 64px rgb(0 0 0 / 0.6);
   }
   :global(:root[data-tv]) .toggle {
     display: inline-flex;

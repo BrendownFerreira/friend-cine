@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Job, JobResource } from '@friend-cine/shared';
   import { onDestroy, tick } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { ApiClientError, apiCall } from '../../lib/api';
   import JobRow from '../../lib/fila/JobRow.svelte';
   import { createJobsStore, loadJobs } from '../../lib/fila/jobs-store';
@@ -32,22 +33,31 @@
   let dialog: HTMLDialogElement | undefined = $state();
   let target = $state<Job | null>(null);
   let opener: HTMLElement | null = null;
+  let openerTop = 0;
   let actionError = $state('');
   let busy = $state(false);
-  let retrying = $state<number | null>(null);
+  const retrying = new SvelteSet<number>();
 
   function askCancel(job: Job, from: HTMLElement) {
     target = job;
     opener = from;
+    openerTop = from.getBoundingClientRect().top;
     actionError = '';
     dialog?.showModal();
+  }
+  // o botão sumiu (a tarefa saiu da lista): o foco vai ao botão focável mais próximo de onde ele estava
+  function nearestFocusable(top: number) {
+    const items = [...document.querySelectorAll<HTMLElement>('main a[href], main button:not([disabled])')];
+    const dist = (el: HTMLElement) => Math.abs(el.getBoundingClientRect().top - top);
+    return items.sort((a, b) => dist(a) - dist(b))[0];
   }
   async function closeDialog() {
     dialog?.close();
     target = null;
+    actionError = '';
     await tick();
     if (opener?.isConnected) opener.focus();
-    else document.getElementById('conteudo')?.focus();
+    else nearestFocusable(openerTop)?.focus();
   }
   $effect(() => {
     dialog?.addEventListener('nav:close', closeDialog);
@@ -69,7 +79,7 @@
     }
   }
   async function retry(job: Job) {
-    retrying = job.id;
+    retrying.add(job.id);
     actionError = '';
     try {
       await apiCall('retryJob', { params: { id: job.id } });
@@ -77,12 +87,12 @@
     } catch (e) {
       actionError = message(e);
     } finally {
-      retrying = null;
+      retrying.delete(job.id);
     }
   }
 </script>
 
-<svelte:head><title>Fila, Friend Cine</title></svelte:head>
+<svelte:head><title>Fila | Friend Cine</title></svelte:head>
 
 <div class="page-top page-x wrap">
   <h1>Fila</h1>
@@ -111,7 +121,7 @@
         <h2 id="recentes">Concluídos e falhos recentes</h2>
         {#if recent.length}
           <ul>
-            {#each recent as job (job.id)}<JobRow {job} onretry={retry} retrying={retrying === job.id} />{/each}
+            {#each recent as job (job.id)}<JobRow {job} onretry={retry} retrying={retrying.has(job.id)} />{/each}
           </ul>
         {:else}
           <p class="none">Nada terminou ainda.</p>

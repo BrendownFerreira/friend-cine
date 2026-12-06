@@ -12,7 +12,7 @@
   let error = $state('');
   let attempt = $state(0);
 
-  const notices: Record<string, string> = { encerrada: 'A sala foi encerrada.', vazia: 'A sala ficou vazia e foi encerrada.' };
+  const notices: Record<string, string> = { encerrada: 'A sala foi encerrada.', vazia: 'A sala ficou vazia e foi encerrada.', apagado: 'O vídeo da sala foi apagado.' };
   const notice = $derived(notices[page.url.searchParams.get('aviso') ?? ''] ?? '');
   const people = (n: number) => (n === 0 ? 'Sala vazia' : n === 1 ? '1 pessoa' : `${n} pessoas`);
 
@@ -46,6 +46,7 @@
   {:else}
     <ul class="list">
       {#each rooms as r (r.id)}
+        {@const what = r.episodeLabel ? `${r.titleName}, ${r.episodeLabel}` : r.titleName}
         <li>
           <a class="room" href={`/sala/${encodeURIComponent(r.id)}`}>
             <span class="thumb">
@@ -53,7 +54,7 @@
             </span>
             <span class="info">
               <span class="name">{r.name}</span>
-              <span class="what">{r.episodeLabel ? `${r.titleName}, ${r.episodeLabel}` : r.titleName}</span>
+              <span class="what" title={what}>{what}</span>
               <span class="who"><Icon name="rooms" size={16} />{people(r.memberCount)}</span>
             </span>
             <span class="enter">Entrar</span>

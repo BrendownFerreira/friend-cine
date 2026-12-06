@@ -8,11 +8,15 @@
 
   const kinds = { probe: 'Análise', video: 'Vídeo', audio: 'Áudio', subtitle: 'Legenda', thumbnails: 'Miniaturas', preview: 'Prévia' } as const;
   const states = { queued: 'Na fila', running: 'Processando', done: 'Pronta', failed: 'Falhou', canceled: 'Cancelada' } as const;
+  const remaining = (s: number) => {
+    const t = formatDuration(s);
+    return `${/^1 (s|min|h)$/.test(t) ? 'falta' : 'faltam'} ${t}`;
+  };
   const percent = $derived(Math.round(job.progress * 100));
   const active = $derived(job.state === 'queued' || job.state === 'running');
   const meta = $derived(
     job.state === 'running'
-      ? [kinds[job.kind], job.fps ? `${Math.round(job.fps)} quadros por segundo` : '', job.etaSeconds != null ? `faltam ${formatDuration(job.etaSeconds)}` : ''].filter(Boolean)
+      ? [kinds[job.kind], job.fps ? `${Math.round(job.fps)} quadros por segundo` : '', job.etaSeconds != null ? remaining(job.etaSeconds) : ''].filter(Boolean)
       : job.state === 'queued'
         ? [kinds[job.kind], 'aguardando a vez']
         : [kinds[job.kind], job.finishedAt ? formatRelative(job.finishedAt) : ''].filter(Boolean),

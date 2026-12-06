@@ -2,7 +2,7 @@
   import type { ChatMessage } from '@friend-cine/shared';
   import { tick } from 'svelte';
 
-  let { messages, meId, onsend }: { messages: ChatMessage[]; meId: string | undefined; onsend: (text: string) => void } = $props();
+  let { messages, meId, onsend, disabled = false }: { messages: ChatMessage[]; meId: string | undefined; onsend: (text: string) => void; disabled?: boolean } = $props();
 
   let list = $state<HTMLElement>();
   let text = $state('');
@@ -11,15 +11,16 @@
   const time = (at: number) => new Date(at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   const onscroll = () => list && (stuck = list.scrollHeight - list.scrollTop - list.clientHeight < 48);
 
+  // a biblioteca guarda só as últimas mensagens: o tamanho da lista para de crescer, o id da última não
   $effect(() => {
-    void messages.length;
+    void messages.at(-1)?.id;
     if (stuck) tick().then(() => list?.scrollTo({ top: list.scrollHeight }));
   });
 
   function submit(e: SubmitEvent) {
     e.preventDefault();
     const t = text.trim();
-    if (!t) return;
+    if (!t || disabled) return;
     onsend(t.slice(0, 500));
     text = '';
     stuck = true;
@@ -38,8 +39,8 @@
     {/each}
   </div>
   <form onsubmit={submit}>
-    <input bind:value={text} maxlength="500" placeholder="Escreva uma mensagem" aria-label="Mensagem do chat" autocomplete="off" enterkeyhint="send" />
-    <button type="submit" disabled={!text.trim()}>Enviar</button>
+    <input bind:value={text} {disabled} maxlength="500" placeholder={disabled ? 'Você ainda não entrou na sala' : 'Escreva uma mensagem'} aria-label="Mensagem do chat" autocomplete="off" enterkeyhint="send" />
+    <button type="submit" disabled={disabled || !text.trim()}>Enviar</button>
   </form>
 </div>
 

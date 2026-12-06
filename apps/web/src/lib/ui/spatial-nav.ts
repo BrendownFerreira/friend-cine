@@ -18,21 +18,26 @@ export function spatialNav(root: HTMLElement): () => void {
       return r.width > 0 && r.height > 0 && !el.closest('[inert],[hidden]');
     });
 
-  // vizinho na direção: o centro cai no semiplano e vence quem tem menor distância (eixo cruzado pesa mais)
+  // vizinho na direção: o centro cai no semiplano e vence quem tem menor distância (eixo cruzado pesa mais);
+  // quem divide a faixa do eixo cruzado com a origem (mesma coluna ou linha) tem preferência sobre quem não divide
   function neighbor(from: HTMLElement, key: string, scope: ParentNode, skip?: Element): HTMLElement | undefined {
-    const a = center(from.getBoundingClientRect());
+    const fr = from.getBoundingClientRect();
+    const a = center(fr);
     const horizontal = key === 'ArrowLeft' || key === 'ArrowRight';
     const sign = key === 'ArrowRight' || key === 'ArrowDown' ? 1 : -1;
     let best: HTMLElement | undefined;
     let bestScore = Infinity;
+    let bestShares = false;
     for (const el of focusables(scope)) {
       if (el === from || skip?.contains(el)) continue;
-      const b = center(el.getBoundingClientRect());
+      const er = el.getBoundingClientRect();
+      const b = center(er);
       const main = (horizontal ? b.x - a.x : b.y - a.y) * sign;
       const cross = Math.abs(horizontal ? b.y - a.y : b.x - a.x);
       if (main <= 0) continue;
-      const score = main + cross * 3;
-      if (score < bestScore) [best, bestScore] = [el, score];
+      const shares = horizontal ? er.top < fr.bottom && er.bottom > fr.top : er.left < fr.right && er.right > fr.left;
+      const score = main + cross * (shares ? 1 : 3); // na mesma faixa o desvio lateral pesa pouco: vence a fileira mais próxima
+      if ((shares && !bestShares) || (shares === bestShares && score < bestScore)) [best, bestScore, bestShares] = [el, score, shares];
     }
     return best;
   }

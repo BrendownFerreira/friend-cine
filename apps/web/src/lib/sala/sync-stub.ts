@@ -35,17 +35,27 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
   const snapshot = (): SyncState => ({ playing: !player.isPaused(), position: player.getTime(), at: Date.now(), rate: 1, waitingFor: [], offsetMs: 0, drift: 0 });
   const state = writable(snapshot());
   const chat = writable<ChatMessage[]>([]);
+  const error = writable<SyncError | null>(null);
   const offs = (['play', 'pause', 'seeked'] as const).map((e) => player.on(e, () => state.set(snapshot())));
   return {
     state,
     members: writable([self]),
     chat,
     me: writable(self),
-    error: writable(null),
-    play: () => void player.play(),
+    error,
+    // autoplay bloqueado vira erro visível, como na biblioteca real
+    play: () =>
+      void (async () => player.play())().catch((e: unknown) => {
+        if ((e as { name?: string } | null)?.name === 'NotAllowedError') error.set({ code: 'AUTOPLAY_BLOCKED', message: 'O navegador bloqueou a reprodução automática. Clique em play para acompanhar a sala.' });
+      }),
     pause: () => player.pause(),
     seek: (t) => player.seek(t),
-    sendChat: (text) => chat.update((m) => [...m, { id: `${Date.now()}-${m.length}`, memberId: self.id, nickname, text, at: Date.now() }]),
+    // roteiro de testes: "/erro CODIGO mensagem" emite um erro de sala, como o servidor faria
+    sendChat: (text) => {
+      const sim = /^\/erro (\S+) (.+)$/.exec(text);
+      if (sim) return error.set({ code: sim[1]!, message: sim[2]! });
+      chat.update((m) => [...m, { id: `${Date.now()}-${m.length}`, memberId: self.id, nickname, text, at: Date.now() }]);
+    },
     destroy: () => offs.forEach((off) => off()),
   };
 }

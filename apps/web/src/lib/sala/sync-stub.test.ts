@@ -31,6 +31,7 @@ function fakePlayer() {
 
 const socket = {} as Socket;
 
+// Deixa de valer quando sync.ts passar a re-exportar a biblioteca real (lib/sync).
 describe('sincronia local (stub)', () => {
   it('play() toca o player e o estado passa a playing', () => {
     const { player } = fakePlayer();

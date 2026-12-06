@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { Activity } from '@friend-cine/shared';
   import Icon from '../ui/Icon.svelte';
-  import { formatRelative } from '../ui/format';
   import { sentence } from './activity-view';
   import DiffView from './DiffView.svelte';
 
@@ -17,7 +16,7 @@
       <p class="what">{sentence(item)}</p>
       <p class="sum">{item.summary}</p>
     </div>
-    <time datetime={item.at} title={new Date(item.at).toLocaleString('pt-BR')}>{time}, {formatRelative(item.at)}</time>
+    <time datetime={item.at} title={new Date(item.at).toLocaleString('pt-BR')}>{time}</time>
   </div>
   {#if hasDiff}
     <button type="button" class="toggle" aria-expanded={open} aria-controls="diff-{item.id}" onclick={() => (open = !open)}>

@@ -37,6 +37,37 @@ describe('spatialNav', () => {
     expect(document.activeElement).toBe(btn[2]);
   });
 
+  it('ArrowDown prefere quem divide a faixa horizontal, mesmo mais longe', () => {
+    const rect = (left: number, top: number, width: number) => () => ({ left, top, width, height: 40, right: left + width, bottom: top + 40, x: left, y: top, toJSON: () => ({}) });
+    // origem larga no alto; um botão curto logo abaixo, fora da faixa; a fileira certa mais abaixo
+    const from = document.createElement('button');
+    const near = document.createElement('button');
+    const row = document.createElement('button');
+    from.getBoundingClientRect = rect(0, 200, 300);
+    near.getBoundingClientRect = rect(310, 250, 60);
+    row.getBoundingClientRect = rect(20, 900, 100);
+    root.append(from, near, row);
+    from.focus();
+    press('ArrowDown');
+    expect(document.activeElement).toBe(row);
+    [from, near, row].forEach((b) => b.remove());
+  });
+
+  it('ArrowDown entre quem divide a faixa vai à fileira mais próxima, não à mais alinhada', () => {
+    const rect = (left: number, top: number, width: number) => () => ({ left, top, width, height: 40, right: left + width, bottom: top + 40, x: left, y: top, toJSON: () => ({}) });
+    const from = document.createElement('button');
+    const near = document.createElement('button');
+    const far = document.createElement('button');
+    from.getBoundingClientRect = rect(0, 200, 300);
+    near.getBoundingClientRect = rect(280, 300, 100);
+    far.getBoundingClientRect = rect(100, 700, 100);
+    root.append(from, near, far);
+    from.focus();
+    press('ArrowDown');
+    expect(document.activeElement).toBe(near);
+    [from, near, far].forEach((b) => b.remove());
+  });
+
   it('ArrowLeft no primeiro não sai da grade', () => {
     press('ArrowLeft');
     expect(document.activeElement).toBe(btn[0]);

@@ -44,6 +44,10 @@ export function createJobsStore({ socket, load }: { socket: JobsSocket; load: ()
   const onChanged = () => void reload();
   socket.on('jobs:progress', onProgress);
   socket.on('jobs:changed', onChanged);
+  // reconexão: o que mudou enquanto caiu não chegou; a primeira conexão já é coberta pela carga inicial
+  let seen = !!socket.connected;
+  const onConnect = () => (seen ? void reload() : (seen = true));
+  socket.on('connect', onConnect);
   void reload();
 
   return {
@@ -55,6 +59,8 @@ export function createJobsStore({ socket, load }: { socket: JobsSocket; load: ()
       dead = true;
       socket.off('jobs:progress', onProgress);
       socket.off('jobs:changed', onChanged);
+      socket.off('connect', onConnect);
+      socket.disconnect();
     },
   };
 }

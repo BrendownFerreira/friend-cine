@@ -27,7 +27,9 @@
   $effect(() => {
     if (target) opener = target.opener;
   });
+  let run = 0; // Cancelar durante a criação invalida a tentativa: a resposta não navega
   async function close() {
+    run++;
     onclose();
     await tick();
     opener?.focus();
@@ -44,6 +46,7 @@
     if (!trimmed) return void (error = 'Dê um nome à sala.');
     busy = true;
     error = '';
+    const mine = ++run;
     let id: string;
     try {
       id = (await apiCall('createRoom', { body: { playableId: target.playableId, name: trimmed } })).id;
@@ -52,6 +55,7 @@
       busy = false;
       return;
     }
+    if (mine !== run) return; // a sala foi criada e fica na lista de Salas
     await goto(`/sala/${encodeURIComponent(id)}`).catch(() => {
       error = 'A sala foi criada, mas não foi possível abri-la. Ela está na lista de Salas.';
       busy = false;

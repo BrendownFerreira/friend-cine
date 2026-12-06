@@ -1,7 +1,7 @@
 import type { Socket } from 'socket.io-client';
 import { connectSocket } from './socket';
 
-export type JobsSocket = Pick<Socket, 'on' | 'off' | 'emit' | 'disconnect'>;
+export type JobsSocket = Pick<Socket, 'on' | 'off' | 'emit' | 'disconnect' | 'connected'>;
 
 let mock: JobsSocket | undefined;
 /** Chamado só pelo modo mock (hooks.client.ts); o build de produção nunca o chama. */

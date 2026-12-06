@@ -6,6 +6,7 @@
   import { ApiClientError, apiCall } from '../../lib/api';
   import ActivityItem from '../../lib/atividade/ActivityItem.svelte';
   import { entityNames, groupByDay } from '../../lib/atividade/activity-view';
+  import Select from '../../lib/catalogo/Select.svelte';
   import Button from '../../lib/ui/Button.svelte';
   import EmptyState from '../../lib/ui/EmptyState.svelte';
   import ErrorState from '../../lib/ui/ErrorState.svelte';
@@ -28,12 +29,13 @@
 
   async function fetchPage(n: number) {
     const mine = ++seq;
+    errorText = '';
     if (n === 1) status = 'loading';
     else more = true;
     try {
       const r = await apiCall('listActivity', { query: { page: n, pageSize: PAGE_SIZE, entity, actor } });
       if (mine !== seq) return;
-      items = n === 1 ? r.items : [...items, ...r.items];
+      items = n === 1 ? r.items : [...items, ...r.items.filter((a) => !items.some((i) => i.id === a.id))];
       total = r.total;
       people = [...new Set([...people, ...r.items.map((a) => a.actor), ...(actor ? [actor] : [])])].sort((a, b) => a.localeCompare(b, 'pt-BR'));
       status = 'ready';
@@ -56,31 +58,27 @@
     else url.searchParams.delete(key);
     void goto(url, { replace: true, reset: false });
   }
+  const entityOptions = ActivityEntity.options;
+  const entityLabel = (o: ActivityEntity) => entityNames[o].charAt(0).toLocaleUpperCase('pt-BR') + entityNames[o].slice(1);
   const clear = () => goto(page.url.pathname, { replace: true, reset: false });
   const groups = $derived(groupByDay(items));
 </script>
 
-<svelte:head><title>Atividade, Friend Cine</title></svelte:head>
+<svelte:head><title>Atividade | Friend Cine</title></svelte:head>
 
 <div class="page-top page-x wrap">
   <h1>Atividade</h1>
   <p class="lede">Quem mudou o quê, do mais recente para o mais antigo.</p>
 
   <div class="filters">
-    <label>
-      Tipo
-      <select value={entity ?? ''} onchange={(e) => setFilter('tipo', e.currentTarget.value)}>
-        <option value="">Tudo</option>
-        {#each ActivityEntity.options as o (o)}<option value={o}>{entityNames[o].charAt(0).toLocaleUpperCase('pt-BR') + entityNames[o].slice(1)}</option>{/each}
-      </select>
-    </label>
-    <label>
-      Pessoa
-      <select value={actor ?? ''} onchange={(e) => setFilter('pessoa', e.currentTarget.value)}>
-        <option value="">Todas</option>
-        {#each people as p (p)}<option value={p}>{p}</option>{/each}
-      </select>
-    </label>
+    <div class="field">
+      <span aria-hidden="true">Tipo</span>
+      <Select label="Tipo" value={entity ? entityLabel(entity) : ''} allLabel="Tudo" options={entityOptions.map(entityLabel)} onchange={(v) => setFilter('tipo', entityOptions.find((o) => entityLabel(o) === v) ?? '')} />
+    </div>
+    <div class="field">
+      <span aria-hidden="true">Pessoa</span>
+      <Select label="Pessoa" value={actor ?? ''} allLabel="Todas" options={people} onchange={(v) => setFilter('pessoa', v)} />
+    </div>
     {#if filtered}<Button variant="ghost" onclick={clear}>Limpar filtros</Button>{/if}
   </div>
 
@@ -131,25 +129,12 @@
     gap: 12px 16px;
     margin-bottom: 24px;
   }
-  label {
+  .field {
     display: grid;
     gap: 4px;
+    min-width: 180px;
     color: var(--muted);
     font-size: var(--text-sm);
-  }
-  select {
-    min-width: 180px;
-    min-height: var(--tap);
-    padding: 0 12px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--raised);
-    color: var(--text);
-    font-size: var(--text-md);
-  }
-  select:focus-visible {
-    outline-offset: 0;
-    border-color: var(--accent);
   }
   section {
     margin-top: 28px;

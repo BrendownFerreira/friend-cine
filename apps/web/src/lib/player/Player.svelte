@@ -846,6 +846,7 @@
   .ic {
     display: grid;
     place-items: center;
+    flex: none; /* a fileira estreita não encolhe o alvo de toque */
     width: var(--tap);
     height: var(--tap);
     padding: 0;
@@ -868,6 +869,7 @@
   }
   .vol input {
     width: 84px;
+    height: 24px; /* área de toque do controle */
     accent-color: var(--accent);
   }
   @media (hover: none), (max-width: 620px) {

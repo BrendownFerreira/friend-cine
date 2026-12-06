@@ -148,7 +148,7 @@
       </div>
       <div class="body">
         {#if title.overview}<p class="overview">{title.overview}</p>{/if}
-        {#if !isEpisodic}
+        {#if !isEpisodic && (moviePlayable || title.kind === 'movie' || title.kind === 'other')}
           <div class="actions">
             <Button variant="primary" icon="play" disabled={!movieWatch.canWatch} onclick={(e) => watchMovie(e.currentTarget as HTMLElement)}>Assistir junto</Button>
             {#if movieWatch.reason}<p class="why" role="status">{movieWatch.reason}</p>{/if}
