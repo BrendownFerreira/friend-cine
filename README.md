@@ -65,17 +65,19 @@ Por padrão o Friend Cine usa um SQLite em `DATA_DIR/fcine.db`, sem nada para in
 usuário e preencha o `.env` (`DB_DRIVER=mysql` e as chaves `DB_*`):
 
 ```sql
-CREATE DATABASE fcine CHARACTER SET utf8mb4;
+CREATE DATABASE IF NOT EXISTS fcine CHARACTER SET utf8mb4;
 CREATE USER 'fcine'@'%' IDENTIFIED BY 'troque-esta-senha';
 GRANT ALL ON fcine.* TO 'fcine'@'%';
 -- só para quem desenvolve: rascunho do "prisma migrate dev" e banco do "npm run test:mysql"
-CREATE DATABASE fcine_shadow CHARACTER SET utf8mb4;
-CREATE DATABASE fcine_test CHARACTER SET utf8mb4;
+CREATE DATABASE IF NOT EXISTS fcine_shadow CHARACTER SET utf8mb4;
+CREATE DATABASE IF NOT EXISTS fcine_test CHARACTER SET utf8mb4;
 GRANT ALL ON fcine_shadow.* TO 'fcine'@'%';
 GRANT ALL ON fcine_test.* TO 'fcine'@'%';
 ```
 
-As migrações rodam sozinhas na inicialização (leva alguns segundos; a API avisa "Preparando o banco de dados").
+As migrações rodam sozinhas na inicialização (leva alguns segundos; a API avisa "Preparando o banco de dados"). Se elas falharem com o
+erro 1419 (CREATE TRIGGER com o log binário ligado e o usuário sem SUPER), ligue `log_bin_trust_function_creators=1` no servidor
+ou dê ao usuário o privilégio SUPER.
 
 - **Uma API por banco**: duas instâncias do Friend Cine apontadas para o mesmo banco não são suportadas.
 - **Versões**: as migrações foram testadas no MariaDB 12.2 e usam a collation `utf8mb4_nopad_bin`, que só existe no MariaDB;

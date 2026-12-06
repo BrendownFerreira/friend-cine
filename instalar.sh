@@ -210,6 +210,7 @@ rodar npm ci
 echo
 echo "=== Montando o aplicativo ==="
 rodar npm run build
+if [ "$SIMULAR" = 0 ]; then touch node_modules/.fcine-montado; fi
 
 relatar_ffmpeg
 

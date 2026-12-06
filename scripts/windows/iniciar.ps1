@@ -13,15 +13,23 @@ try {
   }
 
   $saidas = 'packages\shared\dist\index.js', 'apps\web\build\index.html', 'apps\api\dist\index.js'
-  # atualização do app (git pull): dependências novas pedem npm install e uma montagem nova
-  $mexeuNoLock = (Test-Path -LiteralPath 'apps\api\dist\index.js') -and (Test-Path -LiteralPath 'package-lock.json') -and
-    ((Get-Item -LiteralPath 'package-lock.json').LastWriteTime -gt (Get-Item -LiteralPath 'apps\api\dist\index.js').LastWriteTime)
-  if ($mexeuNoLock -and (Test-Path -LiteralPath 'node_modules')) {
-    Invoke-Passo 'Atualizando dependências' npm @('install') -DryRun:$DryRun
+  # Atualização do app (git pull): se o package-lock.json é mais novo que o selo da última montagem (ou não há selo),
+  # reinstala e remonta uma vez. O selo é do início/instalador, não do dist: o tsc não reescreve o que não mudou.
+  $selo = 'node_modules\.fcine-montado'
+  $atualizar = (Test-Path -LiteralPath 'node_modules') -and (Test-Path -LiteralPath 'apps\api\dist\index.js') -and (Test-Path -LiteralPath 'package-lock.json') -and
+    (-not (Test-Path -LiteralPath $selo) -or ((Get-Item -LiteralPath 'package-lock.json').LastWriteTime -gt (Get-Item -LiteralPath $selo).LastWriteTime))
+  $montou = $false
+  if ($atualizar) {
+    Invoke-Passo 'Atualizando dependências' npm @('ci') -DryRun:$DryRun
     Invoke-Passo 'Montando o aplicativo (versão nova)' npm @('run', 'build') -DryRun:$DryRun
+    $montou = $true
   }
   elseif ($saidas | Where-Object { -not (Test-Path -LiteralPath $_) }) {
     Invoke-Passo 'Montando o aplicativo (só na primeira vez)' npm @('run', 'build') -DryRun:$DryRun
+    $montou = $true
+  }
+  if ($montou -and -not $DryRun -and (Test-Path -LiteralPath 'node_modules')) {
+    [IO.File]::WriteAllText((Join-Path (Resolve-Path -LiteralPath 'node_modules').Path '.fcine-montado'), '')
   }
 
   $porta = $env:PORT

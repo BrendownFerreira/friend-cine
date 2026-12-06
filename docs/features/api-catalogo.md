@@ -74,10 +74,10 @@ ocupada), o arquivo vira item de entrada em vez de se perder.
 - Caminhos no banco são relativos com `/`: fontes e entrada a `DATA_DIR`, imagens a `DATA_DIR/images`. Todo caminho vindo de
   entrada ou do banco que é escrito, movido ou apagado passa por `resolveInside` (recusa `..`, absoluto e a própria base);
   `/images/*` tem checagem equivalente própria. A atividade não grava caminhos de disco.
-- O banco é o Prisma sobre MariaDB/MySQL ou SQLite (`DB_DRIVER`; ver README). No SQLite ids apagados podem ser reaproveitados (no MariaDB não): o destino `originals/<p>/<s>.<ext>` ganha `-2`, `-3`… se já existir (um arquivo devolvido
-  à entrada pode estar lá).
+- O banco é o Prisma sobre MariaDB/MySQL ou SQLite (`DB_DRIVER`; ver README). O banco antigo (`friend-cine.db`) reaproveitava ids apagados; os de hoje não se repetem, mas arquivos daquela época podem
+  estar no disco, então o destino `originals/<p>/<s>.<ext>` ganha `-2`, `-3`… se já existir (um arquivo devolvido à entrada também pode estar lá).
 - Cache do TMDB em memória (24 h, 500 entradas); imagens em disco.
-- Nome repetido (temporada, episódio, arquivo da entrada) vira 409 nos dois bancos, vindo do erro `P2002` do Prisma.
+- Episódio repetido na temporada e caminho repetido na entrada viram 409 nos dois bancos, vindo do erro `P2002` do Prisma (a varredura da pasta engole o `P2002` do caminho repetido).
 
 ## Testes
 

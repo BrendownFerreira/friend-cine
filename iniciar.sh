@@ -27,15 +27,18 @@ if [ ! -d node_modules ]; then
   fi
 fi
 
-# atualização do app (git pull): dependências novas pedem npm install e uma montagem nova
-if [ -d node_modules ] && [ -f apps/api/dist/index.js ] && [ package-lock.json -nt apps/api/dist/index.js ]; then
+# Atualização do app (git pull): se o package-lock.json é mais novo que o selo da última montagem (ou não há selo),
+# reinstala e remonta uma vez. O selo é do início/instalador, não do dist: o tsc não reescreve o que não mudou.
+selo=node_modules/.fcine-montado
+if [ -d node_modules ] && [ -f apps/api/dist/index.js ] && [ -f package-lock.json ] && { [ ! -f "$selo" ] || [ package-lock.json -nt "$selo" ]; }; then
   echo "=== Atualizando dependências ==="
   if [ "$SIMULAR" = 1 ]; then
-    echo "[simulação] npm install"
+    echo "[simulação] npm ci"
     echo "[simulação] npm run build"
   else
-    npm install
+    npm ci
     npm run build
+    touch "$selo"
   fi
 elif [ ! -f packages/shared/dist/index.js ] || [ ! -f apps/web/build/index.html ] || [ ! -f apps/api/dist/index.js ]; then
   echo "=== Montando o aplicativo (só na primeira vez) ==="
@@ -43,6 +46,7 @@ elif [ ! -f packages/shared/dist/index.js ] || [ ! -f apps/web/build/index.html 
     echo "[simulação] npm run build"
   else
     npm run build
+    [ -d node_modules ] && touch "$selo"
   fi
 fi
 

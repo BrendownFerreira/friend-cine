@@ -73,12 +73,32 @@ espera "$s" "ufw allow"
 s="$(rodar "$temp/mac:$temp/pronto" iniciar.sh)"
 espera "$s" "macOS perguntar"
 
-# package-lock.json mais novo que a última montagem: reinstala e remonta
-if [ -f apps/api/dist/index.js ] && [ -d node_modules ]; then
-  touch package-lock.json
-  s="$(rodar "$temp/apt-get:$temp/pronto" iniciar.sh)"
-  espera "$s" "Atualizando dependências"
-  espera "$s" "[simulação] npm install"
+# Atualização do app: árvore falsa (cópia dos scripts, sem tocar no repositório real).
+# O package-lock.json mais novo que o selo node_modules/.fcine-montado (ou sem selo) reinstala e remonta uma vez.
+arv="$temp/arv"
+mkdir -p "$arv/scripts/unix" "$arv/node_modules" "$arv/apps/api/dist" "$arv/apps/web/build" "$arv/packages/shared/dist"
+cp iniciar.sh "$arv/iniciar.sh"
+cp scripts/unix/comum.sh "$arv/scripts/unix/comum.sh"
+: >"$arv/apps/api/dist/index.js"
+: >"$arv/apps/web/build/index.html"
+: >"$arv/packages/shared/dist/index.js"
+: >"$arv/package-lock.json"
+touch -t 202501010000 "$arv/package-lock.json"
+
+s="$(rodar "$temp/apt-get:$temp/pronto" "$arv/iniciar.sh")"
+espera "$s" "Atualizando dependências"
+espera "$s" "[simulação] npm ci"
+
+touch -t 202502010000 "$arv/node_modules/.fcine-montado"
+s="$(rodar "$temp/apt-get:$temp/pronto" "$arv/iniciar.sh")"
+if grep -qF "Atualizando dependências" <<<"$s"; then
+  echo "FALHOU: reinstalou com o lock mais velho que o selo" >&2
+  exit 1
 fi
+espera "$s" "[simulação] npm start"
+
+touch -t 202503010000 "$arv/package-lock.json"
+s="$(rodar "$temp/apt-get:$temp/pronto" "$arv/iniciar.sh")"
+espera "$s" "Atualizando dependências"
 
 echo "Instaladores .sh: ok"

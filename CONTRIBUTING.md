@@ -18,9 +18,10 @@
 - **Idioma**: textos da interface, mensagens de erro, logs e comentários em português do Brasil; código e identificadores em inglês.
 - **Caminhos**: o banco guarda caminhos relativos ao `DATA_DIR`; a API só expõe URLs (`/media`, `/images`), nunca caminho de disco.
 - **Banco**: o esquema é `apps/api/prisma/schema.prisma` (escrito para MySQL). Depois de editá-lo, rode `npm run db:gerar` (deriva o
-  esquema do SQLite) e crie a migração para **os dois** bancos (`prisma migrate dev` com cada `prisma.*.config.ts`, ou `prisma migrate diff`).
-  Migração já publicada não se edita. As regras escritas à mão (CHECKs, gatilhos, colunas geradas e índices únicos parciais,
-  collations binárias) o Prisma não conhece: o `migrate dev` vai propor apagá-las. Revise cada `migration.sql` gerado e mantenha essas regras.
+  esquema do SQLite) e crie a migração para **os dois** bancos: a do MySQL com `npm run db:migracao -- <nome>` (usa `DB_SHADOW_NAME`
+  como banco de rascunho; cria sem aplicar) e a do SQLite com `prisma migrate dev` ou `prisma migrate diff` pelo `prisma.sqlite.config.ts`.
+  Migração já publicada não se edita. As regras escritas à mão (colunas geradas, índices únicos parciais e collations binárias) o
+  Prisma não conhece: o `migrate dev` vai propor apagá-las. Revise cada `migration.sql` gerado e mantenha essas regras (e os CHECKs e gatilhos).
   `npm run test:mysql` roda a suíte da API no MariaDB (exige `DB_TEST_NAME`).
 - **Commits**: mensagens no formato `tipo(escopo): descrição` (`feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `style`).
 

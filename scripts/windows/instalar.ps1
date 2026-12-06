@@ -57,6 +57,7 @@ try {
 
   Invoke-Passo 'Instalando dependências (feche o Friend Cine se ele estiver aberto)' npm @('ci') -DryRun:$DryRun
   Invoke-Passo 'Montando o aplicativo' npm @('run', 'build') -DryRun:$DryRun
+  if (-not $DryRun) { [IO.File]::WriteAllText((Join-Path (Resolve-Path -LiteralPath 'node_modules').Path '.fcine-montado'), '') }
 
   Write-Host ''
   Write-Host '=== FFmpeg ===' -ForegroundColor Cyan
