@@ -14,6 +14,12 @@ export function watchState({ originalState, versions = [] }: Input): { canWatch:
   return { canWatch: false, reason: NO_READY_VERSION };
 }
 
+/** Fonte que a sala toca: a original se ela tem master; senão a primeira com master (a API zera o `masterUrl` sem versão pronta). */
+export function pickRoomSource<S extends { role: string; masterUrl: string | null }>(sources: S[]): (S & { masterUrl: string }) | null {
+  const withMaster = sources.filter((s): s is S & { masterUrl: string } => s.masterUrl !== null);
+  return withMaster.find((s) => s.role === 'original') ?? withMaster[0] ?? null;
+}
+
 /** "Original pronto", "1080p em preparo"; versão desligada não aparece. */
 export function versionLabel(slot: Slot, state: VersionState): string | null {
   const words: Record<VersionState, string | null> = { off: null, queued: 'em preparo', processing: 'em preparo', ready: 'pronto', failed: 'falhou' };

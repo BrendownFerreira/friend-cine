@@ -10,7 +10,7 @@
   import RoomHeader from '../../../lib/sala/RoomHeader.svelte';
   import { createRoomSync, type PlayerAdapter, type RoomSync, type SyncState } from '../../../lib/sala/sync';
   import { connectSocket } from '../../../lib/socket';
-  import { watchState } from '../../../lib/titulo/playable-state';
+  import { pickRoomSource } from '../../../lib/titulo/playable-state';
   import Button from '../../../lib/ui/Button.svelte';
   import EmptyState from '../../../lib/ui/EmptyState.svelte';
   import ErrorState from '../../../lib/ui/ErrorState.svelte';
@@ -43,7 +43,7 @@
   let opener: HTMLElement | null = null;
   let toggle = $state<HTMLButtonElement>();
 
-  const source = $derived(detail && watchState({ originalState: null, versions: detail.versions }).canWatch ? ((detail.sources.find((s) => s.role === 'original' && s.masterUrl) ?? detail.sources.find((s) => s.masterUrl)) ?? null) : null);
+  const source = $derived(detail ? pickRoomSource(detail.sources) : null);
   // desvio abaixo do limiar do desenho (0,25 s) é sincronia; acima, a biblioteca está acertando o passo
   const syncLevel = $derived(!syncState ? null : syncState.playing && decideCorrection(syncState.drift).action !== 'none' ? 'adjusting' : 'ok');
   const waiting = $derived.by(() => {

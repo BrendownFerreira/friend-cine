@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { versionLabel, watchState } from './playable-state';
+import { pickRoomSource, versionLabel, watchState } from './playable-state';
 
 describe('watchState', () => {
   it('sem nenhuma versão pronta não deixa assistir', () => {
@@ -25,5 +25,20 @@ describe('versionLabel', () => {
     expect(versionLabel('360p', 'queued')).toBe('360p em preparo');
     expect(versionLabel('720p', 'failed')).toBe('720p falhou');
     expect(versionLabel('2160p', 'off')).toBeNull();
+  });
+});
+
+describe('pickRoomSource', () => {
+  const orig = { role: 'original', masterUrl: '/o.m3u8' };
+  const custom = { role: 'custom', masterUrl: '/c.m3u8' };
+  it('prefere a original quando ela tem master', () => {
+    expect(pickRoomSource([custom, orig])).toBe(orig);
+  });
+  it('só com uma versão custom pronta toca a custom (o master da original daria 404)', () => {
+    expect(pickRoomSource([{ role: 'original', masterUrl: null }, custom])).toBe(custom);
+  });
+  it('sem nenhum master não há o que tocar', () => {
+    expect(pickRoomSource([{ role: 'original', masterUrl: null }])).toBeNull();
+    expect(pickRoomSource([])).toBeNull();
   });
 });

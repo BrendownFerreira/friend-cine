@@ -2,11 +2,12 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/app.js';
 import { loadConfig } from '../../src/config.js';
 import { openDb, type Db } from '../../src/db/index.js';
 import { mediaPlugin } from '../../src/media/plugin.js';
-import { createMedia } from '../../src/media/service.js';
+import { createMedia, type MediaService } from '../../src/media/service.js';
 
 export const tempDir = () => mkdtempSync(path.join(tmpdir(), 'friend-cine-midia-'));
 
@@ -77,9 +78,9 @@ export function makeClip(dir: string, name: string, width: number, height: numbe
 }
 
 /** Banco em memória, mídia (codificador CPU) e app com o plugin; `close()` apaga a pasta temporária. */
-export async function setupMedia() {
+export async function setupMedia(): Promise<{ dir: string; db: Db; media: MediaService; app: FastifyInstance; close(): Promise<void> }> {
   const dir = tempDir();
-  const db = openDb(':memory:');
+  const db: Db = openDb(':memory:');
   const config = loadConfig({ DATA_DIR: path.join(dir, 'data'), LOG_LEVEL: 'silent', HW_ENCODER: 'cpu' });
   const media = createMedia({ db, config, encoder: 'cpu' });
   const app = await buildApp({ config, db });

@@ -101,7 +101,8 @@ export const PlayableDetailSchema = z.object({
   title: TitleSchema,
   sources: z.array(
     SourceBase.extend({
-      masterUrl: z.string(),
+      /** nulo quando nenhuma versão pronta usa esta fonte (o master dá 404) */
+      masterUrl: z.string().nullable(),
       /** .vtt do sprite da barra; nulo até ser gerado */
       thumbsUrl: z.string().nullable(),
       previewUrl: z.string().nullable(),

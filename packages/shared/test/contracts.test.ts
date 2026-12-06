@@ -126,5 +126,7 @@ describe('contratos', () => {
     expect(item.safeParse(src).success).toBe(true);
     expect(item.safeParse({ ...src, thumbsUrl: null, previewUrl: null }).success).toBe(true);
     expect(item.safeParse({ ...src, thumbsUrl: undefined }).success).toBe(false);
+    // sem versão pronta usando a fonte, o master dela não existe
+    expect(item.safeParse({ ...src, masterUrl: null }).success).toBe(true);
   });
 });

@@ -294,6 +294,10 @@ export class MediaService {
     const original = sources.find((s) => s.role === 'original');
     const ids = sources.map((s) => s.id);
     const inIds = ids.length ? ids.join(',') : 'NULL'; // ids inteiros vindos do banco
+    // mesma condição do master(): sem versão pronta a URL daria 404
+    const playing = new Set((this.db.prepare(
+      "SELECT DISTINCT source_id FROM versions WHERE playable_id = ? AND state = 'ready' AND hls_dir IS NOT NULL",
+    ).all(id) as { source_id: number }[]).map((r) => r.source_id));
     return {
       playable: { id: p.id, titleId: p.title_id, episodeId: p.episode_id, createdAt: p.created_at, updatedAt: p.updated_at },
       title: {
@@ -310,7 +314,7 @@ export class MediaService {
         id: s.id, playableId: s.playable_id, role: s.role, slot: s.slot, size: s.size,
         probe: s.probe ? (JSON.parse(s.probe) as unknown) : null, duration: s.duration, videoCodec: s.video_codec,
         width: s.width, height: s.height, pixFmt: s.pix_fmt, hdr: bool(s.hdr), createdAt: s.created_at, updatedAt: s.updated_at,
-        masterUrl: masterUrl(s),
+        masterUrl: playing.has(s.id) ? masterUrl(s) : null,
         thumbsUrl: s.thumbs_vtt_path ? mediaUrl(s.thumbs_vtt_path) : null,
         previewUrl: s.preview_path ? mediaUrl(s.preview_path) : null,
       })),
