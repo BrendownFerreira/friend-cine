@@ -5,7 +5,9 @@
   "type": "module",
   "main": "./dist/index.js",
   "scripts": {
-    "build": "tsc -b && node -e \"require('node:fs').cpSync('migrations','dist/migrations',{recursive:true})\"",
+    "build": "npm run db:cliente && tsc -b && node -e \"require('node:fs').cpSync('prisma','dist/prisma',{recursive:true})\"",
+    "db:gerar": "tsx scripts/gerar-schema-sqlite.ts",
+    "db:cliente": "prisma generate --config prisma.mysql.config.ts && prisma generate --config prisma.sqlite.config.ts",
     "start": "node dist/index.js"
   },
   "dependencies": {
@@ -13,11 +15,15 @@
     "@fastify/swagger": "^9.9.5",
     "@fastify/swagger-ui": "^6.1.5",
     "@friend-cine/shared": "*",
+    "@prisma/adapter-better-sqlite3": "7.10.1",
+    "@prisma/adapter-mariadb": "7.10.1",
+    "@prisma/client": "7.10.1",
     "@tus/file-store": "^2.1.2",
     "@tus/server": "^2.4.7",
     "better-sqlite3": "^13.2.0",
     "fastify": "^5.12.8",
     "fastify-type-provider-zod": "^7.0.0",
+    "prisma": "7.10.1",
     "socket.io": "^4.8.4",
     "zod": "^4.0.0"
   },

@@ -1,0 +1,255 @@
+// gerado por npm run db:gerar, não edite: a fonte é prisma/schema.prisma
+
+// Esquema do Friend Cine. A fonte é prisma/schema.prisma (MySQL/MariaDB); o do SQLite sai dela por `npm run db:gerar`.
+// Regras que o Prisma não descreve (CHECK, gatilhos, únicos parciais) estão escritas à mão nas migrações 0001_inicial.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../../src/generated/sqlite"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model Title {
+  id               Int          @id @default(autoincrement())
+  kind             String
+  name             String
+  nameFold         String       @map("name_fold")
+  originalName     String?      @map("original_name")
+  originalNameFold String?      @map("original_name_fold")
+  year             Int?
+  overview         String?
+  posterPath       String?      @map("poster_path")
+  backdropPath     String?      @map("backdrop_path")
+  tmdbId           Int?         @map("tmdb_id")
+  tmdbKind         String?      @map("tmdb_kind")
+  runtime          Int?
+  createdAt        DateTime     @map("created_at")
+  updatedAt        DateTime     @map("updated_at")
+  genres           TitleGenre[]
+  seasons          Season[]
+  playables        Playable[]
+
+  @@index([nameFold])
+  @@index([originalNameFold])
+  @@map("titles")
+}
+
+model TitleGenre {
+  id       Int    @id @default(autoincrement())
+  titleId  Int    @map("title_id")
+  position Int
+  name     String
+  title    Title  @relation(fields: [titleId], references: [id], onDelete: Cascade)
+
+  @@unique([titleId, position])
+  @@index([name])
+  @@map("title_genres")
+}
+
+model Season {
+  id         Int       @id @default(autoincrement())
+  titleId    Int       @map("title_id")
+  number     Int
+  name       String?
+  overview   String?
+  posterPath String?   @map("poster_path")
+  createdAt  DateTime  @map("created_at")
+  updatedAt  DateTime  @map("updated_at")
+  title      Title     @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  episodes   Episode[]
+
+  @@unique([titleId, number])
+  @@map("seasons")
+}
+
+model Episode {
+  id        Int        @id @default(autoincrement())
+  seasonId  Int        @map("season_id")
+  number    Int
+  name      String?
+  overview  String?
+  stillPath String?    @map("still_path")
+  // data do calendário como o TMDB manda (AAAA-MM-DD), não um instante
+  airDate   String?    @map("air_date")
+  createdAt DateTime   @map("created_at")
+  updatedAt DateTime   @map("updated_at")
+  season    Season     @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  playables Playable[]
+
+  @@unique([seasonId, number])
+  @@map("episodes")
+}
+
+model Playable {
+  id        Int       @id @default(autoincrement())
+  titleId   Int       @map("title_id")
+  episodeId Int?      @map("episode_id")
+  createdAt DateTime  @map("created_at")
+  updatedAt DateTime  @map("updated_at")
+  title     Title     @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  episode   Episode?  @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  sources   Source[]
+  versions  Version[]
+  jobs      Job[]
+
+  @@unique([titleId, episodeId])
+  @@map("playables")
+}
+
+model Source {
+  id             Int             @id @default(autoincrement())
+  playableId     Int             @map("playable_id")
+  role           String
+  slot           String?
+  path           String
+  // bytes: arquivos passam de 2 GB, Int do MySQL não cabe
+  size           BigInt          @default(0)
+  probe          Json?
+  duration       Float?
+  videoCodec     String?         @map("video_codec")
+  width          Int?
+  height         Int?
+  pixFmt         String?         @map("pix_fmt")
+  hdr            Int             @default(0)
+  thumbsVttPath  String?         @map("thumbs_vtt_path")
+  previewPath    String?         @map("preview_path")
+  posterPath     String?         @map("poster_path")
+  createdAt      DateTime        @map("created_at")
+  updatedAt      DateTime        @map("updated_at")
+  playable       Playable        @relation(fields: [playableId], references: [id], onDelete: Cascade)
+  versions       Version[]
+  audioTracks    AudioTrack[]
+  subtitleTracks SubtitleTrack[]
+
+  @@index([playableId], map: "sources_playable")
+  @@map("sources")
+}
+
+model Version {
+  id          Int      @id @default(autoincrement())
+  playableId  Int      @map("playable_id")
+  slot        String
+  state       String   @default("off")
+  origin      String?
+  sourceId    Int?     @map("source_id")
+  codec       String?
+  width       Int?
+  height      Int?
+  bitrate     Int?
+  peakBitrate Int?     @map("peak_bitrate")
+  hlsDir      String?  @map("hls_dir")
+  error       String?
+  createdAt   DateTime @map("created_at")
+  updatedAt   DateTime @map("updated_at")
+  playable    Playable @relation(fields: [playableId], references: [id], onDelete: Cascade)
+  source      Source?  @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+
+  @@unique([playableId, slot])
+  @@map("versions")
+}
+
+model AudioTrack {
+  id           Int      @id @default(autoincrement())
+  sourceId     Int      @map("source_id")
+  streamIndex  Int      @map("stream_index")
+  language     String
+  label        String?
+  codec        String?
+  channels     Int?
+  isOriginal   Int      @default(0) @map("is_original")
+  enabled      Int      @default(1)
+  isDefault    Int      @default(0) @map("is_default")
+  renditionDir String?  @map("rendition_dir")
+  state        String   @default("queued")
+  createdAt    DateTime @map("created_at")
+  updatedAt    DateTime @map("updated_at")
+  source       Source   @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@index([sourceId], map: "audio_tracks_source")
+  @@map("audio_tracks")
+}
+
+model SubtitleTrack {
+  id          Int      @id @default(autoincrement())
+  sourceId    Int      @map("source_id")
+  streamIndex Int      @map("stream_index")
+  language    String
+  label       String?
+  format      String?
+  forced      Int      @default(0)
+  enabled     Int      @default(1)
+  isDefault   Int      @default(0) @map("is_default")
+  supported   Int      @default(1)
+  vttPath     String?  @map("vtt_path")
+  state       String   @default("queued")
+  createdAt   DateTime @map("created_at")
+  updatedAt   DateTime @map("updated_at")
+  source      Source   @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@index([sourceId], map: "subtitle_tracks_source")
+  @@map("subtitle_tracks")
+}
+
+model Job {
+  id         Int       @id @default(autoincrement())
+  kind       String
+  resource   String
+  state      String    @default("queued")
+  progress   Float     @default(0)
+  fps        Float?
+  etaSeconds Float?    @map("eta_seconds")
+  payload    Json?
+  error      String?
+  pid        Int?
+  attempts   Int       @default(0)
+  priority   Int       @default(0)
+  startedAt  DateTime? @map("started_at")
+  finishedAt DateTime? @map("finished_at")
+  targetType String?   @map("target_type")
+  targetId   Int?      @map("target_id")
+  // apagar o playable não apaga o job: a fila cancela os jobs e espera o processo terminar antes de remover pastas
+  playableId Int?      @map("playable_id")
+  createdAt  DateTime  @map("created_at")
+  updatedAt  DateTime  @map("updated_at")
+  playable   Playable? @relation(fields: [playableId], references: [id], onDelete: SetNull)
+
+  @@index([state, resource, priority(sort: Desc), id], map: "jobs_next")
+  @@index([playableId], map: "jobs_playable")
+  @@map("jobs")
+}
+
+model Activity {
+  id        Int      @id @default(autoincrement())
+  at        DateTime
+  actor     String
+  entity    String
+  entityId  Int?     @map("entity_id")
+  action    String
+  before    Json?
+  after     Json?
+  summary   String
+  createdAt DateTime @map("created_at")
+  updatedAt DateTime @map("updated_at")
+
+  @@index([entity, entityId], map: "activity_entity")
+  @@map("activity")
+}
+
+model IncomingFile {
+  id            Int      @id @default(autoincrement())
+  // 768 caracteres utf8mb4 = 3072 bytes, o máximo de chave do InnoDB
+  path          String   @unique
+  originalName  String   @map("original_name")
+  size          BigInt   @default(0)
+  suggestedKind String   @default("movie") @map("suggested_kind")
+  suggestion    Json
+  createdAt     DateTime @map("created_at")
+  updatedAt     DateTime @map("updated_at")
+
+  @@map("incoming_files")
+}
