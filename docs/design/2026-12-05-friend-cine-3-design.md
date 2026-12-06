@@ -256,7 +256,7 @@ Chat: últimas 100 mensagens em memória; validação e limite por pessoa (rate 
 
 ## 11. Telas
 
-Construídas com os skills de design (`impeccable` e `frontend-design`) na implementação. Direção visual nova, decidida nessa etapa (a atual usa Inter e gradientes roxos, sinalizados como genéricos pela checagem de design).
+Direção visual nova, decidida na implementação (a antiga usava Inter e gradientes roxos, genéricos demais).
 
 1. **Catálogo** — grade de pôsteres, filtros por tipo/gênero/ano, busca, "continuar de onde parou" fica para depois.
 2. **Título** — fundo, sinopse, elenco resumido; filme: botão assistir junto; série: temporadas e episódios com estado de cada um.
@@ -277,7 +277,7 @@ Construídas com os skills de design (`impeccable` e `frontend-design`) na imple
 ## 12. Deixado para o construtor (com as decisões já tomadas aqui como limites)
 
 - Kysely ou SQL direto; organização interna dos módulos da API.
-- Biblioteca de CSS e o sistema de design, definidos com os skills de design.
+- Biblioteca de CSS e o sistema de design, definidos na implementação das telas.
 - Formato exato das mensagens de log e do OpenAPI.
 - Thresholds finos de sincronia, desde que respeitem §10.
 
@@ -285,7 +285,7 @@ Construídas com os skills de design (`impeccable` e `frontend-design`) na imple
 
 - **Dados atuais** (decisão do dono): Drácula é removido. Jogos Vorazes entra pelo original que está na raiz do projeto (`Jogos Vorazes A Cantiga dos Pássaros e das Serpentes 2023 1080p WEB-DL DUAL 5.1.mkv`, 3,9 GB: H.264 + áudio PT-BR e inglês + legendas); o master HEVC, os MP4s e todo o `storage/`/`public/videos` antigos são apagados depois que a nova importação estiver pronta e tocando.
 - Sai: Astro, Tailwind 3/4 atual, Express, `video.js` via CDN, Winston, `compartilhar-internet.bat`, `dev/` (páginas de teste), `docs/` antigos (substituídos), scripts e storage legados, symlinks/hard links.
-- Arquivos ligados a assistentes de IA (`CLAUDE.md`, `.claude/`, `AGENTS.md`) saem do repositório e de todo o histórico, e as linhas `Co-Authored-By: Claude` saem das mensagens de commit (decisão do dono). O `CLAUDE.md` continua no disco, ignorado pelo git, para guiar o trabalho. `docs/` do projeto fica.
+- Arquivos de configuração local de ferramentas saem do repositório e de todo o histórico, e as linhas de coautoria automática saem das mensagens de commit (decisão do dono). Eles continuam no disco de quem usa, ignorados pelo git (`.gitignore`). `docs/` do projeto fica.
 
 ## 14. Documentação
 

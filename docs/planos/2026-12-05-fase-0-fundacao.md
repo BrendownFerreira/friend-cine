@@ -19,7 +19,7 @@ Para quem executa: as tarefas vão na ordem, e os passos usam `- [ ]`.
 - Nenhum dado de usuário no repositório: tudo de runtime em `data/` (gitignored, caminho por `DATA_DIR`).
 - Uma porta em produção (`PORT`, padrão 4000); a API serve `apps/web/build`.
 - Nada nesta fase pode quebrar o app atual: `legacy/` precisa subir com `iniciar.bat` ao fim de cada tarefa.
-- Arquivos de assistente de IA (`CLAUDE.md`, `.claude/`, `AGENTS.md`) ficam fora do git a partir da Tarefa 2.
+- Arquivos de configuração local de ferramentas ficam fora do git a partir da Tarefa 2 (ver `.gitignore`).
 
 ## Foco de revisão
 
@@ -46,7 +46,7 @@ Para quem executa: as tarefas vão na ordem, e os passos usam `- [ ]`.
 
 **Arquivos:**
 - Criar: `package.json` (raiz, `private`, `"workspaces": ["apps/*", "packages/*"]`, `engines.node >=24`), `tsconfig.base.json`, `eslint.config.js` (flat, typescript-eslint + eslint-plugin-svelte), `.prettierrc`, `.editorconfig`, `vitest.workspace.ts`
-- Modificar: `.gitignore` (acrescentar `data/`, `apps/*/build`, `apps/*/dist`, `.svelte-kit/`, `CLAUDE.md`, `.claude/`, `AGENTS.md`, `*.tsbuildinfo`)
+- Modificar: `.gitignore` (acrescentar `data/`, `apps/*/build`, `apps/*/dist`, `.svelte-kit/`, arquivos de ferramentas locais, `*.tsbuildinfo`)
 
 - [ ] **Passo 1:** Criar os arquivos; scripts da raiz: `dev`, `build`, `start`, `check` (= `tsc -b && eslint . && vitest run`), `format`.
 - [ ] **Passo 2:** `npm install` na raiz; `npm run check` termina com 0 (sem projetos ainda, só confere a cadeia).
