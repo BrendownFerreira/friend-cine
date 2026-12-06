@@ -1,6 +1,7 @@
 import { availableParallelism } from 'node:os';
 import type { JobKind, JobResource, JobState, JobTargetType } from '@friend-cine/shared';
 import type { Db } from '../db/index.js';
+import type { Job, Prisma } from '../generated/mysql/client.js';
 import { AppError } from '../errors.js';
 import { CanceledError, FfmpegError, isMediaProcess, killTree, type Progress } from '../media/ffmpeg.js';
 
@@ -12,7 +13,7 @@ export interface JobRow {
   progress: number;
   fps: number | null;
   eta_seconds: number | null;
-  payload: string | null;
+  payload: unknown;
   error: string | null;
   pid: number | null;
   attempts: number;
@@ -38,11 +39,11 @@ export type Outcome = 'done' | 'failed' | 'canceled';
 export interface JobHandler {
   run(job: JobRow, ctx: RunContext): Promise<void>;
   /** estado do domínio quando o job começa a rodar (ex.: versão → processing) */
-  started?(job: JobRow): void;
+  started?(job: JobRow): void | Promise<void>;
   /** estado do domínio no fim (ex.: versão → ready/failed/off) */
-  settle?(job: JobRow, outcome: Outcome, error: string | null): void;
+  settle?(job: JobRow, outcome: Outcome, error: string | null): void | Promise<void>;
   /** estado do domínio ao voltar para a fila por "tentar de novo" */
-  requeued?(job: JobRow): void;
+  requeued?(job: JobRow): void | Promise<void>;
 }
 
 export interface EnqueueInput {
@@ -79,7 +80,16 @@ export interface QueueOptions {
 export const PRIORITY = { original: 10, manual: 0 } as const;
 
 const PROGRESS_WRITE_MS = 1000;
-const now = () => new Date().toISOString();
+const iso = (d: Date | null) => (d ? d.toISOString() : null);
+
+/** Linha do Prisma no formato que a fila e a API usam (snake_case, datas ISO, payload já como JSON). */
+const toRow = (j: Job): JobRow => ({
+  id: j.id, kind: j.kind as JobKind, resource: j.resource as JobResource, state: j.state as JobState, progress: j.progress,
+  fps: j.fps, eta_seconds: j.etaSeconds, payload: j.payload, error: j.error, pid: j.pid, attempts: j.attempts,
+  started_at: iso(j.startedAt), finished_at: iso(j.finishedAt), target_type: j.targetType as JobTargetType | null,
+  target_id: j.targetId, playable_id: j.playableId, priority: j.priority, created_at: j.createdAt.toISOString(),
+  updated_at: j.updatedAt.toISOString(),
+});
 
 export const defaultLimits = (): Record<JobResource, number> => ({
   gpu: 1,
@@ -92,6 +102,8 @@ interface Running {
   done: Promise<void>;
   pid: number | null;
   resource: JobResource;
+  /** gravações de PID e progresso em andamento: o fim do job espera por elas */
+  writes: Promise<void>;
 }
 
 /** Fila persistente na tabela `jobs`, escalonada por recurso. */
@@ -101,6 +113,9 @@ export class JobQueue {
   private readonly running = new Map<number, Running>();
   private started = false;
   private closing = false;
+  /** pump() roda uma execução por vez; um pedido durante a execução só marca "rodar de novo" */
+  private pumping: Promise<void> | null = null;
+  private pumpAgain = false;
   private readonly onExit = () => {
     for (const r of this.running.values()) if (r.pid) killTree(r.pid);
   };
@@ -119,20 +134,22 @@ export class JobQueue {
     this.limits = { ...defaultLimits(), ...opts.limits };
   }
 
-  get(id: number): JobRow | undefined {
-    return this.db.prepare('SELECT * FROM jobs WHERE id = ?').get(id) as JobRow | undefined;
+  async get(id: number): Promise<JobRow | undefined> {
+    const j = await this.db.job.findUnique({ where: { id } });
+    return j ? toRow(j) : undefined;
   }
 
-  enqueue(input: EnqueueInput): JobRow {
-    const t = now();
-    const { lastInsertRowid } = this.db.prepare(
-      `INSERT INTO jobs (kind, resource, state, payload, target_type, target_id, playable_id, priority, created_at, updated_at)
-       VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(input.kind, input.resource, input.payload === undefined ? null : JSON.stringify(input.payload),
-      input.targetType, input.targetId, input.playableId, input.priority ?? PRIORITY.manual, t, t);
-    const job = this.get(Number(lastInsertRowid))!;
+  async enqueue(input: EnqueueInput): Promise<JobRow> {
+    const t = new Date();
+    const job = toRow(await this.db.job.create({
+      data: {
+        kind: input.kind, resource: input.resource, state: 'queued', payload: input.payload as Prisma.InputJsonValue | undefined,
+        targetType: input.targetType, targetId: input.targetId, playableId: input.playableId,
+        priority: input.priority ?? PRIORITY.manual, createdAt: t, updatedAt: t,
+      },
+    }));
     this.changed(job);
-    queueMicrotask(() => this.pump());
+    queueMicrotask(() => void this.pump());
     return job;
   }
 
@@ -140,18 +157,21 @@ export class JobQueue {
    * Ao iniciar: o que estava rodando quando o servidor caiu volta para a fila, e o PID gravado é encerrado se ainda
    * for um ffmpeg/ffprobe (substitui a varredura de FFmpeg órfão do app antigo).
    */
-  start(): void {
+  async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
-    const stale = this.db.prepare("SELECT * FROM jobs WHERE state = 'running'").all() as JobRow[];
-    for (const job of stale) {
+    // Uma única API usa cada banco (decisão de projeto, dito no README): por isso tudo que está 'running' aqui é resto
+    // de uma execução anterior e pode voltar para a fila. Com duas APIs no mesmo banco isto roubaria o job da outra.
+    const stale = await this.db.job.findMany({ where: { state: 'running' }, orderBy: { id: 'asc' } });
+    for (const row of stale) {
+      const job = toRow(row);
       if (job.pid && isMediaProcess(job.pid)) killTree(job.pid);
-      this.db.prepare("UPDATE jobs SET state = 'queued', pid = NULL, updated_at = ? WHERE id = ?").run(now(), job.id);
-      this.handler(job)?.requeued?.(job);
+      await this.db.job.update({ where: { id: job.id }, data: { state: 'queued', pid: null, updatedAt: new Date() } });
+      await this.handler(job)?.requeued?.(job);
     }
     process.once('exit', this.onExit);
     for (const s of ['SIGINT', 'SIGTERM'] as const) process.prependListener(s, this.onSignal);
-    this.pump();
+    void this.pump();
   }
 
   /** Mata a árvore de cada processo e espera. Os jobs voltam para `queued` e continuam no próximo início. */
@@ -159,102 +179,146 @@ export class JobQueue {
     this.closing = true;
     process.off('exit', this.onExit);
     for (const s of ['SIGINT', 'SIGTERM'] as const) process.off(s, this.onSignal);
+    await this.pumping; // um pump no meio de reclamar um job registraria um processo depois do abort abaixo
     const all = [...this.running.values()];
     for (const r of all) r.controller.abort();
     await Promise.all(all.map((r) => r.done));
   }
 
   async cancel(id: number): Promise<JobRow> {
-    const job = this.get(id);
-    if (!job) throw new AppError('NOT_FOUND', 'Job não encontrado', 404);
-    if (job.state === 'queued') {
-      this.finish(job, 'canceled', null);
-    } else if (job.state === 'running') {
-      const r = this.running.get(id);
-      r?.controller.abort();
-      await r?.done;
-    } else {
-      throw new AppError('CONFLICT', 'O job já terminou', 409);
+    for (;;) {
+      const job = await this.get(id);
+      if (!job) throw new AppError('NOT_FOUND', 'Job não encontrado', 404);
+      if (job.state === 'queued') {
+        // condicional: se o pump reclamou o job entre a leitura e aqui, relê e cai no ramo 'running'
+        if (await this.finish(job, 'canceled', null, 'queued')) break;
+      } else if (job.state === 'running') {
+        const r = this.running.get(id);
+        r?.controller.abort();
+        await r?.done;
+        break;
+      } else {
+        throw new AppError('CONFLICT', 'O job já terminou', 409);
+      }
     }
-    return this.get(id)!;
+    return (await this.get(id))!;
   }
 
-  /** Cancela todos os jobs ativos que casam com o filtro SQL e só volta quando os processos terminaram. */
-  async cancelWhere(where: string, ...params: unknown[]): Promise<void> {
-    const ids = this.db
-      .prepare(`SELECT id FROM jobs WHERE state IN ('queued','running') AND (${where})`)
-      .all(...params)
-      .map((r) => (r as { id: number }).id);
-    await Promise.all(ids.map((id) => this.cancel(id).catch(() => undefined)));
+  /** Cancela todos os jobs ativos que casam com o filtro e só volta quando os processos terminaram. */
+  async cancelWhere(where: Prisma.JobWhereInput): Promise<void> {
+    const rows = await this.db.job.findMany({
+      where: { AND: [{ state: { in: ['queued', 'running'] } }, where] }, select: { id: true },
+    });
+    await Promise.all(rows.map((r) => this.cancel(r.id).catch(() => undefined)));
   }
 
-  retry(id: number): JobRow {
-    const job = this.get(id);
+  async retry(id: number): Promise<JobRow> {
+    const job = await this.get(id);
     if (!job) throw new AppError('NOT_FOUND', 'Job não encontrado', 404);
-    if (job.state !== 'failed' && job.state !== 'canceled')
-      throw new AppError('CONFLICT', 'Só dá para tentar de novo um job que falhou ou foi cancelado', 409);
-    if (job.target_type && this.db.prepare(
-      "SELECT 1 FROM jobs WHERE target_type = ? AND target_id = ? AND id != ? AND state IN ('queued','running')",
-    ).get(job.target_type, job.target_id, id))
-      throw new AppError('CONFLICT', 'Já existe outro job ativo para o mesmo item', 409);
-    this.db.prepare(
-      `UPDATE jobs SET state = 'queued', progress = 0, fps = NULL, eta_seconds = NULL, error = NULL, pid = NULL,
-       started_at = NULL, finished_at = NULL, updated_at = ? WHERE id = ?`,
-    ).run(now(), id);
-    const fresh = this.get(id)!;
-    this.handler(fresh)?.requeued?.(fresh);
+    const notRetryable = () => new AppError('CONFLICT', 'Só dá para tentar de novo um job que falhou ou foi cancelado', 409);
+    if (job.state !== 'failed' && job.state !== 'canceled') throw notRetryable();
+    if (job.target_type && await this.db.job.findFirst({
+      where: { targetType: job.target_type, targetId: job.target_id, id: { not: id }, state: { in: ['queued', 'running'] } },
+      select: { id: true },
+    })) throw new AppError('CONFLICT', 'Já existe outro job ativo para o mesmo item', 409);
+    // condicional: dois "tentar de novo" ao mesmo tempo só reenfileiram uma vez
+    const { count } = await this.db.job.updateMany({
+      where: { id, state: { in: ['failed', 'canceled'] } },
+      data: {
+        state: 'queued', progress: 0, fps: null, etaSeconds: null, error: null, pid: null, startedAt: null, finishedAt: null,
+        updatedAt: new Date(),
+      },
+    });
+    if (count === 0) throw notRetryable();
+    const fresh = (await this.get(id))!;
+    await this.handler(fresh)?.requeued?.(fresh);
     this.changed(fresh);
-    queueMicrotask(() => this.pump());
+    queueMicrotask(() => void this.pump());
     return fresh;
   }
 
-  /** Espera os jobs que estão rodando agora (testes e encerramento). */
+  /** Espera o pump e os jobs que estão rodando agora (testes e encerramento). */
   async idle(): Promise<void> {
-    while (this.running.size) await Promise.all([...this.running.values()].map((r) => r.done));
+    while (this.pumping || this.running.size) {
+      await this.pumping;
+      await Promise.all([...this.running.values()].map((r) => r.done));
+    }
   }
 
   private handler(job: JobRow): JobHandler | undefined {
     return this.opts.handlers[job.kind];
   }
 
-  private pump(): void {
-    if (!this.started || this.closing) return;
+  /**
+   * Uma execução por vez: com o banco assíncrono, dois pumps sobrepostos leriam a mesma contagem de jobs rodando e
+   * passariam do limite do recurso. Um pedido durante a execução marca "rodar de novo" e é atendido no fim dela.
+   */
+  private pump(): Promise<void> {
+    if (!this.started || this.closing) return Promise.resolve();
+    if (this.pumping) {
+      this.pumpAgain = true;
+      return this.pumping;
+    }
+    this.pumping = (async () => {
+      try {
+        do {
+          this.pumpAgain = false;
+          await this.fill();
+        } while (this.pumpAgain && !this.closing);
+      } catch (err) {
+        this.opts.log?.error({ err }, 'falha ao escalonar a fila de jobs');
+      } finally {
+        this.pumping = null;
+      }
+    })();
+    return this.pumping;
+  }
+
+  private async fill(): Promise<void> {
     for (const resource of ['gpu', 'cpu', 'io'] as const) {
-      while ([...this.running.values()].filter((r) => r.resource === resource).length < this.limits[resource]) {
-        const job = this.db.prepare(
-          "SELECT * FROM jobs WHERE state = 'queued' AND resource = ? ORDER BY priority DESC, id ASC LIMIT 1",
-        ).get(resource) as JobRow | undefined;
-        if (!job) break;
-        this.execute(job);
+      while (!this.closing && [...this.running.values()].filter((r) => r.resource === resource).length < this.limits[resource]) {
+        const next = await this.db.job.findFirst({
+          where: { state: 'queued', resource }, orderBy: [{ priority: 'desc' }, { id: 'asc' }], select: { id: true },
+        });
+        if (!next) break;
+        const job = await this.claim(next.id);
+        if (job) this.execute(job);
       }
     }
   }
 
-  private execute(queued: JobRow): void {
-    const t = now();
-    this.db.prepare(
-      `UPDATE jobs SET state = 'running', attempts = attempts + 1, started_at = ?, finished_at = NULL, progress = 0,
-       error = NULL, pid = NULL, updated_at = ? WHERE id = ?`,
-    ).run(t, t, queued.id);
-    const job = this.get(queued.id)!;
+  /** Troca condicional queued → running: só uma chamada leva o job, mesmo que outra tenha lido a mesma linha. */
+  private async claim(id: number): Promise<JobRow | undefined> {
+    const t = new Date();
+    const { count } = await this.db.job.updateMany({
+      where: { id, state: 'queued' },
+      data: { state: 'running', attempts: { increment: 1 }, startedAt: t, finishedAt: null, progress: 0, error: null, pid: null, updatedAt: t },
+    });
+    return count === 1 ? this.get(id) : undefined;
+  }
+
+  private execute(job: JobRow): void {
     const controller = new AbortController();
-    const entry: Running = { controller, done: Promise.resolve(), pid: null, resource: job.resource };
+    const entry: Running = { controller, done: Promise.resolve(), pid: null, resource: job.resource, writes: Promise.resolve() };
     this.running.set(job.id, entry);
-    this.changed(job);
+    const write = (data: Prisma.JobUpdateManyMutationInput) => {
+      entry.writes = entry.writes
+        .then(() => this.db.job.update({ where: { id: job.id }, data: { ...data, updatedAt: new Date() } }))
+        .then(() => undefined, (err) => this.opts.log?.error({ err, jobId: job.id }, 'falha ao gravar o andamento do job'));
+    };
     let lastWrite = 0;
     const ctx: RunContext = {
       signal: controller.signal,
       setPid: (pid) => {
         entry.pid = pid;
-        this.db.prepare('UPDATE jobs SET pid = ?, updated_at = ? WHERE id = ?').run(pid, now(), job.id);
+        write({ pid });
       },
       progress: (p) => {
         const progress = p.progress ?? 0;
         const at = Date.now();
         if (at - lastWrite >= PROGRESS_WRITE_MS || progress === 1) {
           lastWrite = at;
-          this.db.prepare('UPDATE jobs SET progress = ?, fps = ?, eta_seconds = ?, updated_at = ? WHERE id = ?')
-            .run(progress, p.fps, p.etaSeconds, now(), job.id);
+          write({ progress, fps: p.fps, etaSeconds: p.etaSeconds });
           this.opts.emit?.({ event: 'jobs:progress', payload: { ...link(job), state: 'running', progress, fps: p.fps, etaSeconds: p.etaSeconds } });
         }
       },
@@ -262,39 +326,50 @@ export class JobQueue {
     entry.done = (async () => {
       const h = this.handler(job);
       try {
-        if (!h) throw new Error(`Sem executor para jobs do tipo ${job.kind}`);
-        h.started?.(job);
-        await h.run(job, ctx);
-        if (controller.signal.aborted) throw new CanceledError();
-        this.finish(job, 'done', null);
-      } catch (err) {
-        if (this.closing) {
-          this.db.prepare("UPDATE jobs SET state = 'queued', pid = NULL, updated_at = ? WHERE id = ?").run(now(), job.id);
-          h?.requeued?.(job);
-        } else if (controller.signal.aborted || err instanceof CanceledError) {
-          this.finish(job, 'canceled', null);
-        } else {
-          const message = describe(err);
-          this.finish(job, 'failed', this.opts.redact ? this.opts.redact(message) : message);
+        this.changed(job);
+        try {
+          if (!h) throw new Error(`Sem executor para jobs do tipo ${job.kind}`);
+          await h.started?.(job);
+          await h.run(job, ctx);
+          if (controller.signal.aborted) throw new CanceledError();
+          await entry.writes;
+          await this.finish(job, 'done', null);
+        } catch (err) {
+          await entry.writes;
+          if (this.closing) {
+            await this.db.job.update({ where: { id: job.id }, data: { state: 'queued', pid: null, updatedAt: new Date() } });
+            await h?.requeued?.(job);
+          } else if (controller.signal.aborted || err instanceof CanceledError) {
+            await this.finish(job, 'canceled', null);
+          } else {
+            const message = describe(err);
+            await this.finish(job, 'failed', this.opts.redact ? this.opts.redact(message) : message);
+          }
         }
+      } catch (err) {
+        this.opts.log?.error({ err, jobId: job.id }, 'falha ao encerrar o job');
       } finally {
         this.running.delete(job.id);
-        this.pump();
+        void this.pump();
       }
     })();
   }
 
-  private finish(job: JobRow, outcome: Outcome, error: string | null): void {
-    this.db.prepare(
-      `UPDATE jobs SET state = ?, error = ?, pid = NULL, finished_at = ?, updated_at = ?,
-       progress = CASE WHEN ? = 'done' THEN 1 ELSE progress END WHERE id = ?`,
-    ).run(outcome, error, now(), now(), outcome, job.id);
+  /** Grava o fim do job. Com `from`, só se ele ainda está nesse estado; devolve se gravou. */
+  private async finish(job: JobRow, outcome: Outcome, error: string | null, from?: JobState): Promise<boolean> {
+    const t = new Date();
+    const { count } = await this.db.job.updateMany({
+      where: from ? { id: job.id, state: from } : { id: job.id },
+      data: { state: outcome, error, pid: null, finishedAt: t, updatedAt: t, ...(outcome === 'done' ? { progress: 1 } : {}) },
+    });
+    if (count === 0) return false;
     try {
-      this.handler(job)?.settle?.(job, outcome, error);
+      await this.handler(job)?.settle?.(job, outcome, error);
     } catch (err) {
       this.opts.log?.error({ err, jobId: job.id }, 'falha ao atualizar o estado depois do job');
     }
-    this.changed(this.get(job.id)!);
+    this.changed((await this.get(job.id))!);
+    return true;
   }
 
   private changed(job: JobRow): void {
