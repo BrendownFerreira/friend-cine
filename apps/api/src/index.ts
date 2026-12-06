@@ -2,10 +2,9 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { openDb } from './db/index.js';
-import { attachSocket } from './socket.js';
+import { createServer } from './server.js';
 
 const config = loadConfig();
 mkdirSync(config.DATA_DIR, { recursive: true });
@@ -14,9 +13,7 @@ const db = openDb(path.join(config.DATA_DIR, 'friend-cine.db'));
 const webBuild = fileURLToPath(new URL('../../web/build', import.meta.url));
 const webDir = existsSync(webBuild) ? webBuild : undefined; // sem build do SPA, só a API responde
 
-const app = await buildApp({ config, db, webDir });
-await app.ready();
-attachSocket(app.server, app);
+const { app } = await createServer({ config, db, webDir });
 await app.listen({ port: config.PORT, host: '0.0.0.0' });
 
 const addresses = Object.values(networkInterfaces())

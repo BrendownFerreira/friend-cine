@@ -1,0 +1,60 @@
+import type { FastifyInstance } from 'fastify';
+import { buildApp } from './app.js';
+import { catalogPlugin, type CatalogOptions } from './catalog/plugin.js';
+import type { Config } from './config.js';
+import type { Db } from './db/index.js';
+import { mediaPlugin } from './media/plugin.js';
+import { createMedia, type MediaOptions, type MediaService } from './media/service.js';
+import { bindRoomSocket, roomsPlugin } from './rooms/index.js';
+import { attachSocket } from './socket.js';
+import type { Slot } from '@friend-cine/shared';
+
+export interface ServerOptions {
+  config: Config;
+  db: Db;
+  webDir?: string;
+  /** para testes: pula a detecção do codificador */
+  encoder?: MediaOptions['encoder'];
+  scanIntervalMs?: CatalogOptions['scanIntervalMs'];
+  fetch?: CatalogOptions['fetch'];
+}
+
+export interface Server {
+  app: FastifyInstance;
+  media: MediaService;
+}
+
+/**
+ * Monta o servidor inteiro: API base, catálogo, mídia e salas, com os ganchos do catálogo ligados à fila e às salas.
+ * O Socket.io é anexado depois do `ready()` (pede o servidor HTTP já criado).
+ */
+export async function createServer(opts: ServerOptions): Promise<Server> {
+  let media: MediaService | undefined;
+  const app = await buildApp({
+    config: opts.config,
+    db: opts.db,
+    webDir: opts.webDir,
+    hwEncoder: () => (media?.encoder && media.encoder !== 'cpu' ? media.encoder : null),
+  });
+  media = createMedia({ db: opts.db, config: opts.config, log: app.log, encoder: opts.encoder });
+  const m = media;
+
+  roomsPlugin(app); // na raiz: decora app.rooms
+  await app.register(mediaPlugin, { media: m });
+  await app.register(catalogPlugin, {
+    scanIntervalMs: opts.scanIntervalMs,
+    fetch: opts.fetch,
+    hooks: {
+      beforeDeleteMedia: (target) => m.cancelFor(target),
+      onSourceCreated: (s) => void m.sourceAdded(s.id, { reactivate: s.reactivate as Slot[] | undefined }),
+      onPlayablesDeleted: (ids) => {
+        for (const id of ids) app.rooms.closeByPlayable(id);
+      },
+    },
+  });
+
+  await app.ready();
+  attachSocket(app.server, app);
+  bindRoomSocket(app);
+  return { app, media: m };
+}

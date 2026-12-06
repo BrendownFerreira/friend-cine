@@ -30,9 +30,11 @@ export interface BuildAppOptions {
   db: Db;
   /** pasta do SPA compilado; sem ela só a API responde */
   webDir?: string;
+  /** codificador de hardware em uso (health); null = CPU ou ainda não detectado */
+  hwEncoder?: () => string | null;
 }
 
-export async function buildApp({ config, db, webDir }: BuildAppOptions): Promise<FastifyInstance> {
+export async function buildApp({ config, db, webDir, hwEncoder }: BuildAppOptions): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: config.LOG_LEVEL } });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
@@ -60,6 +62,6 @@ export async function buildApp({ config, db, webDir }: BuildAppOptions): Promise
     return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Recurso não encontrado' } });
   });
 
-  healthRoutes(app, config);
+  healthRoutes(app, config, hwEncoder);
   return app;
 }

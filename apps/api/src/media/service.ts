@@ -185,15 +185,28 @@ export class MediaService {
     const active = (this.db.prepare(
       "SELECT slot FROM versions WHERE source_id = ? AND origin = 'generated' AND slot != 'original' AND state != 'off'",
     ).all(sourceId) as { slot: Slot }[]).map((r) => r.slot);
-    await this.queue.cancelWhere(
+    await this.cancelSourceJobs(sourceId);
+    this.remove(`${src.playable_id}/${src.id}`);
+    return active;
+  }
+
+  /**
+   * Gancho `beforeDeleteMedia` do catálogo: só cancela os jobs e espera os processos. Não apaga nada, porque o catálogo
+   * ainda pode desistir (409) e é ele quem remove a mídia derivada depois do commit.
+   */
+  async cancelFor({ playableIds, sourceIds }: { playableIds: number[]; sourceIds: number[] }): Promise<void> {
+    for (const id of playableIds) await this.queue.cancelWhere('playable_id = ?', id);
+    for (const id of sourceIds) await this.cancelSourceJobs(id);
+  }
+
+  private cancelSourceJobs(sourceId: number): Promise<void> {
+    return this.queue.cancelWhere(
       `(target_type = 'source' AND target_id = ?)
        OR (target_type = 'audio_track' AND target_id IN (SELECT id FROM audio_tracks WHERE source_id = ?))
        OR (target_type = 'subtitle_track' AND target_id IN (SELECT id FROM subtitle_tracks WHERE source_id = ?))
        OR (target_type = 'version' AND target_id IN (SELECT id FROM versions WHERE source_id = ?))`,
       sourceId, sourceId, sourceId, sourceId,
     );
-    this.remove(`${src.playable_id}/${src.id}`);
-    return active;
   }
 
   /** Antes de apagar título/playable: cancela os jobs do playable, espera os processos e apaga a mídia derivada. */

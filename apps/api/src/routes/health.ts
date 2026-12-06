@@ -9,7 +9,7 @@ const { version } = JSON.parse(readFileSync(new URL('../../package.json', import
   version: string;
 };
 
-export function healthRoutes(app: FastifyInstance, config: Config) {
+export function healthRoutes(app: FastifyInstance, config: Config, hwEncoder: () => string | null = () => null) {
   app.withTypeProvider<ZodTypeProvider>().get(
     routes.health.path,
     { schema: { response: { 200: routes.health.response } } },
@@ -18,7 +18,7 @@ export function healthRoutes(app: FastifyInstance, config: Config) {
       uptime: process.uptime(),
       version,
       tmdbAvailable: Boolean(config.TMDB_API_KEY),
-      hwEncoder: null, // a detecção de codificador entra com o pipeline de mídia
+      hwEncoder: hwEncoder(),
     }),
   );
 }
