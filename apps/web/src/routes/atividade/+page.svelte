@@ -28,7 +28,8 @@
 
   async function fetchPage(n: number) {
     const mine = ++seq;
-    n === 1 ? (status = 'loading') : (more = true);
+    if (n === 1) status = 'loading';
+    else more = true;
     try {
       const r = await apiCall('listActivity', { query: { page: n, pageSize: PAGE_SIZE, entity, actor } });
       if (mine !== seq) return;
@@ -51,7 +52,8 @@
 
   function setFilter(key: 'tipo' | 'pessoa', value: string) {
     const url = new URL(page.url.href);
-    value ? url.searchParams.set(key, value) : url.searchParams.delete(key);
+    if (value) url.searchParams.set(key, value);
+    else url.searchParams.delete(key);
     void goto(url, { replace: true, reset: false });
   }
   const clear = () => goto(page.url.pathname, { replace: true, reset: false });

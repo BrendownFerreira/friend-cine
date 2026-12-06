@@ -21,13 +21,19 @@ export function createJobsStore({ socket, load }: { socket: JobsSocket; load: ()
     busy = true;
     try {
       const list = await load();
-      if (!dead) (jobs.set(list), error.set(''));
+      if (!dead) {
+        jobs.set(list);
+        error.set('');
+      }
     } catch (e) {
       if (!dead) error.set(e instanceof ApiClientError ? e.message : 'Não foi possível carregar a fila.');
     } finally {
       busy = false;
       loading.set(false);
-      if (again && !dead) ((again = false), void reload());
+      if (again && !dead) {
+        again = false;
+        void reload();
+      }
     }
   }
 
