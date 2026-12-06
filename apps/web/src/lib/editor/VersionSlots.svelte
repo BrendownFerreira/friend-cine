@@ -1,14 +1,15 @@
 <script lang="ts">
-  import { Slot, type Job, type Version, type VersionOrigin, type VersionState } from '@friend-cine/shared';
+  import { Slot, type Job, type Version, type VersionOrigin } from '@friend-cine/shared';
   import { tick } from 'svelte';
   import { ApiClientError, apiCall } from '../api';
   import Button from '../ui/Button.svelte';
+  import { versionStateText } from '../titulo/playable-state';
   import UploadButton from './UploadButton.svelte';
 
   type Props = { playableId: number; versions: Version[]; activeJobs: Job[]; onversion: (v: Version) => void; onreload: () => void };
   let { playableId, versions, activeJobs, onversion, onreload }: Props = $props();
 
-  const stateText: Record<VersionState, string> = { off: 'Desligada', queued: 'Na fila', processing: 'Processando', ready: 'Pronta', failed: 'Falhou' };
+  const stateText = versionStateText;
   const originText: Record<VersionOrigin, string> = { passthrough: 'Cópia do original', generated: 'Gerada a partir do original', custom: 'Arquivo próprio' };
 
   let busy = $state<string | null>(null);

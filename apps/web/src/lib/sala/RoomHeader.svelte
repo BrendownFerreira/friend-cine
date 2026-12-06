@@ -1,8 +1,8 @@
 <script lang="ts">
   import Button from '../ui/Button.svelte';
 
-  type Props = { name: string; subtitle: string; onleave: () => void; onclose: () => void };
-  let { name, subtitle, onleave, onclose }: Props = $props();
+  type Props = { name: string; subtitle: string; sync?: 'ok' | 'adjusting' | null; onleave: () => void; onclose: () => void };
+  let { name, subtitle, sync = null, onleave, onclose }: Props = $props();
 
   let copied = $state('');
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -21,7 +21,10 @@
 <header class="room-head">
   <div class="what">
     <h1>{name}</h1>
-    <p>{subtitle}</p>
+    <div class="line">
+      <p>{subtitle}</p>
+      {#if sync}<span class="sync" data-level={sync}><i aria-hidden="true"></i>{sync === 'ok' ? 'Em sincronia' : 'Ajustando'}</span>{/if}
+    </div>
   </div>
   <div class="actions">
     <Button onclick={copy}>Copiar link</Button>
@@ -52,8 +55,30 @@
     font-weight: 800;
     letter-spacing: -0.02em;
   }
+  .line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 14px;
+  }
   .what p {
     color: var(--muted);
+  }
+  .sync {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  .sync i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ok);
+  }
+  .sync[data-level='adjusting'] i {
+    background: var(--warn);
   }
   .actions {
     display: flex;

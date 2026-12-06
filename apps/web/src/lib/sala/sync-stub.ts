@@ -32,14 +32,18 @@ export interface RoomSync {
 export function createRoomSync(opts: { socket: Socket; roomId: string; nickname: string; player: PlayerAdapter }): RoomSync {
   const { player, nickname } = opts;
   const self: Member = { id: 'local', nickname, buffering: false };
-  const snapshot = (): SyncState => ({ playing: !player.isPaused(), position: player.getTime(), at: Date.now(), rate: 1, waitingFor: [], offsetMs: 0, drift: 0 });
+  let waitingFor: string[] = [];
+  const snapshot = (): SyncState => ({ playing: !player.isPaused(), position: player.getTime(), at: Date.now(), rate: 1, waitingFor, offsetMs: 0, drift: 0 });
   const state = writable(snapshot());
+  const members = writable<Member[]>([self]);
   const chat = writable<ChatMessage[]>([]);
   const error = writable<SyncError | null>(null);
   const offs = (['play', 'pause', 'seeked'] as const).map((e) => player.on(e, () => state.set(snapshot())));
+  // como na biblioteca real, tocar de verdade limpa o aviso de autoplay bloqueado
+  offs.push(player.on('playing', () => error.update((e) => (e?.code === 'AUTOPLAY_BLOCKED' ? null : e))));
   return {
     state,
-    members: writable([self]),
+    members,
     chat,
     me: writable(self),
     error,
@@ -50,10 +54,20 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
       }),
     pause: () => player.pause(),
     seek: (t) => player.seek(t),
-    // roteiro de testes: "/erro CODIGO mensagem" emite um erro de sala, como o servidor faria
+    // roteiro de testes: "/erro CODIGO mensagem" emite um erro de sala; "/espera Ana" põe Ana travada (sem nome, solta);
+    // "/atraso 1.2" simula o desvio em segundos
     sendChat: (text) => {
       const sim = /^\/erro (\S+) (.+)$/.exec(text);
       if (sim) return error.set({ code: sim[1]!, message: sim[2]! });
+      const wait = /^\/espera(?: (.+))?$/.exec(text);
+      if (wait) {
+        const who = wait[1]?.trim();
+        waitingFor = who ? ['sim-espera'] : [];
+        members.set(who ? [self, { id: 'sim-espera', nickname: who, buffering: true }] : [self]);
+        return state.update((s) => ({ ...s, waitingFor }));
+      }
+      const lag = /^\/atraso (-?[\d.]+)$/.exec(text);
+      if (lag) return state.update((s) => ({ ...s, drift: Number(lag[1]) }));
       chat.update((m) => [...m, { id: `${Date.now()}-${m.length}`, memberId: self.id, nickname, text, at: Date.now() }]);
     },
     destroy: () => offs.forEach((off) => off()),

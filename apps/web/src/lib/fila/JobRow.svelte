@@ -1,13 +1,14 @@
 <script lang="ts">
   import type { Job } from '@friend-cine/shared';
   import Button from '../ui/Button.svelte';
+  import { versionStateText } from '../titulo/playable-state';
   import { formatDuration, formatRelative } from '../ui/format';
 
   type Props = { job: Job; position?: number; oncancel?: (job: Job, opener: HTMLElement) => void; onretry?: (job: Job) => void; retrying?: boolean };
   let { job, position, oncancel, onretry, retrying = false }: Props = $props();
 
   const kinds = { probe: 'Análise', video: 'Vídeo', audio: 'Áudio', subtitle: 'Legenda', thumbnails: 'Miniaturas', preview: 'Prévia' } as const;
-  const states = { queued: 'Na fila', running: 'Processando', done: 'Pronta', failed: 'Falhou', canceled: 'Cancelada' } as const;
+  const states = { queued: versionStateText.queued, running: versionStateText.processing, done: versionStateText.ready, failed: versionStateText.failed, canceled: 'Cancelada' } as const;
   const remaining = (s: number) => {
     const t = formatDuration(s);
     return `${/^1 (s|min|h)$/.test(t) ? 'falta' : 'faltam'} ${t}`;

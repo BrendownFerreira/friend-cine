@@ -49,6 +49,19 @@ describe('sincronia local (stub)', () => {
     expect(get(sync.chat)).toMatchObject([{ nickname: 'Ana', text: 'oi' }]);
   });
 
+  it('/espera e /atraso simulam quem está travado e o desvio', () => {
+    const { player } = fakePlayer();
+    const sync = createRoomSync({ socket, roomId: 'r1', nickname: 'Ana', player });
+    sync.sendChat('/espera Beto');
+    expect(get(sync.state).waitingFor).toEqual(['sim-espera']);
+    expect(get(sync.members).map((m) => m.nickname)).toEqual(['Ana', 'Beto']);
+    sync.sendChat('/atraso 1.2');
+    expect(get(sync.state).drift).toBe(1.2);
+    sync.sendChat('/espera');
+    expect(get(sync.state).waitingFor).toEqual([]);
+    expect(get(sync.chat)).toEqual([]);
+  });
+
   it('destroy() remove os ouvintes do player', () => {
     const { player, count } = fakePlayer();
     const sync = createRoomSync({ socket, roomId: 'r1', nickname: 'Ana', player });

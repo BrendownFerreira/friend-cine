@@ -6,7 +6,8 @@
   import Spinner from '../ui/Spinner.svelte';
   import { decideLevel } from './abr';
   import { createPlayerAdapter } from './adapter';
-  import { castTo, initCast } from './cast';
+  import { castRemote, castTo, initCast, onCastSession } from './cast';
+  import { initialSubtitle } from './subtitle-default';
   import { cueAt, parseThumbsVtt, type ThumbCue } from './thumbs';
   import type { PlayerAdapter } from '../sala/sync';
 
@@ -15,11 +16,13 @@
     thumbs?: string | null;
     poster?: string | null;
     title?: string;
+    /** Aviso discreto sobre o vídeo (ex.: "Esperando Ana carregar…"). */
+    notice?: string;
     adapter?: PlayerAdapter;
     /** Dispara uma vez por montagem, na primeira vez que o vídeo fica pronto; "Tentar de novo" não dispara de novo. */
     onready?: (adapter: PlayerAdapter) => void;
   };
-  let { src, thumbs = null, poster = null, title = '', adapter = $bindable(), onready }: Props = $props();
+  let { src, thumbs = null, poster = null, title = '', notice = '', adapter = $bindable(), onready }: Props = $props();
 
   type Menu = 'audio' | 'subs' | 'quality';
   const HIDE_MS = 3000;
@@ -45,6 +48,7 @@
   let menu = $state<Menu | null>(null);
   let toastText = $state('');
   let castAvail = $state(false);
+  let casting = $state(false);
   let cc = $state('');
 
   let levels = $state<{ height: number; bitrate: number }[]>([]);
@@ -179,8 +183,7 @@
     h.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_e, d) => {
       subTracks = d.subtitleTracks.map((t) => t.name);
       h.subtitleDisplay = false; // a legenda é desenhada aqui (.cc), não pelo navegador
-      h.subtitleTrack = -1;
-      subIdx = -1;
+      h.subtitleTrack = subIdx = initialSubtitle(d.subtitleTracks);
     });
     h.on(Hls.Events.ERROR, (_e, d) => {
       // legenda, áudio e chave que falham sem ser fatais não interrompem o vídeo
@@ -235,6 +238,17 @@
   });
 
   $effect(() => initCast((ok) => (castAvail = ok)));
+
+  // Transmitindo: o vídeo daqui continua seguindo a sala, mudo, e o Chromecast recebe o mesmo play, pausa e posição
+  $effect(() => {
+    if (!castAvail) return;
+    return onCastSession((active) => {
+      casting = active;
+      if (video) video.muted = active;
+    });
+  });
+  const remote = $derived(casting ? castRemote() : null);
+  const mirror = () => video && remote?.sync(!video.paused, video.currentTime);
 
   $effect(() => {
     const onFs = () => (fullscreen = document.fullscreenElement === root);
@@ -521,12 +535,15 @@
     poster={poster ?? undefined}
     onplay={() => {
       paused = false;
+      mirror();
       wake();
     }}
     onpause={() => {
       paused = true;
+      mirror();
       wake();
     }}
+    onseeked={mirror}
     ontimeupdate={() => (time = video!.currentTime)}
     ondurationchange={() => (duration = finite(video!.duration))}
     onprogress={() => (bufferedEnd = bufferAhead() + video!.currentTime)}
@@ -569,6 +586,7 @@
   {/if}
   {#if cc}<div class="cc" aria-hidden="true">{cc}</div>{/if}
   <div class="toast" aria-live="polite">{toastText}</div>
+  {#if notice}<div class="notice" role="status">{notice}</div>{/if}
   {#if levels[playingLevel]}<div class="badge" aria-hidden="true">{levelName(playingLevel)}</div>{/if}
 
   <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -644,7 +662,7 @@
           {/if}
         </span>
       {/if}
-      {#if castAvail}{@render ctl('cast', 'Transmitir para a TV', () => void castTo(src, title, video?.currentTime ?? 0).then(() => video?.pause()).catch(() => {}))}{/if}
+      {#if castAvail}{@render ctl('cast', 'Transmitir para a TV', () => void castTo(src, title, video?.currentTime ?? 0).then(mirror).catch(() => {}))}{/if}
       {@render ctl(fullscreen ? 'shrink' : 'expand', fullscreen ? 'Sair da tela cheia' : 'Tela cheia', toggleFullscreen)}
     </div>
   </div>
@@ -724,6 +742,19 @@
     left: 50%;
     transform: translateX(-50%);
     font-size: var(--text-md);
+    pointer-events: none;
+  }
+
+  .notice {
+    position: absolute;
+    top: 14px;
+    left: 14px;
+    max-width: calc(100% - 28px);
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: color-mix(in srgb, #000 70%, transparent);
+    font-size: var(--text-sm);
+    font-weight: 600;
     pointer-events: none;
   }
 

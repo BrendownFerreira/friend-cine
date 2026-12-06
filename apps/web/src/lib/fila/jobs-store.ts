@@ -1,9 +1,7 @@
-import type { Job } from '@friend-cine/shared';
+import { JobServerEvents, type Job } from '@friend-cine/shared';
 import { writable } from 'svelte/store';
 import { ApiClientError, apiCall } from '../api';
 import type { JobsSocket } from '../socket-jobs';
-
-type Progress = Pick<Job, 'state' | 'progress' | 'fps' | 'etaSeconds'> & { jobId: number };
 
 /** Lista de jobs ao vivo: carga inicial, progresso aplicado no lugar e recarga quando a lista muda ou o job é desconhecido. */
 export function createJobsStore({ socket, load }: { socket: JobsSocket; load: () => Promise<Job[]> }) {
@@ -37,11 +35,17 @@ export function createJobsStore({ socket, load }: { socket: JobsSocket; load: ()
     }
   }
 
-  const onProgress = (p: Progress) => {
+  // carga fora do contrato é descartada
+  const onProgress = (raw: unknown) => {
+    const parsed = JobServerEvents['jobs:progress'].safeParse(raw);
+    if (!parsed.success) return;
+    const p = parsed.data;
     if (!current.some((j) => j.id === p.jobId)) return void reload();
     jobs.update((list) => list.map((j) => (j.id === p.jobId ? { ...j, state: p.state, progress: p.progress, fps: p.fps, etaSeconds: p.etaSeconds } : j)));
   };
-  const onChanged = () => void reload();
+  const onChanged = (raw: unknown) => {
+    if (JobServerEvents['jobs:changed'].safeParse(raw).success) void reload();
+  };
   socket.on('jobs:progress', onProgress);
   socket.on('jobs:changed', onChanged);
   // reconexão: o que mudou enquanto caiu não chegou; a primeira conexão já é coberta pela carga inicial
@@ -65,4 +69,9 @@ export function createJobsStore({ socket, load }: { socket: JobsSocket; load: ()
   };
 }
 
-export const loadJobs = async () => (await apiCall('listJobs', { query: { pageSize: 200 } })).items;
+/** Ativos (todos) e os 12 mais recentes de cada estado final: a rota filtra por um estado só, então são cinco chamadas. */
+export async function loadJobs(): Promise<Job[]> {
+  const ask = (state: Job['state'], pageSize: number) => apiCall('listJobs', { query: { state, pageSize } }).then((r) => r.items);
+  const lists = await Promise.all([ask('queued', 200), ask('running', 200), ask('done', 12), ask('failed', 12), ask('canceled', 12)]);
+  return lists.flat();
+}

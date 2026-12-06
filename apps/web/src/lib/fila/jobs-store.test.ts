@@ -45,6 +45,16 @@ describe('jobs-store', () => {
     await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
   });
 
+  it('descarta eventos fora do contrato', async () => {
+    const { handlers, store, link, load } = setup([job(1)]);
+    await vi.waitFor(() => expect(get(store.jobs)).toHaveLength(1));
+    handlers.get('jobs:progress')?.({ ...link(1), state: 'running', progress: 7, fps: null, etaSeconds: null });
+    handlers.get('jobs:progress')?.('lixo');
+    handlers.get('jobs:changed')?.({ jobId: 'x' });
+    expect(get(store.jobs)[0]!.progress).toBe(0.1);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   it('destroy desinscreve os ouvintes', async () => {
     const { socket, store } = setup([job(1)]);
     store.destroy();

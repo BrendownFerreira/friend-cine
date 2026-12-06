@@ -27,10 +27,10 @@ export function dayLabel(iso: string, now = new Date()): string {
   return d.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', ...(d.getFullYear() !== now.getFullYear() && { year: 'numeric' }) });
 }
 
-/** Agrupa preservando a ordem recebida (já vem do mais novo para o mais antigo). */
+/** Agrupa por dia, do mais novo para o mais antigo (ordena antes, sem depender de como a lista chegou). */
 export function groupByDay(items: Activity[], now = new Date()): { label: string; items: Activity[] }[] {
   const groups: { label: string; items: Activity[] }[] = [];
-  for (const a of items) {
+  for (const a of items.toSorted((x, y) => Date.parse(y.at) - Date.parse(x.at))) {
     const label = dayLabel(a.at, now);
     const last = groups.at(-1);
     if (last?.label === label) last.items.push(a);

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ChatMessage, Member, Room } from '@friend-cine/shared';
+  import { decideCorrection, type ChatMessage, type Member, type Room } from '@friend-cine/shared';
   import { goto } from '$app/navigation';
   import { tick, untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../lib/api';
@@ -8,7 +8,7 @@
   import Chat from '../../../lib/sala/Chat.svelte';
   import MembersPanel from '../../../lib/sala/MembersPanel.svelte';
   import RoomHeader from '../../../lib/sala/RoomHeader.svelte';
-  import { createRoomSync, type PlayerAdapter, type RoomSync } from '../../../lib/sala/sync';
+  import { createRoomSync, type PlayerAdapter, type RoomSync, type SyncState } from '../../../lib/sala/sync';
   import { connectSocket } from '../../../lib/socket';
   import { watchState } from '../../../lib/titulo/playable-state';
   import Button from '../../../lib/ui/Button.svelte';
@@ -30,6 +30,8 @@
   let members = $state<Member[]>([]);
   let messages = $state<ChatMessage[]>([]);
   let meId = $state<string>();
+  let syncState = $state<SyncState | null>(null);
+  let playerAdapter: PlayerAdapter | undefined;
   let syncError = $state<{ code: string; message: string } | null>(null);
 
   let tab = $state<'pessoas' | 'chat'>('chat');
@@ -41,7 +43,14 @@
   let opener: HTMLElement | null = null;
   let toggle = $state<HTMLButtonElement>();
 
-  const source = $derived(detail && watchState({ originalState: null, versions: detail.versions }).canWatch ? (detail.sources.find((s) => s.masterUrl) ?? null) : null);
+  const source = $derived(detail && watchState({ originalState: null, versions: detail.versions }).canWatch ? ((detail.sources.find((s) => s.role === 'original' && s.masterUrl) ?? detail.sources.find((s) => s.masterUrl)) ?? null) : null);
+  // desvio abaixo do limiar do desenho (0,25 s) é sincronia; acima, a biblioteca está acertando o passo
+  const syncLevel = $derived(!syncState ? null : syncState.playing && decideCorrection(syncState.drift).action !== 'none' ? 'adjusting' : 'ok');
+  const waiting = $derived.by(() => {
+    const names = members.filter((m) => syncState?.waitingFor.includes(m.id)).map((m) => m.nickname);
+    if (!names.length) return '';
+    return `Esperando ${new Intl.ListFormat('pt-BR').format(names)} carregar${names.length > 1 ? 'em' : ''}…`;
+  });
   const subtitle = $derived(room ? [room.titleName, room.episodeLabel].filter(Boolean).join(', ') : '');
 
   $effect(() => {
@@ -59,6 +68,8 @@
     members = [];
     messages = [];
     meId = undefined;
+    syncState = null;
+    playerAdapter = undefined;
     syncError = null;
     try {
       const r = await apiCall('getRoom', { params: { id } });
@@ -80,6 +91,7 @@
   function onready(adapter: PlayerAdapter) {
     if (!room) return;
     sync?.destroy();
+    playerAdapter = adapter;
     sync = createRoomSync({ socket: connectSocket('/rooms'), roomId: room.id, nickname: $nickname, player: adapter });
   }
   // cada store da sincronia vira estado local; ao sair da sala (ou trocar de sala) os ouvintes caem
@@ -91,6 +103,7 @@
       s.chat.subscribe((v) => (messages = v)),
       s.me.subscribe((v) => (meId = v?.id)),
       s.error.subscribe((v) => (syncError = v)),
+      s.state.subscribe((v) => (syncState = v)),
     ];
     return () => {
       offs.forEach((off) => off());
@@ -161,11 +174,17 @@
 {:else if room && detail}
   <section class="sala page-x" class:open={panelOpen}>
     <div class="main">
-      <RoomHeader name={room.name} {subtitle} onleave={() => goto('/')} onclose={openConfirm} />
-      {#if syncError}<p class="band" role="alert">{syncError.message}</p>{/if}
+      <RoomHeader name={room.name} {subtitle} sync={syncLevel} onleave={() => goto('/')} onclose={openConfirm} />
+      {#if syncError}
+        <div class="band" role="alert">
+          <p>{syncError.message}</p>
+          <!-- o play precisa nascer do clique, senão o navegador bloqueia de novo -->
+          {#if syncError.code === 'AUTOPLAY_BLOCKED'}<Button variant="primary" icon="play" onclick={() => void playerAdapter?.play()}>Tocar</Button>{/if}
+        </div>
+      {/if}
       {#if source}
         <div class="frame">
-          <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={room.titleName} {onready} />
+          <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={room.titleName} notice={waiting} {onready} />
         </div>
       {:else}
         <EmptyState title="Este vídeo ainda não tem uma versão pronta" text="Assim que a conversão terminar, entre de novo na sala." icon="alert">
@@ -228,6 +247,11 @@
     width: 100%;
   }
   .band {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
     margin: 0 0 12px;
     padding: 10px 14px;
     border-radius: var(--radius);

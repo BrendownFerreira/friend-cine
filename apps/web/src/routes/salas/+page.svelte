@@ -9,6 +9,7 @@
   import Skeleton from '../../lib/ui/Skeleton.svelte';
 
   let rooms = $state<Room[] | null>(null);
+  let broken = $state<string[]>([]);
   let error = $state('');
   let attempt = $state(0);
 
@@ -50,7 +51,7 @@
         <li>
           <a class="room" href={`/sala/${encodeURIComponent(r.id)}`}>
             <span class="thumb">
-              {#if r.posterUrl}<img src={r.posterUrl} alt="" loading="lazy" draggable="false" />{:else}<Icon name="play" size={24} />{/if}
+              {#if r.posterUrl && !broken.includes(r.id)}<img src={r.posterUrl} alt="" loading="lazy" draggable="false" onerror={() => (broken = [...broken, r.id])} />{:else}<Icon name="play" size={24} />{/if}
             </span>
             <span class="info">
               <span class="name">{r.name}</span>

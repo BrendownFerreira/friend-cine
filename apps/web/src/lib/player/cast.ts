@@ -48,3 +48,35 @@ export async function castTo(masterUrl: string, title: string, currentTime: numb
   req.currentTime = currentTime;
   await ctx.getCurrentSession().loadMedia(req);
 }
+
+/** Avisa quando uma sessão de transmissão começa (true) ou termina (false). Devolve a função que desliga. */
+export function onCastSession(cb: (active: boolean) => void): () => void {
+  const f = (window as unknown as G).cast?.framework;
+  if (!f) return () => {};
+  const ctx = f.CastContext.getInstance();
+  const type = f.CastContextEventType.SESSION_STATE_CHANGED;
+  const handler = (e: { sessionState: string }) => {
+    if (e.sessionState === 'SESSION_STARTED' || e.sessionState === 'SESSION_RESUMED') cb(true);
+    else if (e.sessionState === 'SESSION_ENDED') cb(false);
+  };
+  ctx.addEventListener(type, handler);
+  if (ctx.getCurrentSession()) cb(true);
+  return () => ctx.removeEventListener(type, handler);
+}
+
+/** Repassa play, pausa e posição ao Chromecast da sessão ativa (só age quando o receptor está conectado). */
+export function castRemote() {
+  const f = (window as unknown as G).cast.framework;
+  const player = new f.RemotePlayer();
+  const ctl = new f.RemotePlayerController(player);
+  return {
+    sync(playing: boolean, time: number) {
+      if (!player.isConnected) return;
+      if (player.isPaused === playing) ctl.playOrPause();
+      if (Math.abs(player.currentTime - time) > 1.5) {
+        player.currentTime = time;
+        ctl.seek();
+      }
+    },
+  };
+}

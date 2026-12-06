@@ -84,13 +84,14 @@ const slotStates = (state: VersionState, id: number): [Slot, VersionState][] =>
 export const stamp = { createdAt: ago(300), updatedAt: ago(20) };
 const source = (id: number, role: 'original' | 'custom', slot: Slot | null) => ({
   id, playableId: id % 1000, role, slot, size: 2_400_000_000, probe: { simulated: true }, duration: 120, videoCodec: 'h264', width: 1920, height: 1080, pixFmt: 'yuv420p', hdr: false, ...stamp,
-  masterUrl: MOCK_MASTER, thumbsUrl: THUMBS, previewUrl: PREVIEW,
+  masterUrl: role === 'custom' ? `${MOCK_MASTER}?v=custom` : MOCK_MASTER, thumbsUrl: THUMBS, previewUrl: PREVIEW,
 });
 
 export const buildPlayable = (p: { id: number; titleId: number; episodeId: number | null; state: VersionState }): PlayableDetail => {
   const title = TitleSchema.parse(titles.find((t) => t.id === p.titleId));
   const ready = p.state === 'ready';
-  const sources = [source(p.id, 'original', null), ...(p.id === 1 ? [source(1001, 'custom', '720p')] : [])];
+  // a versão própria vem antes da original de propósito: quem escolhe a fonte não pode depender da ordem
+  const sources = [...(p.id === 1 ? [source(1001, 'custom', '720p')] : []), source(p.id, 'original', null)];
   return PlayableDetailSchema.parse({
     playable: { id: p.id, titleId: p.titleId, episodeId: p.episodeId, ...stamp },
     title,

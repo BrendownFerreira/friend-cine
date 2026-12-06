@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Title } from '@friend-cine/shared';
+  import { NO_READY_VERSION } from '../titulo/playable-state';
   import Button from '../ui/Button.svelte';
 
   type Props = { title: Title; ready: boolean };
@@ -30,7 +31,7 @@
       {/if}
       <Button href={`/titulo/${title.id}`}>Detalhes</Button>
     </div>
-    {#if !ready}<p class="why" id="hero-why">Nenhuma versão pronta para assistir ainda.</p>{/if}
+    {#if !ready}<p class="why" id="hero-why">{NO_READY_VERSION}</p>{/if}
   </div>
 </section>
 

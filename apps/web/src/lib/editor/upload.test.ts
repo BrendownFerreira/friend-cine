@@ -15,6 +15,7 @@ vi.mock('tus-js-client', () => ({
   },
 }));
 
+import { nickname } from '../nickname';
 import { buildUploadMetadata, startUpload } from './upload';
 
 const file = new File(['x'], 'a.mkv');
@@ -46,6 +47,19 @@ describe('startUpload', () => {
     startUpload(file, { filename: 'a.mkv', playableId: 3, replaceOriginal: true }, {});
     expect(created.options[0]).toMatchObject({ endpoint: '/uploads', metadata: { filename: 'a.mkv', playableId: '3', replaceOriginal: 'true' } });
     expect(created.starts).toBe(1);
+  });
+  it('envia o apelido no cabeçalho x-actor', () => {
+    nickname.set('Ana Lúcia');
+    startUpload(file, { filename: 'a.mkv' }, {});
+    expect(created.options[0]).toMatchObject({ headers: { 'x-actor': encodeURIComponent('Ana Lúcia') } });
+  });
+  it('mostra a mensagem do servidor quando o envio é recusado', () => {
+    const onError = vi.fn();
+    startUpload(file, { filename: 'a.mkv' }, { onError });
+    const fail = created.options[0]!.onError as (e: unknown) => void;
+    fail({ originalResponse: { getBody: () => JSON.stringify({ error: { code: 'VALIDATION', message: 'Arquivo grande demais' } }) } });
+    fail(new Error('rede'));
+    expect(onError.mock.calls.map((c) => c[0])).toEqual(['Arquivo grande demais', expect.stringContaining('O envio falhou')]);
   });
   it('cancelar aborta o envio', () => {
     const { cancel } = startUpload(file, { filename: 'a.mkv' }, {});

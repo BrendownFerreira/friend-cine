@@ -169,7 +169,7 @@
   const selectedCount = $derived(rows.filter((r) => r.selected).length);
 </script>
 
-<svelte:head><title>Entrada, Friend Cine</title></svelte:head>
+<svelte:head><title>Entrada | Friend Cine</title></svelte:head>
 
 <div class="page-top page-x wrap">
   <h1>Entrada</h1>

@@ -79,7 +79,7 @@
     try {
       const r = await apiCall('listEpisodes', { params: { id }, query: { pageSize: 200 } });
       if (mine !== epSeq) return;
-      episodes = r.items;
+      episodes = r.items.toSorted((a, b) => a.number - b.number);
       epStatus = 'ready';
     } catch (e) {
       if (mine !== epSeq) return;

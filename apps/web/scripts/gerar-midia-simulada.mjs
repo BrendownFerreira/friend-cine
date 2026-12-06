@@ -60,7 +60,7 @@ for (const [id, text] of Object.entries(subs)) {
 const master = [
   '#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-INDEPENDENT-SEGMENTS',
   ...audios.map((a) => `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="${a.name}",LANGUAGE="${a.lang}",DEFAULT=${a.def},AUTOSELECT=YES,URI="audio/${a.id}/index.m3u8"`),
-  `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="sub",NAME="Português",LANGUAGE="pt-BR",DEFAULT=NO,AUTOSELECT=YES,URI="subs/pt.m3u8"`,
+  `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="sub",NAME="Português",LANGUAGE="pt-BR",DEFAULT=YES,AUTOSELECT=YES,URI="subs/pt.m3u8"`,
   `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="sub",NAME="English",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=NO,URI="subs/en.m3u8"`,
   ...levels.map((l) => `#EXT-X-STREAM-INF:BANDWIDTH=${parseInt(l.br) * 1000 + 128000},RESOLUTION=${l.w}x${l.h},CODECS="avc1.640028,mp4a.40.2",AUDIO="aud",SUBTITLES="sub"\nvideo/${l.name}/index.m3u8`),
 ].join('\n');
