@@ -32,7 +32,8 @@ export function configTeste(dbFile?: string): Config {
   const env: Record<string, string | undefined> = { ...process.env, DB_DRIVER: 'mysql' };
   if (!env.DB_TEST_NAME)
     throw new Error('TEST_DB_DRIVER=mysql exige DB_TEST_NAME no .env: um banco de teste criado à mão, que os testes esvaziam');
-  if (env.DB_TEST_NAME === env.DB_NAME) throw new Error('DB_TEST_NAME não pode ser o banco de DB_NAME: os testes o esvaziam');
+  // sem caixa: com lower_case_table_names=1 (padrão no Windows) FCINE e fcine são o mesmo banco
+  if (env.DB_TEST_NAME.toLowerCase() === env.DB_NAME?.toLowerCase()) throw new Error('DB_TEST_NAME não pode ser o banco de DB_NAME: os testes o esvaziam');
   return loadConfig({ ...env, DB_NAME: env.DB_TEST_NAME });
 }
 

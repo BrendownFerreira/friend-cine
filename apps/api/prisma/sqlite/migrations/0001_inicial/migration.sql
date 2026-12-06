@@ -62,8 +62,8 @@ CREATE TABLE "playables" (
     "episode_id" INTEGER,
     "created_at" DATETIME NOT NULL,
     "updated_at" DATETIME NOT NULL,
-    CONSTRAINT "playables_title_id_fkey" FOREIGN KEY ("title_id") REFERENCES "titles" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
-    CONSTRAINT "playables_episode_id_fkey" FOREIGN KEY ("episode_id") REFERENCES "episodes" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    CONSTRAINT "playables_title_id_fkey" FOREIGN KEY ("title_id") REFERENCES "titles" ("id") ON DELETE CASCADE ON UPDATE RESTRICT,
+    CONSTRAINT "playables_episode_id_fkey" FOREIGN KEY ("episode_id") REFERENCES "episodes" ("id") ON DELETE CASCADE ON UPDATE RESTRICT
 );
 
 -- CreateTable
@@ -86,7 +86,7 @@ CREATE TABLE "sources" (
     "poster_path" TEXT,
     "created_at" DATETIME NOT NULL,
     "updated_at" DATETIME NOT NULL,
-    CONSTRAINT "sources_playable_id_fkey" FOREIGN KEY ("playable_id") REFERENCES "playables" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "sources_playable_id_fkey" FOREIGN KEY ("playable_id") REFERENCES "playables" ("id") ON DELETE CASCADE ON UPDATE RESTRICT,
     CONSTRAINT "sources_role_ck" CHECK (role IN ('original','custom')),
     CONSTRAINT "sources_slot_ck" CHECK (slot IN ('2160p','1080p','720p','360p')),
     CONSTRAINT "sources_role_slot_ck" CHECK ((role = 'original' AND slot IS NULL) OR (role = 'custom' AND slot IS NOT NULL))

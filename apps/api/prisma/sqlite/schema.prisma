@@ -91,8 +91,10 @@ model Playable {
   episodeId Int?      @map("episode_id")
   createdAt DateTime  @map("created_at")
   updatedAt DateTime  @map("updated_at")
-  title     Title     @relation(fields: [titleId], references: [id], onDelete: Cascade)
-  episode   Episode?  @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  // onUpdate: Restrict nas três relações abaixo: o MariaDB recusa coluna gerada (os únicos parciais da 0001) sobre
+  // chave estrangeira com ON UPDATE CASCADE (erro 1901); ids nunca mudam, então não se perde nada
+  title     Title     @relation(fields: [titleId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  episode   Episode?  @relation(fields: [episodeId], references: [id], onDelete: Cascade, onUpdate: Restrict)
   sources   Source[]
   versions  Version[]
   jobs      Job[]
@@ -121,7 +123,7 @@ model Source {
   posterPath     String?         @map("poster_path")
   createdAt      DateTime        @map("created_at")
   updatedAt      DateTime        @map("updated_at")
-  playable       Playable        @relation(fields: [playableId], references: [id], onDelete: Cascade)
+  playable       Playable        @relation(fields: [playableId], references: [id], onDelete: Cascade, onUpdate: Restrict)
   versions       Version[]
   audioTracks    AudioTrack[]
   subtitleTracks SubtitleTrack[]

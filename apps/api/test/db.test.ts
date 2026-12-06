@@ -5,7 +5,7 @@ import { ActivitySchema } from '@friend-cine/shared';
 import { describe, expect, it } from 'vitest';
 import { DERIVADO, FONTE, derivarSchemaSqlite } from '../scripts/gerar-schema-sqlite.js';
 import { loadConfig, tmdbCredential } from '../src/config.js';
-import { createDb, type Db } from '../src/db/index.js';
+import { createDb, semSenha, type Db } from '../src/db/index.js';
 import { migrar } from '../src/db/migrar.js';
 import { MIGRACOES, novoBancoTeste, testDb } from './db.helpers.js';
 
@@ -181,6 +181,15 @@ describe('regras de integridade', () => {
     await db.$disconnect();
   });
 
+  it('CHECK de valor fixo diferencia caixa: MOVIE e ORIGINAL não valem', async () => {
+    const db = await testDb();
+    // no MySQL a colação padrão ignora caixa; a regra tem de recusar igual ao SQLite
+    await expect(titulo(db, 'MOVIE')).rejects.toThrow(/titles_kind_ck/);
+    const { p } = await movie(db);
+    await expect(db.source.create({ data: { playableId: p, role: 'ORIGINAL', path: 'a.mkv', ...ts } })).rejects.toThrow(/sources_role(_slot)?_ck/);
+    await db.$disconnect();
+  });
+
   it('entrada: sugestão obrigatória e caminho único', async () => {
     const db = await testDb();
     // SQL direto: o cliente recusaria o nulo antes de chegar ao banco, e a regra testada é a do banco
@@ -243,6 +252,27 @@ describe('createDb', () => {
     expect(String(err)).toMatch(/MySQL/);
     expect(String(err)).not.toContain('segredo-xyz');
     expect(JSON.stringify(err, Object.getOwnPropertyNames(err))).not.toContain('segredo-xyz');
+  }, 30_000);
+});
+
+describe('senha fora das mensagens', () => {
+  const senha = 'se/gr@do xyz';
+  it('semSenha tira a senha crua e a codificada para URL', () => {
+    const texto = `mysql://u:${encodeURIComponent(senha)}@h:3306/x recusou ${senha}`;
+    const limpo = semSenha(texto, senha);
+    expect(limpo).not.toContain(senha);
+    expect(limpo).not.toContain(encodeURIComponent(senha));
+    expect(limpo).toBe('mysql://u:***@h:3306/x recusou ***');
+    expect(semSenha('nada a tirar', undefined)).toBe('nada a tirar');
+  });
+  it('migrar no MySQL com a porta fechada falha sem mostrar a senha', async () => {
+    const config = loadConfig({ DB_DRIVER: 'mysql', DB_HOST: '127.0.0.1', DB_PORT: '1', DB_USER: 'u', DB_PASSWORD: senha, DB_NAME: 'x' });
+    const err = await migrar(config).then(() => undefined, (e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(String(err)).toMatch(/Migração do banco \(mysql\) falhou/);
+    const tudo = JSON.stringify(err, Object.getOwnPropertyNames(err));
+    expect(tudo).not.toContain(senha);
+    expect(tudo).not.toContain(encodeURIComponent(senha));
   }, 30_000);
 });
 

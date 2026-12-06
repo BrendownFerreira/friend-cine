@@ -235,13 +235,13 @@ ALTER TABLE `seasons` ADD CONSTRAINT `seasons_title_id_fkey` FOREIGN KEY (`title
 ALTER TABLE `episodes` ADD CONSTRAINT `episodes_season_id_fkey` FOREIGN KEY (`season_id`) REFERENCES `seasons`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE `playables` ADD CONSTRAINT `playables_title_id_fkey` FOREIGN KEY (`title_id`) REFERENCES `titles`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE `playables` ADD CONSTRAINT `playables_title_id_fkey` FOREIGN KEY (`title_id`) REFERENCES `titles`(`id`) ON DELETE CASCADE ON UPDATE RESTRICT;
 
 -- AddForeignKey
-ALTER TABLE `playables` ADD CONSTRAINT `playables_episode_id_fkey` FOREIGN KEY (`episode_id`) REFERENCES `episodes`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE `playables` ADD CONSTRAINT `playables_episode_id_fkey` FOREIGN KEY (`episode_id`) REFERENCES `episodes`(`id`) ON DELETE CASCADE ON UPDATE RESTRICT;
 
 -- AddForeignKey
-ALTER TABLE `sources` ADD CONSTRAINT `sources_playable_id_fkey` FOREIGN KEY (`playable_id`) REFERENCES `playables`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE `sources` ADD CONSTRAINT `sources_playable_id_fkey` FOREIGN KEY (`playable_id`) REFERENCES `playables`(`id`) ON DELETE CASCADE ON UPDATE RESTRICT;
 
 -- AddForeignKey
 ALTER TABLE `versions` ADD CONSTRAINT `versions_playable_id_fkey` FOREIGN KEY (`playable_id`) REFERENCES `playables`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
@@ -258,49 +258,50 @@ ALTER TABLE `subtitle_tracks` ADD CONSTRAINT `subtitle_tracks_source_id_fkey` FO
 -- AddForeignKey
 ALTER TABLE `jobs` ADD CONSTRAINT `jobs_playable_id_fkey` FOREIGN KEY (`playable_id`) REFERENCES `playables`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
 
--- AddCheck (à mão, regras de migrations/001_initial.sql que o Prisma não descreve)
+-- AddCheck (à mão, regras de migrations/001_initial.sql que o Prisma não descreve). COLLATE utf8mb4_bin: a colação
+-- padrão (utf8mb4_unicode_ci) ignora caixa e acento, e o CHECK aceitaria 'MOVIE', que o SQLite recusa
 ALTER TABLE `titles`
-    ADD CONSTRAINT `titles_kind_ck` CHECK (kind IN ('movie','series','anime','other')),
-    ADD CONSTRAINT `titles_tmdb_kind_ck` CHECK (tmdb_kind IN ('movie','tv'));
+    ADD CONSTRAINT `titles_kind_ck` CHECK (kind COLLATE utf8mb4_bin IN ('movie','series','anime','other')),
+    ADD CONSTRAINT `titles_tmdb_kind_ck` CHECK (tmdb_kind COLLATE utf8mb4_bin IN ('movie','tv'));
 
 ALTER TABLE `sources`
-    ADD CONSTRAINT `sources_role_ck` CHECK (role IN ('original','custom')),
-    ADD CONSTRAINT `sources_slot_ck` CHECK (slot IN ('2160p','1080p','720p','360p')),
-    ADD CONSTRAINT `sources_role_slot_ck` CHECK ((role = 'original' AND slot IS NULL) OR (role = 'custom' AND slot IS NOT NULL));
+    ADD CONSTRAINT `sources_role_ck` CHECK (role COLLATE utf8mb4_bin IN ('original','custom')),
+    ADD CONSTRAINT `sources_slot_ck` CHECK (slot COLLATE utf8mb4_bin IN ('2160p','1080p','720p','360p')),
+    ADD CONSTRAINT `sources_role_slot_ck` CHECK ((role COLLATE utf8mb4_bin = 'original' AND slot IS NULL) OR (role COLLATE utf8mb4_bin = 'custom' AND slot IS NOT NULL));
 
 ALTER TABLE `versions`
-    ADD CONSTRAINT `versions_slot_ck` CHECK (slot IN ('original','2160p','1080p','720p','360p')),
-    ADD CONSTRAINT `versions_state_ck` CHECK (state IN ('off','queued','processing','ready','failed')),
-    ADD CONSTRAINT `versions_origin_ck` CHECK (origin IN ('passthrough','generated','custom'));
+    ADD CONSTRAINT `versions_slot_ck` CHECK (slot COLLATE utf8mb4_bin IN ('original','2160p','1080p','720p','360p')),
+    ADD CONSTRAINT `versions_state_ck` CHECK (state COLLATE utf8mb4_bin IN ('off','queued','processing','ready','failed')),
+    ADD CONSTRAINT `versions_origin_ck` CHECK (origin COLLATE utf8mb4_bin IN ('passthrough','generated','custom'));
 
 ALTER TABLE `audio_tracks`
-    ADD CONSTRAINT `audio_tracks_state_ck` CHECK (state IN ('queued','processing','ready','failed','unsupported'));
+    ADD CONSTRAINT `audio_tracks_state_ck` CHECK (state COLLATE utf8mb4_bin IN ('queued','processing','ready','failed','unsupported'));
 
 ALTER TABLE `subtitle_tracks`
-    ADD CONSTRAINT `subtitle_tracks_state_ck` CHECK (state IN ('queued','processing','ready','failed','unsupported'));
+    ADD CONSTRAINT `subtitle_tracks_state_ck` CHECK (state COLLATE utf8mb4_bin IN ('queued','processing','ready','failed','unsupported'));
 
 ALTER TABLE `jobs`
-    ADD CONSTRAINT `jobs_kind_ck` CHECK (kind IN ('probe','video','audio','subtitle','thumbnails','preview')),
-    ADD CONSTRAINT `jobs_resource_ck` CHECK (resource IN ('gpu','cpu','io')),
-    ADD CONSTRAINT `jobs_state_ck` CHECK (state IN ('queued','running','done','failed','canceled')),
+    ADD CONSTRAINT `jobs_kind_ck` CHECK (kind COLLATE utf8mb4_bin IN ('probe','video','audio','subtitle','thumbnails','preview')),
+    ADD CONSTRAINT `jobs_resource_ck` CHECK (resource COLLATE utf8mb4_bin IN ('gpu','cpu','io')),
+    ADD CONSTRAINT `jobs_state_ck` CHECK (state COLLATE utf8mb4_bin IN ('queued','running','done','failed','canceled')),
     ADD CONSTRAINT `jobs_progress_ck` CHECK (progress BETWEEN 0 AND 1),
-    ADD CONSTRAINT `jobs_target_type_ck` CHECK (target_type IN ('source','version','audio_track','subtitle_track'));
+    ADD CONSTRAINT `jobs_target_type_ck` CHECK (target_type COLLATE utf8mb4_bin IN ('source','version','audio_track','subtitle_track'));
 
 ALTER TABLE `activity`
-    ADD CONSTRAINT `activity_entity_ck` CHECK (entity IN ('title','season','episode','playable','source','version','audio_track','subtitle_track','job','incoming','room')),
-    ADD CONSTRAINT `activity_action_ck` CHECK (action IN ('create','update','delete','classify','discard','upload','replace','activate','deactivate','cancel','retry'));
+    ADD CONSTRAINT `activity_entity_ck` CHECK (entity COLLATE utf8mb4_bin IN ('title','season','episode','playable','source','version','audio_track','subtitle_track','job','incoming','room')),
+    ADD CONSTRAINT `activity_action_ck` CHECK (action COLLATE utf8mb4_bin IN ('create','update','delete','classify','discard','upload','replace','activate','deactivate','cancel','retry'));
 
 ALTER TABLE `incoming_files`
-    ADD CONSTRAINT `incoming_files_suggested_kind_ck` CHECK (suggested_kind IN ('movie','series','anime','other'));
+    ADD CONSTRAINT `incoming_files_suggested_kind_ck` CHECK (suggested_kind COLLATE utf8mb4_bin IN ('movie','series','anime','other'));
 
 -- Únicos parciais (à mão): o MariaDB não tem índice com WHERE. A coluna gerada vale o dado quando a condição
 -- vale e NULL fora dela; NULL é distinto em UNIQUE, então só as linhas da condição disputam o índice.
 ALTER TABLE `playables`
-    ADD COLUMN `movie_title_id` INTEGER AS (IF(`episode_id` IS NULL, `title_id`, NULL)) PERSISTENT,
+    ADD COLUMN `movie_title_id` INTEGER AS (IF(`episode_id` IS NULL, `title_id`, NULL)) STORED,
     ADD UNIQUE INDEX `playables_movie`(`movie_title_id`);
 ALTER TABLE `sources`
-    ADD COLUMN `original_playable_id` INTEGER AS (IF(`role` = 'original', `playable_id`, NULL)) PERSISTENT,
-    ADD COLUMN `custom_slot` VARCHAR(191) AS (IF(`role` = 'custom', `slot`, NULL)) PERSISTENT,
+    ADD COLUMN `original_playable_id` INTEGER AS (IF(`role` = 'original', `playable_id`, NULL)) STORED,
+    ADD COLUMN `custom_slot` VARCHAR(191) AS (IF(`role` = 'custom', `slot`, NULL)) STORED,
     ADD UNIQUE INDEX `sources_one_original`(`original_playable_id`),
     ADD UNIQUE INDEX `sources_one_custom_per_slot`(`playable_id`, `custom_slot`);
 
