@@ -50,6 +50,9 @@ describe('parseMediaFilename: casos da revisão', () => {
 });
 
 describe('parseMediaFilename: temporada abreviada com episódio absoluto', () => {
+  it('S2 - 2019: o número é ano, não episódio', () => {
+    expect(parseMediaFilename('Show S2 - 2019.mkv')).toEqual({ title: 'Show', year: 2019, season: 2, episode: null });
+  });
   it('S2 - 05 vale temporada 2, episódio 5', () => {
     expect(parseMediaFilename('[Grupo] Dr Stone S2 - 05 [1080p].mkv'))
       .toEqual({ title: 'Dr Stone', year: null, season: 2, episode: 5 });

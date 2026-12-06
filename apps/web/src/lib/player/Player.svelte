@@ -51,7 +51,7 @@
   let casting = $state(false);
   let cc = $state('');
 
-  let levels = $state<{ height: number; bitrate: number }[]>([]);
+  let levels = $state<{ width: number; height: number; bitrate: number }[]>([]);
   let playingLevel = $state(-1);
   let pinned = $state<number | null>(null);
   let audioTracks = $state<string[]>([]);
@@ -90,7 +90,9 @@
   // TV e telas de toque: as setas ↑/↓ navegam entre os controles em vez de mexer no volume
   const remoteMode = () => matchMedia('(hover: none)').matches || document.documentElement.hasAttribute('data-tv');
 
-  const levelName = (i: number) => (levels[i] ? `${levels[i].height}p` : '');
+  // nome pela classe da tela, como nos streamings: 1920×800 (filme largo) é 1080p, não 800p
+  const qualityName = (l: { width: number; height: number }) => `${Math.max(l.height, Math.round((l.width * 9) / 16))}p`;
+  const levelName = (i: number) => (levels[i] ? qualityName(levels[i]) : '');
   const autoLabel = $derived(pinned === null && levels[playingLevel] ? `Auto (${levelName(playingLevel)})` : 'Auto');
   const shown = $derived(scrub ?? time);
 
@@ -161,7 +163,7 @@
     hls = h;
     let retries = 0;
     h.on(Hls.Events.MANIFEST_PARSED, (_e, d) => {
-      levels = d.levels.map((l) => ({ height: l.height, bitrate: l.bitrate }));
+      levels = d.levels.map((l) => ({ width: l.width, height: l.height, bitrate: l.bitrate }));
       topLevel = levels.reduce((best, l, i) => (l.height > levels[best]!.height || (l.height === levels[best]!.height && l.bitrate > levels[best]!.bitrate) ? i : best), 0);
       target = topLevel;
       h.startLevel = topLevel;
@@ -656,7 +658,7 @@
             <div class="menu" role="menu" aria-label="Qualidade" data-nav-layer>
               {@render item(autoLabel, pinned === null, () => selectQuality(null))}
               {#each levels.map((l, i) => ({ l, i })).sort((a, b) => b.l.height - a.l.height || b.l.bitrate - a.l.bitrate) as { l, i } (i)}
-                {@render item(`${l.height}p`, pinned === i, () => selectQuality(i))}
+                {@render item(qualityName(l), pinned === i, () => selectQuality(i))}
               {/each}
             </div>
           {/if}

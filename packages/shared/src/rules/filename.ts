@@ -37,7 +37,7 @@ export function parseMediaFilename(name: string): ParsedFilename {
   if (se) mark(se, Number(se[1]), Number(se[2]));
   else if (s) {
     // "S2 - 05": temporada abreviada seguida de episódio absoluto
-    const abs = d && d.index === s.index + s[0].length ? d : null;
+    const abs = d && d.index === s.index + s[0].length && !IS_YEAR.test(d[1] ?? '') ? d : null;
     mark(s, Number(s[1]), abs ? Number(abs[1]) : null);
     if (abs) epEnd = abs.index + abs[0].length;
   }

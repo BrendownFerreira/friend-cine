@@ -78,7 +78,7 @@ friend-cine/
 - **Qualidade**: ESLint + Prettier, Vitest (shared e API), Playwright para um roteiro de fumaça do front (catálogo → título → sala). `npm run check` roda tipos + lint + testes.
 - **Logs**: `pino` (logger nativo do Fastify), arquivo rotativo em `data/logs/`. Winston sai.
 
-Em desenvolvimento: `npm run dev` sobe API (tsx watch) e web (Vite) com proxy de `/api`, `/media`, `/socket.io`, `/uploads` para a API. Em produção: `npm run build` e `node apps/api/dist/index.js` serve tudo numa porta.
+Em desenvolvimento: `npm run dev` sobe API (tsx watch) e web (Vite) com proxy dos prefixos do backend (`/api`, `/media`, `/images`, `/uploads`, `/socket.io`, os `BACKEND_PREFIXES` do `shared`) para a API. Em produção: `npm run build` e `node apps/api/dist/index.js` serve tudo numa porta.
 
 ## 6. Modelo de domínio
 
