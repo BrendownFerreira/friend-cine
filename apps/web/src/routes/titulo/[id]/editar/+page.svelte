@@ -1,0 +1,273 @@
+<script lang="ts">
+  import type { EpisodeListItem, Season, Title, TitleDetail } from '@friend-cine/shared';
+  import { beforeNavigate, goto } from '$app/navigation';
+  import { untrack } from 'svelte';
+  import { ApiClientError, apiCall } from '../../../../lib/api';
+  import Confirm from '../../../../lib/editor/Confirm.svelte';
+  import MetadataForm from '../../../../lib/editor/MetadataForm.svelte';
+  import PlayablePanel from '../../../../lib/editor/PlayablePanel.svelte';
+  import Section from '../../../../lib/editor/Section.svelte';
+  import SeasonPicker from '../../../../lib/titulo/SeasonPicker.svelte';
+  import Button from '../../../../lib/ui/Button.svelte';
+  import EmptyState from '../../../../lib/ui/EmptyState.svelte';
+  import ErrorState from '../../../../lib/ui/ErrorState.svelte';
+  import Skeleton from '../../../../lib/ui/Skeleton.svelte';
+
+  let { data } = $props();
+
+  const message = (e: unknown) => (e instanceof ApiClientError ? e.message : 'Algo deu errado');
+
+  let status = $state<'loading' | 'ready' | 'missing' | 'error'>('loading');
+  let errorText = $state('');
+  let title = $state<TitleDetail | null>(null);
+  let seasons = $state<Season[]>([]);
+  let seasonId = $state(0);
+  let episodes = $state<EpisodeListItem[]>([]);
+  let playableId = $state<number | null>(null);
+  let attempt = $state(0);
+  let dirty = $state(false);
+
+  const episodic = $derived(!!title && title.playables.every((p) => p.episodeId !== null) && seasons.length > 0);
+
+  $effect(() => {
+    const id = data.id;
+    void attempt;
+    untrack(() => load(id));
+  });
+  let seq = 0;
+  async function load(id: number | null) {
+    const mine = ++seq;
+    title = null;
+    seasons = episodes = [];
+    seasonId = 0;
+    playableId = null;
+    if (id === null) return void (status = 'missing');
+    status = 'loading';
+    try {
+      const t = await apiCall('getTitle', { params: { id } });
+      const movie = t.playables.find((p) => p.episodeId === null);
+      const s = !movie && (t.kind === 'series' || t.kind === 'anime') ? (await apiCall('listSeasons', { params: { id }, query: { pageSize: 100 } })).items : [];
+      if (mine !== seq) return;
+      title = t;
+      seasons = [...s].sort((a, b) => a.number - b.number);
+      seasonId = seasons[0]?.id ?? 0;
+      playableId = movie?.id ?? t.playables[0]?.id ?? null;
+      status = 'ready';
+    } catch (e) {
+      if (mine !== seq) return;
+      status = e instanceof ApiClientError && e.code === 'NOT_FOUND' ? 'missing' : 'error';
+      errorText = message(e);
+    }
+  }
+
+  let epStatus = $state<'loading' | 'ready' | 'error'>('ready');
+  let epAttempt = $state(0);
+  let epSeq = 0;
+  $effect(() => {
+    const id = seasonId;
+    void epAttempt;
+    if (id) untrack(() => loadEpisodes(id));
+  });
+  async function loadEpisodes(id: number) {
+    const mine = ++epSeq;
+    epStatus = 'loading';
+    try {
+      const r = await apiCall('listEpisodes', { params: { id }, query: { pageSize: 200 } });
+      if (mine !== epSeq) return;
+      episodes = [...r.items].sort((a, b) => a.number - b.number);
+      // ao trocar de temporada, o vídeo selecionado passa a ser o primeiro episódio com arquivo
+      playableId = episodes.find((e) => e.playableId)?.playableId ?? null;
+      epStatus = 'ready';
+    } catch {
+      if (mine !== epSeq) return;
+      epStatus = 'error';
+    }
+  }
+
+  const onsaved = (t: Title) => title && (title = { ...title, ...t });
+
+  // alterações não salvas: a saída pede confirmação (links internos aqui, aba fechada pelo aviso do navegador)
+  let leaving = $state<URL | null>(null);
+  beforeNavigate(({ cancel, to, type }) => {
+    if (!dirty) return;
+    cancel();
+    if (type !== 'leave' && to) leaving = to.url;
+  });
+  async function leave() {
+    const url = leaving;
+    leaving = null;
+    dirty = false;
+    if (url) await goto(url);
+  }
+</script>
+
+<svelte:head><title>{title ? `Editar ${title.name} | Friend Cine` : 'Editar título | Friend Cine'}</title></svelte:head>
+<svelte:window onbeforeunload={(e) => dirty && e.preventDefault()} />
+
+<div class="page-top page-x wrap">
+  {#if status === 'loading'}
+    <div aria-busy="true" class="sk"><Skeleton width="40%" height="2.4rem" /><Skeleton height="320px" /></div>
+  {:else if status === 'missing'}
+    <EmptyState title="Título não encontrado" text="Ele pode ter sido apagado ou o endereço está errado." icon="search">
+      <Button variant="primary" href="/">Voltar ao catálogo</Button>
+    </EmptyState>
+  {:else if status === 'error'}
+    <ErrorState message={errorText} onretry={() => attempt++} />
+  {:else if title}
+    <header class="head">
+      <a class="back" href={`/titulo/${title.id}`}>Voltar ao título</a>
+      <h1>Editar título</h1>
+      <p class="sub">{title.name}</p>
+    </header>
+
+    <div class="cols">
+      <div class="col">
+        <Section title="Dados do título">
+          {#key title.id}
+            <MetadataForm {title} bind:dirty {onsaved} />
+          {/key}
+        </Section>
+      </div>
+
+      <div class="col">
+        {#if episodic}
+          <Section title="Qual episódio">
+            <div class="pick">
+              <SeasonPicker {seasons} selected={seasonId} onselect={(id) => (seasonId = id)} />
+              {#if epStatus === 'error'}
+                <ErrorState title="Não foi possível carregar os episódios" message="Tente de novo." onretry={() => epAttempt++} />
+              {:else}
+                <div class="eps" role="group" aria-label="Episódios" aria-busy={epStatus === 'loading'}>
+                  {#each episodes as e (e.id)}
+                    <button type="button" aria-pressed={e.playableId !== null && e.playableId === playableId} disabled={e.playableId === null} onclick={() => (playableId = e.playableId)}>
+                      {e.number}{#if e.playableId === null}<span class="none">sem arquivo</span>{/if}
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          </Section>
+        {/if}
+
+        {#if playableId !== null}
+          {#key playableId}
+            <PlayablePanel {playableId} />
+          {/key}
+        {:else if !episodic || epStatus === 'ready'}
+          <EmptyState title="Nenhum vídeo ainda" text="Envie arquivos pela Entrada e classifique-os neste título." icon="play">
+            <Button href="/entrada">Ir para a Entrada</Button>
+          </EmptyState>
+        {/if}
+      </div>
+    </div>
+  {/if}
+</div>
+
+<Confirm
+  open={leaving !== null}
+  title="Sair sem salvar?"
+  text="Você alterou os dados do título e ainda não salvou. Se sair agora, essas alterações se perdem."
+  confirmLabel="Sair sem salvar"
+  cancelLabel="Continuar editando"
+  danger
+  onconfirm={leave}
+  oncancel={() => (leaving = null)}
+/>
+
+<style>
+  .wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    padding-bottom: 64px;
+    align-content: start;
+  }
+  .head {
+    display: grid;
+    gap: 4px;
+  }
+  .back {
+    justify-self: start;
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--tap);
+    color: var(--muted);
+    font-size: 0.9375rem;
+  }
+  .back:hover {
+    color: var(--text);
+  }
+  h1 {
+    font-size: var(--text-2xl);
+  }
+  .sub {
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .cols {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .col {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    min-width: 0;
+  }
+  .sk {
+    display: grid;
+    gap: 16px;
+  }
+  .pick {
+    display: grid;
+    gap: 12px;
+  }
+  .eps {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .eps button {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--tap);
+    min-height: var(--tap);
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: transparent;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .eps button:hover:not(:disabled) {
+    border-color: var(--muted);
+  }
+  .eps button[aria-pressed='true'] {
+    background: var(--text);
+    border-color: var(--text);
+    color: var(--bg);
+  }
+  .eps button:disabled {
+    color: var(--muted);
+    cursor: not-allowed;
+  }
+  .none {
+    font-size: var(--text-sm);
+    font-weight: 400;
+  }
+  @media (min-width: 1100px) {
+    .cols {
+      grid-template-columns: minmax(380px, 460px) minmax(0, 1fr);
+      gap: 24px;
+    }
+    .wrap {
+      max-width: 1440px;
+      margin-inline: auto;
+      width: 100%;
+    }
+  }
+</style>

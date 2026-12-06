@@ -1,0 +1,269 @@
+<script lang="ts">
+  import type { Title, TitleKind } from '@friend-cine/shared';
+  import { tick, untrack } from 'svelte';
+  import { ApiClientError, apiCall } from '../api';
+  import Button from '../ui/Button.svelte';
+  import TmdbSearch, { type TmdbDetails } from './TmdbSearch.svelte';
+
+  type Props = { title: Title; dirty?: boolean; onsaved: (t: Title) => void };
+  let { title, dirty = $bindable(false), onsaved }: Props = $props();
+
+  const kinds: { value: TitleKind; label: string }[] = [
+    { value: 'movie', label: 'Filme' },
+    { value: 'series', label: 'Série' },
+    { value: 'anime', label: 'Anime' },
+    { value: 'other', label: 'Outros' },
+  ];
+  type Fields = { name: string; originalName: string; year: string; kind: TitleKind; overview: string; genres: string };
+  // dados que só o TMDB preenche; posterPath e backdropPath só vão no pedido quando a pessoa escolheu um resultado
+  type Extra = { tmdbId: number | null; tmdbKind: Title['tmdbKind']; runtime: number | null; posterPath?: string | null; backdropPath?: string | null };
+
+  const from = (t: Title): { f: Fields; extra: Extra } => ({
+    f: { name: t.name, originalName: t.originalName ?? '', year: t.year?.toString() ?? '', kind: t.kind, overview: t.overview ?? '', genres: t.genres.join(', ') },
+    extra: { tmdbId: t.tmdbId, tmdbKind: t.tmdbKind, runtime: t.runtime },
+  });
+  const initial = untrack(() => from(title));
+  let f = $state<Fields>(initial.f);
+  let extra = $state<Extra>(initial.extra);
+  // retrato do que está salvo: fixado na saída do pedido, não quando a resposta chega
+  let saved = $state.raw(JSON.stringify(initial));
+  const now = () => JSON.stringify({ f, extra });
+  $effect(() => {
+    dirty = now() !== saved;
+  });
+
+  let status = $state<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  let error = $state('');
+  let nameError = $state('');
+  let yearError = $state('');
+  let filled = $state(false);
+  let nameInput: HTMLInputElement | undefined = $state();
+  let root: HTMLElement | undefined = $state();
+
+  async function fill(d: TmdbDetails) {
+    f.name = d.name;
+    f.originalName = d.originalName ?? '';
+    f.year = d.year?.toString() ?? '';
+    f.overview = d.overview ?? '';
+    f.genres = d.genres.join(', ');
+    extra = { tmdbId: d.tmdbId, tmdbKind: d.tmdbKind, runtime: d.runtime, posterPath: d.posterPath, backdropPath: d.backdropPath };
+    filled = true;
+    status = 'idle';
+    await tick();
+    // o foco só vai para o nome se continua na busca ou se se perdeu para o body
+    const active = document.activeElement;
+    if (root?.contains(active) || active === document.body) nameInput?.focus({ preventScroll: true });
+  }
+
+  function reset() {
+    const s = JSON.parse(saved) as { f: Fields; extra: Extra };
+    f = s.f;
+    extra = s.extra;
+    filled = false;
+    nameError = yearError = error = '';
+    status = 'idle';
+  }
+
+  async function save(e: SubmitEvent) {
+    e.preventDefault();
+    if (status === 'saving' || (!dirty && status !== 'error')) return;
+    nameError = f.name.trim() ? '' : 'Dê um nome ao título.';
+    yearError = /^(\d{4})?$/.test(f.year.trim()) ? '' : 'Use quatro dígitos, como 2019.';
+    if (nameError || yearError) return;
+    const snapshot = now();
+    status = 'saving';
+    error = '';
+    try {
+      const updated = await apiCall('updateTitle', {
+        params: { id: title.id },
+        body: {
+          kind: f.kind,
+          name: f.name.trim(),
+          originalName: f.originalName.trim() || null,
+          year: f.year.trim() ? Number(f.year) : null,
+          overview: f.overview.trim() || null,
+          genres: f.genres.split(',').map((g) => g.trim()).filter(Boolean),
+          tmdbId: extra.tmdbId,
+          tmdbKind: extra.tmdbKind,
+          runtime: extra.runtime,
+          ...(extra.posterPath !== undefined && { posterPath: extra.posterPath }),
+          ...(extra.backdropPath !== undefined && { backdropPath: extra.backdropPath }),
+        },
+      });
+      saved = snapshot;
+      filled = false;
+      status = 'saved';
+      onsaved(updated);
+    } catch (err) {
+      error = err instanceof ApiClientError ? err.message : 'Não foi possível salvar.';
+      status = 'error';
+    }
+    await tick();
+    // o botão ficou desabilitado durante o pedido e o foco foi para o body: devolve só nesse caso
+    if (document.activeElement === document.body) root?.querySelector<HTMLElement>('[data-save]')?.focus({ preventScroll: true });
+  }
+</script>
+
+<div class="meta" bind:this={root}>
+  <TmdbSearch initialQuery={title.name} kind={f.kind} onpick={fill} />
+
+  <form onsubmit={save} novalidate>
+    {#if filled}<p class="note" role="status">Campos preenchidos com os dados do TMDB. Confira e salve.</p>{/if}
+
+    <div class="field">
+      <label for="m-name">Nome</label>
+      <input id="m-name" bind:this={nameInput} bind:value={f.name} maxlength="200" autocomplete="off" aria-invalid={nameError ? 'true' : undefined} aria-describedby={nameError ? 'm-name-e' : undefined} />
+      {#if nameError}<p id="m-name-e" class="err" role="alert">{nameError}</p>{/if}
+    </div>
+    <div class="field">
+      <label for="m-orig">Nome original</label>
+      <input id="m-orig" bind:value={f.originalName} maxlength="200" autocomplete="off" />
+    </div>
+
+    <div class="two">
+      <div class="field">
+        <label for="m-year">Ano</label>
+        <input id="m-year" bind:value={f.year} inputmode="numeric" maxlength="4" autocomplete="off" aria-invalid={yearError ? 'true' : undefined} aria-describedby={yearError ? 'm-year-e' : undefined} />
+        {#if yearError}<p id="m-year-e" class="err" role="alert">{yearError}</p>{/if}
+      </div>
+      <div class="field">
+        <span class="lbl" id="m-kind">Tipo</span>
+        <div class="kinds" role="group" aria-labelledby="m-kind">
+          {#each kinds as k (k.value)}
+            <button type="button" aria-pressed={f.kind === k.value} onclick={() => (f.kind = k.value)}>{k.label}</button>
+          {/each}
+        </div>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="m-ov">Sinopse</label>
+      <textarea id="m-ov" bind:value={f.overview} rows="5"></textarea>
+    </div>
+    <div class="field">
+      <label for="m-gen">Gêneros</label>
+      <input id="m-gen" bind:value={f.genres} autocomplete="off" aria-describedby="m-gen-h" />
+      <p id="m-gen-h" class="hint">Separe por vírgula, como Drama, Suspense.</p>
+    </div>
+
+    <div class="bar">
+      <Button type="submit" variant="primary" data-save loading={status === 'saving'}>Salvar</Button>
+      {#if dirty}<Button type="button" variant="ghost" onclick={reset}>Desfazer</Button>{/if}
+      <p class="state" class:warn={dirty} class:bad={status === 'error' && !!error} role={status === 'error' ? 'alert' : 'status'}>
+        {#if status === 'error'}{error}{:else if dirty}Alterações não salvas{:else if status === 'saved'}Salvo{:else}Sem alterações{/if}
+      </p>
+    </div>
+  </form>
+</div>
+
+<style>
+  .meta {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+  form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding-top: 20px;
+    border-top: 1px solid var(--line);
+  }
+  .field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  label,
+  .lbl {
+    font-weight: 600;
+  }
+  input,
+  textarea {
+    width: 100%;
+    min-height: var(--tap);
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--raised);
+  }
+  textarea {
+    padding: 10px 14px;
+    line-height: 1.5;
+    resize: vertical;
+  }
+  input:focus-visible,
+  textarea:focus-visible {
+    outline-offset: 0;
+    border-color: var(--accent);
+  }
+  [aria-invalid='true'] {
+    border-color: var(--bad);
+  }
+  .two {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 16px;
+  }
+  .kinds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .kinds button {
+    min-height: var(--tap);
+    padding: 0 13px;
+    border: 1px solid var(--line);
+    border-radius: 99px;
+    background: transparent;
+    color: var(--muted);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .kinds button:hover {
+    color: var(--text);
+    border-color: var(--muted);
+  }
+  .kinds button[aria-pressed='true'] {
+    background: var(--text);
+    border-color: var(--text);
+    color: var(--bg);
+  }
+  .hint {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  .err {
+    color: var(--bad);
+    font-size: 0.9375rem;
+  }
+  .note {
+    padding: 10px 14px;
+    border: 1px solid color-mix(in srgb, var(--info) 45%, var(--line));
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--info) 10%, var(--surface));
+    font-size: 0.9375rem;
+  }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
+  .state {
+    color: var(--muted);
+    font-size: 0.9375rem;
+  }
+  .state.warn {
+    color: var(--warn);
+  }
+  .state.bad {
+    color: var(--bad);
+  }
+  @media (min-width: 560px) {
+    .two {
+      grid-template-columns: 96px minmax(0, 1fr);
+    }
+  }
+</style>

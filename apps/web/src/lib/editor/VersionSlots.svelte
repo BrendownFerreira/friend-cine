@@ -1,0 +1,144 @@
+<script lang="ts">
+  import { Slot, type Job, type Version, type VersionOrigin, type VersionState } from '@friend-cine/shared';
+  import { tick } from 'svelte';
+  import { ApiClientError, apiCall } from '../api';
+  import Button from '../ui/Button.svelte';
+  import UploadButton from './UploadButton.svelte';
+
+  type Props = { playableId: number; versions: Version[]; activeJobs: Job[]; onversion: (v: Version) => void; onreload: () => void };
+  let { playableId, versions, activeJobs, onversion, onreload }: Props = $props();
+
+  const stateText: Record<VersionState, string> = { off: 'Desligada', queued: 'Na fila', processing: 'Processando', ready: 'Pronta', failed: 'Falhou' };
+  const originText: Record<VersionOrigin, string> = { passthrough: 'Cópia do original', generated: 'Gerada a partir do original', custom: 'Arquivo próprio' };
+
+  let busy = $state<string | null>(null);
+  let errors = $state<Record<string, string>>({});
+  let root: HTMLElement | undefined = $state();
+
+  const rows = $derived(
+    Slot.options.map((slot) => ({
+      slot,
+      version: versions.find((v) => v.slot === slot) ?? null,
+      job: activeJobs.find((j) => j.targetType === 'version' && j.targetId === versions.find((v) => v.slot === slot)?.id) ?? null,
+    })),
+  );
+
+  async function toggle(slot: Exclude<Slot, 'original'>, on: boolean) {
+    if (busy) return;
+    busy = slot;
+    errors[slot] = '';
+    try {
+      onversion(await apiCall(on ? 'activateVersion' : 'deactivateVersion', { params: { id: playableId, slot } }));
+    } catch (e) {
+      errors[slot] = e instanceof ApiClientError ? e.message : 'Não foi possível salvar.';
+    } finally {
+      busy = null;
+    }
+    await tick();
+    // o botão trocou de Ativar para Desligar: leva o foco junto se ele estava aqui ou se perdeu
+    const active = document.activeElement;
+    if (active === document.body || root?.contains(active)) root?.querySelector<HTMLElement>(`[data-slot-row="${slot}"] [data-slot-toggle]`)?.focus({ preventScroll: true });
+  }
+</script>
+
+<ul class="rows" bind:this={root}>
+  {#each rows as { slot, version, job } (slot)}
+    {@const state = version?.state ?? 'off'}
+    <li data-slot-row={slot} aria-busy={busy === slot || undefined}>
+      <div class="head">
+        <h3>{slot === 'original' ? 'Original' : slot}</h3>
+        <span class="badge {state}"><span class="dot" aria-hidden="true"></span>{stateText[state]}{#if job && state === 'processing'}, {Math.round(job.progress * 100)}%{/if}</span>
+      </div>
+      <p class="info">
+        {#if state === 'off'}
+          {slot === 'original' ? 'Sem arquivo original.' : 'Esta posição não está sendo gerada.'}
+        {:else}
+          {version?.origin ? originText[version.origin] : ''}{#if version?.width && version?.height}, {version.width}×{version.height}{/if}{#if version?.codec}, {version.codec}{/if}
+        {/if}
+      </p>
+      {#if version?.error && state === 'failed'}<p class="err" role="alert">{version.error}</p>{/if}
+      {#if errors[slot]}<p class="err" role="alert">{errors[slot]}</p>{/if}
+      {#if slot !== 'original'}
+        <div class="actions">
+          {#if state === 'off' || state === 'failed'}
+            <Button type="button" variant="primary" data-slot-toggle onclick={() => toggle(slot, true)}>{state === 'failed' ? 'Tentar de novo' : 'Ativar'}</Button>
+          {:else}
+            <Button type="button" data-slot-toggle onclick={() => toggle(slot, false)}>Desligar</Button>
+          {/if}
+          <UploadButton label="Enviar arquivo próprio" {playableId} {slot} onfinished={onreload} />
+        </div>
+      {/if}
+    </li>
+  {/each}
+</ul>
+
+<style>
+  .rows {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    display: grid;
+    gap: 6px;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--raised);
+  }
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+  }
+  h3 {
+    font-size: var(--text-md);
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--muted);
+  }
+  .ready .dot {
+    background: var(--ok);
+  }
+  .queued .dot {
+    background: var(--warn);
+  }
+  .processing .dot {
+    background: var(--info);
+  }
+  .failed .dot {
+    background: var(--bad);
+  }
+  .off {
+    color: var(--muted);
+  }
+  .info {
+    color: var(--muted);
+    font-size: 0.9375rem;
+  }
+  .err {
+    color: var(--bad);
+    font-size: 0.9375rem;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px 16px;
+    margin-top: 4px;
+  }
+</style>
