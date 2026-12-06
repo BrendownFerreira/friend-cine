@@ -116,6 +116,10 @@ export class JobQueue {
   /** pump() roda uma execução por vez; um pedido durante a execução só marca "rodar de novo" */
   private pumping: Promise<void> | null = null;
   private pumpAgain = false;
+  /** recuperação da partida: o pump só roda depois dela, senão pegaria como "running" o que ele mesmo acabou de reclamar */
+  private ready: Promise<void> = Promise.resolve();
+  /** "tentar de novo" um por vez: a checagem de outro job ativo no mesmo item e a escrita não são atômicas */
+  private retrying: Promise<unknown> = Promise.resolve();
   private readonly onExit = () => {
     for (const r of this.running.values()) if (r.pid) killTree(r.pid);
   };
@@ -160,6 +164,15 @@ export class JobQueue {
   async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
+    // antes dos awaits: um close() durante a recuperação já encontra os ouvintes e os tira
+    process.once('exit', this.onExit);
+    for (const s of ['SIGINT', 'SIGTERM'] as const) process.prependListener(s, this.onSignal);
+    this.ready = this.recover();
+    await this.ready;
+    void this.pump();
+  }
+
+  private async recover(): Promise<void> {
     // Uma única API usa cada banco (decisão de projeto, dito no README): por isso tudo que está 'running' aqui é resto
     // de uma execução anterior e pode voltar para a fila. Com duas APIs no mesmo banco isto roubaria o job da outra.
     const stale = await this.db.job.findMany({ where: { state: 'running' }, orderBy: { id: 'asc' } });
@@ -169,9 +182,6 @@ export class JobQueue {
       await this.db.job.update({ where: { id: job.id }, data: { state: 'queued', pid: null, updatedAt: new Date() } });
       await this.handler(job)?.requeued?.(job);
     }
-    process.once('exit', this.onExit);
-    for (const s of ['SIGINT', 'SIGTERM'] as const) process.prependListener(s, this.onSignal);
-    void this.pump();
   }
 
   /** Mata a árvore de cada processo e espera. Os jobs voltam para `queued` e continuam no próximo início. */
@@ -194,9 +204,18 @@ export class JobQueue {
         if (await this.finish(job, 'canceled', null, 'queued')) break;
       } else if (job.state === 'running') {
         const r = this.running.get(id);
-        r?.controller.abort();
-        await r?.done;
-        break;
+        if (r) {
+          r.controller.abort();
+          await r.done;
+          break;
+        }
+        // reclamado pelo pump mas ainda sem registro (entre o UPDATE e o execute): espera o pump e relê, senão o cancelamento se perde
+        if (this.pumping) {
+          await this.pumping;
+          continue;
+        }
+        // sem processo e sem pump: sobra de uma falha; encerra a partir de 'running'
+        if (await this.finish(job, 'canceled', null, 'running')) break;
       } else {
         throw new AppError('CONFLICT', 'O job já terminou', 409);
       }
@@ -212,7 +231,15 @@ export class JobQueue {
     await Promise.all(rows.map((r) => this.cancel(r.id).catch(() => undefined)));
   }
 
-  async retry(id: number): Promise<JobRow> {
+  retry(id: number): Promise<JobRow> {
+    const p = this.retrying.then(() => this.retryNow(id));
+    this.retrying = p.catch(() => undefined);
+    return p;
+  }
+
+  private async retryNow(id: number): Promise<JobRow> {
+    // o job ainda no registro está terminando (settle): reenfileirar agora o deixaria fora do registro quando ele sair
+    await this.running.get(id)?.done;
     const job = await this.get(id);
     if (!job) throw new AppError('NOT_FOUND', 'Job não encontrado', 404);
     const notRetryable = () => new AppError('CONFLICT', 'Só dá para tentar de novo um job que falhou ou foi cancelado', 409);
@@ -261,12 +288,15 @@ export class JobQueue {
     }
     this.pumping = (async () => {
       try {
+        await this.ready;
         do {
           this.pumpAgain = false;
           await this.fill();
         } while (this.pumpAgain && !this.closing);
       } catch (err) {
         this.opts.log?.error({ err }, 'falha ao escalonar a fila de jobs');
+        // sem isto os jobs queued ficariam parados até o próximo enqueue/fim de job
+        if (!this.closing) setTimeout(() => void this.pump(), 500).unref();
       } finally {
         this.pumping = null;
       }
@@ -294,7 +324,14 @@ export class JobQueue {
       where: { id, state: 'queued' },
       data: { state: 'running', attempts: { increment: 1 }, startedAt: t, finishedAt: null, progress: 0, error: null, pid: null, updatedAt: t },
     });
-    return count === 1 ? this.get(id) : undefined;
+    if (count !== 1) return undefined;
+    try {
+      return await this.get(id);
+    } catch (err) {
+      // reclamou mas não leu: sem isto o job ficaria 'running' sem processo
+      await this.db.job.updateMany({ where: { id, state: 'running' }, data: { state: 'queued', pid: null, updatedAt: new Date() } }).catch(() => undefined);
+      throw err;
+    }
   }
 
   private execute(job: JobRow): void {
@@ -349,7 +386,7 @@ export class JobQueue {
       } catch (err) {
         this.opts.log?.error({ err, jobId: job.id }, 'falha ao encerrar o job');
       } finally {
-        this.running.delete(job.id);
+        if (this.running.get(job.id) === entry) this.running.delete(job.id);
         void this.pump();
       }
     })();

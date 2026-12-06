@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { JobQueue, PRIORITY, type JobEvent, type JobHandler, type JobRow } from '../../src/jobs/queue.js';
-import { isMediaProcess, killTree, runFfmpeg } from '../../src/media/ffmpeg.js';
+import { CanceledError, isMediaProcess, killTree, runFfmpeg } from '../../src/media/ffmpeg.js';
 import type { Db } from '../../src/db/index.js';
 import { testDb as novoDb } from '../db.helpers.js';
 
@@ -280,5 +280,195 @@ describe('fila', () => {
     await q.idle();
     expect((await q.get(job.id))!.state).toBe('failed');
     expect((await q.get(job.id))!.error).toMatch(/nao-existe/);
+  });
+
+  describe('ordens forçadas', () => {
+    type Priv = {
+      get(id: number): Promise<JobRow | undefined>;
+      fill(): Promise<void>;
+      retryNow(id: number): Promise<JobRow>;
+      running: Map<number, unknown>;
+    };
+    const priv = (q: JobQueue) => q as unknown as Priv;
+    const cpu = { kind: 'audio' as const, resource: 'cpu' as const, targetType: null, targetId: null, playableId: null };
+    /** roda até o abort (ou 300 ms, para um cancelamento perdido aparecer como "rodou") */
+    const ateAbortar: JobHandler['run'] = (_j, ctx) => new Promise((resolve, reject) => {
+      ctx.signal.addEventListener('abort', () => reject(new CanceledError()));
+      setTimeout(resolve, 300);
+    });
+    const dbState = async (db: Db, id: number) => (await db.job.findUniqueOrThrow({ where: { id } })).state;
+
+    it('cancelar entre o reclamo e o registro não se perde', async () => {
+      const db = await testDb();
+      const ran: number[] = [];
+      const q = new JobQueue({ db, handlers: { audio: { run: (j, ctx) => { ran.push(j.id); return ateAbortar(j, ctx); } } } });
+      const job = await q.enqueue(cpu);
+      const gate = deferred();
+      const get = priv(q).get.bind(q);
+      let n = 0;
+      priv(q).get = async (id) => { if (++n === 1) await gate.promise; return get(id); }; // 1ª leitura = a do reclamo
+      await q.start();
+      await until(async () => (await dbState(db, job.id)) === 'running');
+      const cancelando = q.cancel(job.id);
+      await sleep(50);
+      gate.resolve();
+      expect((await cancelando).state).toBe('canceled');
+      await q.idle();
+      expect(await state(q, job.id)).toBe('canceled');
+    });
+
+    it('tentar de novo durante o settle espera o fim do job e o novo fica no registro', async () => {
+      const db = await testDb();
+      const gateSettle = deferred();
+      let runs = 0;
+      const q = new JobQueue({
+        db, limits: { cpu: 2 },
+        handlers: { audio: { run: async () => { if (++runs === 1) throw new Error('falha'); await sleep(400); }, settle: () => gateSettle.promise } },
+      });
+      const job = await q.enqueue(cpu);
+      await q.start();
+      await until(async () => (await dbState(db, job.id)) === 'failed'); // finish já gravou; o settle segura o job no registro
+      const retrying = q.retry(job.id);
+      await sleep(50);
+      gateSettle.resolve();
+      await retrying;
+      await until(() => runs === 2);
+      await sleep(50);
+      expect(priv(q).running.has(job.id)).toBe(true);
+      await q.idle();
+      expect(await state(q, job.id)).toBe('done');
+    });
+
+    it('dois "tentar de novo" de jobs diferentes do mesmo item: só um passa', async () => {
+      const db = await testDb();
+      const q = new JobQueue({ db, handlers: {} });
+      const t = new Date();
+      const mk = () => db.job.create({ data: { kind: 'video', resource: 'gpu', state: 'failed', targetType: 'version', targetId: 7, createdAt: t, updatedAt: t } });
+      const [a, b] = [await mk(), await mk()];
+      const r = await Promise.allSettled([q.retry(a.id), q.retry(b.id)]);
+      expect(r.map((x) => x.status).sort()).toEqual(['fulfilled', 'rejected']);
+      expect(await db.job.count({ where: { state: 'queued' } })).toBe(1);
+    });
+
+    it('cancelar job queued é condicional: se o pump o reclamou, o processo é abortado', async () => {
+      const db = await testDb();
+      const q = new JobQueue({ db, handlers: {} });
+      const job = await q.enqueue(cpu);
+      const gate = deferred();
+      const get = priv(q).get.bind(q);
+      let n = 0;
+      priv(q).get = async (id) => { const r = await get(id); if (++n === 1) await gate.promise; return r; }; // leitura velha: queued
+      const controller = new AbortController();
+      priv(q).running.set(job.id, { controller, done: new Promise((r) => controller.signal.addEventListener('abort', r)), pid: null, resource: 'cpu', writes: Promise.resolve() });
+      const cancelando = q.cancel(job.id);
+      await sleep(30);
+      await db.job.update({ where: { id: job.id }, data: { state: 'running' } }); // o pump reclamou agora
+      gate.resolve();
+      await cancelando;
+      expect(controller.signal.aborted).toBe(true);
+    });
+
+    it('"tentar de novo" só vale a partir de failed/canceled: duas chamadas seguidas reenfileiram uma vez', async () => {
+      const db = await testDb();
+      const requeued: number[] = [];
+      const q = new JobQueue({ db, handlers: { audio: { run: async () => undefined, requeued: (j) => void requeued.push(j.id) } } });
+      const t = new Date();
+      const job = await db.job.create({ data: { kind: 'audio', resource: 'cpu', state: 'failed', createdAt: t, updatedAt: t } });
+      const r = await Promise.allSettled([priv(q).retryNow(job.id), priv(q).retryNow(job.id)]); // sem a fila serial: as duas leem 'failed'
+      expect(r.map((x) => x.status).sort()).toEqual(['fulfilled', 'rejected']);
+      expect(requeued).toEqual([job.id]);
+    });
+
+    it('pedido de pump durante o fill roda de novo: o job que sobrou é pego', async () => {
+      const db = await testDb();
+      const gateX = deferred();
+      const gateFill = deferred();
+      const ran: string[] = [];
+      const q = new JobQueue({
+        db, limits: { cpu: 1 },
+        handlers: { audio: { run: async (j) => { ran.push(String(j.id)); if (j.id === 1) await gateX.promise; } } },
+      });
+      const x = await q.enqueue(cpu);
+      const y = await q.enqueue(cpu);
+      const fill = priv(q).fill.bind(q);
+      let n = 0;
+      priv(q).fill = async () => { await fill(); if (++n === 1) await gateFill.promise; }; // o fill fica "ocupado" depois de pegar X
+      await q.start();
+      await until(() => ran.length === 1);
+      gateX.resolve();
+      await until(async () => (await dbState(db, x.id)) === 'done');
+      await sleep(50); // o fim de X pediu pump enquanto o fill 1 segue preso
+      gateFill.resolve();
+      await sleep(50);
+      await q.idle();
+      expect(await state(q, y.id)).toBe('done');
+    });
+
+    it('close espera o pump que está reclamando um job', async () => {
+      const db = await testDb();
+      const q = new JobQueue({ db, handlers: { audio: { run: ateAbortar } } });
+      const job = await q.enqueue(cpu);
+      const gate = deferred();
+      const get = priv(q).get.bind(q);
+      let n = 0;
+      priv(q).get = async (id) => { if (++n === 1) await gate.promise; return get(id); };
+      await q.start();
+      await until(async () => (await dbState(db, job.id)) === 'running');
+      const closing = q.close();
+      await sleep(50);
+      gate.resolve();
+      await closing;
+      await sleep(500);
+      expect(await state(q, job.id)).toBe('queued');
+      expect(priv(q).running.size).toBe(0);
+    });
+
+    it('partida: o pump só roda depois da recuperação', async () => {
+      const db = await testDb();
+      const gate = deferred();
+      const ran: number[] = [];
+      const q = new JobQueue({ db, handlers: { audio: { run: async (j) => void ran.push(j.id), requeued: () => gate.promise } } });
+      const t = new Date();
+      const stale = await db.job.create({ data: { kind: 'audio', resource: 'cpu', state: 'running', attempts: 1, createdAt: t, updatedAt: t } });
+      const starting = q.start();
+      const novo = await q.enqueue(cpu);
+      await sleep(100);
+      expect(await state(q, novo.id)).toBe('queued'); // a recuperação ainda não terminou
+      gate.resolve();
+      await starting;
+      await sleep(50);
+      await q.idle();
+      expect(ran.sort()).toEqual([stale.id, novo.id].sort());
+      expect((await q.get(novo.id))!.attempts).toBe(1);
+    });
+
+    it('close durante a partida não deixa ouvintes de sinal instalados', async () => {
+      const db = await testDb();
+      const gate = deferred();
+      const q = new JobQueue({ db, handlers: { audio: { run: async () => undefined, requeued: () => gate.promise } } });
+      const t = new Date();
+      await db.job.create({ data: { kind: 'audio', resource: 'cpu', state: 'running', createdAt: t, updatedAt: t } });
+      const antes = [process.listenerCount('SIGINT'), process.listenerCount('SIGTERM'), process.listenerCount('exit')];
+      const starting = q.start();
+      await sleep(50);
+      const closing = q.close();
+      gate.resolve();
+      await Promise.all([starting, closing]);
+      expect([process.listenerCount('SIGINT'), process.listenerCount('SIGTERM'), process.listenerCount('exit')]).toEqual(antes);
+    });
+
+    it('erro dentro do fill não deixa os jobs parados: tenta de novo', async () => {
+      const db = await testDb();
+      const errors: unknown[] = [];
+      const q = new JobQueue({ db, handlers: { audio: { run: async () => undefined } }, log: { error: (o) => void errors.push(o) } });
+      const job = await q.enqueue(cpu);
+      const fill = priv(q).fill.bind(q);
+      let n = 0;
+      priv(q).fill = async () => { if (++n === 1) throw new Error('banco caiu'); return fill(); };
+      await q.start();
+      await until(async () => (await dbState(db, job.id)) === 'done', 4000);
+      expect(errors).toHaveLength(1);
+      await q.close();
+    });
   });
 });
