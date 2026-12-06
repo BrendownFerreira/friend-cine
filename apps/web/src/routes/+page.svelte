@@ -62,9 +62,9 @@
       if (items.length >= RAIL_MIN) out.push({ id: `trilho-${k.kind}`, title: k.title, items: items.slice(0, RAIL_MAX), more: link({ kind: k.kind }) });
     }
     // os gêneros com mais títulos viram trilhos próprios
-    const byGenre = new Map<string, TitleListItem[]>();
-    for (const t of titles) for (const g of t.genres) byGenre.set(g, [...(byGenre.get(g) ?? []), t]);
-    [...byGenre]
+    const byGenre: Record<string, TitleListItem[]> = {};
+    for (const t of titles) for (const g of t.genres) (byGenre[g] ??= []).push(t);
+    Object.entries(byGenre)
       .filter(([, list]) => list.length >= RAIL_MIN)
       .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], 'pt-BR'))
       .slice(0, 4)

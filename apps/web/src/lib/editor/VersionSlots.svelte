@@ -63,9 +63,10 @@
         <div class="actions">
           {#if state === 'off' || state === 'failed'}
             <Button type="button" variant="primary" data-slot-toggle onclick={() => toggle(slot, true)}>{state === 'failed' ? 'Tentar de novo' : 'Ativar'}</Button>
-          {:else}
+          {:else if version?.origin !== 'custom'}
             <Button type="button" data-slot-toggle onclick={() => toggle(slot, false)}>Desligar</Button>
           {/if}
+          <!-- arquivo próprio sai em "Arquivos de origem" (Apagar); a API recusa desligar a posição dele -->
           <UploadButton label="Enviar arquivo próprio" {playableId} {slot} onfinished={onreload} />
         </div>
       {/if}

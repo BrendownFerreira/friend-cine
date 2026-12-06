@@ -8,7 +8,7 @@ Regras comuns: tudo por `apiCall`; imagens e mídia só pelas URLs que a API dev
 
 ```mermaid
 flowchart LR
-  C["Catálogo /"] -->|"cartão"| T["Título /titulo/id"]
+  C["Início / e Catálogo /catalogo"] -->|"cartão"| T["Título /titulo/id"]
   T -->|"Assistir junto"| D{"Diálogo: nome da sala"}
   D -->|"Criar sala (createRoom)"| S["Sala /sala/id"]
   S -->|"Sair ou sala encerrada"| L["Salas /salas"]
@@ -44,14 +44,21 @@ sequenceDiagram
 
 `createPlayerAdapter(video)` está em `lib/player/adapter.ts`; `createRoomSync` vem de `lib/sala/sync.ts`.
 
-## Catálogo (`/`)
+## Início (`/`)
 
-- Problema: achar o que ver rápido, sem lista seca.
-- Requisitos: destaque com fundo do título e ação direta; trilho "Salas abertas"; grade de cartões com pôster (prévia em vídeo ao segurar ou passar o mouse, desligada com movimento reduzido); busca e filtros por tipo, gênero e ano, guardados na URL.
-- Estados: esqueleto da grade; vazio ("nenhum título para esses filtros" com limpar filtros); erro com tentar de novo.
+- Problema: achar o que ver e quem já está assistindo, como num streaming.
+- Requisitos: destaque com fundo do título e ação direta; "Salas abertas agora" (ou um convite para abrir uma, quando não há nenhuma); trilhos horizontais "Adicionados recentemente", um por tipo (Filmes, Séries, Animes, Outros vídeos) e os quatro gêneros com mais títulos, cada um com "Ver tudo" para o Catálogo já filtrado. Trilho com menos de 3 títulos não aparece. No mouse, setas nas bordas passam uma página de cartazes; teclado e controle andam pelos cartões.
+- Estados: esqueleto do destaque e de um trilho; vazio com ida à Entrada; erro com tentar de novo.
+- Rotas da API: `listTitles` (200 mais novos), `getTitle` (destaque), `listRooms`.
+
+## Catálogo (`/catalogo`)
+
+- Problema: procurar no acervo inteiro.
+- Requisitos: grade de cartões em ordem alfabética, com rolagem infinita e prévia em vídeo ao segurar ou passar o mouse (desligada com movimento reduzido); busca e filtros por tipo, gênero e ano, guardados na URL (`?tipo=&genero=&ano=&q=`), os mesmos que o "Ver tudo" dos trilhos usa.
+- Estados: esqueleto da grade; vazio ("nada com esses filtros" com limpar filtros); erro com tentar de novo.
 - Acessibilidade: cartões são links com nome; filtros em lista própria navegável por setas; foco visível.
-- Critérios: filtrar atualiza a URL e a grade; abrir cartão leva ao título.
-- Rotas da API: `listTitles`, `getTitle` (destaque), `listRooms`.
+- Critérios: filtrar atualiza a URL e a grade; abrir cartão leva ao título; voltar devolve a lista e a rolagem.
+- Rotas da API: `listTitles`.
 
 ## Título (`/titulo/[id]`)
 

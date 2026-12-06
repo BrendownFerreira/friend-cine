@@ -37,15 +37,17 @@
     untrack(() => load(id));
   });
   let seq = 0;
-  // mesmo gênero principal; sem parecidos suficientes, o mesmo tipo
+  // mesmo gênero principal primeiro, completado com o mesmo tipo
   async function loadSimilar(t: TitleDetail, mine: number) {
     similar = [];
     const pick = async (query: { genre?: string; kind?: TitleDetail['kind'] }) =>
       (await apiCall('listTitles', { query: { ...query, sort: 'createdAt', pageSize: 21 } })).items.filter((x) => x.id !== t.id);
     try {
-      let list = t.genres[0] ? await pick({ genre: t.genres[0] }) : [];
-      if (list.length < 3) list = await pick({ kind: t.kind });
-      if (mine === seq) similar = list.slice(0, 20);
+      const byGenre = t.genres[0] ? await pick({ genre: t.genres[0] }) : [];
+      const byKind = byGenre.length < 8 ? await pick({ kind: t.kind }) : [];
+      const list = [...byGenre, ...byKind.filter((x) => !byGenre.some((g) => g.id === x.id))];
+      // um cartaz sozinho não é trilho
+      if (mine === seq) similar = list.length >= 2 ? list.slice(0, 20) : [];
     } catch {
       // trilho extra: sem ele a página segue completa
     }
