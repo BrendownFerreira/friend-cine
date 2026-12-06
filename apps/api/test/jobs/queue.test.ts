@@ -386,7 +386,7 @@ describe('fila', () => {
       const ran: string[] = [];
       const q = new JobQueue({
         db, limits: { cpu: 1 },
-        handlers: { audio: { run: async (j) => { ran.push(String(j.id)); if (j.id === 1) await gateX.promise; } } },
+        handlers: { audio: { run: async (j) => { ran.push(String(j.id)); if (j.id === x.id) await gateX.promise; } } },
       });
       const x = await q.enqueue(cpu);
       const y = await q.enqueue(cpu);
@@ -468,6 +468,122 @@ describe('fila', () => {
       await q.start();
       await until(async () => (await dbState(db, job.id)) === 'done', 4000);
       expect(errors).toHaveLength(1);
+      await q.close();
+    });
+
+    it('tentar de novo um job rodando responde 409 na hora e não trava os outros', async () => {
+      const db = await testDb();
+      const gate = deferred();
+      const q = new JobQueue({ db, handlers: { audio: { run: () => gate.promise } } });
+      const t = new Date();
+      const falho = await db.job.create({ data: { kind: 'video', resource: 'gpu', state: 'failed', createdAt: t, updatedAt: t } });
+      const job = await q.enqueue(cpu);
+      await q.start();
+      await until(async () => (await dbState(db, job.id)) === 'running');
+      const r = await Promise.race([
+        Promise.allSettled([q.retry(job.id), q.retry(falho.id)]),
+        sleep(1000).then(() => 'travou' as const),
+      ]);
+      gate.resolve();
+      await q.idle();
+      expect(r).not.toBe('travou');
+      expect((r as PromiseSettledResult<JobRow>[]).map((x) => x.status)).toEqual(['rejected', 'fulfilled']);
+      expect(((r as PromiseRejectedResult[])[0]!.reason as { status?: number }).status).toBe(409);
+    });
+
+    it('cancelar durante a recuperação vale: o job não volta para a fila nem roda', async () => {
+      const db = await testDb();
+      const gate = deferred();
+      const ran: number[] = [];
+      const t = new Date();
+      const s1 = await db.job.create({ data: { kind: 'audio', resource: 'cpu', state: 'running', createdAt: t, updatedAt: t } });
+      const s2 = await db.job.create({ data: { kind: 'audio', resource: 'cpu', state: 'running', createdAt: t, updatedAt: t } });
+      const q = new JobQueue({ db, handlers: { audio: { run: async (j) => void ran.push(j.id), requeued: (j) => (j.id === s1.id ? gate.promise : undefined) } } });
+      const starting = q.start();
+      await until(async () => (await dbState(db, s1.id)) === 'queued'); // s1 recuperado; s2 ainda 'running' esperando a vez
+      const cancelando = q.cancel(s2.id);
+      await sleep(50);
+      gate.resolve();
+      expect((await cancelando).state).toBe('canceled');
+      await starting;
+      await q.idle();
+      expect(await state(q, s2.id)).toBe('canceled');
+      expect(ran).toEqual([s1.id]);
+    });
+
+    it('falha na recuperação: start rejeita, a fila não gira e start pode ser chamado de novo', async () => {
+      const db = await testDb();
+      const errors: unknown[] = [];
+      const q = new JobQueue({ db, handlers: { audio: { run: async () => undefined } }, log: { error: (o) => void errors.push(o) } });
+      const job = await q.enqueue(cpu);
+      const recover = (q as unknown as { recover(): Promise<void> }).recover.bind(q);
+      const gateR = deferred();
+      let n = 0;
+      (q as unknown as { recover(): Promise<void> }).recover = async () => { if (++n === 1) { await gateR.promise; throw new Error('banco caiu'); } return recover(); };
+      const falhou = expect(q.start()).rejects.toThrow('banco caiu');
+      await q.enqueue(cpu); // o pump deste enqueue fica esperando a recuperação, que vai falhar
+      gateR.resolve();
+      await falhou;
+      await sleep(800);
+      expect(errors).toHaveLength(0);
+      expect(await state(q, job.id)).toBe('queued');
+      await q.start();
+      await q.idle();
+      expect(await state(q, job.id)).toBe('done');
+      await q.close();
+    });
+
+    it('close espera a recuperação terminar', async () => {
+      const db = await testDb();
+      const gate = deferred();
+      const q = new JobQueue({ db, handlers: { audio: { run: async () => undefined, requeued: () => gate.promise } } });
+      const t = new Date();
+      await db.job.create({ data: { kind: 'audio', resource: 'cpu', state: 'running', createdAt: t, updatedAt: t } });
+      void q.start();
+      await sleep(50);
+      let fechou = false;
+      const closing = q.close().then(() => (fechou = true));
+      await sleep(100);
+      expect(fechou).toBe(false);
+      gate.resolve();
+      await closing;
+    });
+
+    it('job running sem registro e sem pump: o cancelamento só vale a partir de running', async () => {
+      const db = await testDb();
+      const q = new JobQueue({ db, handlers: {} });
+      const t = new Date();
+      const mk = (state: string) => db.job.create({ data: { kind: 'audio', resource: 'cpu', state, createdAt: t, updatedAt: t } });
+      const sobra = await mk('running');
+      expect((await q.cancel(sobra.id)).state).toBe('canceled');
+      // a leitura velha diz 'running', mas o job terminou no meio: não pode virar canceled
+      const job = await mk('running');
+      const gate = deferred();
+      const get = priv(q).get.bind(q);
+      let n = 0;
+      priv(q).get = async (id) => { const r = await get(id); if (++n === 1) await gate.promise; return r; };
+      const cancelando = q.cancel(job.id);
+      const rejeitado = expect(cancelando).rejects.toMatchObject({ code: 'CONFLICT' });
+      await sleep(30);
+      await db.job.update({ where: { id: job.id }, data: { state: 'done' } });
+      gate.resolve();
+      await rejeitado;
+      expect(await dbState(db, job.id)).toBe('done');
+    });
+
+    it('reclamou mas a leitura seguinte falhou: o job volta para queued e roda depois', async () => {
+      const db = await testDb();
+      const errors: unknown[] = [];
+      const q = new JobQueue({ db, handlers: { audio: { run: async () => undefined } }, log: { error: (o) => void errors.push(o) } });
+      const job = await q.enqueue(cpu);
+      const get = priv(q).get.bind(q);
+      let n = 0;
+      priv(q).get = async (id) => { if (++n === 1) throw new Error('leitura falhou'); return get(id); };
+      await q.start();
+      await until(() => errors.length === 1);
+      expect(await dbState(db, job.id)).toBe('queued');
+      await until(async () => (await dbState(db, job.id)) === 'done', 4000);
+      expect((await q.get(job.id))!.attempts).toBe(2);
       await q.close();
     });
   });

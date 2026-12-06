@@ -168,7 +168,16 @@ export class JobQueue {
     process.once('exit', this.onExit);
     for (const s of ['SIGINT', 'SIGTERM'] as const) process.prependListener(s, this.onSignal);
     this.ready = this.recover();
-    await this.ready;
+    try {
+      await this.ready;
+    } catch (err) {
+      // a recuperação falhou: volta ao estado de antes do start() (que pode ser chamado de novo) e a falha sobe por ele
+      this.started = false;
+      process.off('exit', this.onExit);
+      for (const s of ['SIGINT', 'SIGTERM'] as const) process.off(s, this.onSignal);
+      this.ready = Promise.resolve();
+      throw err;
+    }
     void this.pump();
   }
 
@@ -179,8 +188,9 @@ export class JobQueue {
     for (const row of stale) {
       const job = toRow(row);
       if (job.pid && isMediaProcess(job.pid)) killTree(job.pid);
-      await this.db.job.update({ where: { id: job.id }, data: { state: 'queued', pid: null, updatedAt: new Date() } });
-      await this.handler(job)?.requeued?.(job);
+      // condicional: um cancelamento que chegou durante a recuperação não pode ser desfeito
+      const { count } = await this.db.job.updateMany({ where: { id: job.id, state: 'running' }, data: { state: 'queued', pid: null, updatedAt: new Date() } });
+      if (count === 1) await this.handler(job)?.requeued?.(job);
     }
   }
 
@@ -189,6 +199,7 @@ export class JobQueue {
     this.closing = true;
     process.off('exit', this.onExit);
     for (const s of ['SIGINT', 'SIGTERM'] as const) process.off(s, this.onSignal);
+    await this.ready.catch(() => undefined); // a recuperação não pode gravar depois do $disconnect de quem chamou
     await this.pumping; // um pump no meio de reclamar um job registraria um processo depois do abort abaixo
     const all = [...this.running.values()];
     for (const r of all) r.controller.abort();
@@ -196,6 +207,7 @@ export class JobQueue {
   }
 
   async cancel(id: number): Promise<JobRow> {
+    await this.ready.catch(() => undefined); // durante a recuperação o job ainda aparece como 'running'
     for (;;) {
       const job = await this.get(id);
       if (!job) throw new AppError('NOT_FOUND', 'Job não encontrado', 404);
@@ -238,12 +250,20 @@ export class JobQueue {
   }
 
   private async retryNow(id: number): Promise<JobRow> {
-    // o job ainda no registro está terminando (settle): reenfileirar agora o deixaria fora do registro quando ele sair
-    await this.running.get(id)?.done;
-    const job = await this.get(id);
-    if (!job) throw new AppError('NOT_FOUND', 'Job não encontrado', 404);
     const notRetryable = () => new AppError('CONFLICT', 'Só dá para tentar de novo um job que falhou ou foi cancelado', 409);
-    if (job.state !== 'failed' && job.state !== 'canceled') throw notRetryable();
+    const read = async () => {
+      const j = await this.get(id);
+      if (!j) throw new AppError('NOT_FOUND', 'Job não encontrado', 404);
+      if (j.state !== 'failed' && j.state !== 'canceled') throw notRetryable(); // um job rodando responde 409 na hora
+      return j;
+    };
+    let job = await read();
+    // failed/canceled no banco mas ainda no registro: está no settle; reenfileirar agora o deixaria fora do registro quando ele sair
+    const settling = this.running.get(id);
+    if (settling) {
+      await settling.done;
+      job = await read();
+    }
     if (job.target_type && await this.db.job.findFirst({
       where: { targetType: job.target_type, targetId: job.target_id, id: { not: id }, state: { in: ['queued', 'running'] } },
       select: { id: true },
@@ -288,7 +308,11 @@ export class JobQueue {
     }
     this.pumping = (async () => {
       try {
-        await this.ready;
+        try {
+          await this.ready;
+        } catch {
+          return; // a falha da recuperação sobe por start(); girar aqui só repetiria o erro
+        }
         do {
           this.pumpAgain = false;
           await this.fill();
