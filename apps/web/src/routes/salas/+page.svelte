@@ -31,7 +31,13 @@
 <svelte:head><title>Salas | Friend Cine</title></svelte:head>
 
 <section class="page-top page-x">
-  <h1>Salas</h1>
+  <header class="head">
+    <div>
+      <h1>Salas</h1>
+      <p class="lead">Entre numa sala aberta ou escolha um título e toque em Assistir junto para abrir a sua.</p>
+    </div>
+    {#if rooms?.length}<Button icon="play" href="/catalogo">Abrir uma sala</Button>{/if}
+  </header>
   {#if notice}<p class="notice" role="status">{notice}</p>{/if}
 
   {#if error}
@@ -42,7 +48,7 @@
     </ul>
   {:else if rooms.length === 0}
     <EmptyState title="Nenhuma sala aberta" text="Escolha um título e toque em Assistir junto." icon="rooms">
-      <Button variant="primary" href="/">Ir para o catálogo</Button>
+      <Button variant="primary" href="/catalogo">Ir para o catálogo</Button>
     </EmptyState>
   {:else}
     <ul class="list">
@@ -56,7 +62,7 @@
             <span class="info">
               <span class="name">{r.name}</span>
               <span class="what" title={what}>{what}</span>
-              <span class="who"><Icon name="rooms" size={16} />{people(r.memberCount)}</span>
+              <span class="who"><span class="live" aria-hidden="true"></span>{people(r.memberCount)}</span>
             </span>
             <span class="enter">Entrar</span>
           </a>
@@ -67,8 +73,20 @@
 </section>
 
 <style>
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    justify-content: space-between;
+    gap: 12px 24px;
+    margin-bottom: 20px;
+  }
+  .lead {
+    margin-top: 6px;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
   h1 {
-    margin-bottom: 16px;
     font-size: var(--text-3xl);
     font-weight: 800;
     letter-spacing: -0.03em;
@@ -137,6 +155,14 @@
     font-size: var(--text-lg);
     font-weight: 700;
     letter-spacing: -0.02em;
+  }
+  .live {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ok);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent);
   }
   .what,
   .who {

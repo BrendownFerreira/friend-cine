@@ -21,6 +21,7 @@
   const path = $derived(page.url.pathname);
   const onSala = $derived(path === '/salas' || path.startsWith('/salas/') || path.startsWith('/sala/'));
   const onHome = $derived(path === '/');
+  const onCatalog = $derived(path.startsWith('/catalogo'));
   const initial = $derived(($nickname.trim()[0] ?? '?').toLocaleUpperCase('pt-BR'));
   const manage = [
     { href: '/entrada', label: 'Entrada', icon: 'inbox' },
@@ -93,7 +94,8 @@
   <header class:scrolled>
     <nav aria-label="Principal" class="primary">
       <a class="logo" href="/" aria-label="Friend Cine, início">Friend Cine</a>
-      <a class="link" href="/" aria-current={onHome ? 'page' : undefined}>Início</a>
+      <a class="link home-link" href="/" aria-current={onHome ? 'page' : undefined}>Início</a>
+      <a class="link" href="/catalogo" aria-current={onCatalog ? 'page' : undefined}>Catálogo</a>
       <a class="link" href="/salas" aria-current={onSala ? 'page' : undefined}>Salas</a>
     </nav>
 
@@ -224,6 +226,16 @@
   }
   .tools {
     gap: 4px;
+  }
+  /* celular estreito: o logo já leva ao início, e os três destinos cabem sem empurrar o perfil */
+  @media (max-width: 479px) {
+    .home-link {
+      display: none;
+    }
+    .link,
+    .tool {
+      padding: 0 8px;
+    }
   }
   .manage {
     position: relative;

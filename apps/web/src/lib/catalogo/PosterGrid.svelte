@@ -32,7 +32,7 @@
 <style>
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(clamp(150px, 14vw, 220px), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(clamp(140px, 11vw, 190px), 1fr));
     gap: 24px 12px;
     margin: 0;
     padding: 12px 0 0;

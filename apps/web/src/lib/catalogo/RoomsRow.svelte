@@ -4,44 +4,99 @@
 
   let { rooms }: { rooms: Room[] } = $props();
   let broken = $state<Record<string, boolean>>({});
-  const people = (n: number) => (n === 0 ? 'Sala vazia' : n === 1 ? '1 pessoa' : `${n} pessoas`);
+  const people = (n: number) => (n === 0 ? 'Ninguém ainda' : n === 1 ? '1 pessoa assistindo' : `${n} pessoas assistindo`);
 </script>
 
-<section aria-labelledby="salas-abertas">
-  <h2 id="salas-abertas">Salas abertas</h2>
-  <ul class="row">
-    {#each rooms as r (r.id)}
-      <li>
-        <a class="room" href={`/sala/${r.id}`}>
-          <span class="thumb">
-            {#if r.posterUrl && !broken[r.id]}
-              <img src={r.posterUrl} alt="" loading="lazy" draggable="false" onerror={() => (broken[r.id] = true)} />
-            {:else}
-              <Icon name="play" size={24} />
-            {/if}
-          </span>
-          <span class="info">
-            <span class="room-name">{r.name}</span>
-            <span class="what" title={r.titleName}>{r.titleName}</span>
-            {#if r.episodeLabel}<span class="ep">{r.episodeLabel}</span>{/if}
-            <span class="who"><Icon name="rooms" size={16} />{people(r.memberCount)}</span>
-          </span>
-          <span class="enter">Entrar</span>
-        </a>
-      </li>
-    {/each}
-  </ul>
+<section class="rooms" aria-labelledby="salas-abertas">
+  <header class="head page-x">
+    <h2 id="salas-abertas">Salas abertas agora</h2>
+    {#if rooms.length}<a class="more" href="/salas">Ver todas<span class="visually-hidden"> as salas</span></a>{/if}
+  </header>
+
+  {#if rooms.length === 0}
+    <div class="page-x">
+      <p class="none">
+        <Icon name="rooms" size={22} />
+        <span>Nenhuma sala aberta. Escolha um título abaixo e toque em <strong>Assistir junto</strong> para chamar os amigos.</span>
+      </p>
+    </div>
+  {:else}
+    <ul class="row page-x">
+      {#each rooms as r (r.id)}
+        <li>
+          <a class="room" href={`/sala/${r.id}`}>
+            <span class="thumb">
+              {#if r.posterUrl && !broken[r.id]}
+                <img src={r.posterUrl} alt="" loading="lazy" draggable="false" onerror={() => (broken[r.id] = true)} />
+              {:else}
+                <Icon name="play" size={24} />
+              {/if}
+            </span>
+            <span class="info">
+              <span class="room-name">{r.name}</span>
+              <span class="what" title={r.titleName}>{r.titleName}{#if r.episodeLabel}, {r.episodeLabel}{/if}</span>
+              <span class="who"><span class="live" aria-hidden="true"></span>{people(r.memberCount)}</span>
+            </span>
+            <span class="enter">Entrar</span>
+          </a>
+        </li>
+      {/each}
+    </ul>
+  {/if}
 </section>
 
 <style>
+  .rooms {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+  }
   h2 {
-    margin-bottom: 4px;
+    font-size: var(--text-lg);
+    letter-spacing: -0.015em;
+  }
+  .more {
+    flex: none;
+    color: var(--muted);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    text-decoration: none;
+    text-underline-offset: 4px;
+  }
+  .more:hover {
+    color: var(--text);
+    text-decoration: underline;
+  }
+  .none {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 16px 18px;
+    border: 1px dashed var(--line);
+    border-radius: 10px;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  .none :global(svg) {
+    flex: none;
+  }
+  .none strong {
+    color: var(--text);
   }
   .row {
-    display: flex;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: min(360px, 84vw);
     gap: 12px;
-    margin: 0 calc(var(--gutter) * -1);
-    padding: 12px var(--gutter) 16px;
+    margin: 0;
+    padding-top: 4px;
+    padding-bottom: 8px;
     list-style: none;
     overflow-x: auto;
     scroll-snap-type: x mandatory;
@@ -52,16 +107,15 @@
     display: none;
   }
   li {
-    flex: 0 0 min(320px, 82vw);
     scroll-snap-align: start;
   }
   .room {
     display: grid;
-    grid-template-columns: 76px 1fr;
-    grid-template-rows: 1fr auto;
-    gap: 4px 14px;
+    grid-template-columns: 64px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
     height: 100%;
-    padding: 12px;
+    padding: 10px 14px 10px 10px;
     border: 1px solid var(--line);
     border-radius: 10px;
     background: var(--surface);
@@ -72,7 +126,7 @@
   }
   .room:hover {
     background: var(--raised);
-    border-color: var(--muted);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
   }
   .room:focus-visible {
     outline-offset: 3px;
@@ -80,7 +134,6 @@
   .thumb {
     display: grid;
     place-items: center;
-    grid-row: 1 / 3;
     aspect-ratio: 2 / 3;
     overflow: hidden;
     border-radius: 4px;
@@ -94,8 +147,7 @@
   }
   .info {
     display: grid;
-    align-content: start;
-    gap: 2px;
+    gap: 3px;
     min-width: 0;
   }
   .info > span {
@@ -104,51 +156,52 @@
     white-space: nowrap;
   }
   .room-name {
-    font-size: var(--text-lg);
+    font-size: 1.0625rem;
     font-weight: 700;
-    letter-spacing: -0.02em;
-    line-height: 1.2;
+    letter-spacing: -0.015em;
+    line-height: 1.25;
   }
-  .what,
-  .ep {
+  .what {
     color: var(--muted);
     font-size: 0.9375rem;
   }
   .who {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    margin-top: 6px;
+    gap: 8px;
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-sm);
   }
-  :global(:root[data-tv]) li {
-    flex-basis: 560px;
+  .live {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ok);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent);
+  }
+  .enter {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+    padding: 0 16px;
+    border-radius: var(--radius);
+    background: var(--accent);
+    color: var(--on-accent);
+    font-weight: 700;
+  }
+  :global(:root[data-tv]) .row {
+    grid-auto-columns: 34vw;
   }
   :global(:root[data-tv]) .room {
-    grid-template-columns: 120px 1fr;
-    gap: 6px 22px;
-    padding: 18px;
+    grid-template-columns: 96px minmax(0, 1fr) auto;
+    padding: 14px 20px 14px 14px;
   }
   :global(:root[data-tv]) .room-name {
     font-size: var(--text-xl);
   }
   :global(:root[data-tv]) .what,
-  :global(:root[data-tv]) .ep,
   :global(:root[data-tv]) .who {
     font-size: 1.125rem;
-  }
-  .enter {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    align-self: end;
-    justify-self: start;
-    min-height: var(--tap);
-    padding: 0 20px;
-    border-radius: var(--radius);
-    background: var(--accent);
-    color: var(--on-accent);
-    font-weight: 700;
   }
 </style>

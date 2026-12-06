@@ -40,7 +40,7 @@
     position: relative;
     display: flex;
     align-items: flex-end;
-    height: clamp(460px, 124vw, 640px);
+    height: clamp(420px, 110vw, 560px);
     overflow: hidden;
     background: var(--surface);
   }
@@ -119,11 +119,11 @@
 
   @media (min-width: 720px) {
     .hero {
-      height: min(80vh, 56vw);
-      min-height: 480px;
+      height: min(68vh, 44vw);
+      min-height: 440px;
     }
     .text {
-      padding-bottom: clamp(48px, 7vw, 96px);
+      padding-bottom: clamp(36px, 4.5vw, 64px);
     }
     h2 {
       font-size: clamp(var(--text-3xl), 4.4vw, var(--text-5xl));

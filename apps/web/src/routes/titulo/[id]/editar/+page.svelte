@@ -109,7 +109,7 @@
     <div aria-busy="true" class="sk"><Skeleton width="40%" height="2.4rem" /><Skeleton height="320px" /></div>
   {:else if status === 'missing'}
     <EmptyState title="Título não encontrado" text="Ele pode ter sido apagado ou o endereço está errado." icon="search">
-      <Button variant="primary" href="/">Voltar ao catálogo</Button>
+      <Button variant="primary" href="/catalogo">Voltar ao catálogo</Button>
     </EmptyState>
   {:else if status === 'error'}
     <ErrorState message={errorText} onretry={() => attempt++} />

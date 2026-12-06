@@ -1,7 +1,8 @@
 <script lang="ts">
-  import type { EpisodeListItem, Season, TitleDetail, Version } from '@friend-cine/shared';
+  import type { EpisodeListItem, Season, TitleDetail, TitleListItem, Version } from '@friend-cine/shared';
   import { untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../lib/api';
+  import TitleRail from '../../../lib/catalogo/TitleRail.svelte';
   import EpisodeList from '../../../lib/titulo/EpisodeList.svelte';
   import { versionLabel, watchState } from '../../../lib/titulo/playable-state';
   import SeasonPicker from '../../../lib/titulo/SeasonPicker.svelte';
@@ -24,6 +25,7 @@
   let seasons = $state<Season[]>([]);
   let seasonId = $state(0);
   let attempt = $state(0);
+  let similar = $state<TitleListItem[]>([]);
 
   // um vídeo sem episódio (filme, anime em longa) tem a página de filme; o resto é lista por temporada
   const moviePlayable = $derived(title?.playables.find((p) => p.episodeId === null) ?? null);
@@ -35,6 +37,19 @@
     untrack(() => load(id));
   });
   let seq = 0;
+  // mesmo gênero principal; sem parecidos suficientes, o mesmo tipo
+  async function loadSimilar(t: TitleDetail, mine: number) {
+    similar = [];
+    const pick = async (query: { genre?: string; kind?: TitleDetail['kind'] }) =>
+      (await apiCall('listTitles', { query: { ...query, sort: 'createdAt', pageSize: 21 } })).items.filter((x) => x.id !== t.id);
+    try {
+      let list = t.genres[0] ? await pick({ genre: t.genres[0] }) : [];
+      if (list.length < 3) list = await pick({ kind: t.kind });
+      if (mine === seq) similar = list.slice(0, 20);
+    } catch {
+      // trilho extra: sem ele a página segue completa
+    }
+  }
   async function load(id: number | null) {
     const mine = ++seq;
     title = versions = null;
@@ -55,6 +70,7 @@
       seasons = [...s].sort((a, b) => a.number - b.number);
       seasonId = seasons[0]?.id ?? 0;
       status = 'ready';
+      void loadSimilar(t, mine);
     } catch (e) {
       if (mine !== seq) return;
       status = e instanceof ApiClientError && e.code === 'NOT_FOUND' ? 'missing' : 'error';
@@ -122,7 +138,7 @@
 {:else if status === 'missing'}
   <div class="page-top page-x">
     <EmptyState title="Título não encontrado" text="Ele pode ter sido apagado ou o endereço está errado." icon="search">
-      <Button variant="primary" href="/">Voltar ao catálogo</Button>
+      <Button variant="primary" href="/catalogo">Voltar ao catálogo</Button>
     </EmptyState>
   </div>
 {:else if status === 'error'}
@@ -197,11 +213,17 @@
   {:else if title.kind !== 'movie' && title.kind !== 'other' && !moviePlayable}
     <div class="page-x"><EmptyState title="Nenhum episódio ainda" text="Envie arquivos em Gerenciar › Entrada." icon="play" /></div>
   {/if}
+  {#if similar.length}
+    <div class="similar"><TitleRail id="parecidos" title="Parecidos" items={similar} /></div>
+  {/if}
 {/if}
 
 <WatchTogether {target} onclose={() => (target = null)} />
 
 <style>
+  .similar {
+    padding: clamp(28px, 4vw, 44px) 0 64px;
+  }
   .top {
     position: relative;
     display: flex;

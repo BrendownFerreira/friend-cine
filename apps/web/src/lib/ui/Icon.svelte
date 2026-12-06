@@ -24,6 +24,9 @@
     upload: 'M12 15V4M7.5 8.5 12 4l4.5 4.5M4 15v4h16v-4',
     cast: 'M4 8V6h16v12h-6M4 12a6 6 0 0 1 6 6M4 16a2 2 0 0 1 2 2',
     user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20c.5-3.5 3.5-5.5 7.5-5.5s7 2 7.5 5.5',
+    'chevron-left': 'M14.5 6 8.5 12l6 6',
+    'chevron-right': 'm9.5 6 6 6-6 6',
+    grid: 'M4.5 4.5h6v6h-6v-6ZM13.5 4.5h6v6h-6v-6ZM4.5 13.5h6v6h-6v-6ZM13.5 13.5h6v6h-6v-6Z',
   } as const;
 
   export type IconName = keyof typeof paths;
