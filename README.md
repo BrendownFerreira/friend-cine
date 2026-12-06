@@ -45,7 +45,8 @@ O instalador cria o `.env` a partir do `.env.example`:
 |---|---|---|
 | `PORT` | `4000` | porta do site |
 | `DATA_DIR` | `./data` | banco, vídeos e mídia gerada |
-| `TMDB_API_KEY` | vazio | pôsteres e sinopses do TMDB (opcional) |
+| `TMDB_API_TOKEN` | vazio | token de leitura do TMDB (v4) para pôsteres e sinopses (opcional; vale sobre a chave) |
+| `TMDB_API_KEY` | vazio | chave da API do TMDB (v3), alternativa ao token |
 | `HW_ENCODER` | `auto` | `auto`, `nvenc`, `qsv`, `amf`, `videotoolbox`, `vaapi` ou `cpu` |
 | `LOG_LEVEL` | `info` | detalhe dos logs |
 

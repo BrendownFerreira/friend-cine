@@ -2,7 +2,7 @@ import { routes } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { readFileSync } from 'node:fs';
-import type { Config } from '../config.js';
+import { tmdbCredential, type Config } from '../config.js';
 
 // src/routes e dist/routes ficam dois níveis abaixo de apps/api
 const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
@@ -17,7 +17,7 @@ export function healthRoutes(app: FastifyInstance, config: Config, hwEncoder: ()
       status: 'ok' as const,
       uptime: process.uptime(),
       version,
-      tmdbAvailable: Boolean(config.TMDB_API_KEY),
+      tmdbAvailable: Boolean(tmdbCredential(config)),
       hwEncoder: hwEncoder(),
     }),
   );

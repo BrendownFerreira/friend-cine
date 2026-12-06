@@ -4,7 +4,7 @@ import { ActivitySchema } from '@friend-cine/shared';
 import { describe, expect, it } from 'vitest';
 import type { Db } from '../src/db/index.js';
 import { recordActivity } from '../src/activity.js';
-import { loadConfig } from '../src/config.js';
+import { loadConfig, tmdbCredential } from '../src/config.js';
 import { openDb } from '../src/db/index.js';
 import { migrate } from '../src/db/migrate.js';
 
@@ -165,6 +165,11 @@ describe('config', () => {
     expect(c.LOG_LEVEL).toBe('info');
     expect(c.TMDB_API_KEY).toBeUndefined();
     expect(c.DATA_DIR).toMatch(/^([a-zA-Z]:)?[\\/]/);
+  });
+  it('TMDB: o token vale sobre a chave', () => {
+    expect(tmdbCredential(loadConfig({ TMDB_API_KEY: 'k' }))).toBe('k');
+    expect(tmdbCredential(loadConfig({ TMDB_API_KEY: 'k', TMDB_API_TOKEN: 't' }))).toBe('t');
+    expect(tmdbCredential(loadConfig({ TMDB_API_TOKEN: '' }))).toBeUndefined();
   });
   it('recusa HW_ENCODER inválido', () => {
     expect(() => loadConfig({ HW_ENCODER: 'x' })).toThrow();

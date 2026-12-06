@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { tmdbCredential } from '../config.js';
 import type { Db } from '../db/index.js';
 import { createTmdbClient, type TmdbClient } from '../tmdb/client.js';
 import { tmdbRoutes } from '../tmdb/routes.js';
@@ -44,7 +45,7 @@ export const catalogPlugin: FastifyPluginAsync<CatalogOptions> = async (app, opt
     db: app.db,
     dataDir: app.config.DATA_DIR,
     hooks: opts.hooks ?? {},
-    tmdb: createTmdbClient({ apiKey: app.config.TMDB_API_KEY, fetch: opts.fetch }),
+    tmdb: createTmdbClient({ apiKey: tmdbCredential(app.config), fetch: opts.fetch }),
   };
   titleRoutes(app);
   deleteRoutes(app, ctx);
