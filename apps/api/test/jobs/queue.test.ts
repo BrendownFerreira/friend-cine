@@ -294,7 +294,8 @@ describe('fila', () => {
     /** roda até o abort (ou 300 ms, para um cancelamento perdido aparecer como "rodou") */
     const ateAbortar: JobHandler['run'] = (_j, ctx) => new Promise((resolve, reject) => {
       ctx.signal.addEventListener('abort', () => reject(new CanceledError()));
-      setTimeout(resolve, 300);
+      // no MySQL da rede cada leitura do cancelamento custa uma ida e volta: a janela precisa caber nelas
+      setTimeout(resolve, process.env.TEST_DB_DRIVER === 'mysql' ? 5000 : 300);
     });
     const dbState = async (db: Db, id: number) => (await db.job.findUniqueOrThrow({ where: { id } })).state;
 
