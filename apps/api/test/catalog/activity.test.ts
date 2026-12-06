@@ -16,6 +16,7 @@ describe('GET /api/v1/activity', () => {
     expect(all.items[0]).toMatchObject({ entity: 'title', entityId: a.id, actor: 'Ana', before: { name: 'A' }, after: { name: 'A2' } });
 
     expect((await app.inject('/api/v1/activity?actor=Bia')).json().total).toBe(1);
+    expect((await app.inject('/api/v1/activity?actor=')).json().total).toBe(3); // ator vazio não filtra
     expect((await app.inject(`/api/v1/activity?entity=title&entityId=${a.id}`)).json().total).toBe(2);
     expect((await app.inject('/api/v1/activity?entity=room')).json()).toEqual({ items: [], total: 0 });
     const page = (await app.inject('/api/v1/activity?page=2&pageSize=2')).json();

@@ -1,7 +1,20 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { recordActivity } from '../../src/activity.js';
 import { closeApps, makeApp, seedEpisode, seedMovie, touch } from './helpers.js';
 import type { Db } from '../../src/db/index.js';
 import { isUniqueViolation, orConflict } from '../../src/catalog/conflict.js';
+
+// recordActivity de verdade; `gravaEFalha` grava a atividade no cliente recebido e falha depois, como um erro no fim da transação
+const real = vi.hoisted(() => ({ fn: undefined as undefined | typeof import('../../src/activity.js').recordActivity }));
+vi.mock('../../src/activity.js', async (original) => {
+  const m = await original<typeof import('../../src/activity.js')>();
+  real.fn = m.recordActivity;
+  return { ...m, recordActivity: vi.fn(m.recordActivity) };
+});
+const gravaEFalha = () => vi.mocked(recordActivity).mockImplementationOnce(async (tx, a) => {
+  await real.fn!(tx, a);
+  throw new Error('falha depois da atividade');
+});
 
 afterEach(closeApps);
 
@@ -49,6 +62,25 @@ describe('createTitle', () => {
       expect(res.json().error.code).toBe('VALIDATION');
     }
     expect(await db.title.count()).toBe(0);
+  });
+});
+
+describe('transação', () => {
+  it('falha depois de gravar a atividade desfaz o título, os gêneros e a própria atividade', async () => {
+    const { app, db, actorHeaders } = await makeApp();
+    gravaEFalha();
+    const res = await app.inject({ method: 'POST', url: T, headers: actorHeaders, payload: { kind: 'movie', name: 'X', genres: ['A'] } });
+    expect(res.statusCode).toBe(500);
+    expect(await db.title.count()).toBe(0);
+    expect(await db.titleGenre.count()).toBe(0);
+    expect(await db.activity.count()).toBe(0); // a atividade usa o mesmo tx
+    const { titleId } = await seedMovie(db, { name: 'Antes', genres: ['G'] });
+    gravaEFalha();
+    const upd = await app.inject({ method: 'PATCH', url: `${T}/${titleId}`, headers: actorHeaders, payload: { name: 'Depois', genres: ['H'] } });
+    expect(upd.statusCode).toBe(500);
+    expect(await db.title.findUniqueOrThrow({ where: { id: titleId } })).toMatchObject({ name: 'Antes', nameFold: 'antes' });
+    expect((await db.titleGenre.findMany({ where: { titleId } })).map((g) => g.name)).toEqual(['G']);
+    expect(await db.activity.count()).toBe(0);
   });
 });
 
@@ -127,6 +159,22 @@ describe('listTitles', () => {
     const upd = (await app.inject({ method: 'PATCH', url: `${T}/${created.id}`, headers: actorHeaders, payload: { genres: ['Drama', 'Zebra'] } })).json();
     expect(upd.genres).toEqual(['Drama', 'Zebra']);
     expect((await db.titleGenre.findMany({ where: { titleId: created.id }, orderBy: { position: 'asc' } })).map((g) => g.name)).toEqual(['Drama', 'Zebra']);
+  });
+  it('títulos: a ordem vem de position, não da ordem de inserção nem do id', async () => {
+    const { app, db } = await makeApp();
+    const { titleId } = await seedMovie(db, { name: 'Ordem' });
+    // posição 1 entra antes da 0 (id menor para a posição maior)
+    await db.titleGenre.create({ data: { titleId, position: 1, name: 'Segundo' } });
+    await db.titleGenre.create({ data: { titleId, position: 0, name: 'Primeiro' } });
+    expect((await app.inject(`${T}/${titleId}`)).json().genres).toEqual(['Primeiro', 'Segundo']);
+    expect((await app.inject(T)).json().items[0].genres).toEqual(['Primeiro', 'Segundo']);
+  });
+  it('títulos: o filtro de gênero é exato (caixa, acento e espaço não casam)', async () => {
+    const { app, db } = await makeApp();
+    await seedMovie(db, { name: 'Duna', genres: ['Ficção'] });
+    const total = async (genre: string) => (await app.inject(`${T}?genre=${encodeURIComponent(genre)}`)).json().total;
+    expect(await total('Ficção')).toBe(1);
+    for (const g of ['ficção', 'Ficcao', 'FICÇÃO', 'Ficção ']) expect(await total(g), g).toBe(0);
   });
   it('ordena e busca ignorando acento e caixa', async () => {
     const { app, db } = await makeApp();

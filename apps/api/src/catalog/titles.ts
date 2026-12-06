@@ -3,12 +3,11 @@ import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { z } from 'zod';
 import type { Prisma } from '../generated/mysql/client.js';
-import type { Db } from '../db/index.js';
 import { recordActivity } from '../activity.js';
 import { requireActor } from '../actor.js';
 import { AppError } from '../errors.js';
 import { orConflict } from './conflict.js';
-import { playableMediaUrls, toEpisode, toSeason, toTitle, type TitleRow } from './mappers.js';
+import { playableMediaUrls, toEpisode, toSeason, toTitle, WITH_GENRES, type Tx, type TitleRow } from './mappers.js';
 
 const TMDB_PATH = /^\/([A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))$/;
 const OWN_URL = /^\/images\/(tmdb\/(?:w92|w154|w185|w342|w500|w780|w1280|original)\/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))$/;
@@ -26,9 +25,6 @@ function imageRel(input: string | null, size: 'w500' | 'w1280'): string | null {
   throw new AppError('VALIDATION', 'Caminho de imagem inválido', 400);
 }
 
-type Tx = Prisma.TransactionClient | Db;
-
-const WITH_GENRES = { genres: { select: { name: true }, orderBy: { position: 'asc' } } } satisfies Prisma.TitleInclude;
 // só a fonte e a versão `original`: o que a lista e o detalhe mostram de cada vídeo
 const ORIGINAL = {
   sources: { where: { role: 'original' }, select: { id: true, posterPath: true, previewPath: true }, take: 1 },
@@ -85,6 +81,7 @@ export function titleRoutes(app: FastifyInstance) {
     if (q) {
       // o `contains` do Prisma não escapa % nem _ ; LIKE cru com ESCAPE '!' (vale nos dois bancos) sobre o texto sem acento nem caixa
       const like = `%${fold(q).replace(/[!%_]/g, '!$&')}%`;
+      // shortcut: lista de ids em IN (...); com dezenas de milhares de títulos passa do limite de parâmetros, trocar por subconsulta
       const found = await db.$queryRaw<{ id: number }[]>`
         SELECT id FROM titles WHERE name_fold LIKE ${like} ESCAPE '!' OR original_name_fold LIKE ${like} ESCAPE '!'`;
       where.id = { in: found.map((r) => r.id) };

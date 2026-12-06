@@ -1,11 +1,13 @@
+-- name_fold, original_name_fold e title_genres.name em utf8mb4_nopad_bin (o Prisma não expressa collation): comparação exata
+-- e ordem por ponto de código, como o SQLite; com unicode_ci o filtro de gênero casaria 'ficcao' com 'Ficção'.
 -- CreateTable
 CREATE TABLE `titles` (
     `id` INTEGER NOT NULL AUTO_INCREMENT,
     `kind` VARCHAR(191) NOT NULL,
     `name` VARCHAR(255) NOT NULL,
-    `name_fold` VARCHAR(255) NOT NULL,
+    `name_fold` VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin NOT NULL,
     `original_name` VARCHAR(255) NULL,
-    `original_name_fold` VARCHAR(255) NULL,
+    `original_name_fold` VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin NULL,
     `year` INTEGER NULL,
     `overview` TEXT NULL,
     `poster_path` TEXT NULL,
@@ -26,7 +28,7 @@ CREATE TABLE `title_genres` (
     `id` INTEGER NOT NULL AUTO_INCREMENT,
     `title_id` INTEGER NOT NULL,
     `position` INTEGER NOT NULL,
-    `name` VARCHAR(191) NOT NULL,
+    `name` VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin NOT NULL,
 
     INDEX `title_genres_name_idx`(`name`),
     UNIQUE INDEX `title_genres_title_id_position_key`(`title_id`, `position`),

@@ -1,9 +1,15 @@
 import type { Activity, Episode, Playable, Season, Title } from '@friend-cine/shared';
 import { IMAGES_PREFIX, MEDIA_PREFIX } from '@friend-cine/shared';
+import type { Db } from '../db/index.js';
 import type {
-  Activity as ActivityRow, Episode as EpisodeRow, Playable as PlayableRow, Season as SeasonRow, Title as TitleModel,
+  Prisma, Activity as ActivityRow, Episode as EpisodeRow, Playable as PlayableRow, Season as SeasonRow, Title as TitleModel,
   TitleGenre,
 } from '../generated/mysql/client.js';
+
+/** Cliente ou transação: o que as funções de escrita do catálogo aceitam. */
+export type Tx = Prisma.TransactionClient | Db;
+/** `include` que traz os gêneros na ordem gravada (`position`). */
+export const WITH_GENRES = { genres: { select: { name: true }, orderBy: { position: 'asc' } } } satisfies Prisma.TitleInclude;
 
 export type { ActivityRow, EpisodeRow, PlayableRow, SeasonRow };
 /** Título com os gêneros (`include: { genres: { orderBy: { position: 'asc' } } }`). */
