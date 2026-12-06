@@ -73,4 +73,12 @@ espera "$s" "ufw allow"
 s="$(rodar "$temp/mac:$temp/pronto" iniciar.sh)"
 espera "$s" "macOS perguntar"
 
+# package-lock.json mais novo que a última montagem: reinstala e remonta
+if [ -f apps/api/dist/index.js ] && [ -d node_modules ]; then
+  touch package-lock.json
+  s="$(rodar "$temp/apt-get:$temp/pronto" iniciar.sh)"
+  espera "$s" "Atualizando dependências"
+  espera "$s" "[simulação] npm install"
+fi
+
 echo "Instaladores .sh: ok"

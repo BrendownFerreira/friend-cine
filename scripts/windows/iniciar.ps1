@@ -13,7 +13,14 @@ try {
   }
 
   $saidas = 'packages\shared\dist\index.js', 'apps\web\build\index.html', 'apps\api\dist\index.js'
-  if ($saidas | Where-Object { -not (Test-Path -LiteralPath $_) }) {
+  # atualização do app (git pull): dependências novas pedem npm install e uma montagem nova
+  $mexeuNoLock = (Test-Path -LiteralPath 'apps\api\dist\index.js') -and (Test-Path -LiteralPath 'package-lock.json') -and
+    ((Get-Item -LiteralPath 'package-lock.json').LastWriteTime -gt (Get-Item -LiteralPath 'apps\api\dist\index.js').LastWriteTime)
+  if ($mexeuNoLock -and (Test-Path -LiteralPath 'node_modules')) {
+    Invoke-Passo 'Atualizando dependências' npm @('install') -DryRun:$DryRun
+    Invoke-Passo 'Montando o aplicativo (versão nova)' npm @('run', 'build') -DryRun:$DryRun
+  }
+  elseif ($saidas | Where-Object { -not (Test-Path -LiteralPath $_) }) {
     Invoke-Passo 'Montando o aplicativo (só na primeira vez)' npm @('run', 'build') -DryRun:$DryRun
   }
 

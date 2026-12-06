@@ -17,7 +17,11 @@
 - **Contratos primeiro**: rotas, eventos de socket e entidades vivem em `packages/shared` (Zod). A API valida com esses schemas e a web chama tudo por `apiCall`.
 - **Idioma**: textos da interface, mensagens de erro, logs e comentários em português do Brasil; código e identificadores em inglês.
 - **Caminhos**: o banco guarda caminhos relativos ao `DATA_DIR`; a API só expõe URLs (`/media`, `/images`), nunca caminho de disco.
-- **Banco**: mudança de esquema é uma migração nova em `apps/api/migrations` (`NNN_area_descricao.sql`); migração já publicada não se edita.
+- **Banco**: o esquema é `apps/api/prisma/schema.prisma` (escrito para MySQL). Depois de editá-lo, rode `npm run db:gerar` (deriva o
+  esquema do SQLite) e crie a migração para **os dois** bancos (`prisma migrate dev` com cada `prisma.*.config.ts`, ou `prisma migrate diff`).
+  Migração já publicada não se edita. As regras escritas à mão (CHECKs, gatilhos, colunas geradas e índices únicos parciais,
+  collations binárias) o Prisma não conhece: o `migrate dev` vai propor apagá-las. Revise cada `migration.sql` gerado e mantenha essas regras.
+  `npm run test:mysql` roda a suíte da API no MariaDB (exige `DB_TEST_NAME`).
 - **Commits**: mensagens no formato `tipo(escopo): descrição` (`feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `style`).
 
 ## Onde está o quê

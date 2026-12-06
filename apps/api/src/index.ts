@@ -10,6 +10,7 @@ import { createServer } from './server.js';
 const config = loadConfig();
 mkdirSync(config.DATA_DIR, { recursive: true });
 // migrar antes de abrir: um SQLite aberto em WAL trava o CLI do Prisma ("database is locked")
+console.log('Preparando o banco de dados…');
 await migrar(config);
 const db = await createDb(config);
 // antes do scanner e do HTTP: quem atualiza do banco antigo (friend-cine.db) chega com os dados já copiados

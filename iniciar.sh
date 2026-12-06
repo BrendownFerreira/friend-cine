@@ -27,7 +27,17 @@ if [ ! -d node_modules ]; then
   fi
 fi
 
-if [ ! -f packages/shared/dist/index.js ] || [ ! -f apps/web/build/index.html ] || [ ! -f apps/api/dist/index.js ]; then
+# atualização do app (git pull): dependências novas pedem npm install e uma montagem nova
+if [ -d node_modules ] && [ -f apps/api/dist/index.js ] && [ package-lock.json -nt apps/api/dist/index.js ]; then
+  echo "=== Atualizando dependências ==="
+  if [ "$SIMULAR" = 1 ]; then
+    echo "[simulação] npm install"
+    echo "[simulação] npm run build"
+  else
+    npm install
+    npm run build
+  fi
+elif [ ! -f packages/shared/dist/index.js ] || [ ! -f apps/web/build/index.html ] || [ ! -f apps/api/dist/index.js ]; then
   echo "=== Montando o aplicativo (só na primeira vez) ==="
   if [ "$SIMULAR" = 1 ]; then
     echo "[simulação] npm run build"
