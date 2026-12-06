@@ -28,7 +28,7 @@ com as regras de integridade ainda no banco.
   `/api/v1/health` ganha só `dbDriver: 'mysql' | 'sqlite'`.
 - ESM com `.js` nos imports relativos; mensagens, logs e comentários em português.
 - Checkout com CRLF misturado a LF: edite preservando o fim de linha de cada arquivo (nada de `sed -i`).
-- Commits sem menção a IA nem `Co-Authored-By`. Nunca apagar `data/integracao` (contém hard links do filme de teste).
+- Commits sem trailers de coautoria. Nunca apagar `data/integracao` (contém hard links do filme de teste).
 - Comando de teste de um arquivo, conferido aqui (16 testes em `apps/api/test/db.test.ts`):
   `npx vitest run apps/api/test/<arquivo>.test.ts`. Suíte inteira: `npm run check`.
 

@@ -32,16 +32,10 @@ coverage/
 # Mídia simulada do modo dev:mock (gerada por npm -w @friend-cine/web run mock:media)
 apps/web/mock-media/
 
-# Ferramentas locais de editor e de assistentes (fora do repositório)
+# Ferramentas locais de editor (fora do repositório)
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
 .idea/
 .DS_Store
 Thumbs.db
-CLAUDE.md
-.claude/
-AGENTS.md
-.agents/
-.superpowers/
-.impeccable/

@@ -1,131 +1,167 @@
-# Friend Cine
+<div align="center">
 
-Assista filmes, séries e animes junto com os amigos, cada um na sua tela, com play, pausa e posição sincronizados e chat na sala. O Friend Cine roda na sua máquina: você instala, coloca os vídeos e manda o endereço para quem vai assistir.
+# 🎬 Friend Cine
 
-## O que ele faz
+**Self-hosted watch party for your own movies, series and anime.**
+Everyone watches on their own screen, with play, pause and seek kept in sync, and a chat in every room.
 
-- **Catálogo como num streaming**: títulos (filme, série, anime, outro) com pôster, sinopse e prévia ao passar o mouse; séries com temporadas e episódios. Pôster e sinopse vêm do TMDB quando há chave; sem ela, o pôster sai de um quadro do próprio vídeo.
-- **Toca sem esperar conversão**: a versão original é só reempacotada para o navegador quando o formato permite (um filme de 2 h fica pronto em segundos). Áudios, legendas, miniaturas da barra e prévia são preparados em seguida.
-- **Versões extras sob demanda**: 2160p, 1080p, 720p e 360p não são geradas sozinhas. Você ativa a que quiser ou envia um arquivo próprio para a posição.
-- **Cada um escolhe**: áudio, legenda e qualidade são escolhas de cada pessoa. A qualidade "Auto" prefere sempre a mais alta que a conexão aguenta.
-- **Sala sincronizada**: todos controlam play e pausa; quem atrasa é corrigido devagar (velocidade levemente maior ou menor) e, se travar, a sala espera.
-- **Placa de vídeo quando houver**: NVIDIA (NVENC), Intel (QSV), AMD (AMF), macOS (VideoToolbox) e Linux (VAAPI), com a CPU como reserva.
-- **Atividade**: toda mudança no catálogo fica registrada com o apelido de quem fez.
-- **Aparelhos**: PC, Android, iPhone e iPad, Smart TV pelo navegador (layout de TV com setas do controle) e Chromecast.
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
+![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933?logo=node.js&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
+![SvelteKit](https://img.shields.io/badge/SvelteKit-FF3E00?logo=svelte&logoColor=white)
+![Fastify](https://img.shields.io/badge/Fastify-000000?logo=fastify&logoColor=white)
+![Prisma](https://img.shields.io/badge/Prisma-2D3748?logo=prisma&logoColor=white)
+![FFmpeg](https://img.shields.io/badge/FFmpeg-007808?logo=ffmpeg&logoColor=white)
 
-Não há login: cada pessoa só informa um apelido.
+[Features](#features) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Configuration](#configuration) · [Development](#development)
 
-## Instalar e iniciar
+<img src="docs/screenshots/home.webp" alt="Friend Cine home screen: featured title, open rooms and title rails" width="900">
 
-Precisa de Node.js 24 ou mais novo e de FFmpeg. Os instaladores perguntam antes de instalar o que faltar.
+</div>
 
-**Windows**: dê dois cliques em `instalar.bat` e depois em `iniciar.bat`.
+---
 
-**Linux e macOS**:
+Friend Cine turns the videos on your computer into a private streaming service for you and your friends. Install it, drop your files in, share the address, and start a room: everybody's player stays on the same frame, whoever falls behind is gently caught up, and the room waits when someone is buffering.
+
+No accounts, no cloud, no subscription. Your files never leave your machine. The interface is in Brazilian Portuguese.
+
+## Features
+
+- **A real streaming-style catalog.** Movies, series, anime and other videos, with posters, synopsis and a hover preview. Series have seasons and episodes. Metadata comes from [TMDB](https://www.themoviedb.org/) when you add an API key; without one, the poster is taken from a frame of the video.
+- **Play right away, no long transcoding.** When the format allows it, the original file is only remuxed to HLS for the browser, so a two-hour movie is ready in seconds. Audio tracks, subtitles, seek-bar thumbnails and the preview are prepared right after.
+- **Extra qualities on demand.** 2160p, 1080p, 720p and 360p are generated only when you turn them on, or you can upload your own file for a quality slot.
+- **Personal choices.** Each viewer picks their own audio track, subtitle and quality. "Auto" always prefers the highest quality the connection can handle (adaptive bitrate with hls.js).
+- **Synchronized rooms.** Play, pause and seek are shared. Drift is corrected smoothly by nudging the playback speed, and the whole room waits when someone stalls. The room owner can lock the controls so only they can pause or seek.
+- **GPU transcoding when available.** NVIDIA NVENC, Intel Quick Sync (QSV), AMD AMF, Apple VideoToolbox and Linux VAAPI, with the CPU as a fallback.
+- **Resumable uploads.** Drag many files at once (tus protocol), or just copy them into a watched folder.
+- **Activity log.** Every catalog change is recorded with the nickname of who made it.
+- **Every screen.** PC, Android, iPhone and iPad, Smart TVs through the browser (a TV layout driven by the remote's arrow keys) and Chromecast.
+- **Your choice of database.** SQLite by default (a single file, nothing to install) or MariaDB/MySQL for a dedicated server, with versioned migrations.
+
+There is no login: each person just types a nickname.
+
+## Screenshots
+
+| Title page                                                                                                       | Synchronized room                                                                                       |
+| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| <img src="docs/screenshots/title.webp" alt="Title page with synopsis and the Watch together button" width="440"> | <img src="docs/screenshots/room.webp" alt="Watch party room with player, members and chat" width="440"> |
+| **Catalog with filters**                                                                                         | **Series with seasons and episodes**                                                                    |
+| <img src="docs/screenshots/catalog.webp" alt="Catalog grid with filters" width="440">                            | <img src="docs/screenshots/series.webp" alt="Series page with seasons and episodes" width="440">        |
+
+<p align="center"><img src="docs/screenshots/room-mobile.webp" alt="Room on a phone" width="220"></p>
+
+## Quick start
+
+You need **Node.js 24+** and **FFmpeg**. The installers ask before installing anything that is missing.
+
+**Windows:** double-click `instalar.bat`, then `iniciar.bat`.
+
+**Linux and macOS:**
 
 ```bash
 ./instalar.sh
 ./iniciar.sh
 ```
 
-O terminal mostra os endereços, por exemplo `http://localhost:4000` e `http://192.168.0.10:4000`. Quem está na mesma rede abre o segundo. Para amigos fora da sua rede, publique a porta do jeito que preferir (proxy reverso, VPN, túnel); o Friend Cine só escuta numa porta e não mexe em firewall nem roteador.
+The terminal prints the addresses, for example `http://localhost:4000` and `http://192.168.0.10:4000`. People on the same network open the second one. For friends outside your network, expose the port the way you prefer (reverse proxy, VPN or tunnel); Friend Cine only listens on one port and never touches your firewall or router.
 
-## Colocar vídeos
+### Adding videos
 
-- **Pela tela Entrada**: arraste os arquivos (vários de uma vez; envio retomável).
-- **Pela pasta**: copie para `data/importar/` (ou a pasta `importar` dentro do `DATA_DIR`). O servidor confere a pasta a cada 10 segundos.
+- **From the Entrada (Inbox) screen:** drag your files in (many at once; uploads resume if interrupted).
+- **From a folder:** copy them into `data/importar/` (the `importar` folder inside `DATA_DIR`). The server checks it every 10 seconds.
 
-Os arquivos aparecem em **Entrada** com nome, ano, temporada e episódio sugeridos pelo nome do arquivo. Confirme ou corrija, e o título entra no catálogo.
+Files show up in the inbox with the name, year, season and episode guessed from the file name. Confirm or fix them and the title joins the catalog.
 
-## Configuração
+## Configuration
 
-O instalador cria o `.env` a partir do `.env.example`:
+The installer creates `.env` from `.env.example`:
 
-| Variável | Padrão | Para quê |
-|---|---|---|
-| `PORT` | `4000` | porta do site |
-| `DATA_DIR` | `./data` | banco (no modo SQLite), vídeos e mídia gerada |
-| `DB_DRIVER` | `sqlite` | `sqlite` (um arquivo) ou `mysql` (MariaDB/MySQL) |
-| `DB_FILE` | `DATA_DIR/fcine.db` | arquivo do SQLite |
-| `DB_HOST` | vazio | servidor do MariaDB/MySQL (obrigatório com `DB_DRIVER=mysql`) |
-| `DB_PORT` | `3306` | porta do servidor |
-| `DB_USER` | vazio | usuário (obrigatório com `mysql`) |
-| `DB_PASSWORD` | vazio | senha do usuário; nunca aparece em log nem em erro |
-| `DB_NAME` | vazio | banco da API (obrigatório com `mysql`) |
-| `DB_SHADOW_NAME` | vazio | só para criar migrações novas com `npm run db:migracao` (banco de rascunho, que o Prisma esvazia) |
-| `DB_TEST_NAME` | vazio | só para `npm run test:mysql` (banco de teste, esvaziado a cada teste) |
-| `TMDB_API_TOKEN` | vazio | token de leitura do TMDB (v4) para pôsteres e sinopses (opcional; vale sobre a chave) |
-| `TMDB_API_KEY` | vazio | chave da API do TMDB (v3), alternativa ao token |
-| `HW_ENCODER` | `auto` | `auto`, `nvenc`, `qsv`, `amf`, `videotoolbox`, `vaapi` ou `cpu` |
-| `LOG_LEVEL` | `info` | detalhe dos logs |
+| Variable         | Default             | Purpose                                                                        |
+| ---------------- | ------------------- | ------------------------------------------------------------------------------ |
+| `PORT`           | `4000`              | HTTP port for the app                                                          |
+| `DATA_DIR`       | `./data`            | Videos, generated media and the SQLite database                                |
+| `DB_DRIVER`      | `sqlite`            | `sqlite` (a single file) or `mysql` (MariaDB/MySQL)                            |
+| `DB_FILE`        | `DATA_DIR/fcine.db` | SQLite file                                                                    |
+| `DB_HOST`        | empty               | MariaDB/MySQL host (required with `DB_DRIVER=mysql`)                           |
+| `DB_PORT`        | `3306`              | Database port                                                                  |
+| `DB_USER`        | empty               | Database user (required with `mysql`)                                          |
+| `DB_PASSWORD`    | empty               | Database password; never printed in logs or errors                             |
+| `DB_NAME`        | empty               | Database name (required with `mysql`)                                          |
+| `DB_SHADOW_NAME` | empty               | Development only: scratch database for `npm run db:migracao`                   |
+| `DB_TEST_NAME`   | empty               | Development only: database used by `npm run test:mysql` (emptied by the tests) |
+| `TMDB_API_TOKEN` | empty               | TMDB read access token (v4) for posters and synopses; preferred over the key   |
+| `TMDB_API_KEY`   | empty               | TMDB API key (v3), alternative to the token                                    |
+| `HW_ENCODER`     | `auto`              | `auto`, `nvenc`, `qsv`, `amf`, `videotoolbox`, `vaapi` or `cpu`                |
+| `LOG_LEVEL`      | `info`              | Log verbosity                                                                  |
 
-### Banco de dados
+### Using MariaDB or MySQL
 
-Por padrão o Friend Cine usa um SQLite em `DATA_DIR/fcine.db`, sem nada para instalar. Para usar um MariaDB, crie os bancos e o
-usuário e preencha o `.env` (`DB_DRIVER=mysql` e as chaves `DB_*`):
+SQLite needs no setup. For MariaDB, create the database and user, then set `DB_DRIVER=mysql` and the `DB_*` keys in `.env`:
 
 ```sql
 CREATE DATABASE IF NOT EXISTS fcine CHARACTER SET utf8mb4;
-CREATE USER 'fcine'@'%' IDENTIFIED BY 'troque-esta-senha';
+CREATE USER 'fcine'@'%' IDENTIFIED BY 'change-this-password';
 GRANT ALL ON fcine.* TO 'fcine'@'%';
--- só para quem desenvolve: rascunho do "npm run db:migracao" e banco do "npm run test:mysql"
+-- development only: scratch database for "npm run db:migracao" and test database for "npm run test:mysql"
 CREATE DATABASE IF NOT EXISTS fcine_shadow CHARACTER SET utf8mb4;
 CREATE DATABASE IF NOT EXISTS fcine_test CHARACTER SET utf8mb4;
 GRANT ALL ON fcine_shadow.* TO 'fcine'@'%';
 GRANT ALL ON fcine_test.* TO 'fcine'@'%';
 ```
 
-As migrações rodam sozinhas na inicialização (leva alguns segundos; a API avisa "Preparando o banco de dados"). Se elas falharem com o
-erro 1419 (CREATE TRIGGER com o log binário ligado e o usuário sem SUPER), ligue `log_bin_trust_function_creators=1` no servidor
-ou dê ao usuário o privilégio SUPER.
+- **Migrations run automatically** on startup (it takes a few seconds; the app prints "Preparando o banco de dados"). If they fail with error 1419 (`CREATE TRIGGER` with binary logging on and no SUPER privilege), set `log_bin_trust_function_creators=1` on the server.
+- **Tested on MariaDB 11.4 and 12.2.** The migrations use the `utf8mb4_nopad_bin` collation, which exists only in MariaDB; on MySQL 8 it would have to become `utf8mb4_0900_bin`.
+- **One app per database.** Two Friend Cine instances pointing at the same database are not supported.
+- **Moving data from the old SQLite file** (`friend-cine.db`): with the default SQLite setup this happens by itself on the first start, once. To move it into MariaDB, stop Friend Cine, configure `.env` and run `npm run db:copiar` (optionally with the path of another file). The copy refuses a destination that already has data, writes nothing if anything fails, and never modifies the old file.
 
-- **Uma API por banco**: duas instâncias do Friend Cine apontadas para o mesmo banco não são suportadas.
-- **Versões**: as migrações foram testadas no MariaDB 12.2 e usam a collation `utf8mb4_nopad_bin`, que só existe no MariaDB;
-  no MySQL 8 ela precisaria virar `utf8mb4_0900_bin`.
-- **Trazer os dados do SQLite antigo** (`friend-cine.db`): com o SQLite padrão a cópia acontece sozinha na primeira partida, uma
-  vez só (depois fica a marca `DATA_DIR/.copiado-de-friend-cine`). Para levá-los a um MariaDB, pare o Friend Cine, configure o `.env`
-  e rode `npm run db:copiar` (aceita o caminho de outro arquivo; não olha a marca). A cópia recusa um destino que já tem dados (a
-  entrada que o scanner preencheu não conta: ela é trocada pela do antigo), recusa sem gravar nada um nome de título com mais de
-  255 caracteres ou um gênero com mais de 100, e não altera o arquivo antigo.
-- **Testes no MariaDB**: com `DB_TEST_NAME` preenchido, `npm run test:mysql` roda a suíte da API nesse banco (os testes o esvaziam).
+## How it works
 
-## Desenvolvimento
+```
+apps/web     SvelteKit SPA, hls.js player, room sync client
+apps/api     Fastify 5 + Prisma (SQLite or MariaDB/MySQL), FFmpeg job queue, Socket.io, tus uploads
+packages/shared   Zod contracts for routes and events, shared rules (file names, quality slots, sync)
+scripts      Installers and launchers for Windows, Linux and macOS
+```
+
+In production it is a single process on a single port: the API serves the web app, the HLS media and the real-time events. The API documentation is available at `/api/docs` while the server is running.
+
+## Development
 
 ```bash
 npm install
-npm run dev      # API (tsx watch) + web (Vite), com proxy da web para a API
-npm run check    # tipos, svelte-check, lint e testes
-npm run build    # compila shared, web e API
-npm start        # produção: uma porta só, API e site juntos
+npm run dev      # API (tsx watch) + web (Vite) with a proxy to the API
+npm run check    # types, svelte-check, lint and tests
+npm run build    # builds shared, web and API
+npm start        # production: one port for the API and the site
 ```
 
-Para mexer nas telas sem a API, use o modo simulado:
+To work on the screens without the API, use the mock mode:
 
 ```bash
-npm -w @friend-cine/web run mock:media   # uma vez; gera a mídia de teste (precisa de ffmpeg)
+npm -w @friend-cine/web run mock:media   # once; generates test media (needs ffmpeg)
 npm -w @friend-cine/web run dev:mock
 ```
 
-### Estrutura
+With `DB_TEST_NAME` set, `npm run test:mysql` runs the API test suite against MariaDB.
 
-| Pasta | O que é |
-|---|---|
-| `apps/api` | Fastify 5, Prisma (MariaDB/MySQL ou SQLite), fila de conversão com FFmpeg, Socket.io, envio tus |
-| `apps/web` | SvelteKit (SPA), player HLS (hls.js), sincronia da sala |
-| `packages/shared` | contratos Zod de rotas e eventos, regras (nomes de arquivo, posições, sincronia) |
-| `scripts` | instaladores e iniciadores por sistema |
+More documentation (in Portuguese):
 
-A documentação de API fica em `/api/docs` com o servidor rodando.
+- [System design](docs/design/2026-12-05-friend-cine-3-design.md)
+- [Visual system](docs/design/2026-12-05-web-sistema-visual.md)
+- [Database with Prisma](docs/design/2026-12-06-banco-prisma-design.md)
+- [Catalog API](docs/features/api-catalogo.md)
+- [Media pipeline and job queue](docs/midia.md)
+- [Screens and player](docs/features/web-telas.md)
+- [Contributing](CONTRIBUTING.md)
 
-### Documentos
+## Contributing
 
-- [Desenho do sistema](docs/design/2026-12-05-friend-cine-3-design.md)
-- [Sistema visual](docs/design/2026-12-05-web-sistema-visual.md)
-- [Catálogo (API)](docs/features/api-catalogo.md)
-- [Mídia e fila](docs/midia.md)
-- [Telas e player](docs/features/web-telas.md)
-- [Como contribuir](CONTRIBUTING.md)
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow, and run `npm run check` before opening a pull request. If Friend Cine is useful to you, a ⭐ on the repository helps other people find it.
 
-## Licença
+## Author
+
+Made by **Brendown Ferreira** ([@BrendownFerreira](https://github.com/BrendownFerreira)).
+
+## License
 
 [MIT](LICENSE)

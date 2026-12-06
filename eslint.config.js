@@ -11,8 +11,7 @@ export default tseslint.config(
       '.svelte-kit/**',
       '**/.svelte-kit/**',
       'data/**',
-      '.superpowers/**',
-      '.claude/**',
+      '.*/**', // pastas locais com ponto (ferramentas e caches)
     ],
   },
   js.configs.recommended,
