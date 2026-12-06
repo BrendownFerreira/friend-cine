@@ -1,7 +1,7 @@
 import { get } from 'svelte/store';
 import { describe, expect, it } from 'vitest';
 import type { Socket } from 'socket.io-client';
-import { createRoomSync, type PlayerAdapter } from './sync';
+import { createRoomSync, type PlayerAdapter } from './sync-stub';
 
 function fakePlayer() {
   const listeners = new Map<string, Set<() => void>>();

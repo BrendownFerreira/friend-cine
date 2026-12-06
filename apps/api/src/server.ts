@@ -29,15 +29,18 @@ export interface Server {
  * O Socket.io é anexado depois do `ready()` (pede o servidor HTTP já criado).
  */
 export async function createServer(opts: ServerOptions): Promise<Server> {
-  let media: MediaService | undefined;
+  // a mídia precisa do logger do app, e o health do app lê o codificador dela
+  const ref: { media?: MediaService } = {};
   const app = await buildApp({
     config: opts.config,
     db: opts.db,
     webDir: opts.webDir,
-    hwEncoder: () => (media?.encoder && media.encoder !== 'cpu' ? media.encoder : null),
+    hwEncoder: () => {
+      const e = ref.media?.encoder;
+      return e && e !== 'cpu' ? e : null;
+    },
   });
-  media = createMedia({ db: opts.db, config: opts.config, log: app.log, encoder: opts.encoder });
-  const m = media;
+  const m = (ref.media = createMedia({ db: opts.db, config: opts.config, log: app.log, encoder: opts.encoder }));
 
   roomsPlugin(app); // na raiz: decora app.rooms
   await app.register(mediaPlugin, { media: m });
