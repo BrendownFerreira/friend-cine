@@ -1,13 +1,8 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildApp } from '../../src/app.js';
-import { loadConfig } from '../../src/config.js';
-import { openDb } from '../../src/db/index.js';
-import { mediaPlugin } from '../../src/media/plugin.js';
-import { createMedia } from '../../src/media/service.js';
-import { drain, makeHevc10, seed, tempDir } from './fixtures.js';
+import type { Db } from '../../src/db/index.js';
+import { drain, makeHevc10, seed, setupMedia } from './fixtures.js';
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -15,27 +10,18 @@ afterEach(async () => {
 });
 
 async function setup() {
-  const dir = tempDir();
-  const db = openDb(':memory:');
-  const config = loadConfig({ DATA_DIR: path.join(dir, 'data'), LOG_LEVEL: 'silent', HW_ENCODER: 'cpu' });
-  const media = createMedia({ db, config, encoder: 'cpu' });
-  const app = await buildApp({ config, db });
-  await app.register(mediaPlugin, { media });
-  await app.ready();
-  cleanup.push(async () => {
-    await app.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
-  });
-  return { dir, db, media };
+  const t = await setupMedia();
+  cleanup.push(t.close);
+  return t;
 }
 
 /** O que o catálogo deixa depois de trocar a original: as posições reativadas voltam `queued`, ligadas à fonte nova. */
-const queueLikeReplace = (db: ReturnType<typeof openDb>, playableId: number, sourceId: number, slots: string[]) => {
+const queueLikeReplace = (db: Db, playableId: number, sourceId: number, slots: string[]) => {
   for (const slot of slots)
     db.prepare("UPDATE versions SET state = 'queued', source_id = ?, origin = NULL WHERE playable_id = ? AND slot = ?")
       .run(sourceId, playableId, slot);
 };
-const stateOf = (db: ReturnType<typeof openDb>, playableId: number, slot: string) =>
+const stateOf = (db: Db, playableId: number, slot: string) =>
   db.prepare('SELECT state, origin, source_id FROM versions WHERE playable_id = ? AND slot = ?').get(playableId, slot);
 
 describe('reativar posições depois da troca da original', () => {

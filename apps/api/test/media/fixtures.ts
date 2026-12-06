@@ -1,8 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Db } from '../../src/db/index.js';
+import { buildApp } from '../../src/app.js';
+import { loadConfig } from '../../src/config.js';
+import { openDb, type Db } from '../../src/db/index.js';
+import { mediaPlugin } from '../../src/media/plugin.js';
+import { createMedia } from '../../src/media/service.js';
 
 export const tempDir = () => mkdtempSync(path.join(tmpdir(), 'friend-cine-midia-'));
 
@@ -70,4 +74,20 @@ export function makeClip(dir: string, name: string, width: number, height: numbe
   ff(['-f', 'lavfi', '-i', `testsrc2=s=${width}x${height}:r=24:d=${seconds}`, '-f', 'lavfi', '-i', `sine=d=${seconds}`,
     '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', out]);
   return out;
+}
+
+/** Banco em memória, mídia (codificador CPU) e app com o plugin; `close()` apaga a pasta temporária. */
+export async function setupMedia() {
+  const dir = tempDir();
+  const db = openDb(':memory:');
+  const config = loadConfig({ DATA_DIR: path.join(dir, 'data'), LOG_LEVEL: 'silent', HW_ENCODER: 'cpu' });
+  const media = createMedia({ db, config, encoder: 'cpu' });
+  const app = await buildApp({ config, db });
+  await app.register(mediaPlugin, { media });
+  await app.ready();
+  const close = async () => {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  };
+  return { dir, db, media, app, close };
 }

@@ -208,7 +208,11 @@ export class MediaService {
     const encoder = await this.encoderOrDetect();
     const payload: VideoPayload = { slot, sourceId: src.id, origin: 'generated' };
     this.db.transaction(() => {
-      // reler depois do await: outra requisição pode ter ativado ou enviado arquivo próprio nesse meio-tempo
+      // reler depois do await: a original pode ter sido trocada ou apagada (o SQLite reaproveita ids, por isso confere o path)
+      const original = this.db.prepare("SELECT id, path FROM sources WHERE playable_id = ? AND role = 'original'").get(playableId) as
+        { id: number; path: string } | undefined;
+      if (original?.id !== src.id || original.path !== src.path) throw new AppError('CONFLICT', 'A original mudou, tente de novo', 409);
+      // idem para outra requisição que ativou ou enviou arquivo próprio nesse meio-tempo
       const cur = this.version(playableId, slot);
       if (cur.origin === 'custom' || (cur.state !== 'off' && cur.state !== 'failed') || this.activeJobFor(v.id))
         throw new AppError('CONFLICT', 'Esta posição mudou; recarregue', 409);
@@ -364,6 +368,7 @@ export class MediaService {
 
   retryJob(id: number, actor: string): Job {
     const before = this.queue.get(id);
+    if (before) this.assertJobStillValid(before);
     if (before?.kind === 'video' && before.target_id) {
       const v = this.db.prepare('SELECT origin FROM versions WHERE id = ?').get(before.target_id) as { origin: VersionOrigin | null } | undefined;
       // o job antigo de uma posição gerada não pode passar por cima do arquivo próprio enviado depois
@@ -627,6 +632,15 @@ export class MediaService {
 
   private remove(rel: string): void {
     rmSync(this.abs(rel), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+
+  /** Playable, alvo e fonte do job precisam existir: refazer um trabalho órfão estouraria um gatilho do banco (500). */
+  private assertJobStillValid(job: JobRow): void {
+    const exists = (table: string, id: number | null) => this.db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id) !== undefined;
+    const table = { source: 'sources', version: 'versions', audio_track: 'audio_tracks', subtitle_track: 'subtitle_tracks' } as const;
+    if (job.playable_id === null || (job.target_type && !exists(table[job.target_type], job.target_id))
+      || (job.kind === 'video' && !exists('sources', (JSON.parse(job.payload!) as VideoPayload).sourceId)))
+      throw new AppError('CONFLICT', 'Este trabalho não vale mais', 409);
   }
 
   private activeJobFor(versionId: number): boolean {
