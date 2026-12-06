@@ -1,0 +1,168 @@
+<script lang="ts">
+  import type { Room } from '@friend-cine/shared';
+  import { page } from '$app/state';
+  import { ApiClientError, apiCall } from '../../lib/api';
+  import Button from '../../lib/ui/Button.svelte';
+  import EmptyState from '../../lib/ui/EmptyState.svelte';
+  import ErrorState from '../../lib/ui/ErrorState.svelte';
+  import Icon from '../../lib/ui/Icon.svelte';
+  import Skeleton from '../../lib/ui/Skeleton.svelte';
+
+  let rooms = $state<Room[] | null>(null);
+  let error = $state('');
+  let attempt = $state(0);
+
+  const notices: Record<string, string> = { encerrada: 'A sala foi encerrada.', vazia: 'A sala ficou vazia e foi encerrada.' };
+  const notice = $derived(notices[page.url.searchParams.get('aviso') ?? ''] ?? '');
+  const people = (n: number) => (n === 0 ? 'Sala vazia' : n === 1 ? '1 pessoa' : `${n} pessoas`);
+
+  $effect(() => {
+    void attempt;
+    rooms = null;
+    error = '';
+    apiCall('listRooms', { query: { pageSize: 100 } }).then(
+      (r) => (rooms = r.items),
+      (e) => (error = e instanceof ApiClientError ? e.message : 'Algo deu errado'),
+    );
+  });
+</script>
+
+<svelte:head><title>Salas | Friend Cine</title></svelte:head>
+
+<section class="page-top page-x">
+  <h1>Salas</h1>
+  {#if notice}<p class="notice" role="status">{notice}</p>{/if}
+
+  {#if error}
+    <ErrorState message={error} onretry={() => attempt++} />
+  {:else if !rooms}
+    <ul class="list" aria-busy="true" aria-label="Carregando salas">
+      {#each [1, 2, 3] as n (n)}<li><Skeleton height="120px" /></li>{/each}
+    </ul>
+  {:else if rooms.length === 0}
+    <EmptyState title="Nenhuma sala aberta" text="Escolha um título e toque em Assistir junto." icon="rooms">
+      <Button variant="primary" href="/">Ir para o catálogo</Button>
+    </EmptyState>
+  {:else}
+    <ul class="list">
+      {#each rooms as r (r.id)}
+        <li>
+          <a class="room" href={`/sala/${encodeURIComponent(r.id)}`}>
+            <span class="thumb">
+              {#if r.posterUrl}<img src={r.posterUrl} alt="" loading="lazy" draggable="false" />{:else}<Icon name="play" size={24} />{/if}
+            </span>
+            <span class="info">
+              <span class="name">{r.name}</span>
+              <span class="what">{r.episodeLabel ? `${r.titleName}, ${r.episodeLabel}` : r.titleName}</span>
+              <span class="who"><Icon name="rooms" size={16} />{people(r.memberCount)}</span>
+            </span>
+            <span class="enter">Entrar</span>
+          </a>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</section>
+
+<style>
+  h1 {
+    margin-bottom: 16px;
+    font-size: var(--text-3xl);
+    font-weight: 800;
+    letter-spacing: -0.03em;
+  }
+  .notice {
+    margin: 0 0 16px;
+    padding: 10px 14px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    background: var(--raised);
+  }
+  .list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));
+    gap: 12px;
+    margin: 0;
+    padding: 0 0 48px;
+    list-style: none;
+  }
+  .room {
+    display: grid;
+    grid-template-columns: 80px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 16px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    text-decoration: none;
+    transition:
+      border-color 0.15s var(--ease),
+      background-color 0.15s var(--ease);
+  }
+  .room:hover {
+    background: var(--raised);
+    border-color: var(--muted);
+  }
+  .room:focus-visible {
+    outline-offset: 3px;
+  }
+  .thumb {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 2 / 3;
+    overflow: hidden;
+    border-radius: 4px;
+    background: var(--raised);
+    color: var(--muted);
+  }
+  .thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .info {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .info > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .name {
+    font-size: var(--text-lg);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .what,
+  .who {
+    color: var(--muted);
+  }
+  .who {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .enter {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--tap);
+    padding: 0 20px;
+    border-radius: var(--radius);
+    background: var(--accent);
+    color: var(--on-accent);
+    font-weight: 700;
+  }
+  @media (max-width: 479px) {
+    .room {
+      grid-template-columns: 72px minmax(0, 1fr);
+    }
+    .enter {
+      grid-column: 1 / -1;
+      justify-content: center;
+    }
+  }
+</style>
