@@ -1,0 +1,91 @@
+// @vitest-environment jsdom
+import { routes } from '@friend-cine/shared';
+import { setupServer } from 'msw/node';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { handlers } from './handlers';
+
+const server = setupServer(...handlers);
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
+afterAll(() => server.close());
+
+type Name = keyof typeof routes;
+// chama a rota como o app faz e valida a resposta com o schema de resposta do shared
+async function call(name: Name, o: { params?: Record<string, string | number>; query?: Record<string, string | number | boolean>; body?: unknown } = {}) {
+  const route = routes[name];
+  const path = route.path.replace(/:(\w+)/g, (_, k: string) => String(o.params?.[k]));
+  const qs = o.query ? `?${new URLSearchParams(Object.entries(o.query).map(([k, v]) => [k, String(v)]))}` : '';
+  const res = await fetch(new URL(`${path}${qs}`, location.href), {
+    method: route.method,
+    headers: { 'content-type': 'application/json' },
+    body: o.body === undefined ? undefined : JSON.stringify(o.body),
+  });
+  const json: unknown = await res.json();
+  if (!res.ok) return { status: res.status, data: json as { error: { message: string } } };
+  return { status: res.status, data: (route.response as { parse: (v: unknown) => unknown }).parse(json) as never };
+}
+const ok = async (name: Name, o?: Parameters<typeof call>[1]) => {
+  const r = await call(name, o);
+  expect(r.status, `${name}`).toBe(200);
+  return r.data as never as Record<string, unknown> & { items: Record<string, unknown>[] };
+};
+
+describe('handlers simulados', () => {
+  it('rotas de leitura respondem no formato do contrato', async () => {
+    await ok('health');
+    await ok('listTitles');
+    await ok('getTitle', { params: { id: 1 } });
+    await ok('listSeasons', { params: { id: 3 } });
+    await ok('listEpisodes', { params: { id: 1 } });
+    await ok('listIncoming');
+    await ok('getPlayable', { params: { id: 1 } });
+    await ok('listJobs');
+    await ok('listActivity');
+    await ok('listRooms');
+    await ok('getRoom', { params: { id: 'sala-sexta' } });
+    await ok('tmdbSearch', { query: { q: 'nave' } });
+  });
+
+  it('todo playable tem as cinco posições de versão', async () => {
+    const p = (await ok('getPlayable', { params: { id: 2 } })) as never as { versions: { slot: string; state: string }[] };
+    expect(p.versions.map((v) => v.slot)).toEqual(['original', '2160p', '1080p', '720p', '360p']);
+  });
+
+  it('mensagem de não encontrado concorda em gênero', async () => {
+    const r = await call('getRoom', { params: { id: 'nao-existe' } });
+    expect(r.status).toBe(404);
+    expect((r.data as { error: { message: string } }).error.message).toBe('Sala não encontrada');
+  });
+
+  it('mutações principais seguem válidas, e atividade guarda cópia', async () => {
+    await ok('updateTitle', { params: { id: 1 }, body: { year: 2001 } });
+    const act = await ok('listActivity', { query: { entity: 'title', entityId: 1 } });
+    const first = act.items[0] as { before: { year: number }; after: { year: number } };
+    expect(first.before.year).toBe(2019);
+    expect(first.after.year).toBe(2001);
+    await ok('updateTitle', { params: { id: 1 }, body: { year: 2002 } });
+    const again = await ok('listActivity', { query: { entity: 'title', entityId: 1 } });
+    expect((again.items[1] as { after: { year: number } }).after.year).toBe(2001); // não virou 2002
+
+    await ok('createRoom', { body: { name: 'Teste', playableId: 1 } });
+    await ok('retryJob', { params: { id: 6 } });
+    await ok('cancelJob', { params: { id: 3 } });
+    await ok('activateVersion', { params: { id: 1, slot: '2160p' } });
+    await ok('deactivateVersion', { params: { id: 1, slot: '2160p' } });
+  });
+
+  it('apagar o vídeo 1 tira o playable do detalhe do título', async () => {
+    await ok('deletePlayable', { params: { id: 1 }, query: { deleteOriginals: false } });
+    expect((await call('getPlayable', { params: { id: 1 } })).status).toBe(404);
+    const t = (await ok('getTitle', { params: { id: 1 } })) as never as { playables: { id: number }[] };
+    expect(t.playables.find((p) => p.id === 1)).toBeUndefined();
+  });
+
+  it('apagar o título 2 e criar outro não quebra', async () => {
+    await ok('deleteTitle', { params: { id: 2 }, query: { deleteOriginals: false } });
+    expect((await call('getTitle', { params: { id: 2 } })).status).toBe(404);
+    const created = await call('createTitle', { body: { kind: 'movie', name: 'Novo' } });
+    expect(created.status).toBe(200);
+    const id = (created.data as unknown as { id: number }).id;
+    await ok('getTitle', { params: { id } });
+  });
+});

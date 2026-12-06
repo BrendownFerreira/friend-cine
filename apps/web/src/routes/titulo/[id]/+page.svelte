@@ -1,0 +1,400 @@
+<script lang="ts">
+  import type { EpisodeListItem, Season, TitleDetail, Version } from '@friend-cine/shared';
+  import { untrack } from 'svelte';
+  import { ApiClientError, apiCall } from '../../../lib/api';
+  import EpisodeList from '../../../lib/titulo/EpisodeList.svelte';
+  import { versionLabel, watchState } from '../../../lib/titulo/playable-state';
+  import SeasonPicker from '../../../lib/titulo/SeasonPicker.svelte';
+  import WatchTogether from '../../../lib/titulo/WatchTogether.svelte';
+  import Button from '../../../lib/ui/Button.svelte';
+  import EmptyState from '../../../lib/ui/EmptyState.svelte';
+  import ErrorState from '../../../lib/ui/ErrorState.svelte';
+  import { formatDuration } from '../../../lib/ui/format';
+  import Skeleton from '../../../lib/ui/Skeleton.svelte';
+
+  let { data } = $props();
+
+  const kinds = { movie: 'Filme', series: 'Série', anime: 'Anime', other: 'Outros' } as const;
+  const message = (e: unknown) => (e instanceof ApiClientError ? e.message : 'Algo deu errado');
+
+  let status = $state<'loading' | 'ready' | 'missing' | 'error'>('loading');
+  let errorText = $state('');
+  let title = $state<TitleDetail | null>(null);
+  let versions = $state<Version[] | null>(null); // só filme: versões em detalhe
+  let seasons = $state<Season[]>([]);
+  let seasonId = $state(0);
+  let attempt = $state(0);
+
+  // um vídeo sem episódio (filme, anime em longa) tem a página de filme; o resto é lista por temporada
+  const moviePlayable = $derived(title?.playables.find((p) => p.episodeId === null) ?? null);
+  const isEpisodic = $derived(!!title && !moviePlayable && seasons.length > 0);
+
+  $effect(() => {
+    const id = data.id;
+    void attempt;
+    untrack(() => load(id));
+  });
+  let seq = 0;
+  async function load(id: number | null) {
+    const mine = ++seq;
+    title = versions = null;
+    seasons = [];
+    seasonId = 0;
+    if (id === null) return void (status = 'missing');
+    status = 'loading';
+    try {
+      const t = await apiCall('getTitle', { params: { id } });
+      const movie = t.playables.find((p) => p.episodeId === null);
+      const [p, s] = await Promise.all([
+        movie ? apiCall('getPlayable', { params: { id: movie.id } }).catch(() => null) : null, // sem o detalhe, o estado do original basta
+        !movie && (t.kind === 'series' || t.kind === 'anime') ? apiCall('listSeasons', { params: { id }, query: { pageSize: 100 } }).then((r) => r.items) : [],
+      ]);
+      if (mine !== seq) return;
+      title = t;
+      versions = p?.versions ?? null;
+      seasons = [...s].sort((a, b) => a.number - b.number);
+      seasonId = seasons[0]?.id ?? 0;
+      status = 'ready';
+    } catch (e) {
+      if (mine !== seq) return;
+      status = e instanceof ApiClientError && e.code === 'NOT_FOUND' ? 'missing' : 'error';
+      errorText = message(e);
+    }
+  }
+
+  let episodes = $state<EpisodeListItem[]>([]);
+  let epStatus = $state<'loading' | 'ready' | 'error'>('loading');
+  let epError = $state('');
+  let epAttempt = $state(0);
+  $effect(() => {
+    const id = seasonId;
+    void epAttempt;
+    if (id) untrack(() => loadEpisodes(id));
+  });
+  let epSeq = 0;
+  async function loadEpisodes(id: number) {
+    const mine = ++epSeq;
+    epStatus = 'loading';
+    episodes = [];
+    try {
+      const r = await apiCall('listEpisodes', { params: { id }, query: { pageSize: 200 } });
+      if (mine !== epSeq) return;
+      episodes = r.items.toSorted((a, b) => a.number - b.number);
+      epStatus = 'ready';
+    } catch (e) {
+      if (mine !== epSeq) return;
+      epError = message(e);
+      epStatus = 'error';
+    }
+  }
+
+  const movieWatch = $derived(watchState({ originalState: moviePlayable?.originalState ?? null, versions: versions ?? undefined }));
+  const versionChips = $derived((versions ?? []).flatMap((v) => versionLabel(v.slot, v.state) ?? []).concat(versions ? [] : moviePlayable?.originalState ? (versionLabel('original', moviePlayable.originalState) ?? []) : []));
+  const season = $derived(seasons.find((s) => s.id === seasonId));
+
+  let target = $state<{ playableId: number; label: string; opener: HTMLElement | null } | null>(null);
+  const watchMovie = (opener: HTMLElement) => moviePlayable && (target = { playableId: moviePlayable.id, label: title?.name ?? '', opener });
+  const watchEpisode = (e: EpisodeListItem, opener: HTMLElement) =>
+    e.playableId && (target = { playableId: e.playableId, label: `${title?.name}, T${season?.number}:E${e.number}`, opener });
+
+  // ação principal da série: o primeiro episódio da temporada aberta que já dá para assistir
+  const firstWatchable = $derived(episodes.find((e) => e.playableId && watchState({ originalState: e.state }).canWatch) ?? null);
+  const startEpisode = (opener: HTMLElement) => firstWatchable && watchEpisode(firstWatchable, opener);
+
+  let backdropOk = $state(false);
+  let backdropBroken = $state(false);
+  let posterBroken = $state(false);
+  $effect(() => {
+    void title?.id;
+    backdropOk = backdropBroken = posterBroken = false;
+  });
+</script>
+
+<svelte:head><title>{title ? `${title.name} | Friend Cine` : 'Título | Friend Cine'}</title></svelte:head>
+
+{#if status === 'loading'}
+  <div class="page-top page-x" aria-busy="true">
+    <div class="sk-head">
+      <div class="sk-poster"><Skeleton height="100%" /></div>
+      <div class="sk-text"><Skeleton width="60%" height="2.4rem" /><Skeleton width="40%" /><Skeleton width="90%" height="4rem" /></div>
+    </div>
+  </div>
+{:else if status === 'missing'}
+  <div class="page-top page-x">
+    <EmptyState title="Título não encontrado" text="Ele pode ter sido apagado ou o endereço está errado." icon="search">
+      <Button variant="primary" href="/">Voltar ao catálogo</Button>
+    </EmptyState>
+  </div>
+{:else if status === 'error'}
+  <div class="page-top page-x"><ErrorState message={errorText} onretry={() => attempt++} /></div>
+{:else if title}
+  <section class="top" aria-labelledby="titulo">
+    {#if title.backdropUrl && !backdropBroken}
+      <img class="backdrop" class:loaded={backdropOk} src={title.backdropUrl} alt="" fetchpriority="high" onload={() => (backdropOk = true)} onerror={() => (backdropBroken = true)} />
+    {/if}
+    <div class="shade" aria-hidden="true"></div>
+    <div class="grid page-x">
+      <div class="poster">
+        {#if title.posterUrl && !posterBroken}
+          <img src={title.posterUrl} alt="" onerror={() => (posterBroken = true)} />
+        {:else}
+          <span class="fallback">{title.name}</span>
+        {/if}
+      </div>
+      <div class="head">
+        <h1 id="titulo">{title.name}</h1>
+        <p class="meta">
+          {#if title.year}<span>{title.year}</span>{/if}
+          <span class="kind">{kinds[title.kind]}</span>
+          {#if title.runtime}<span>{formatDuration(title.runtime * 60)}</span>{/if}
+          {#if title.genres.length}<span class="genres">{title.genres.join(', ')}</span>{/if}
+        </p>
+      </div>
+      <div class="body">
+        {#if title.overview}<p class="overview">{title.overview}</p>{/if}
+        {#if !isEpisodic && (moviePlayable || title.kind === 'movie' || title.kind === 'other')}
+          <div class="actions">
+            <Button variant="primary" icon="play" disabled={!movieWatch.canWatch} onclick={(e) => watchMovie(e.currentTarget as HTMLElement)}>Assistir junto</Button>
+            {#if movieWatch.reason}<p class="why" role="status">{movieWatch.reason}</p>{/if}
+          </div>
+          {#if versionChips.length}
+            <ul class="versions" aria-label="Versões">
+              {#each versionChips as chip (chip)}<li>{chip}</li>{/each}
+            </ul>
+          {/if}
+        {/if}
+        {#if isEpisodic}
+          <div class="actions">
+            {#if firstWatchable}
+              <Button variant="primary" icon="play" onclick={(e) => startEpisode(e.currentTarget as HTMLElement)}>Assistir junto, T{season?.number}:E{firstWatchable.number}</Button>
+            {:else}
+              <Button variant="primary" icon="play" aria-disabled="true" aria-describedby="serie-why" onclick={(e) => e.preventDefault()}>Assistir junto</Button>
+              {#if epStatus === 'ready'}<p class="why" id="serie-why">Versões em preparo</p>{/if}
+            {/if}
+          </div>
+        {/if}
+        <a class="edit" href={`/titulo/${title.id}/editar`}>Editar</a>
+      </div>
+    </div>
+  </section>
+
+  {#if isEpisodic}
+    <section class="episodes page-x" aria-labelledby="eps">
+      <h2 id="eps">Episódios</h2>
+      <SeasonPicker {seasons} selected={seasonId} onselect={(id) => (seasonId = id)} />
+      <div class="list" aria-busy={epStatus === 'loading'}>
+        {#if epStatus === 'error'}
+          <ErrorState message={epError} onretry={() => epAttempt++} />
+        {:else if epStatus === 'loading'}
+          {#each [1, 2, 3] as n (n)}<div class="sk-row"><Skeleton height="100%" /></div>{/each}
+        {:else if episodes.length === 0}
+          <EmptyState title="Nenhum episódio nesta temporada" icon="play" />
+        {:else}
+          <EpisodeList {episodes} runtime={title.runtime} onwatch={watchEpisode} />
+        {/if}
+      </div>
+    </section>
+  {:else if title.kind !== 'movie' && title.kind !== 'other' && !moviePlayable}
+    <div class="page-x"><EmptyState title="Nenhum episódio ainda" text="Envie arquivos em Gerenciar › Entrada." icon="play" /></div>
+  {/if}
+{/if}
+
+<WatchTogether {target} onclose={() => (target = null)} />
+
+<style>
+  .top {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    min-height: clamp(440px, 118vw, 560px);
+    overflow: hidden;
+    background: linear-gradient(to bottom, var(--surface), var(--bg));
+  }
+  .backdrop {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 20%;
+    opacity: 0;
+    transition: opacity 0.6s var(--ease);
+  }
+  .backdrop.loaded {
+    opacity: 1;
+  }
+  .shade {
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(to top, var(--bg) 0%, rgb(10 14 23 / 0.8) 38%, rgb(10 14 23 / 0.25) 75%),
+      linear-gradient(to right, rgb(10 14 23 / 0.8) 0%, rgb(10 14 23 / 0.3) 50%, transparent 80%);
+  }
+  .grid {
+    position: relative;
+    display: grid;
+    grid-template-columns: 104px 1fr;
+    grid-template-areas: 'poster head' 'body body';
+    gap: 16px;
+    align-items: end;
+    width: 100%;
+    padding-top: calc(var(--header-h) + 24px);
+    padding-bottom: 28px;
+  }
+  .poster {
+    grid-area: poster;
+    aspect-ratio: 2 / 3;
+    overflow: hidden;
+    border-radius: var(--radius);
+    background: var(--raised);
+    box-shadow: 0 16px 40px rgb(0 0 0 / 0.55);
+  }
+  .poster img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .fallback {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    padding: 6px;
+    background: linear-gradient(160deg, var(--raised), var(--surface));
+    color: var(--muted);
+    font-size: 0.8125rem;
+    font-weight: 700;
+    line-height: 1.2;
+    text-align: center;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+  }
+  .head {
+    grid-area: head;
+    display: grid;
+    gap: 8px;
+  }
+  h1 {
+    font-size: clamp(var(--text-xl), 7.5vw, var(--text-2xl));
+    line-height: 1.05;
+    letter-spacing: -0.035em;
+    text-shadow: 0 2px 24px rgb(0 0 0 / 0.5);
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 14px;
+    font-weight: 600;
+  }
+  .kind {
+    padding: 2px 10px;
+    border: 1px solid color-mix(in srgb, var(--text) 45%, transparent);
+    border-radius: 4px;
+    font-size: var(--text-sm);
+  }
+  .genres {
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .body {
+    grid-area: body;
+    display: grid;
+    justify-items: start;
+    gap: 16px;
+    max-width: 64ch;
+  }
+  .overview {
+    font-size: 1.0625rem;
+    line-height: 1.5;
+    text-shadow: 0 1px 12px rgb(0 0 0 / 0.6);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+  }
+  .why {
+    color: var(--muted);
+    font-size: 0.9375rem;
+  }
+  .versions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .versions li {
+    padding: 4px 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--surface) 80%, transparent);
+    color: var(--muted);
+    font-size: 0.9375rem;
+  }
+  .edit {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--tap);
+    padding: 0 4px;
+    color: var(--muted);
+    font-size: 0.9375rem;
+  }
+  .edit:hover {
+    color: var(--text);
+  }
+
+  .episodes {
+    display: grid;
+    gap: 16px;
+    padding-top: 8px;
+    padding-bottom: 64px;
+  }
+  .list {
+    min-height: 120px;
+  }
+  .sk-head {
+    display: grid;
+    grid-template-columns: 104px 1fr;
+    gap: 16px;
+  }
+  .sk-poster {
+    aspect-ratio: 2 / 3;
+  }
+  .sk-text {
+    display: grid;
+    gap: 12px;
+    align-content: start;
+  }
+  .sk-row {
+    height: 80px;
+    margin-top: 16px;
+  }
+
+  @media (min-width: 720px) {
+    .top {
+      min-height: min(80vh, 52vw);
+    }
+    .grid {
+      grid-template-columns: clamp(170px, 18vw, 260px) 1fr;
+      grid-template-areas: 'poster head' 'poster body';
+      gap: 14px 32px;
+      align-items: end;
+      padding-bottom: clamp(40px, 5vw, 72px);
+    }
+    .head {
+      align-self: end;
+    }
+    .body {
+      align-self: start;
+    }
+    h1 {
+      font-size: clamp(var(--text-3xl), 4vw, var(--text-4xl));
+    }
+    .sk-head {
+      grid-template-columns: 220px 1fr;
+    }
+  }
+</style>

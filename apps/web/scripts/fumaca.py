@@ -1,0 +1,119 @@
+"""Fumaça da interface web contra o modo simulado.
+
+Uso (da raiz do repositório): python apps/web/scripts/fumaca.py
+
+Sobe `npm -w @friend-cine/web run dev:mock` na porta 5299, percorre catálogo, título,
+"Assistir junto", sala com o vídeo tocando e uma mensagem no chat. Sai com código 1 em
+erro de JS da página, passo que não acontece ou tempo esgotado. O servidor é sempre derrubado.
+Requer: pip install playwright && playwright install chromium; mídia gerada com `npm run mock:media`.
+"""
+import subprocess
+import sys
+import time
+import urllib.request
+
+from playwright.sync_api import sync_playwright
+
+PORTA = 5299
+BASE = f"http://localhost:{PORTA}"
+TIMEOUT_MS = 20_000
+
+
+def subir_servidor():
+    # shell=True: no Windows o npm é um .cmd
+    return subprocess.Popen(
+        f"npm -w @friend-cine/web run dev:mock -- --port {PORTA} --strictPort",
+        shell=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def derrubar(proc):
+    if sys.platform == "win32":
+        subprocess.run(f"taskkill /F /T /PID {proc.pid}", shell=True, capture_output=True)
+    else:
+        proc.terminate()
+
+
+def esperar_servidor(limite=60):
+    fim = time.time() + limite
+    while time.time() < fim:
+        try:
+            urllib.request.urlopen(BASE, timeout=2)
+            return
+        except Exception:
+            time.sleep(0.5)
+    raise RuntimeError("o servidor de desenvolvimento não respondeu a tempo")
+
+
+def passo(texto):
+    print(f"ok  {texto}")
+
+
+def rodar():
+    erros = []
+    with sync_playwright() as p:
+        nav = p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
+        ctx = nav.new_context(viewport={"width": 1280, "height": 800})
+        ctx.add_init_script("localStorage.setItem('friend-cine:nickname', 'Fumaça')")
+        pg = ctx.new_page()
+        pg.set_default_timeout(TIMEOUT_MS)
+        pg.on("pageerror", lambda e: erros.append(f"pageerror: {e}"))
+        # o console repete o 404 sem URL; a resposta acima já o descreve
+        pg.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text and erros.append(f"console: {m.text}"))
+
+        # sem API no modo simulado, o socket.io da sala recebe 404 e a sincronia local não depende dele
+        pg.on("response", lambda r: r.status >= 400 and "/socket.io/" not in r.url and erros.append(f"http {r.status}: {r.url}"))
+
+        pg.goto(BASE, wait_until="networkidle")
+        cartao = pg.locator("a[href^='/titulo/']").filter(has_text="Rua das Acácias").first
+        cartao.wait_for()
+        passo("catálogo com cartões")
+
+        cartao.click()
+        pg.wait_for_url("**/titulo/**")
+        pg.get_by_role("heading", level=1).wait_for()
+        passo("página do título aberta")
+
+        pg.get_by_role("button", name="Assistir junto").first.click()
+        pg.get_by_role("dialog").wait_for()
+        pg.get_by_role("button", name="Criar sala").click()
+        pg.wait_for_url("**/sala/**")
+        passo("sala criada")
+
+        video = pg.locator("video").first
+        video.wait_for()
+        # o autoplay pode ficar bloqueado: um gesto do usuário libera, como na vida real
+        pg.evaluate("document.querySelector('video').play().catch(() => {})")
+        inicio = pg.evaluate("document.querySelector('video').currentTime")
+        pg.wait_for_function(f"document.querySelector('video').currentTime > {inicio} + 0.5")
+        passo("vídeo tocando (currentTime avança)")
+
+        texto = f"olá da fumaça {int(time.time())}"
+        pg.get_by_label("Mensagem do chat").fill(texto)
+        pg.get_by_label("Mensagem do chat").press("Enter")
+        pg.get_by_role("log").get_by_text(texto).wait_for()
+        passo("mensagem aparece no chat")
+
+        nav.close()
+    if erros:
+        raise RuntimeError("erros de JS na página:\n" + "\n".join(erros))
+
+
+def main():
+    proc = subir_servidor()
+    try:
+        esperar_servidor()
+        rodar()
+        print("FUMAÇA PASSOU")
+        return 0
+    except Exception as e:  # inclui timeouts do Playwright
+        print(f"FUMAÇA FALHOU: {e}")
+        return 1
+    finally:
+        derrubar(proc)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

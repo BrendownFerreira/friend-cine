@@ -1,0 +1,134 @@
+<script lang="ts">
+  import { goto } from '$app/navigation';
+  import { tick } from 'svelte';
+  import { ApiClientError, apiCall } from '../api';
+  import { nickname } from '../nickname';
+  import Button from '../ui/Button.svelte';
+
+  // Diálogo "Assistir junto": nome da sala e criação; ao fechar, o foco volta a quem abriu.
+  type Props = { target: { playableId: number; label: string; opener: HTMLElement | null } | null; onclose: () => void };
+  let { target, onclose }: Props = $props();
+
+  let dialog: HTMLDialogElement | undefined = $state();
+  let name = $state('');
+  let error = $state('');
+  let busy = $state(false);
+
+  $effect(() => {
+    if (!dialog) return;
+    if (target && !dialog.open) {
+      name = `Sala de ${$nickname}`.slice(0, 60);
+      error = '';
+      busy = false;
+      dialog.showModal();
+    } else if (!target && dialog.open) dialog.close();
+  });
+  let opener: HTMLElement | null = null;
+  $effect(() => {
+    if (target) opener = target.opener;
+  });
+  let run = 0; // Cancelar durante a criação invalida a tentativa: a resposta não navega
+  async function close() {
+    run++;
+    onclose();
+    await tick();
+    opener?.focus();
+  }
+  $effect(() => {
+    dialog?.addEventListener('nav:close', close);
+    return () => dialog?.removeEventListener('nav:close', close);
+  });
+
+  async function submit(e: SubmitEvent) {
+    e.preventDefault();
+    if (!target || busy) return;
+    const trimmed = name.trim();
+    if (!trimmed) return void (error = 'Dê um nome à sala.');
+    busy = true;
+    error = '';
+    const mine = ++run;
+    let id: string;
+    try {
+      id = (await apiCall('createRoom', { body: { playableId: target.playableId, name: trimmed } })).id;
+    } catch (err) {
+      error = err instanceof ApiClientError ? err.message : 'Não foi possível criar a sala.';
+      busy = false;
+      return;
+    }
+    if (mine !== run) return; // a sala foi criada e fica na lista de Salas
+    await goto(`/sala/${encodeURIComponent(id)}`).catch(() => {
+      error = 'A sala foi criada, mas não foi possível abri-la. Ela está na lista de Salas.';
+      busy = false;
+    });
+  }
+</script>
+
+<dialog bind:this={dialog} aria-labelledby="wt-title" data-nav-layer oncancel={(e) => (e.preventDefault(), close())}>
+  <form onsubmit={submit} novalidate>
+    <h2 id="wt-title">Assistir junto</h2>
+    {#if target}<p class="what">{target.label}</p>{/if}
+    <label for="wt-name">Nome da sala</label>
+    <!-- svelte-ignore a11y_autofocus -->
+    <input id="wt-name" bind:value={name} maxlength="60" autocomplete="off" autofocus aria-invalid={error ? 'true' : undefined} aria-describedby={error ? 'wt-error' : undefined} />
+    {#if error}<p id="wt-error" class="error" role="alert">{error}</p>{/if}
+    <div class="actions">
+      <Button type="button" variant="ghost" onclick={close}>Cancelar</Button>
+      <Button type="submit" variant="primary" icon="play" loading={busy}>Criar sala</Button>
+    </div>
+  </form>
+</dialog>
+
+<style>
+  dialog {
+    width: min(440px, calc(100vw - 32px));
+    padding: 28px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 24px 64px rgb(0 0 0 / 0.55);
+  }
+  dialog::backdrop {
+    background: rgb(5 8 14 / 0.72);
+    backdrop-filter: blur(6px);
+  }
+  form {
+    display: grid;
+    gap: 8px;
+  }
+  h2 {
+    font-size: var(--text-2xl);
+    font-weight: 800;
+  }
+  .what {
+    margin-bottom: 12px;
+    color: var(--muted);
+  }
+  label {
+    font-weight: 600;
+  }
+  input {
+    min-height: var(--tap);
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--raised);
+  }
+  input:focus-visible {
+    outline-offset: 0;
+    border-color: var(--accent);
+  }
+  input[aria-invalid='true'] {
+    border-color: var(--bad);
+  }
+  .error {
+    color: var(--bad);
+    font-size: var(--text-sm);
+  }
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 16px;
+  }
+</style>

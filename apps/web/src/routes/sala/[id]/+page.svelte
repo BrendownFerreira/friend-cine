@@ -1,0 +1,410 @@
+<script lang="ts">
+  import { decideCorrection, type ChatMessage, type Member, type Room } from '@friend-cine/shared';
+  import { goto } from '$app/navigation';
+  import { tick, untrack } from 'svelte';
+  import { ApiClientError, apiCall } from '../../../lib/api';
+  import { nickname } from '../../../lib/nickname';
+  import Player from '../../../lib/player/Player.svelte';
+  import Chat from '../../../lib/sala/Chat.svelte';
+  import MembersPanel from '../../../lib/sala/MembersPanel.svelte';
+  import RoomHeader from '../../../lib/sala/RoomHeader.svelte';
+  import { createRoomSync, type PlayerAdapter, type RoomSync, type SyncState } from '../../../lib/sala/sync';
+  import { connectSocket } from '../../../lib/socket';
+  import { watchState } from '../../../lib/titulo/playable-state';
+  import Button from '../../../lib/ui/Button.svelte';
+  import EmptyState from '../../../lib/ui/EmptyState.svelte';
+  import ErrorState from '../../../lib/ui/ErrorState.svelte';
+  import Spinner from '../../../lib/ui/Spinner.svelte';
+
+  let { data } = $props();
+
+  const loadPlayable = (id: number) => apiCall('getPlayable', { params: { id } });
+
+  let status = $state<'loading' | 'ready' | 'missing' | 'error'>('loading');
+  let errorText = $state('');
+  let attempt = $state(0);
+  let room = $state<Room | null>(null);
+  let detail = $state<Awaited<ReturnType<typeof loadPlayable>> | null>(null);
+
+  let sync = $state<RoomSync | null>(null);
+  let members = $state<Member[]>([]);
+  let messages = $state<ChatMessage[]>([]);
+  let meId = $state<string>();
+  let syncState = $state<SyncState | null>(null);
+  let playerAdapter: PlayerAdapter | undefined;
+  let syncError = $state<{ code: string; message: string } | null>(null);
+
+  let tab = $state<'pessoas' | 'chat'>('chat');
+  let panelOpen = $state(false); // só vale na TV
+  let closing = $state(false);
+  let confirmBusy = $state(false);
+  let confirmError = $state('');
+  let dialog = $state<HTMLDialogElement>();
+  let opener: HTMLElement | null = null;
+  let toggle = $state<HTMLButtonElement>();
+
+  const source = $derived(detail && watchState({ originalState: null, versions: detail.versions }).canWatch ? ((detail.sources.find((s) => s.role === 'original' && s.masterUrl) ?? detail.sources.find((s) => s.masterUrl)) ?? null) : null);
+  // desvio abaixo do limiar do desenho (0,25 s) é sincronia; acima, a biblioteca está acertando o passo
+  const syncLevel = $derived(!syncState ? null : syncState.playing && decideCorrection(syncState.drift).action !== 'none' ? 'adjusting' : 'ok');
+  const waiting = $derived.by(() => {
+    const names = members.filter((m) => syncState?.waitingFor.includes(m.id)).map((m) => m.nickname);
+    if (!names.length) return '';
+    return `Esperando ${new Intl.ListFormat('pt-BR').format(names)} carregar${names.length > 1 ? 'em' : ''}…`;
+  });
+  const subtitle = $derived(room ? [room.titleName, room.episodeLabel].filter(Boolean).join(', ') : '');
+
+  $effect(() => {
+    const id = data.id;
+    void attempt;
+    untrack(() => load(id));
+  });
+  let seq = 0;
+  async function load(id: string) {
+    const mine = ++seq;
+    status = 'loading';
+    room = detail = null;
+    // a sala anterior sai por inteiro: o efeito da sincronia destrói a conexão quando sync vira nulo
+    sync = null;
+    members = [];
+    messages = [];
+    meId = undefined;
+    syncState = null;
+    playerAdapter = undefined;
+    syncError = null;
+    try {
+      const r = await apiCall('getRoom', { params: { id } });
+      const d = await loadPlayable(r.playableId);
+      if (mine !== seq) return;
+      room = r;
+      detail = d;
+      status = 'ready';
+    } catch (e) {
+      if (mine !== seq) return;
+      if (e instanceof ApiClientError && e.code === 'NOT_FOUND') status = 'missing';
+      else {
+        errorText = e instanceof ApiClientError ? e.message : 'Algo deu errado';
+        status = 'error';
+      }
+    }
+  }
+
+  function onready(adapter: PlayerAdapter) {
+    if (!room) return;
+    sync?.destroy();
+    playerAdapter = adapter;
+    sync = createRoomSync({ socket: connectSocket('/rooms'), roomId: room.id, nickname: $nickname, player: adapter });
+  }
+  // cada store da sincronia vira estado local; ao sair da sala (ou trocar de sala) os ouvintes caem
+  $effect(() => {
+    const s = sync;
+    if (!s) return;
+    const offs = [
+      s.members.subscribe((v) => (members = v)),
+      s.chat.subscribe((v) => (messages = v)),
+      s.me.subscribe((v) => (meId = v?.id)),
+      s.error.subscribe((v) => (syncError = v)),
+      s.state.subscribe((v) => (syncState = v)),
+    ];
+    return () => {
+      offs.forEach((off) => off());
+      s.destroy();
+    };
+  });
+  // a sala acabou: avisa em /salas
+  $effect(() => {
+    if (syncError?.code === 'ROOM_CLOSED') {
+      const m = syncError.message.toLowerCase();
+      void goto(`/salas?aviso=${m.includes('apagado') ? 'apagado' : m.includes('vazia') ? 'vazia' : 'encerrada'}`);
+    } else if (syncError?.code === 'ROOM_NOT_FOUND') status = 'missing';
+  });
+
+  async function openConfirm() {
+    opener = document.activeElement as HTMLElement | null;
+    confirmError = '';
+    closing = true;
+    await tick();
+    dialog?.showModal();
+  }
+  async function dismiss() {
+    dialog?.close();
+    closing = false;
+    await tick();
+    opener?.focus();
+  }
+  async function closeRoom() {
+    if (!room) return;
+    confirmBusy = true;
+    try {
+      await apiCall('closeRoom', { params: { id: room.id } });
+      await goto('/salas?aviso=encerrada');
+    } catch (e) {
+      confirmError = e instanceof ApiClientError ? e.message : 'Não foi possível encerrar a sala.';
+      confirmBusy = false;
+    }
+  }
+  // TV: Voltar/Escape com o painel aberto recolhe e devolve o foco ao botão
+  async function closePanel() {
+    panelOpen = false;
+    await tick();
+    toggle?.focus();
+  }
+  const onpanelkey = (e: KeyboardEvent) => {
+    if (!panelOpen || !['Escape', 'BrowserBack', 'GoBack'].includes(e.key)) return;
+    e.preventDefault();
+    void closePanel();
+  };
+  $effect(() => {
+    dialog?.addEventListener('nav:close', dismiss);
+    return () => dialog?.removeEventListener('nav:close', dismiss);
+  });
+</script>
+
+<svelte:head><title>{room ? `${room.name} | Friend Cine` : 'Sala | Friend Cine'}</title></svelte:head>
+
+{#if status === 'loading'}
+  <section class="page-top page-x center"><Spinner label="Entrando na sala" /></section>
+{:else if status === 'missing'}
+  <section class="page-top page-x">
+    <EmptyState title="Sala não encontrada" text="Ela pode ter sido encerrada ou o link está incorreto." icon="rooms">
+      <Button variant="primary" href="/salas">Ver salas abertas</Button>
+    </EmptyState>
+  </section>
+{:else if status === 'error'}
+  <section class="page-top page-x"><ErrorState message={errorText} onretry={() => attempt++} /></section>
+{:else if room && detail}
+  <section class="sala page-x" class:open={panelOpen}>
+    <div class="main">
+      {#if syncError}
+        <div class="band" role="alert">
+          <p>{syncError.message}</p>
+          <!-- o play precisa nascer do clique, senão o navegador bloqueia de novo -->
+          {#if syncError.code === 'AUTOPLAY_BLOCKED'}<Button variant="primary" icon="play" onclick={() => void playerAdapter?.play()}>Tocar</Button>{/if}
+        </div>
+      {/if}
+      {#if source}
+        <div class="frame">
+          <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={room.titleName} notice={waiting} {onready} />
+        </div>
+      {:else}
+        <EmptyState title="Este vídeo ainda não tem uma versão pronta" text="Assim que a conversão terminar, entre de novo na sala." icon="alert">
+          <Button href={`/titulo/${detail.title.id}`}>Abrir o título</Button>
+        </EmptyState>
+      {/if}
+      <RoomHeader name={room.name} {subtitle} sync={syncLevel} onleave={() => goto('/')} onclose={openConfirm} />
+      <button class="toggle" type="button" bind:this={toggle} aria-expanded={panelOpen} aria-controls="painel" onclick={() => (panelOpen = !panelOpen)}>
+        {panelOpen ? 'Fechar pessoas e chat' : 'Pessoas e chat'}
+      </button>
+    </div>
+
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <aside id="painel" class="side" aria-label="Pessoas e chat" onkeydown={onpanelkey}>
+      <div class="tabs" role="tablist" aria-label="Painel da sala">
+        <button role="tab" id="t-pessoas" aria-selected={tab === 'pessoas'} aria-controls="p-pessoas" type="button" onclick={() => (tab = 'pessoas')}>Pessoas ({members.length})</button>
+        <button role="tab" id="t-chat" aria-selected={tab === 'chat'} aria-controls="p-chat" type="button" onclick={() => (tab = 'chat')}>Chat</button>
+      </div>
+      <div class="panel people" id="p-pessoas" role="tabpanel" aria-labelledby="t-pessoas" hidden={tab !== 'pessoas'}>
+        <h2>Quem está aqui</h2>
+        <MembersPanel {members} {meId} />
+      </div>
+      <div class="panel talk" id="p-chat" role="tabpanel" aria-labelledby="t-chat" hidden={tab !== 'chat'}>
+        <h2>Chat</h2>
+        <Chat {messages} {meId} disabled={!sync} onsend={(t) => sync?.sendChat(t)} />
+      </div>
+    </aside>
+  </section>
+{/if}
+
+{#if closing}
+  <dialog bind:this={dialog} aria-labelledby="enc-title" data-nav-layer oncancel={(e) => (e.preventDefault(), dismiss())}>
+    <h2 id="enc-title">Encerrar a sala?</h2>
+    <p>Todo mundo que está assistindo sai da sala. Isso não pode ser desfeito.</p>
+    {#if confirmError}<p class="bad" role="alert">{confirmError}</p>{/if}
+    <div class="actions">
+      <Button variant="ghost" onclick={dismiss}>Cancelar</Button>
+      <Button variant="primary" loading={confirmBusy} onclick={closeRoom}>Encerrar sala</Button>
+    </div>
+  </dialog>
+{/if}
+
+<style>
+  .center {
+    display: grid;
+    place-items: center;
+    min-height: 60dvh;
+  }
+  .sala {
+    display: grid;
+    gap: 16px;
+    padding-top: var(--header-h);
+    padding-bottom: 24px;
+  }
+  .main {
+    display: grid;
+    align-content: start;
+    min-width: 0;
+  }
+  .frame {
+    /* vídeo de borda a borda no celular */
+    margin-inline: calc(-1 * var(--gutter));
+  }
+  .band {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin: 8px 0;
+    padding: 10px 14px;
+    border-radius: var(--radius);
+    border: 1px solid color-mix(in srgb, var(--bad) 40%, var(--line));
+    background: color-mix(in srgb, var(--bad) 14%, var(--surface));
+  }
+  .toggle {
+    display: none;
+  }
+  .side {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border-bottom: 1px solid var(--line);
+  }
+  .tabs button {
+    min-height: var(--tap);
+    border: 0;
+    border-bottom: 3px solid transparent;
+    background: none;
+    color: var(--muted);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tabs button[aria-selected='true'] {
+    border-bottom-color: var(--accent);
+    color: var(--text);
+  }
+  .panel {
+    flex: 1;
+    min-height: 0;
+    padding: 12px 14px 14px;
+  }
+  .panel[hidden] {
+    display: none;
+  }
+  .panel h2 {
+    margin-bottom: 8px;
+    color: var(--muted);
+    font-size: var(--text-md);
+    font-weight: 600;
+  }
+  .talk {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 min(42dvh, 420px);
+  }
+  .talk :global(.chat) {
+    flex: 1;
+  }
+  dialog {
+    width: min(440px, calc(100vw - 32px));
+    padding: 28px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 24px 64px rgb(0 0 0 / 0.55);
+  }
+  dialog::backdrop {
+    background: rgb(5 8 14 / 0.72);
+    backdrop-filter: blur(6px);
+  }
+  dialog h2 {
+    font-size: var(--text-2xl);
+    font-weight: 800;
+  }
+  dialog p {
+    margin: 8px 0 0;
+    color: var(--muted);
+  }
+  .bad {
+    color: var(--bad);
+  }
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 20px;
+  }
+
+  @media (max-width: 899px) {
+    .panel h2 {
+      display: none; /* a aba já diz qual painel é */
+    }
+  }
+  @media (min-width: 900px) {
+    /* player à esquerda, painel à direita; ambos aparecem, sem abas */
+    .sala {
+      grid-template-columns: minmax(0, 1fr) 360px;
+      height: 100dvh;
+      padding-bottom: 16px;
+    }
+    .frame {
+      /* o vídeo cabe na altura sem cortar os controles */
+      width: min(100%, calc((100dvh - var(--header-h) - 110px) * 16 / 9));
+      margin-inline: 0;
+    }
+    .tabs {
+      display: none;
+    }
+    .side {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+    .panel[hidden] {
+      display: block;
+    }
+    .talk {
+      border-top: 1px solid var(--line);
+    }
+    .people {
+      max-height: 40dvh;
+      overflow-y: auto;
+    }
+  }
+  /* TV: o painel recolhe e abre por botão */
+  :global(:root[data-tv]) .sala {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :global(:root[data-tv]) .frame {
+    width: min(100%, calc((100dvh - var(--header-h) - 190px) * 16 / 9));
+  }
+  :global(:root[data-tv]) .side {
+    display: none;
+  }
+  :global(:root[data-tv]) .open {
+    grid-template-columns: minmax(0, 1fr) 440px;
+  }
+  :global(:root[data-tv]) .open .side {
+    display: grid;
+  }
+  :global(:root[data-tv]) .toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-self: start;
+    min-height: var(--tap);
+    margin-top: 12px;
+    padding: 0 20px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--raised);
+    color: var(--text);
+    font-weight: 600;
+    cursor: pointer;
+  }
+</style>

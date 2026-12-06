@@ -17,6 +17,15 @@ describe('nickname', () => {
     expect(store.get('friend-cine:nickname')).toBe('Bia');
   });
 
+  it('valor salvo inválido (vazio ou longo demais) vale como sem apelido', async () => {
+    for (const bad of ['', 'x'.repeat(33)]) {
+      vi.resetModules();
+      vi.stubGlobal('localStorage', { getItem: () => bad, setItem: vi.fn() });
+      const { nickname } = await import('./nickname');
+      expect(get(nickname)).toBe('');
+    }
+  });
+
   it('não grava vazio na carga', async () => {
     const setItem = vi.fn();
     vi.stubGlobal('localStorage', { getItem: () => null, setItem });

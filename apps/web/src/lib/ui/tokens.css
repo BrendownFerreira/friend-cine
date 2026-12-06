@@ -1,0 +1,55 @@
+:root {
+  --bg: #0a0e17;
+  --surface: #131927;
+  --raised: #1c2336;
+  --line: #2a3349;
+  --text: #f3f1ec;
+  --muted: #a4abbd;
+  --accent: #f5b841;
+  --on-accent: #14100a;
+  --ok: #4cc38a;
+  --warn: #f5b841;
+  --bad: #f0616d;
+  --info: #5ab8f0;
+
+  --font: 'Onest Variable', system-ui, sans-serif;
+  --text-sm: 0.8125rem; /* 13 */
+  --text-md: 1rem; /* 16 */
+  --text-lg: 1.25rem; /* 20 */
+  --text-xl: 1.5625rem; /* 25 */
+  --text-2xl: 1.9375rem; /* 31 */
+  --text-3xl: 2.4375rem; /* 39 */
+  --text-4xl: 3.0625rem; /* 49 */
+  --text-5xl: 3.8125rem; /* 61 */
+
+  --radius: 6px;
+  --tap: 44px;
+  --gutter: 16px;
+  --header-h: 64px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 5px var(--accent);
+
+  color-scheme: dark;
+}
+
+@media (min-width: 720px) {
+  :root {
+    --gutter: 32px;
+  }
+}
+
+/* TV: layout de 10 pés (tipo +12%, margens de segurança de 5%) */
+@media (min-width: 1600px) and (hover: none) {
+  :root {
+    font-size: 112.5%;
+    --tap: 56px;
+    --gutter: 5vw;
+    --header-h: 80px;
+  }
+}
+:root[data-tv] {
+  font-size: 112.5%;
+  --tap: 56px;
+  --gutter: 5vw;
+  --header-h: 80px;
+}

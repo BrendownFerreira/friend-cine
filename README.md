@@ -60,6 +60,18 @@ npm run dev:all
    - **Frontend:** http://localhost:3000
    - **Backend API:** http://localhost:4000
 
+## 🖥️ Interface web
+
+A interface nova está em `apps/web` (SvelteKit). Para trabalhar nela sem a API, use o modo simulado:
+
+```bash
+npm -w @friend-cine/web run mock:media   # uma vez; gera a mídia de teste (precisa de ffmpeg)
+npm -w @friend-cine/web run dev:mock     # sobe com dados simulados
+python apps/web/scripts/fumaca.py        # roteiro de fumaça no navegador (Playwright)
+```
+
+Detalhes das telas e do modo simulado: [docs/features/web-telas.md](docs/features/web-telas.md).
+
 ## 🛠️ Tecnologias
 
 ### Frontend
