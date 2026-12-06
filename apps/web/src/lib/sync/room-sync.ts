@@ -1,0 +1,250 @@
+import { writable, type Readable } from 'svelte/store';
+import type { Socket } from 'socket.io-client';
+import {
+  RoomServerEvents,
+  decideCorrection,
+  estimateClockOffset,
+  roomPosition,
+  type ChatMessage,
+  type ClockSample,
+  type Member,
+  type RoomState,
+} from '@friend-cine/shared';
+
+export interface PlayerAdapter {
+  getTime(): number;
+  isPaused(): boolean;
+  play(): void | Promise<void>;
+  pause(): void;
+  seek(t: number): void;
+  setRate(r: number): void;
+  on(event: 'play' | 'pause' | 'seeked' | 'waiting' | 'playing', cb: () => void): () => void;
+}
+
+export type SyncState = RoomState & { offsetMs: number; drift: number };
+export type SyncError = { code: string; message: string };
+
+export interface RoomSync {
+  state: Readable<SyncState>;
+  members: Readable<Member[]>;
+  chat: Readable<ChatMessage[]>;
+  me: Readable<Member | null>;
+  error: Readable<SyncError | null>;
+  play(): void;
+  pause(): void;
+  seek(t: number): void;
+  sendChat(text: string): void;
+  /** Desconecta o socket recebido: depois de createRoomSync ele passa a ser da sync. */
+  destroy(): void;
+}
+
+const PING_COUNT = 5;
+const PING_SPACING_MS = 200;
+const PING_BATCH_MS = 30_000;
+const CORRECTION_MS = 500;
+const CHAT_LIMIT = 100;
+const CLOSED_MESSAGES = {
+  closed: 'A sala foi encerrada',
+  video_deleted: 'O vídeo da sala foi apagado',
+  empty: 'A sala ficou vazia',
+} as const;
+
+type ServerEvent = keyof typeof RoomServerEvents;
+type Payload<E extends ServerEvent> = ReturnType<(typeof RoomServerEvents)[E]['parse']>;
+
+export function createRoomSync(opts: { socket: Socket; roomId: string; nickname: string; player: PlayerAdapter }): RoomSync {
+  const { socket, roomId, nickname, player } = opts;
+  let cur: SyncState = { playing: false, position: 0, at: 0, rate: 1, waitingFor: [], offsetMs: 0, drift: 0 };
+  const state = writable(cur);
+  const members = writable<Member[]>([]);
+  const chat = writable<ChatMessage[]>([]);
+  const me = writable<Member | null>(null);
+  const error = writable<SyncError | null>(null);
+
+  let closed = false; // encerrada ou destruída: nada mais é emitido nem aplicado
+  let pendingSeek: number | null = null; // destino do último salto da própria lib, para ignorar o seeked dele
+  let currentError: SyncError | null = null;
+  let stalled = false; // o player travou (waiting) e já avisou o servidor
+  let playerRate = 1;
+  let samples: ClockSample[] = [];
+  let pingTimers: ReturnType<typeof setTimeout>[] = [];
+
+  const setState = (patch: Partial<SyncState>) => state.set((cur = { ...cur, ...patch }));
+  const fail = (code: string, message: string) => error.set((currentError = { code, message }));
+  const clearError = (keep?: string) => {
+    if (currentError && currentError.code !== keep) error.set((currentError = null));
+  };
+  const clearAutoplayError = () => {
+    if (currentError?.code === 'AUTOPLAY_BLOCKED') clearError();
+  };
+  const seekTo = (t: number) => {
+    pendingSeek = t;
+    player.seek(t);
+  };
+  const roomPos = () => roomPosition(cur, Date.now() + cur.offsetMs);
+  const send = (evt: string, payload: object = {}) => {
+    // desconectado, o socket.io guardaria o emit e o despacharia antes do room:join da reconexão
+    if (!closed && socket.connected) socket.emit(evt, payload);
+  };
+  const setRate = (r: number) => {
+    if (r === playerRate) return;
+    playerRate = r;
+    player.setRate(r);
+  };
+
+  function startPings() {
+    pingTimers.forEach(clearTimeout);
+    samples = [];
+    pingTimers = Array.from({ length: PING_COUNT }, (_, i) => setTimeout(() => send('time:ping', { sentAt: Date.now() }), i * PING_SPACING_MS));
+  }
+
+  function join() {
+    send('room:join', { roomId, nickname });
+    startPings();
+  }
+
+  function apply() {
+    if (closed) return;
+    if (cur.playing) {
+      const target = roomPos();
+      if (Math.abs(player.getTime() - target) > 2) seekTo(target);
+      if (player.isPaused()) {
+        // o navegador pode recusar play sem gesto do usuário
+        void (async () => player.play())().catch((e: unknown) => {
+          if ((e as { name?: string } | null)?.name === 'NotAllowedError') fail('AUTOPLAY_BLOCKED', 'O navegador bloqueou a reprodução automática. Clique em play para acompanhar a sala.');
+        });
+      }
+    } else {
+      // quem travou precisa continuar carregando para disparar `playing` e avisar room:ready;
+      // `stalled` cobre o estado que chega antes do servidor registrar a nossa trava
+      if (stalled || (socket.id !== undefined && cur.waitingFor.includes(socket.id))) return;
+      if (!player.isPaused()) {
+        player.pause();
+        playerRate = 1;
+        player.setRate(1);
+      }
+      if (Math.abs(player.getTime() - cur.position) > 0.25) seekTo(cur.position);
+    }
+  }
+
+  function correct() {
+    if (closed || !cur.playing || player.isPaused() || stalled) return;
+    const err = player.getTime() - roomPos();
+    if (err !== cur.drift) setState({ drift: err });
+    const c = decideCorrection(err);
+    if (c.action === 'none') setRate(1);
+    else if (c.action === 'rate') setRate(c.rate);
+    else {
+      setRate(1);
+      seekTo(roomPos());
+    }
+  }
+
+  // todo evento do servidor passa pelo schema do shared e nada lança dentro do handler do socket
+  const listeners: [string, (...a: unknown[]) => void][] = [];
+  function listen<E extends ServerEvent>(evt: E, fn: (data: Payload<E>) => void) {
+    const handler = (raw: unknown) => {
+      const parsed = RoomServerEvents[evt].safeParse(raw);
+      if (!parsed.success) return;
+      try {
+        fn(parsed.data as Payload<E>);
+      } catch {
+        fail('INTERNAL', 'Erro ao processar a sincronia da sala');
+      }
+    };
+    socket.on(evt as string, handler);
+    listeners.push([evt, handler]);
+  }
+  const listenRaw = (evt: string, handler: () => void) => {
+    socket.on(evt, handler);
+    listeners.push([evt, handler]);
+  };
+
+  const setMembers = (list: Member[]) => {
+    members.set(list);
+    me.set(list.find((m) => m.id === socket.id) ?? null);
+  };
+
+  listen('room:welcome', (d) => {
+    setMembers(d.members);
+    chat.set(d.history.slice(-CHAT_LIMIT));
+    clearError('ROOM_CLOSED');
+    setState({ ...d.state, drift: 0 });
+    apply();
+  });
+  listen('room:state', (s) => {
+    setState({ ...s, ...(s.playing ? {} : { drift: 0 }) });
+    apply();
+  });
+  listen('room:members', (d) => setMembers(d.members));
+  listen('room:chat', (m) => chat.update((l) => [...l, m].slice(-CHAT_LIMIT)));
+  listen('time:pong', (p) => {
+    samples.push({ sentAt: p.sentAt, serverAt: p.serverAt, receivedAt: Date.now() });
+    setState({ offsetMs: estimateClockOffset(samples) });
+  });
+  listen('room:error', (e) => fail(e.code, e.message));
+  listen('room:closed', (c) => {
+    closed = true;
+    fail('ROOM_CLOSED', CLOSED_MESSAGES[c.reason]);
+    player.pause();
+  });
+  listenRaw('connect', join);
+
+  const offPlayer = [
+    // sem eco: só reenvia o que diverge do estado da sala
+    player.on('play', () => {
+      clearAutoplayError();
+      // eventos de mídia chegam depois: se o player já mudou de novo, o evento é velho
+      if (!cur.playing && !player.isPaused()) send('room:play');
+    }),
+    player.on('pause', () => cur.playing && player.isPaused() && send('room:pause')),
+    player.on('seeked', () => {
+      if (pendingSeek !== null && Math.abs(player.getTime() - pendingSeek) < 0.5) {
+        pendingSeek = null;
+        return;
+      }
+      if (Math.abs(player.getTime() - roomPos()) >= 0.5) send('room:seek', { position: Math.max(0, player.getTime()) });
+    }),
+    player.on('waiting', () => {
+      if (stalled) return;
+      stalled = true;
+      send('room:buffering');
+    }),
+    player.on('playing', () => {
+      clearAutoplayError();
+      if (!stalled) return;
+      stalled = false;
+      send('room:ready');
+      apply(); // sala pausada à mão não manda estado novo depois do ready
+    }),
+  ];
+
+  const correctionTimer = setInterval(correct, CORRECTION_MS);
+  const pingTimer = setInterval(startPings, PING_BATCH_MS);
+  if (socket.connected) join(); // se já conectado, o evento connect inicial já passou
+
+  return {
+    state: { subscribe: state.subscribe },
+    members: { subscribe: members.subscribe },
+    chat: { subscribe: chat.subscribe },
+    me: { subscribe: me.subscribe },
+    error: { subscribe: error.subscribe },
+    play: () => send('room:play'),
+    pause: () => send('room:pause'),
+    seek: (t) => send('room:seek', { position: Math.max(0, t) }),
+    sendChat(text) {
+      const t = text.trim().slice(0, 500);
+      if (t) send('room:chat', { text: t });
+    },
+    destroy() {
+      if (closed && !listeners.length) return;
+      closed = true;
+      clearInterval(correctionTimer);
+      clearInterval(pingTimer);
+      pingTimers.forEach(clearTimeout);
+      for (const [evt, h] of listeners.splice(0)) socket.off(evt, h);
+      offPlayer.forEach((off) => off());
+      socket.disconnect();
+    },
+  };
+}
