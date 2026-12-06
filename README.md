@@ -1,244 +1,91 @@
-![Preview](preview.png)
+# Friend Cine
 
-# 🎬 Friend Cine
+Assista filmes, séries e animes junto com os amigos, cada um na sua tela, com play, pausa e posição sincronizados e chat na sala. O Friend Cine roda na sua máquina: você instala, coloca os vídeos e manda o endereço para quem vai assistir.
 
-Uma plataforma colaborativa moderna para assistir filmes em conjunto online, construída com **Astro**, **Express.js** e **Socket.io**.
+## O que ele faz
 
-[![GitHub license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Br3n0k/friend-cine/blob/main/LICENSE)
-[![Node.js Version](https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen.svg)](https://nodejs.org/)
-[![GitHub issues](https://img.shields.io/github/issues/Br3n0k/friend-cine.svg)](https://github.com/Br3n0k/friend-cine/issues)
+- **Catálogo como num streaming**: títulos (filme, série, anime, outro) com pôster, sinopse e prévia ao passar o mouse; séries com temporadas e episódios. Pôster e sinopse vêm do TMDB quando há chave; sem ela, o pôster sai de um quadro do próprio vídeo.
+- **Toca sem esperar conversão**: a versão original é só reempacotada para o navegador quando o formato permite (um filme de 2 h fica pronto em segundos). Áudios, legendas, miniaturas da barra e prévia são preparados em seguida.
+- **Versões extras sob demanda**: 2160p, 1080p, 720p e 360p não são geradas sozinhas. Você ativa a que quiser ou envia um arquivo próprio para a posição.
+- **Cada um escolhe**: áudio, legenda e qualidade são escolhas de cada pessoa. A qualidade "Auto" prefere sempre a mais alta que a conexão aguenta.
+- **Sala sincronizada**: todos controlam play e pausa; quem atrasa é corrigido devagar (velocidade levemente maior ou menor) e, se travar, a sala espera.
+- **Placa de vídeo quando houver**: NVIDIA (NVENC), Intel (QSV), AMD (AMF), macOS (VideoToolbox) e Linux (VAAPI), com a CPU como reserva.
+- **Atividade**: toda mudança no catálogo fica registrada com o apelido de quem fez.
+- **Aparelhos**: PC, Android, iPhone e iPad, Smart TV pelo navegador (layout de TV com setas do controle) e Chromecast.
 
-## ✨ Principais Funcionalidades
+Não há login: cada pessoa só informa um apelido.
 
-- 🎥 **Player Avançado** - Video.js com suporte a múltiplas faixas de áudio e legendas
-- 🔄 **Sincronização em Tempo Real** - Assistir junto com amigos usando WebSockets
-- 💬 **Chat Integrado** - Conversas durante o filme
-- 📁 **Upload Inteligente** - Conversão automática com FFmpeg
-- 🏠 **Salas Dinâmicas** - Criar e gerenciar salas privadas
-- 🔒 **Segurança Robusta** - Rate limiting, validação e sanitização
-- 📱 **Design Responsivo** - Interface moderna com Tailwind CSS
+## Instalar e iniciar
 
-## 🚀 Início Rápido
+Precisa de Node.js 24 ou mais novo e de FFmpeg. Os instaladores perguntam antes de instalar o que faltar.
 
-### Método Automático
+**Windows**: dê dois cliques em `instalar.bat` e depois em `iniciar.bat`.
 
-**Windows:**
+**Linux e macOS**:
+
 ```bash
-start.bat
+./instalar.sh
+./iniciar.sh
 ```
 
-**Linux/Mac:**
-```bash
-chmod +x start.sh && ./start.sh
-```
+O terminal mostra os endereços, por exemplo `http://localhost:4000` e `http://192.168.0.10:4000`. Quem está na mesma rede abre o segundo. Para amigos fora da sua rede, publique a porta do jeito que preferir (proxy reverso, VPN, túnel); o Friend Cine só escuta numa porta e não mexe em firewall nem roteador.
 
-### Método Manual
+## Colocar vídeos
 
-1. **Clone o repositório:**
-```bash
-git clone https://github.com/Br3n0k/friend-cine.git
-cd friend-cine
-```
+- **Pela tela Entrada**: arraste os arquivos (vários de uma vez; envio retomável).
+- **Pela pasta**: copie para `data/importar/` (ou a pasta `importar` dentro do `DATA_DIR`). O servidor confere a pasta a cada 10 segundos.
 
-2. **Instale as dependências:**
+Os arquivos aparecem em **Entrada** com nome, ano, temporada e episódio sugeridos pelo nome do arquivo. Confirme ou corrija, e o título entra no catálogo.
+
+## Configuração
+
+O instalador cria o `.env` a partir do `.env.example`:
+
+| Variável | Padrão | Para quê |
+|---|---|---|
+| `PORT` | `4000` | porta do site |
+| `DATA_DIR` | `./data` | banco, vídeos e mídia gerada |
+| `TMDB_API_KEY` | vazio | pôsteres e sinopses do TMDB (opcional) |
+| `HW_ENCODER` | `auto` | `auto`, `nvenc`, `qsv`, `amf`, `videotoolbox`, `vaapi` ou `cpu` |
+| `LOG_LEVEL` | `info` | detalhe dos logs |
+
+## Desenvolvimento
+
 ```bash
 npm install
+npm run dev      # API (tsx watch) + web (Vite), com proxy da web para a API
+npm run check    # tipos, svelte-check, lint e testes
+npm run build    # compila shared, web e API
+npm start        # produção: uma porta só, API e site juntos
 ```
 
-3. **Configure as variáveis de ambiente:**
-```bash
-cp .env.example .env
-# Edite o arquivo .env conforme necessário
-```
-
-4. **Execute a aplicação:**
-```bash
-npm run dev:all
-```
-
-5. **Acesse:**
-   - **Frontend:** http://localhost:3000
-   - **Backend API:** http://localhost:4000
-
-## 🖥️ Interface web
-
-A interface nova está em `apps/web` (SvelteKit). Para trabalhar nela sem a API, use o modo simulado:
+Para mexer nas telas sem a API, use o modo simulado:
 
 ```bash
 npm -w @friend-cine/web run mock:media   # uma vez; gera a mídia de teste (precisa de ffmpeg)
-npm -w @friend-cine/web run dev:mock     # sobe com dados simulados
-python apps/web/scripts/fumaca.py        # roteiro de fumaça no navegador (Playwright)
+npm -w @friend-cine/web run dev:mock
 ```
 
-Detalhes das telas e do modo simulado: [docs/features/web-telas.md](docs/features/web-telas.md).
+### Estrutura
 
-## 🛠️ Tecnologias
+| Pasta | O que é |
+|---|---|
+| `apps/api` | Fastify 5, SQLite (better-sqlite3), fila de conversão com FFmpeg, Socket.io, envio tus |
+| `apps/web` | SvelteKit (SPA), player HLS (hls.js), sincronia da sala |
+| `packages/shared` | contratos Zod de rotas e eventos, regras (nomes de arquivo, posições, sincronia) |
+| `scripts` | instaladores e iniciadores por sistema |
 
-### Frontend
-- **Astro** - Framework moderno
-- **Tailwind CSS** - Estilização utilitária
-- **Video.js** - Player de vídeo robusto
-- **Socket.io Client** - Comunicação em tempo real
+A documentação de API fica em `/api/docs` com o servidor rodando.
 
-### Backend
-- **Express.js** - Servidor web
-- **Socket.io** - WebSockets
-- **Multer** - Upload de arquivos
-- **FFmpeg** - Processamento de vídeo
-- **Winston** - Sistema de logs
+### Documentos
 
-### Segurança
-- **express-rate-limit** - Rate limiting
-- **Helmet** - Headers de segurança
-- **Validação personalizada** - Sanitização de dados
+- [Desenho do sistema](docs/design/2026-12-05-friend-cine-3-design.md)
+- [Sistema visual](docs/design/2026-12-05-web-sistema-visual.md)
+- [Catálogo (API)](docs/features/api-catalogo.md)
+- [Mídia e fila](docs/midia.md)
+- [Telas e player](docs/features/web-telas.md)
+- [Como contribuir](CONTRIBUTING.md)
 
-## 📁 Estrutura do Projeto
+## Licença
 
-```
-friend-cine/
-├── src/
-│   ├── components/          # Componentes reutilizáveis
-│   ├── layouts/            # Layouts Astro
-│   ├── pages/              # Páginas da aplicação
-│   └── utils/              # Utilitários e helpers
-├── server/
-│   ├── middleware/         # Middleware de segurança
-│   ├── index.js           # Servidor principal
-│   └── video-converter.js # Processamento de vídeo
-├── public/
-│   ├── videos/            # Pasta de vídeos
-│   └── subtitles/         # Pasta de legendas
-└── logs/                  # Logs da aplicação
-```
-
-## 🎯 Como Usar
-
-### 1. Upload de Vídeos
-- Arraste arquivos para a área de upload
-- Conversão automática para formatos web
-- Suporte: MP4, WebM, AVI, MOV, MKV, WMV, FLV
-
-### 2. Criar uma Sala
-- Selecione um vídeo
-- Digite nome da sala e seu usuário
-- Compartilhe o link com amigos
-
-### 3. Assistir Juntos
-- Controles sincronizados automaticamente
-- Chat em tempo real
-- Múltiplas faixas de áudio e legendas
-
-## ⚙️ Configuração Avançada
-
-### Variáveis de Ambiente
-
-Copie `.env.example` para `.env` e configure:
-
-```bash
-# Servidor
-PORT=4000
-NODE_ENV=development
-
-# URLs
-FRONTEND_URL=http://localhost:3000
-BACKEND_URL=http://localhost:4000
-
-# Upload
-MAX_FILE_SIZE=2147483648
-UPLOAD_PATH=./public/videos
-
-# Rate Limiting
-RATE_LIMIT_WINDOW_MS=900000
-RATE_LIMIT_MAX_REQUESTS=100
-```
-
-### FFmpeg (Conversão de Vídeo)
-
-**Instalação automática:**
-```bash
-npm run install-ffmpeg
-```
-
-**Verificar instalação:**
-```bash
-npm run check-ffmpeg
-```
-
-## 🐳 Docker
-
-```bash
-# Build
-docker build -t friend-cine .
-
-# Run
-docker run -p 3000:3000 -p 4000:4000 friend-cine
-```
-
-## 📝 Scripts Disponíveis
-
-| Comando | Descrição |
-|---------|-----------|
-| `npm run dev:all` | Inicia frontend + backend |
-| `npm run dev` | Apenas frontend (Astro) |
-| `npm run dev:server` | Apenas backend |
-| `npm run build` | Build de produção |
-| `npm run test-system` | Teste do sistema |
-| `npm run install-ffmpeg` | Instalar FFmpeg |
-
-## 🔒 Segurança
-
-- ✅ Rate limiting para uploads e API
-- ✅ Validação e sanitização de entrada
-- ✅ Headers de segurança (CSP, HSTS, etc.)
-- ✅ Proteção contra XSS e injeção
-- ✅ Logs de segurança estruturados
-
-## 🚨 Resolução de Problemas
-
-### Vídeo não carrega
-- Verifique se o arquivo está em `public/videos/`
-- Confirme que o formato é suportado
-- Verifique logs em `logs/error.log`
-
-### Problemas de sincronização
-- Verifique conexão WebSocket no console
-- Recarregue a página
-- Verifique se o backend está rodando
-
-### Upload falhando
-- Verifique tamanho do arquivo (máx 2GB)
-- Confirme formato suportado
-- Verifique permissões da pasta
-
-## 🤝 Contribuindo
-
-1. Fork o projeto
-2. Crie uma branch para sua feature (`git checkout -b feature/AmazingFeature`)
-3. Commit suas mudanças (`git commit -m 'Add some AmazingFeature'`)
-4. Push para a branch (`git push origin feature/AmazingFeature`)
-5. Abra um Pull Request
-
-## 📄 Licença
-
-Este projeto está licenciado sob a MIT License - veja o arquivo [LICENSE](LICENSE) para detalhes.
-
-## 🌟 Roadmap
-
-- [ ] Autenticação de usuários
-- [ ] Salas privadas com senha
-- [ ] Playlist de vídeos
-- [ ] API REST documentada
-- [ ] Temas personalizáveis
-- [ ] Integração com serviços de streaming
-- [ ] Chat por voz
-- [ ] Mobile app
-
-## 📞 Suporte
-
-- 📧 Email: [Issues](https://github.com/Br3n0k/friend-cine/issues)
-- 📝 Documentação: [Wiki](https://github.com/Br3n0k/friend-cine/wiki)
-- 🐛 Bug reports: [Issues](https://github.com/Br3n0k/friend-cine/issues/new)
-
----
-
-**Desenvolvido com ❤️ por [Br3n0k](https://github.com/Br3n0k) para assistir filmes com amigos!**
+[MIT](LICENSE)

@@ -1,344 +1,45 @@
-# Dependencies
+# Dependências
 node_modules/
 npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
 
-# Environment Variables
-.env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-
-# Build outputs
+# Builds
 dist/
-.astro/
-.output/
-.vercel/
-.netlify/
-
-# Logs
-logs/
-*.log
-
-# Runtime data
-pids/
-*.pid
-*.seed
-*.pid.lock
-
-# Coverage directory used by tools like istanbul
-coverage/
-*.lcov
-
-# nyc test coverage
-.nyc_output
-
-# Dependency directories
-node_modules/
-jspm_packages/
-
-# Optional npm cache directory
-.npm
-
-# Optional REPL history
-.node_repl_history
-
-# Output of 'npm pack'
-*.tgz
-
-# Yarn Integrity file
-.yarn-integrity
-
-# dotenv environment variables file
-.env
-
-# next.js build output
-.next
-
-# nuxt.js build output
-.nuxt
-
-# vuepress build output
-.vuepress/dist
-
-# Serverless directories
-.serverless
-
-# IDE and Editor files
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# OS generated files
-.DS_Store
-.DS_Store?
-._*
-.Spotlight-V100
-.Trashes
-ehthumbs.db
-Thumbs.db
-
-# Upload directories (opcional - descomente se não quiser versionar vídeos)
-# public/videos/*
-# !public/videos/.gitkeep
-# public/subtitles/*
-# !public/subtitles/.gitkeep
-
-# Temporary files
-*.tmp
-*.temp
-
-# FFmpeg binaries (se instalados localmente)
-ffmpeg/
-ffmpeg.exe
-ffprobe.exe
-
-# Docker
-.dockerignore
-Dockerfile
-docker-compose.yml
-
-# Temporary conversion files
-public/videos/converted/*.converting
-
-# Test files
-test-videos/
-*.test.mp4
-
-# Backup files
-*.bak
-*.backup
-
-# TypeScript
+build/
+.svelte-kit/
 *.tsbuildinfo
 
-# ============================================
-# 🎬 SISTEMA DE ARQUIVOS MKV ORGANIZADO
-# ============================================
+# Dados do servidor (banco, filmes, mídia gerada, pasta importar)
+data/
+/*.mkv
+/*.mp4
 
-# Storage principal - arquivos processados
-storage/
-!storage/.gitkeep
-
-# Uploads temporários
-storage/uploads/*
-!storage/uploads/.gitkeep
-
-# Arquivos em processamento
-storage/processing/*
-!storage/processing/.gitkeep
-
-# Masters MKV por qualidade
-storage/masters/4k/*
-storage/masters/1080p/*
-storage/masters/720p/*
-storage/masters/480p/*
-!storage/masters/**/.gitkeep
-
-# Versões web otimizadas
-storage/web/mp4/*
-storage/web/webm/*
-storage/web/mobile/*
-!storage/web/**/.gitkeep
-
-# Legendas por idioma
-storage/subtitles/pt/*
-storage/subtitles/en/*
-storage/subtitles/es/*
-storage/subtitles/fr/*
-storage/subtitles/auto-generated/*
-!storage/subtitles/**/.gitkeep
-
-# Thumbnails por tamanho
-storage/thumbnails/small/*
-storage/thumbnails/medium/*
-storage/thumbnails/large/*
-storage/thumbnails/poster/*
-!storage/thumbnails/**/.gitkeep
-
-# Metadados extraídos
-storage/metadata/*
-!storage/metadata/.gitkeep
-
-# Arquivos temporários
-storage/temp/daily/*
-storage/temp/processing/*
-storage/temp/failed/*
-!storage/temp/**/.gitkeep
-
-# ============================================
-# 🔗 LINKS SIMBÓLICOS PÚBLICOS
-# ============================================
-
-# Links simbólicos para acesso público (gerados automaticamente)
-public/videos/*
-!public/videos/.gitkeep
-
-# ============================================
-# 📊 LOGS E MONITORAMENTO
-# ============================================
-
-# Logs estruturados do sistema
-logs/*.log
-logs/errors/*
-logs/security/*
-logs/conversions/*
-logs/uploads/*
-!logs/**/.gitkeep
-
-# ============================================
-# 🔄 ARQUIVOS DE PROCESSAMENTO
-# ============================================
-
-# Arquivos de lock de conversão
-*.converting
-*.processing
-*.lock
-
-# Arquivos temporários do FFmpeg
-ffmpeg-*.log
-ffmpeg-temp-*
-
-# ============================================
-# 🐳 DOCKER E CONTAINERIZAÇÃO
-# ============================================
-
-# Docker volumes
-docker-data/
-.dockerignore
-
-# Docker Compose overrides
-docker-compose.override.yml
-docker-compose.*.yml
-
-# ============================================
-# 🔐 SEGURANÇA E CERTIFICADOS
-# ============================================
-
-# Certificados SSL
+# Ambiente e segredos
+.env
+.env.*
+!.env.example
 *.pem
 *.key
 *.crt
-*.cer
-*.p12
-ssl/
 
-# Chaves de API e tokens
-api-keys.json
-tokens.json
-
-# ============================================
-# 📈 MONITORAMENTO E ANALYTICS
-# ============================================
-
-# Dados de métricas
-metrics/
-analytics/
-monitoring/
-
-# ============================================
-# 🧪 TESTES E DESENVOLVIMENTO
-# ============================================
-
-# Arquivos de teste
-test-videos/
-test-uploads/
+# Logs e temporários
+logs/
+*.log
 coverage/
-.nyc_output/
-
-# Dados de desenvolvimento
-dev-data/
-sample-videos/
-
-# ============================================
-# 💾 BACKUP E RECOVERY
-# ============================================
-
-# Backups automáticos
-backups/
-*.backup
-*.sql
-!apps/api/migrations/*.sql
-*.dump
-
-# ============================================
-# 🚀 DEPLOY E PRODUÇÃO
-# ============================================
-
-# Configurações específicas de ambiente
-.env.production.local
-.env.staging
-.env.development.local
-
-# Build artifacts
-build/
-public/build/
-
-# ============================================
-# 📱 ASSETS GERADOS
-# ============================================
-
-# Thumbnails gerados automaticamente
-**/*_thumb_*.jpg
-**/*_poster_*.jpg
-**/*_preview_*.webp
-
-# Sprites de vídeo
-**/*_sprite_*.jpg
-**/*_storyboard_*.vtt
-
-# ============================================
-# 🔧 FERRAMENTAS E UTILITÁRIOS
-# ============================================
-
-# FFmpeg binários temporários
-ffmpeg-*
-ffprobe-*
-
-# Arquivos de configuração temporários
-*.tmp.json
-*.temp.yml
-
-# Scripts de migração executados
-migrations/executed/
-
-# Pasta de importação (filmes colados direto no servidor)
-importar/*
-!importar/LEIA-ME.txt
-
-# Ferramentas locais de assistentes
-.superpowers/
-
-# App legado (movido para legacy/): padroes ancorados na raiz precisam do prefixo
-legacy/public/videos/*
-!legacy/public/videos/.gitkeep
-legacy/public/build/
-legacy/public/videos/converted/*.converting
-legacy/importar/*
-!legacy/importar/LEIA-ME.txt
-legacy/logs/*.log
-legacy/logs/errors/*
-legacy/logs/security/*
-legacy/logs/conversions/*
-legacy/logs/uploads/*
-legacy/storage/
-
-# Friend Cine 3 (monorepo)
-data/
-apps/*/build
-apps/*/dist
-.svelte-kit/
-CLAUDE.md
-.claude/
-AGENTS.md
-.superpowers/
-/*.mkv
-/*.mp4
-legacy/package-lock.json
+*.tmp
 
 # Mídia simulada do modo dev:mock (gerada por npm -w @friend-cine/web run mock:media)
 apps/web/mock-media/
+
+# Ferramentas locais de editor e de assistentes (fora do repositório)
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+.DS_Store
+Thumbs.db
+CLAUDE.md
+.claude/
+AGENTS.md
+.agents/
+.superpowers/
+.impeccable/
