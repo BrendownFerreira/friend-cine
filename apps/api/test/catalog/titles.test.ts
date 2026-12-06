@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { closeApps, makeApp, seedEpisode, seedMovie, touch } from './helpers.js';
+import type { Db } from '../../src/db/index.js';
 
 afterEach(closeApps);
 
 const T = '/api/v1/titles';
+/** O que a mídia grava na fonte quando o pôster/prévia ficam prontos (e só então). */
+const mediaDone = (db: Db, s: { playableId: number | null; sourceId: number | null }, files: { poster?: boolean; preview?: boolean }) =>
+  db.prepare('UPDATE sources SET poster_path = ?, preview_path = ? WHERE id = ?').run(
+    files.poster ? `${s.playableId}/${s.sourceId}/poster.jpg` : null, files.preview ? `${s.playableId}/${s.sourceId}/preview.mp4` : null, s.sourceId);
 const activityOf = (db: import('../../src/db/index.js').Db) =>
   db.prepare('SELECT entity, action, actor, summary FROM activity ORDER BY id').all();
 
@@ -120,8 +125,12 @@ describe('listTitles', () => {
     const { titleId: other } = seedMovie(db, { name: 'Com pôster', posterPath: 'tmdb/w500/p.jpg' });
     let items = (await app.inject(T)).json().items as { id: number; posterUrl: string | null; previewUrl: string | null }[];
     expect(items.find((i) => i.id === titleId)).toMatchObject({ posterUrl: null, previewUrl: null });
+    // arquivo no disco sem o registro da mídia (truncado, ou o FFmpeg ainda escrevendo) não vira URL
     touch(dataDir, `media/${playableId}/${sourceId}/poster.jpg`);
     touch(dataDir, `media/${playableId}/${sourceId}/preview.mp4`);
+    items = (await app.inject(T)).json().items;
+    expect(items.find((i) => i.id === titleId)).toMatchObject({ posterUrl: null, previewUrl: null });
+    mediaDone(db, { playableId, sourceId }, { poster: true, preview: true });
     items = (await app.inject(T)).json().items;
     expect(items.find((i) => i.id === titleId)).toMatchObject({
       posterUrl: `/media/${playableId}/${sourceId}/poster.jpg`, previewUrl: `/media/${playableId}/${sourceId}/preview.mp4`,
@@ -129,11 +138,11 @@ describe('listTitles', () => {
     expect(items.find((i) => i.id === other)!.posterUrl).toBe('/images/tmdb/w500/p.jpg');
   });
   it('série usa o episódio de menor temporada/número', async () => {
-    const { app, db, dataDir } = await makeApp();
+    const { app, db } = await makeApp();
     const e2 = seedEpisode(db, { season: 1, episode: 2 });
     const e1 = seedEpisode(db, { titleId: e2.titleId, season: 1, episode: 1 });
-    touch(dataDir, `media/${e1.playableId}/${e1.sourceId}/preview.mp4`);
-    touch(dataDir, `media/${e2.playableId}/${e2.sourceId}/preview.mp4`);
+    mediaDone(db, e1, { preview: true });
+    mediaDone(db, e2, { preview: true });
     const item = (await app.inject(T)).json().items[0];
     expect(item.previewUrl).toBe(`/media/${e1.playableId}/${e1.sourceId}/preview.mp4`);
   });
@@ -141,11 +150,11 @@ describe('listTitles', () => {
 
 describe('getTitle', () => {
   it('devolve playables ordenados com fonte original, estado e reserva', async () => {
-    const { app, db, dataDir } = await makeApp();
+    const { app, db } = await makeApp();
     const e2 = seedEpisode(db, { season: 1, episode: 2, state: 'ready' });
     const e1 = seedEpisode(db, { titleId: e2.titleId, season: 1, episode: 1 });
     const s2 = seedEpisode(db, { titleId: e2.titleId, season: 2, episode: 1 });
-    touch(dataDir, `media/${e2.playableId}/${e2.sourceId}/poster.jpg`);
+    mediaDone(db, e2, { poster: true });
     const res = await app.inject(`${T}/${e2.titleId}`);
     expect(res.statusCode).toBe(200);
     const { playables } = res.json();
@@ -168,11 +177,11 @@ describe('getTitle', () => {
 
 describe('listSeasons / listEpisodes', () => {
   it('lista temporadas e episódios com estado e reserva; 404 e paginação', async () => {
-    const { app, db, dataDir } = await makeApp();
+    const { app, db } = await makeApp();
     const e1 = seedEpisode(db, { episode: 1, state: 'ready' });
     const e2 = seedEpisode(db, { titleId: e1.titleId, episode: 2, withPlayable: false });
     seedEpisode(db, { titleId: e1.titleId, season: 2 });
-    touch(dataDir, `media/${e1.playableId}/${e1.sourceId}/preview.mp4`);
+    mediaDone(db, e1, { preview: true });
 
     const seasons = (await app.inject(`${T}/${e1.titleId}/seasons`)).json();
     expect(seasons.total).toBe(2);

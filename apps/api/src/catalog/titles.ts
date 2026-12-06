@@ -45,7 +45,6 @@ const COLUMNS = {
 
 export function titleRoutes(app: FastifyInstance) {
   const { db } = app;
-  const dataDir = app.config.DATA_DIR;
   // NOCASE do SQLite só ignora caixa em ASCII: "Ação" iria para depois do Z e `q=acao` não acharia
   db.function('fold', { deterministic: true }, (v: unknown) =>
     typeof v === 'string' ? v.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase() : v);
@@ -67,7 +66,7 @@ export function titleRoutes(app: FastifyInstance) {
   );
   const mediaOfTitle = (titleId: number) => {
     const f = firstPlayable.get(titleId) as { playableId: number; sourceId: number } | undefined;
-    return playableMediaUrls(dataDir, f?.playableId ?? 0, f?.sourceId ?? null);
+    return playableMediaUrls(db, f?.sourceId ?? null);
   };
   const titleOut = (row: TitleRow) => toTitle(row, mediaOfTitle(row.id).posterUrl);
 
@@ -114,7 +113,7 @@ export function titleRoutes(app: FastifyInstance) {
     ).all(row.id) as { id: number; episodeId: number | null; originalSourceId: number | null; originalState: never }[];
     return {
       ...toTitle(row, mediaOfTitle(row.id).posterUrl),
-      playables: playables.map((p) => ({ ...p, ...playableMediaUrls(dataDir, p.id, p.originalSourceId) })),
+      playables: playables.map((p) => ({ ...p, ...playableMediaUrls(db, p.originalSourceId) })),
     };
   });
 
@@ -197,7 +196,7 @@ export function titleRoutes(app: FastifyInstance) {
     })[];
     return {
       items: rows.map((r): EpisodeListItem => {
-        const media = playableMediaUrls(dataDir, r.playable_id ?? 0, r.original_source_id);
+        const media = playableMediaUrls(db, r.original_source_id);
         return { ...toEpisode(r), playableId: r.playable_id, state: r.state, ...media };
       }),
       total: n,

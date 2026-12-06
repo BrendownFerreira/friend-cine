@@ -1,7 +1,6 @@
 import type { Activity, Episode, Playable, Season, Title } from '@friend-cine/shared';
 import { IMAGES_PREFIX, MEDIA_PREFIX } from '@friend-cine/shared';
-import { existsSync } from 'node:fs';
-import path from 'node:path';
+import type { Db } from '../db/index.js';
 
 export interface TitleRow {
   id: number; kind: Title['kind']; name: string; original_name: string | null; year: number | null;
@@ -52,11 +51,10 @@ export const toActivity = (r: ActivityRow): Activity => ({
   summary: r.summary, createdAt: r.created_at, updatedAt: r.updated_at,
 });
 
-/** Pôster e prévia gerados pela mídia; só viram URL quando o arquivo já existe em disco. */
-export function playableMediaUrls(dataDir: string, playableId: number, originalSourceId: number | null) {
-  if (originalSourceId === null) return { posterUrl: null, previewUrl: null };
-  const dir = path.join(dataDir, 'media', String(playableId), String(originalSourceId));
-  const url = (file: string) =>
-    existsSync(path.join(dir, file)) ? `${MEDIA_PREFIX}/${playableId}/${originalSourceId}/${file}` : null;
-  return { posterUrl: url('poster.jpg'), previewUrl: url('preview.mp4') };
+/** Pôster e prévia gerados pela mídia: só os caminhos que ela grava na fonte ao terminar (o arquivo existe truncado antes disso). */
+export function playableMediaUrls(db: Db, originalSourceId: number | null) {
+  const row = originalSourceId === null ? undefined : db.prepare('SELECT poster_path, preview_path FROM sources WHERE id = ?')
+    .get(originalSourceId) as { poster_path: string | null; preview_path: string | null } | undefined;
+  const url = (rel: string | null | undefined) => (rel ? `${MEDIA_PREFIX}/${rel}` : null);
+  return { posterUrl: url(row?.poster_path), previewUrl: url(row?.preview_path) };
 }
