@@ -2,7 +2,8 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
-import { createDb } from './db/index.js';
+import { copiaNaPartida } from './db/copiar.js';
+import { createDb, semSenha } from './db/index.js';
 import { migrar } from './db/migrar.js';
 import { createServer } from './server.js';
 
@@ -11,6 +12,8 @@ mkdirSync(config.DATA_DIR, { recursive: true });
 // migrar antes de abrir: um SQLite aberto em WAL trava o CLI do Prisma ("database is locked")
 await migrar(config);
 const db = await createDb(config);
+// antes do scanner e do HTTP: quem atualiza do banco antigo (friend-cine.db) chega com os dados já copiados
+await copiaNaPartida(config, db);
 // apps/api/{src,dist} → apps/web/build
 const webBuild = fileURLToPath(new URL('../../web/build', import.meta.url));
 const webDir = existsSync(webBuild) ? webBuild : undefined; // sem build do SPA, só a API responde
@@ -25,6 +28,13 @@ const addresses = Object.values(networkInterfaces())
 console.log(`Friend Cine no ar:\n  local:  http://localhost:${config.PORT}`);
 for (const a of addresses) console.log(`  rede:   ${a}`);
 
-const shutdown = () => void app.close().then(() => db.$disconnect());
+const shutdown = () =>
+  void app
+    .close()
+    .finally(() => db.$disconnect())
+    .catch((err: unknown) => {
+      console.error(`Erro ao desligar: ${semSenha(String(err), config.DB_PASSWORD)}`);
+      process.exit(1);
+    });
 process.once('SIGINT', shutdown);
 process.once('SIGTERM', shutdown);
