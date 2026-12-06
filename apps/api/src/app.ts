@@ -42,8 +42,10 @@ export async function buildApp({ config, db, webDir, hwEncoder }: BuildAppOption
   app.decorate('config', config);
   app.decorate('db', db);
   app.decorate('io', null);
+  // preClose: o server.close() do Fastify espera os websockets abertos, então o Socket.io cai antes dele.
   // io.close() também fecha o servidor HTTP; o Fastify o fecha em seguida sem problema
-  app.addHook('onClose', async () => {
+  app.addHook('preClose', async () => {
+    app.io?.disconnectSockets(true);
     await app.io?.close();
   });
 
