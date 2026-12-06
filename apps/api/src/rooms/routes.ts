@@ -1,4 +1,4 @@
-import { IMAGES_PREFIX, routes } from '@friend-cine/shared';
+import { IMAGES_PREFIX, RoomSchema, routes } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { requireActor } from '../actor.js';
@@ -56,18 +56,21 @@ export function roomsPlugin(app: FastifyInstance, registry = new RoomRegistry())
         episodeLabel: row.episode === null ? null : `T${row.season}:E${row.episode}`,
         posterUrl: row.poster_path ? `${IMAGES_PREFIX}/${row.poster_path}` : null,
       });
+      // a chave de dono vai só na resposta: a Atividade é lida por todos
+      const publicRoom = RoomSchema.parse(room); // tira o ownerKey
       recordActivity(app.db, {
-        actor, entity: 'room', entityId: null, action: 'create', before: null, after: room,
+        actor, entity: 'room', entityId: null, action: 'create', before: null, after: publicRoom,
         summary: `Sala "${room.name}" criada (${room.id})`,
       });
       return room;
     });
 
-  api.delete(routes.closeRoom.path, { schema: { params: routes.closeRoom.params, response: { 200: routes.closeRoom.response } } },
+  api.delete(routes.closeRoom.path, { schema: { params: routes.closeRoom.params, querystring: routes.closeRoom.query, response: { 200: routes.closeRoom.response } } },
     async (req) => {
       const actor = requireActor(req);
       const room = registry.get(req.params.id);
       if (!room) throw notFound();
+      if (!registry.canClose(room.id, req.query.ownerKey)) throw new AppError('FORBIDDEN', 'Só o dono da sala pode encerrar', 403);
       registry.close(room.id, 'closed');
       recordActivity(app.db, {
         actor, entity: 'room', entityId: null, action: 'delete', before: room, after: null,

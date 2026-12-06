@@ -217,7 +217,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     };
     fixtures.rooms.unshift(room);
     log(c, 'room', null, 'create', `Sala "${room.name}" criada`, null, room);
-    return room;
+    return { ...room, ownerKey: `dono-simulado-${room.id}` };
   },
   closeRoom: (c) => {
     const r = must(fixtures.rooms.find((x) => x.id === c.params.id), 'Sala não encontrada');

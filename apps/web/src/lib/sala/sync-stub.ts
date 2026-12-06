@@ -26,14 +26,17 @@ export interface RoomSync {
   pause(): void;
   seek(t: number): void;
   sendChat(text: string): void;
+  setControls(open: boolean): void;
   destroy(): void;
 }
 
-export function createRoomSync(opts: { socket: Socket; roomId: string; nickname: string; player: PlayerAdapter }): RoomSync {
+export function createRoomSync(opts: { socket: Socket; roomId: string; nickname: string; player: PlayerAdapter; ownerKey?: string }): RoomSync {
   const { player, nickname } = opts;
-  const self: Member = { id: 'local', nickname, buffering: false };
+  // no modo simulado quem está na sala é sempre o dono, para o interruptor aparecer
+  const self: Member = { id: 'local', nickname, buffering: false, owner: true };
+  let controlsOpen = true;
   let waitingFor: string[] = [];
-  const snapshot = (): SyncState => ({ playing: !player.isPaused(), position: player.getTime(), at: Date.now(), rate: 1, waitingFor, offsetMs: 0, drift: 0 });
+  const snapshot = (): SyncState => ({ playing: !player.isPaused(), position: player.getTime(), at: Date.now(), rate: 1, waitingFor, controlsOpen, offsetMs: 0, drift: 0 });
   const state = writable(snapshot());
   const members = writable<Member[]>([self]);
   const chat = writable<ChatMessage[]>([]);
@@ -56,6 +59,10 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
     seek: (t) => player.seek(t),
     // roteiro de testes: "/erro CODIGO mensagem" emite um erro de sala; "/espera Ana" põe Ana travada (sem nome, solta);
     // "/atraso 1.2" simula o desvio em segundos
+    setControls: (open) => {
+      controlsOpen = open;
+      state.update((s) => ({ ...s, controlsOpen }));
+    },
     sendChat: (text) => {
       const sim = /^\/erro (\S+) (.+)$/.exec(text);
       if (sim) return error.set({ code: sim[1]!, message: sim[2]! });
@@ -63,7 +70,7 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
       if (wait) {
         const who = wait[1]?.trim();
         waitingFor = who ? ['sim-espera'] : [];
-        members.set(who ? [self, { id: 'sim-espera', nickname: who, buffering: true }] : [self]);
+        members.set(who ? [self, { id: 'sim-espera', nickname: who, buffering: true, owner: false }] : [self]);
         return state.update((s) => ({ ...s, waitingFor }));
       }
       const lag = /^\/atraso (-?[\d.]+)$/.exec(text);

@@ -10,6 +10,7 @@
     <li>
       <span class="avatar" aria-hidden="true">{(m.nickname.trim()[0] ?? '?').toLocaleUpperCase('pt-BR')}</span>
       <span class="nick">{m.nickname}</span>
+      {#if m.owner}<span class="tag">dono</span>{/if}
       {#if m.id === meId}<span class="tag">você</span>{/if}
       {#if m.buffering}<span class="buf"><Spinner size={16} />Carregando</span>{/if}
     </li>

@@ -72,10 +72,10 @@ function fakePlayer() {
 type FakePlayer = ReturnType<typeof fakePlayer>;
 
 const room = { id: 'r1', name: 'Sala', playableId: 1, titleName: 'Filme', episodeLabel: null, posterUrl: null, memberCount: 1, createdAt: '2026-12-05T00:00:00.000Z' };
-const state = (over: Partial<RoomState>): RoomState => ({ playing: false, position: 0, at: 0, rate: 1, waitingFor: [], ...over });
+const state = (over: Partial<RoomState>): RoomState => ({ playing: false, position: 0, at: 0, rate: 1, waitingFor: [], controlsOpen: true, ...over });
 const members: Member[] = [
-  { id: 'other', nickname: 'Bia', buffering: false },
-  { id: 'me', nickname: 'Ana', buffering: false },
+  { id: 'other', nickname: 'Bia', buffering: false, owner: false },
+  { id: 'me', nickname: 'Ana', buffering: false, owner: false },
 ];
 const msg = (i: number): ChatMessage => ({ id: `m${i}`, memberId: 'other', nickname: 'Bia', text: `oi ${i}`, at: i });
 const sentEvents = (s: FakeSocket, evt: string) => s.emit.mock.calls.filter((c) => c[0] === evt);
@@ -404,5 +404,65 @@ describe('createRoomSync', () => {
     const n = socket.emit.mock.calls.length;
     await vi.advanceTimersByTimeAsync(60_000);
     expect(socket.emit.mock.calls.length).toBe(n);
+  });
+});
+
+describe('controles travados pelo dono', () => {
+  const owned: Member[] = [
+    { id: 'other', nickname: 'Bia', buffering: false, owner: true },
+    { id: 'me', nickname: 'Ana', buffering: false, owner: false },
+  ];
+  const enter = (list: Member[], controlsOpen: boolean) =>
+    socket.fromServer('room:welcome', { room, members: list, history: [], state: state({ at: serverNow(), position: 10, controlsOpen }) });
+
+  it('quem não é dono: play, pausa e salto voltam ao estado da sala, nada sai e aparece FORBIDDEN', async () => {
+    const sync = await start();
+    enter(owned, false);
+    player.paused = false;
+    player.fire('play');
+    expect(sentEvents(socket, 'room:play')).toHaveLength(0);
+    expect(player.paused).toBe(true);
+    expect(get(sync.error)?.code).toBe('FORBIDDEN');
+    player.time = 60;
+    player.fire('seeked');
+    expect(sentEvents(socket, 'room:seek')).toHaveLength(0);
+    expect(player.time).toBe(10);
+    sync.play();
+    sync.seek(30);
+    expect(sentEvents(socket, 'room:play')).toHaveLength(0);
+    expect(sentEvents(socket, 'room:seek')).toHaveLength(0);
+    // o dono liberou: o aviso some e o gesto volta a valer
+    socket.fromServer('room:state', state({ at: serverNow(), position: 10, controlsOpen: true }));
+    expect(get(sync.error)).toBeNull();
+    player.paused = false;
+    player.fire('play');
+    expect(sentEvents(socket, 'room:play')).toHaveLength(1);
+    sync.destroy();
+  });
+
+  it('sem o dono na sala, a trava não vale; o dono controla e manda room:controls', async () => {
+    const sync = await start();
+    enter([{ id: 'me', nickname: 'Ana', buffering: false, owner: false }], false);
+    player.paused = false;
+    player.fire('play');
+    expect(sentEvents(socket, 'room:play')).toHaveLength(1);
+    sync.destroy();
+
+    const dono = await start();
+    enter([{ id: 'me', nickname: 'Ana', buffering: false, owner: true }, { id: 'other', nickname: 'Bia', buffering: false, owner: false }], false);
+    player.paused = false;
+    player.fire('play');
+    expect(sentEvents(socket, 'room:play')).toHaveLength(1);
+    dono.setControls(true);
+    expect(socket.emit).toHaveBeenCalledWith('room:controls', { open: true });
+    dono.destroy();
+  });
+
+  it('a chave de dono vai no room:join', async () => {
+    socket = fakeSocket();
+    player = fakePlayer();
+    const sync = createRoomSync({ socket: socket as unknown as Socket, roomId: 'r1', nickname: 'Ana', player, ownerKey: 'k123' });
+    expect(socket.emit).toHaveBeenCalledWith('room:join', { roomId: 'r1', nickname: 'Ana', ownerKey: 'k123' });
+    sync.destroy();
   });
 });

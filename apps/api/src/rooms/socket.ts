@@ -5,12 +5,13 @@ import type { z } from 'zod';
 
 type ClientEvent = keyof typeof RoomClientEvents;
 type Payload<E extends ClientEvent> = z.infer<(typeof RoomClientEvents)[E]>;
-type ErrorCode = 'ROOM_NOT_FOUND' | 'INVALID' | 'RATE_LIMIT' | 'INTERNAL';
+type ErrorCode = 'ROOM_NOT_FOUND' | 'INVALID' | 'RATE_LIMIT' | 'FORBIDDEN' | 'INTERNAL';
 
 const MESSAGES: Record<ErrorCode, string> = {
   ROOM_NOT_FOUND: 'Sala não encontrada',
   INVALID: 'Pedido inválido',
   RATE_LIMIT: 'Muitas mensagens, aguarde um pouco',
+  FORBIDDEN: 'Só o dono da sala controla o vídeo agora',
   INTERNAL: 'Erro interno',
 };
 
@@ -39,15 +40,15 @@ export function bindRoomSocket(app: FastifyInstance): void {
         }
       });
 
-    const run = (result: true | 'INVALID' | 'RATE_LIMIT') => {
+    const run = (result: true | 'INVALID' | 'RATE_LIMIT' | 'FORBIDDEN') => {
       if (result !== true) fail(result);
     };
 
     on('time:ping', ({ sentAt }) => void socket.emit('time:pong', { sentAt, serverAt: rooms.now() }));
 
-    on('room:join', ({ roomId, nickname }) => {
+    on('room:join', ({ roomId, nickname, ownerKey }) => {
       const previous = rooms.roomOf(socket.id);
-      const welcome = rooms.join(roomId, socket.id, nickname);
+      const welcome = rooms.join(roomId, socket.id, nickname, ownerKey);
       // sala inexistente: continua na anterior, recebendo os eventos dela
       if (!welcome) return void fail('ROOM_NOT_FOUND');
       if (previous && previous !== roomId) void socket.leave(previous);
@@ -60,6 +61,7 @@ export function bindRoomSocket(app: FastifyInstance): void {
     on('room:buffering', () => run(rooms.buffering(socket.id)));
     on('room:ready', () => run(rooms.ready(socket.id)));
     on('room:chat', ({ text }) => run(rooms.chat(socket.id, text)));
+    on('room:controls', ({ open }) => run(rooms.setControls(socket.id, open)));
 
     socket.on('disconnect', () => {
       try {

@@ -1,5 +1,5 @@
-import { randomBytes } from 'node:crypto';
-import { roomPosition, type ChatMessage, type Member, type Room, type RoomClock, type RoomState } from '@friend-cine/shared';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { canControl, roomPosition, type ChatMessage, type CreatedRoom, type Member, type Room, type RoomClock, type RoomState } from '@friend-cine/shared';
 
 export const WAIT_TIMEOUT_MS = 15_000;
 export const EMPTY_GRACE_MS = 60_000;
@@ -8,8 +8,16 @@ const CHAT_WELCOME = 20;
 const CHAT_LIMIT = 5;
 const CHAT_WINDOW_MS = 10_000;
 
+/** Comparação em tempo constante; chave ausente nunca confere. */
+function sameKey(given: string | undefined, key: string): boolean {
+  if (!given) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(key);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 export type CloseReason = 'closed' | 'video_deleted' | 'empty';
-export type ActionError = 'INVALID' | 'RATE_LIMIT';
+export type ActionError = 'INVALID' | 'RATE_LIMIT' | 'FORBIDDEN';
 
 /** Saída do registro: o socket liga isto ao namespace; nos testes unitários basta um espião. */
 export interface RoomSink {
@@ -47,6 +55,10 @@ interface RoomRec {
   waiting: Map<string, unknown>;
   chat: ChatMessage[];
   grace: unknown;
+  /** segredo de quem criou a sala; só ele o recebe, e quem entra com ele vira dono */
+  ownerKey: string;
+  /** escolha do dono: todos controlam (padrão) ou só ele */
+  controlsOpen: boolean;
 }
 
 export interface Welcome {
@@ -73,7 +85,7 @@ export class RoomRegistry {
     this.sink = sink;
   }
 
-  create(info: RoomInfo): Room {
+  create(info: RoomInfo): CreatedRoom {
     const id = randomBytes(4).toString('hex');
     const now = this.now();
     const rec: RoomRec = {
@@ -84,10 +96,12 @@ export class RoomRegistry {
       waiting: new Map(),
       chat: [],
       grace: null,
+      ownerKey: randomBytes(16).toString('hex'),
+      controlsOpen: true,
     };
     this.rooms.set(id, rec);
     this.startGrace(id, rec);
-    return this.view(rec);
+    return { ...this.view(rec), ownerKey: rec.ownerKey };
   }
 
   list(): Room[] {
@@ -103,7 +117,7 @@ export class RoomRegistry {
     return this.memberRoom.get(memberId);
   }
 
-  join(roomId: string, memberId: string, nickname: string): Welcome | null {
+  join(roomId: string, memberId: string, nickname: string, ownerKey?: string): Welcome | null {
     const rec = this.rooms.get(roomId);
     if (!rec) return null;
     // entrar de novo não zera o limite do chat
@@ -112,7 +126,7 @@ export class RoomRegistry {
     this.leave(memberId);
     this.clearTimer(rec.grace);
     rec.grace = null;
-    rec.members.set(memberId, { id: memberId, nickname, buffering: false, chatAt });
+    rec.members.set(memberId, { id: memberId, nickname, buffering: false, owner: sameKey(ownerKey, rec.ownerKey), chatAt });
     this.memberRoom.set(memberId, roomId);
     this.emitMembers(rec);
     return {
@@ -136,6 +150,7 @@ export class RoomRegistry {
 
   play(memberId: string): true | ActionError {
     return this.act(memberId, (rec) => {
+      if (!this.allowed(rec, memberId)) return 'FORBIDDEN';
       for (const id of [...rec.waiting.keys()]) this.dropWait(rec, id);
       rec.autoResume = false;
       this.setClock(rec, true);
@@ -145,6 +160,7 @@ export class RoomRegistry {
 
   pause(memberId: string): true | ActionError {
     return this.act(memberId, (rec) => {
+      if (!this.allowed(rec, memberId)) return 'FORBIDDEN';
       rec.autoResume = false;
       this.setClock(rec, false);
       this.emitState(rec);
@@ -153,9 +169,26 @@ export class RoomRegistry {
 
   seek(memberId: string, position: number): true | ActionError {
     return this.act(memberId, (rec) => {
+      if (!this.allowed(rec, memberId)) return 'FORBIDDEN';
       rec.clock = { ...rec.clock, position, at: this.now() };
       this.emitState(rec);
     });
+  }
+
+  /** Só o dono libera ou trava os controles dos outros. */
+  setControls(memberId: string, open: boolean): true | ActionError {
+    return this.act(memberId, (rec) => {
+      if (!rec.members.get(memberId)!.owner) return 'FORBIDDEN';
+      rec.controlsOpen = open;
+      this.emitState(rec);
+    });
+  }
+
+  /** Encerrar: com o dono na sala, só com a chave dele; sem o dono, qualquer um (a sala não fica presa). */
+  canClose(roomId: string, ownerKey?: string): boolean {
+    const rec = this.rooms.get(roomId);
+    if (!rec) return true;
+    return ![...rec.members.values()].some((m) => m.owner) || sameKey(ownerKey, rec.ownerKey);
   }
 
   buffering(memberId: string): true | ActionError {
@@ -239,6 +272,10 @@ export class RoomRegistry {
     this.memberRoom.clear();
   }
 
+  private allowed(rec: RoomRec, memberId: string): boolean {
+    return canControl({ controlsOpen: rec.controlsOpen }, [...rec.members.values()], memberId);
+  }
+
   private act(memberId: string, fn: (rec: RoomRec) => ActionError | void): true | ActionError {
     const rec = this.rooms.get(this.memberRoom.get(memberId) ?? '');
     if (!rec || !rec.members.has(memberId)) return 'INVALID';
@@ -251,11 +288,11 @@ export class RoomRegistry {
   }
 
   private members(rec: RoomRec): Member[] {
-    return [...rec.members.values()].map(({ id, nickname, buffering }) => ({ id, nickname, buffering }));
+    return [...rec.members.values()].map(({ id, nickname, buffering, owner }) => ({ id, nickname, buffering, owner }));
   }
 
   private state(rec: RoomRec): RoomState {
-    return { ...rec.clock, rate: 1, waitingFor: [...rec.waiting.keys()] };
+    return { ...rec.clock, rate: 1, waitingFor: [...rec.waiting.keys()], controlsOpen: rec.controlsOpen };
   }
 
   private emitState(rec: RoomRec): void {

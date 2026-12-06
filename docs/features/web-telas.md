@@ -114,6 +114,7 @@ sequenceDiagram
 
 - Problema: assistir em sincronia e conversar.
 - Requisitos: player grande; ao lado (embaixo no celular) quem está, com "carregando" de quem está em buffer, e o chat; cabeçalho com nome da sala, título e episódio, copiar link, sair e encerrar sala. Erros da sincronia viram faixa; "A sala foi encerrada" volta para Salas. Na TV o painel lateral recolhe por botão. Autoplay bloqueado aparece de forma visível, com ação para tocar.
+- Dono da sala: quem cria a sala recebe uma chave (`ownerKey`) que fica no navegador dele (`localStorage`, `friend-cine:dono:<id>`) e vai no `room:join`; ele aparece como "dono" na lista. Só o dono vê o interruptor "Todos controlam o vídeo" (ligado por padrão; `room:controls`). Desligado, quem não é dono vê "Só o dono controla o vídeo", e o play, a pausa ou o salto dele volta ao ponto da sala com o aviso. Sem o dono na sala, todos controlam e podem encerrar; com ele, só ele encerra.
 - Estados: carregando sala; sala inexistente; sala encerrada; chat sem mensagens.
 - Acessibilidade: chat é `role="log"` com campo rotulado; `Esc` fecha menus.
 - Critérios: vídeo toca e `currentTime` avança; mensagem enviada aparece no chat.

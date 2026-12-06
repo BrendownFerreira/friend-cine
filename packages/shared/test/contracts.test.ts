@@ -82,11 +82,15 @@ describe('contratos', () => {
     expect(RoomClientEvents['room:chat'].safeParse({ text: 'x'.repeat(501) }).success).toBe(false);
     expect(RoomClientEvents['room:join'].safeParse({ roomId: '', nickname: 'a' }).success).toBe(false);
     expect(RoomClientEvents['time:ping'].safeParse({ sentAt: 1 }).success).toBe(true);
-    const state = { playing: true, position: 1, at: 2, rate: 1, waitingFor: ['m1'] };
+    const state = { playing: true, position: 1, at: 2, rate: 1, waitingFor: ['m1'], controlsOpen: true };
     expect(RoomServerEvents['room:state'].safeParse(state).success).toBe(true);
+    expect(RoomServerEvents['room:state'].safeParse({ ...state, controlsOpen: undefined }).success).toBe(false);
+    expect(RoomClientEvents['room:controls'].safeParse({ open: false }).success).toBe(true);
+    expect(RoomClientEvents['room:controls'].safeParse({}).success).toBe(false);
+    expect(RoomClientEvents['room:join'].safeParse({ roomId: 'r1', nickname: 'a', ownerKey: 'k' }).success).toBe(true);
     const room = { id: 'r1', name: 'Sala', playableId: 1, titleName: 'X', episodeLabel: 'T1:E3', posterUrl: null,
       memberCount: 1, createdAt: '2026-12-05T00:00:00.000Z' };
-    const member = { id: 'm1', nickname: 'Ana', buffering: false };
+    const member = { id: 'm1', nickname: 'Ana', buffering: false, owner: true };
     const msg = { id: 'c1', memberId: 'm1', nickname: 'Ana', text: 'oi', at: 5 };
     expect(RoomServerEvents['room:welcome'].safeParse({ room, members: [member], history: [msg], state }).success).toBe(true);
     expect(RoomServerEvents['room:welcome'].safeParse({ room, members: [member], history: Array(21).fill(msg), state }).success).toBe(false);

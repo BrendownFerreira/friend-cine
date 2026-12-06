@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { saveOwnerKey } from '../sala/owner';
   import { goto } from '$app/navigation';
   import { tick } from 'svelte';
   import { ApiClientError, apiCall } from '../api';
@@ -49,7 +50,9 @@
     const mine = ++run;
     let id: string;
     try {
-      id = (await apiCall('createRoom', { body: { playableId: target.playableId, name: trimmed } })).id;
+      const created = await apiCall('createRoom', { body: { playableId: target.playableId, name: trimmed } });
+      id = created.id;
+      saveOwnerKey(id, created.ownerKey); // quem cria é o dono: a chave fica neste navegador
     } catch (err) {
       error = err instanceof ApiClientError ? err.message : 'Não foi possível criar a sala.';
       busy = false;

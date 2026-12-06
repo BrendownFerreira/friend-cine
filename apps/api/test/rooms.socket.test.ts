@@ -121,9 +121,9 @@ describe('socket da sala', () => {
     a.socket.emit('room:join', { roomId, nickname: ' Ana ' });
     const w = await a.take('room:welcome');
     expect(w.room).toMatchObject({ id: roomId, memberCount: 1 });
-    expect(w.members).toEqual([{ id: a.socket.id, nickname: 'Ana', buffering: false }]);
+    expect(w.members).toEqual([{ id: a.socket.id, nickname: 'Ana', buffering: false, owner: false }]);
     expect(w.history).toEqual([]);
-    expect(w.state).toEqual({ playing: false, position: 0, at: ctx.clock.now(), rate: 1, waitingFor: [] });
+    expect(w.state).toEqual({ playing: false, position: 0, at: ctx.clock.now(), rate: 1, waitingFor: [], controlsOpen: true });
     const b = await client();
     b.socket.emit('room:join', { roomId, nickname: 'Beto' });
     await b.take('room:welcome');
@@ -346,3 +346,97 @@ async function vi_waitFor(cond: () => boolean) {
     await new Promise((r) => setTimeout(r, 10));
   }
 }
+
+describe('dono da sala', () => {
+  const create = async () =>
+    (await ctx.app.inject({
+      method: 'POST', url: '/api/v1/rooms', headers: { [ACTOR_HEADER]: encodeActor('Ana') },
+      payload: { playableId: ctx.moviePlayable, name: 'Sessão' },
+    })).json() as { id: string; ownerKey: string };
+
+  async function enter(roomId: string, nickname: string, ownerKey?: string) {
+    const c = await client();
+    c.socket.emit('room:join', { roomId, nickname, ...(ownerKey && { ownerKey }) });
+    const w = await c.take('room:welcome');
+    return { c, w };
+  }
+
+  it('quem entra com a chave é o dono; chave errada ou ausente, não', async () => {
+    const { id, ownerKey } = await create();
+    expect(ownerKey).toMatch(/^[0-9a-f]{32}$/);
+    const dono = await enter(id, 'Ana', ownerKey);
+    expect(dono.w.members).toEqual([expect.objectContaining({ nickname: 'Ana', owner: true })]);
+    const outro = await enter(id, 'Beto', 'chave-errada');
+    expect(outro.w.members.find((m: { nickname: string }) => m.nickname === 'Beto').owner).toBe(false);
+    const sem = await enter(id, 'Caio');
+    expect(sem.w.members.filter((m: { owner: boolean }) => m.owner)).toHaveLength(1);
+  });
+
+  it('a chave não aparece na listagem, no detalhe nem na Atividade', async () => {
+    const { id, ownerKey } = await create();
+    const bodies = [
+      (await ctx.app.inject({ url: '/api/v1/rooms' })).body,
+      (await ctx.app.inject({ url: `/api/v1/rooms/${id}` })).body,
+      JSON.stringify(ctx.db.prepare('SELECT * FROM activity').all()),
+    ];
+    for (const b of bodies) expect(b).not.toContain(ownerKey);
+  });
+
+  it('controles travados: só o dono dá play, pausa e muda a posição; os outros recebem FORBIDDEN', async () => {
+    const { id, ownerKey } = await create();
+    const { c: dono } = await enter(id, 'Ana', ownerKey);
+    const { c: beto } = await enter(id, 'Beto');
+    await dono.sync();
+    dono.clear();
+    beto.clear();
+    beto.socket.emit('room:controls', { open: false });
+    expect((await beto.take('room:error')).code).toBe('FORBIDDEN');
+    dono.socket.emit('room:controls', { open: false });
+    expect(await beto.take('room:state')).toMatchObject({ controlsOpen: false });
+    for (const [ev, payload] of [['room:play', undefined], ['room:pause', undefined], ['room:seek', { position: 30 }]] as const) {
+      beto.socket.emit(ev, payload);
+      expect((await beto.take('room:error')).code).toBe('FORBIDDEN');
+    }
+    dono.socket.emit('room:seek', { position: 30 });
+    expect(await beto.take('room:state')).toMatchObject({ position: 30 });
+    dono.socket.emit('room:controls', { open: true });
+    await beto.take('room:state');
+    beto.socket.emit('room:play');
+    expect(await beto.take('room:state')).toMatchObject({ playing: true });
+  });
+
+  it('sem o dono na sala, todos controlam mesmo com a trava; ao voltar, a trava vale de novo', async () => {
+    const { id, ownerKey } = await create();
+    const { c: dono } = await enter(id, 'Ana', ownerKey);
+    const { c: beto } = await enter(id, 'Beto');
+    dono.socket.emit('room:controls', { open: false });
+    await beto.take('room:state');
+    dono.socket.disconnect();
+    await beto.take('room:members');
+    beto.clear();
+    beto.socket.emit('room:play');
+    expect(await beto.take('room:state')).toMatchObject({ playing: true, controlsOpen: false });
+    const { w } = await enter(id, 'Ana', ownerKey);
+    expect(w.state.controlsOpen).toBe(false);
+    await beto.sync();
+    beto.clear();
+    beto.socket.emit('room:pause');
+    expect((await beto.take('room:error')).code).toBe('FORBIDDEN');
+  });
+
+  it('encerrar: com o dono na sala, só com a chave; sem o dono, qualquer um', async () => {
+    const headers = { [ACTOR_HEADER]: encodeActor('Beto') };
+    const { id, ownerKey } = await create();
+    const { c: dono } = await enter(id, 'Ana', ownerKey);
+    const negado = await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${id}`, headers });
+    expect(negado.statusCode).toBe(403);
+    expect(negado.json().error.code).toBe('FORBIDDEN');
+    expect((await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${id}?ownerKey=${ownerKey}`, headers })).statusCode).toBe(200);
+    void dono;
+
+    const outra = await create();
+    await enter(outra.id, 'Beto');
+    expect((await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${outra.id}`, headers })).statusCode).toBe(200);
+  });
+});
+

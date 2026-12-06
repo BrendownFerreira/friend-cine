@@ -5,13 +5,15 @@ import { ChatMessageSchema, MemberSchema, RoomSchema, RoomStateSchema } from '..
 const empty = z.object({});
 
 export const RoomClientEvents = {
-  'room:join': z.object({ roomId: z.string().min(1), nickname: z.string().trim().min(1).max(32) }),
+  'room:join': z.object({ roomId: z.string().min(1), nickname: z.string().trim().min(1).max(32), ownerKey: z.string().max(128).optional() }),
   'room:play': empty,
   'room:pause': empty,
   'room:seek': z.object({ position: z.number().nonnegative() }),
   'room:buffering': empty,
   'room:ready': empty,
   'room:chat': z.object({ text: z.string().min(1).max(500) }),
+  /** só o dono: libera (true) ou trava (false) os controles para os outros */
+  'room:controls': z.object({ open: z.boolean() }),
   'time:ping': z.object({ sentAt: z.number() }),
 } as const;
 
@@ -28,7 +30,7 @@ export const RoomServerEvents = {
   'room:chat': ChatMessageSchema,
   'room:closed': z.object({ reason: z.enum(['closed', 'video_deleted', 'empty']) }),
   'time:pong': z.object({ sentAt: z.number(), serverAt: z.number() }),
-  'room:error': z.object({ code: z.enum(['ROOM_NOT_FOUND', 'INVALID', 'RATE_LIMIT', 'INTERNAL']), message: z.string() }),
+  'room:error': z.object({ code: z.enum(['ROOM_NOT_FOUND', 'INVALID', 'RATE_LIMIT', 'FORBIDDEN', 'INTERNAL']), message: z.string() }),
 } as const;
 
 const jobLink = {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { decideCorrection, type ChatMessage, type Member, type Room } from '@friend-cine/shared';
+  import { canControl, decideCorrection, type ChatMessage, type Member, type Room } from '@friend-cine/shared';
   import { goto } from '$app/navigation';
   import { tick, untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../lib/api';
@@ -8,6 +8,7 @@
   import Chat from '../../../lib/sala/Chat.svelte';
   import MembersPanel from '../../../lib/sala/MembersPanel.svelte';
   import RoomHeader from '../../../lib/sala/RoomHeader.svelte';
+  import { ownerKeyOf } from '../../../lib/sala/owner';
   import { createRoomSync, type PlayerAdapter, type RoomSync, type SyncState } from '../../../lib/sala/sync';
   import { connectSocket } from '../../../lib/socket';
   import { pickRoomSource } from '../../../lib/titulo/playable-state';
@@ -52,6 +53,9 @@
     return `Esperando ${new Intl.ListFormat('pt-BR').format(names)} carregar${names.length > 1 ? 'em' : ''}…`;
   });
   const subtitle = $derived(room ? [room.titleName, room.episodeLabel].filter(Boolean).join(', ') : '');
+  const isOwner = $derived(members.some((m) => m.id === meId && m.owner));
+  const ownerHere = $derived(members.some((m) => m.owner));
+  const locked = $derived(!!syncState && !canControl(syncState, members, meId ?? null));
 
   $effect(() => {
     const id = data.id;
@@ -92,7 +96,7 @@
     if (!room) return;
     sync?.destroy();
     playerAdapter = adapter;
-    sync = createRoomSync({ socket: connectSocket('/rooms'), roomId: room.id, nickname: $nickname, player: adapter });
+    sync = createRoomSync({ socket: connectSocket('/rooms'), roomId: room.id, nickname: $nickname, player: adapter, ownerKey: ownerKeyOf(room.id) });
   }
   // cada store da sincronia vira estado local; ao sair da sala (ou trocar de sala) os ouvintes caem
   $effect(() => {
@@ -135,7 +139,8 @@
     if (!room) return;
     confirmBusy = true;
     try {
-      await apiCall('closeRoom', { params: { id: room.id } });
+      const ownerKey = ownerKeyOf(room.id);
+      await apiCall('closeRoom', { params: { id: room.id }, query: ownerKey ? { ownerKey } : {} });
       await goto('/salas?aviso=encerrada');
     } catch (e) {
       confirmError = e instanceof ApiClientError ? e.message : 'Não foi possível encerrar a sala.';
@@ -190,7 +195,18 @@
           <Button href={`/titulo/${detail.title.id}`}>Abrir o título</Button>
         </EmptyState>
       {/if}
-      <RoomHeader name={room.name} {subtitle} sync={syncLevel} onleave={() => goto('/')} onclose={openConfirm} />
+      <RoomHeader
+        name={room.name}
+        {subtitle}
+        sync={syncLevel}
+        owner={isOwner}
+        controlsOpen={syncState?.controlsOpen ?? true}
+        {locked}
+        canClose={isOwner || !ownerHere}
+        oncontrols={(open) => sync?.setControls(open)}
+        onleave={() => goto('/')}
+        onclose={openConfirm}
+      />
       <button class="toggle" type="button" bind:this={toggle} aria-expanded={panelOpen} aria-controls="painel" onclick={() => (panelOpen = !panelOpen)}>
         {panelOpen ? 'Fechar pessoas e chat' : 'Pessoas e chat'}
       </button>

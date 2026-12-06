@@ -2,6 +2,7 @@ import { writable, type Readable } from 'svelte/store';
 import type { Socket } from 'socket.io-client';
 import {
   RoomServerEvents,
+  canControl,
   decideCorrection,
   estimateClockOffset,
   roomPosition,
@@ -34,6 +35,8 @@ export interface RoomSync {
   pause(): void;
   seek(t: number): void;
   sendChat(text: string): void;
+  /** só o dono: libera (true) ou trava (false) os controles para os outros */
+  setControls(open: boolean): void;
   /** Desconecta o socket recebido: depois de createRoomSync ele passa a ser da sync. */
   destroy(): void;
 }
@@ -52,9 +55,10 @@ const CLOSED_MESSAGES = {
 type ServerEvent = keyof typeof RoomServerEvents;
 type Payload<E extends ServerEvent> = ReturnType<(typeof RoomServerEvents)[E]['parse']>;
 
-export function createRoomSync(opts: { socket: Socket; roomId: string; nickname: string; player: PlayerAdapter }): RoomSync {
-  const { socket, roomId, nickname, player } = opts;
-  let cur: SyncState = { playing: false, position: 0, at: 0, rate: 1, waitingFor: [], offsetMs: 0, drift: 0 };
+export function createRoomSync(opts: { socket: Socket; roomId: string; nickname: string; player: PlayerAdapter; ownerKey?: string }): RoomSync {
+  const { socket, roomId, nickname, player, ownerKey } = opts;
+  let cur: SyncState = { playing: false, position: 0, at: 0, rate: 1, waitingFor: [], controlsOpen: true, offsetMs: 0, drift: 0 };
+  let memberList: Member[] = [];
   const state = writable(cur);
   const members = writable<Member[]>([]);
   const chat = writable<ChatMessage[]>([]);
@@ -99,7 +103,7 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
   }
 
   function join() {
-    send('room:join', { roomId, nickname });
+    send('room:join', { roomId, nickname, ...(ownerKey && { ownerKey }) });
     startPings();
   }
 
@@ -161,9 +165,20 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
   };
 
   const setMembers = (list: Member[]) => {
+    memberList = list;
     members.set(list);
     me.set(list.find((m) => m.id === socket.id) ?? null);
+    if (currentError?.code === 'FORBIDDEN' && allowed()) clearError();
   };
+
+  // controles travados pelo dono: o gesto local volta ao estado da sala em vez de ir ao servidor
+  const allowed = () => canControl(cur, memberList, socket.id ?? null);
+  const FORBIDDEN = 'Só o dono da sala controla o vídeo agora';
+  function refuse() {
+    if (cur.playing && Math.abs(player.getTime() - roomPos()) >= 0.5) seekTo(roomPos());
+    apply();
+    fail('FORBIDDEN', FORBIDDEN);
+  }
 
   listen('room:welcome', (d) => {
     setMembers(d.members);
@@ -174,6 +189,7 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
   });
   listen('room:state', (s) => {
     setState({ ...s, ...(s.playing ? {} : { drift: 0 }) });
+    if (currentError?.code === 'FORBIDDEN' && allowed()) clearError();
     apply();
   });
   listen('room:members', (d) => setMembers(d.members));
@@ -195,15 +211,24 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
     player.on('play', () => {
       clearAutoplayError();
       // eventos de mídia chegam depois: se o player já mudou de novo, o evento é velho
-      if (!cur.playing && !player.isPaused()) send('room:play');
+      if (!cur.playing && !player.isPaused()) {
+        if (allowed()) send('room:play');
+        else refuse();
+      }
     }),
-    player.on('pause', () => cur.playing && player.isPaused() && send('room:pause')),
+    player.on('pause', () => {
+      if (!cur.playing || !player.isPaused()) return;
+      if (allowed()) send('room:pause');
+      else refuse();
+    }),
     player.on('seeked', () => {
       if (pendingSeek !== null && Math.abs(player.getTime() - pendingSeek) < 0.5) {
         pendingSeek = null;
         return;
       }
-      if (Math.abs(player.getTime() - roomPos()) >= 0.5) send('room:seek', { position: Math.max(0, player.getTime()) });
+      if (Math.abs(player.getTime() - roomPos()) < 0.5) return;
+      if (allowed()) send('room:seek', { position: Math.max(0, player.getTime()) });
+      else refuse();
     }),
     player.on('waiting', () => {
       if (stalled) return;
@@ -229,9 +254,10 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
     chat: { subscribe: chat.subscribe },
     me: { subscribe: me.subscribe },
     error: { subscribe: error.subscribe },
-    play: () => send('room:play'),
-    pause: () => send('room:pause'),
-    seek: (t) => send('room:seek', { position: Math.max(0, t) }),
+    play: () => (allowed() ? send('room:play') : refuse()),
+    pause: () => (allowed() ? send('room:pause') : refuse()),
+    seek: (t) => (allowed() ? send('room:seek', { position: Math.max(0, t) }) : refuse()),
+    setControls: (open) => send('room:controls', { open }),
     sendChat(text) {
       const t = text.trim().slice(0, 500);
       if (t) send('room:chat', { text: t });

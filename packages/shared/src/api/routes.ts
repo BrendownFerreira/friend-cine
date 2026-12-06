@@ -4,7 +4,7 @@ import {
   SourceBase, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema, sourceRoleRule,
 } from '../domain/entities.js';
 import { ActivityEntity, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
-import { RoomSchema } from '../domain/room.js';
+import { CreatedRoomSchema, RoomSchema } from '../domain/room.js';
 
 /** Cabeçalho com o apelido de quem faz a mudança (rotas que alteram estado). */
 export const ACTOR_HEADER = 'x-actor';
@@ -237,7 +237,11 @@ export const routes = {
   createRoom: {
     method: 'POST', path: `${V1}/rooms`,
     body: z.object({ playableId: z.number().int().positive(), name: z.string().trim().min(1).max(60) }),
-    response: RoomSchema,
+    response: CreatedRoomSchema,
   },
-  closeRoom: { method: 'DELETE', path: `${V1}/rooms/:id`, params: z.object({ id: z.string().min(1) }), response: ok },
+  /** com o dono na sala, só ele encerra (`ownerKey`); sem o dono, qualquer um */
+  closeRoom: {
+    method: 'DELETE', path: `${V1}/rooms/:id`, params: z.object({ id: z.string().min(1) }),
+    query: z.object({ ownerKey: z.string().max(128).optional() }), response: ok,
+  },
 } as const satisfies Record<string, RouteDef>;
