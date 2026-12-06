@@ -1,0 +1,252 @@
+// Handlers do MSW: uma implementação por rota do contrato. As mutações alteram `fixtures` em memória.
+import { ACTOR_HEADER, decodeActor, routes, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
+import { delay, http, HttpResponse } from 'msw';
+import { buildPlayable, fixtures, stamp, titleDetail } from './fixtures';
+
+class Fail extends Error {
+  constructor(
+    readonly code: ErrorCode,
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+const notFound = (what: string) => new Fail('NOT_FOUND', `${what} não encontrado`, 404);
+const must = <T>(value: T | undefined, what: string): T => {
+  if (value === undefined) throw notFound(what);
+  return value;
+};
+
+// o contexto vem validado pelos schemas da rota; os tipos de cada rota não valem o custo aqui
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Ctx = { params: any; query: any; body: any; actor: string };
+const now = () => new Date().toISOString();
+const page = <T>(list: T[], q: { page: number; pageSize: number }) => ({ items: list.slice((q.page - 1) * q.pageSize, q.page * q.pageSize), total: list.length });
+const nextId = (list: { id: number }[]) => Math.max(0, ...list.map((i) => i.id)) + 1;
+const ok = { ok: true } as const;
+const log = (c: Ctx, entity: string, entityId: number | null, action: string, summary: string, before: unknown = null, after: unknown = null) => {
+  const at = now();
+  fixtures.activity.unshift({ id: nextId(fixtures.activity), at, actor: c.actor, entity, entityId, action, before, after, summary, createdAt: at, updatedAt: at } as never);
+};
+
+const playableOf = (id: number) => must(fixtures.playables.find((p) => p.playable.id === id), 'Vídeo');
+const titleOf = (id: number) => must(fixtures.titles.find((t) => t.id === id), 'Título');
+const jobOf = (id: number) => must(fixtures.jobs.find((j) => j.id === id), 'Tarefa');
+const versionOf = (id: number, slot: Slot) => must(playableOf(id).versions.find((v) => v.slot === slot), 'Versão');
+
+function createTitle(body: any) {
+  const t = {
+    id: nextId(fixtures.titles), kind: body.kind, name: body.name, originalName: body.originalName ?? null, year: body.year ?? null, overview: body.overview ?? null,
+    posterUrl: null, backdropUrl: null, genres: body.genres ?? [], tmdbId: body.tmdbId ?? null, tmdbKind: body.tmdbKind ?? null, runtime: body.runtime ?? null, ...stamp,
+    previewUrl: null,
+  };
+  fixtures.titles.push(t);
+  fixtures.titleDetails.push(titleDetail(t.id));
+  return t;
+}
+
+function removePlayable(id: number, deleteOriginals: boolean, name: string) {
+  fixtures.playables = fixtures.playables.filter((p) => p.playable.id !== id);
+  fixtures.rooms = fixtures.rooms.filter((r) => r.playableId !== id);
+  const ep = fixtures.episodes.find((e) => e.playableId === id);
+  if (ep) Object.assign(ep, { playableId: null, state: null, previewUrl: null });
+  if (!deleteOriginals) {
+    fixtures.incoming.push({
+      id: nextId(fixtures.incoming), filename: `${name}.mkv`, size: 2_400_000_000, suggestedKind: 'movie', createdAt: now(),
+      suggestion: { title: name, year: null, season: null, episode: null, tmdb: null },
+    });
+  }
+}
+
+const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
+  health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc' }),
+  listTitles: ({ query: q }) => {
+    const text = q.q?.toLowerCase();
+    const list = fixtures.titles
+      .filter((t) => (!q.kind || t.kind === q.kind) && (!q.genre || t.genres.includes(q.genre)) && (!q.year || t.year === q.year) && (!text || t.name.toLowerCase().includes(text)))
+      .sort((a, b) => (q.sort === 'year' ? (b.year ?? 0) - (a.year ?? 0) : q.sort === 'createdAt' ? b.createdAt.localeCompare(a.createdAt) : a.name.localeCompare(b.name, 'pt-BR')));
+    return page(list, q);
+  },
+  getTitle: ({ params }) => must(fixtures.titleDetails.find((d) => d.id === params.id) && titleDetail(params.id), 'Título'),
+  createTitle: ({ body }) => createTitle(body),
+  updateTitle: (c) => {
+    const t = titleOf(c.params.id);
+    const patch = { ...c.body }; // as imagens vêm do TMDB pela API; aqui só os campos de texto
+    delete patch.posterPath;
+    delete patch.backdropPath;
+    const before = { ...t };
+    Object.assign(t, patch, { updatedAt: now() });
+    log(c, 'title', t.id, 'update', `Título "${t.name}" editado`, before, t);
+    return t;
+  },
+  deleteTitle: (c) => {
+    const t = titleOf(c.params.id);
+    for (const p of fixtures.playables.filter((p) => p.playable.titleId === t.id)) removePlayable(p.playable.id, c.query.deleteOriginals, t.name);
+    const seasonIds = fixtures.seasons.filter((s) => s.titleId === t.id).map((s) => s.id);
+    fixtures.episodes = fixtures.episodes.filter((e) => !seasonIds.includes(e.seasonId));
+    fixtures.seasons = fixtures.seasons.filter((s) => s.titleId !== t.id);
+    fixtures.titles = fixtures.titles.filter((x) => x.id !== t.id);
+    fixtures.titleDetails = fixtures.titleDetails.filter((d) => d.id !== t.id);
+    log(c, 'title', t.id, 'delete', `Título "${t.name}" apagado`, t, null);
+    return ok;
+  },
+  listSeasons: ({ params, query }) => (titleOf(params.id), page(fixtures.seasons.filter((s) => s.titleId === params.id).sort((a, b) => a.number - b.number), query)),
+  listEpisodes: ({ params, query }) => {
+    must(fixtures.seasons.find((s) => s.id === params.id), 'Temporada');
+    return page(fixtures.episodes.filter((e) => e.seasonId === params.id).sort((a, b) => a.number - b.number), query);
+  },
+  updateEpisode: (c) => {
+    const e = must(fixtures.episodes.find((x) => x.id === c.params.id), 'Episódio');
+    Object.assign(e, c.body, { updatedAt: now() });
+    log(c, 'episode', e.id, 'update', `Episódio ${e.number} editado`);
+    return e;
+  },
+  tmdbSearch: ({ query: q }) => ({
+    items: [
+      { tmdbId: 9001, tmdbKind: q.kind ?? 'movie', name: `${q.q} (SIMULADO)`, originalName: q.q, year: q.year ?? 2023, overview: 'Resultado simulado do TMDB.', posterPath: '/simulado-1.jpg' },
+      { tmdbId: 9002, tmdbKind: q.kind ?? 'tv', name: `${q.q}: a série (SIMULADO)`, originalName: null, year: 2020, overview: null, posterPath: null },
+    ],
+  }),
+  tmdbDetails: ({ params }) => ({
+    tmdbId: params.id, tmdbKind: params.kind, name: 'Título do TMDB (SIMULADO)', originalName: null, year: 2023, overview: 'Detalhe simulado do TMDB.',
+    posterPath: '/simulado-1.jpg', genres: ['Drama'], runtime: 110, backdropPath: '/simulado-2.jpg',
+  }),
+  listIncoming: ({ query }) => page(fixtures.incoming, query),
+  classifyIncoming: (c) => {
+    const f = must(fixtures.incoming.find((i) => i.id === c.params.id), 'Arquivo');
+    const title = c.body.newTitle ? createTitle(c.body.newTitle) : titleOf(c.body.titleId);
+    let episodeId: number | null = null;
+    if (c.body.seasonNumber != null && c.body.episodeNumber != null) {
+      let season = fixtures.seasons.find((s) => s.titleId === title.id && s.number === c.body.seasonNumber);
+      if (!season) {
+        season = { id: nextId(fixtures.seasons), titleId: title.id, number: c.body.seasonNumber, name: `Temporada ${c.body.seasonNumber}`, overview: null, posterUrl: null, ...stamp };
+        fixtures.seasons.push(season);
+      }
+      const seasonId = season.id;
+      let ep = fixtures.episodes.find((e) => e.seasonId === seasonId && e.number === c.body.episodeNumber);
+      if (!ep) {
+        ep = { id: nextId(fixtures.episodes), seasonId, number: c.body.episodeNumber, name: null, overview: null, stillUrl: null, airDate: null, ...stamp, playableId: null, state: null, previewUrl: null, posterUrl: null };
+        fixtures.episodes.push(ep);
+      }
+      episodeId = ep.id;
+    }
+    const detail = buildPlayable({ id: nextId(fixtures.playables.map((p) => ({ id: p.playable.id }))), titleId: title.id, episodeId, state: 'queued' });
+    fixtures.playables.push(detail);
+    const ep = fixtures.episodes.find((e) => e.id === episodeId);
+    if (ep) Object.assign(ep, { playableId: detail.playable.id, state: 'queued' });
+    fixtures.incoming = fixtures.incoming.filter((i) => i.id !== f.id);
+    fixtures.titleDetails = fixtures.titleDetails.filter((d) => d.id !== title.id).concat(titleDetail(title.id));
+    log(c, 'incoming', f.id, 'classify', `Arquivo "${f.filename}" classificado como ${title.name}`, f, detail.playable);
+    return detail.playable;
+  },
+  discardIncoming: (c) => {
+    const f = must(fixtures.incoming.find((i) => i.id === c.params.id), 'Arquivo');
+    fixtures.incoming = fixtures.incoming.filter((i) => i.id !== f.id);
+    log(c, 'incoming', f.id, 'discard', `Arquivo "${f.filename}" descartado`, f, null);
+    return ok;
+  },
+  getPlayable: ({ params }) => playableOf(params.id),
+  deletePlayable: (c) => {
+    const p = playableOf(c.params.id);
+    removePlayable(p.playable.id, c.query.deleteOriginals, p.title.name);
+    fixtures.titleDetails = fixtures.titleDetails.map((d) => (d.id === p.title.id ? titleDetail(d.id) : d));
+    log(c, 'playable', p.playable.id, 'delete', `Vídeo de "${p.title.name}" apagado`);
+    return ok;
+  },
+  deleteSource: (c) => {
+    const p = must(fixtures.playables.find((x) => x.sources.some((s) => s.id === c.params.id)), 'Fonte');
+    if (p.sources.find((s) => s.id === c.params.id)?.role === 'original') throw new Fail('CONFLICT', 'A fonte original não se apaga solta, só se troca', 409);
+    p.sources = p.sources.filter((s) => s.id !== c.params.id);
+    log(c, 'source', c.params.id, 'delete', `Fonte personalizada de "${p.title.name}" apagada`);
+    return ok;
+  },
+  activateVersion: (c) => {
+    const v = versionOf(c.params.id, c.params.slot);
+    Object.assign(v, { state: 'queued', origin: 'generated', updatedAt: now() });
+    log(c, 'version', v.id, 'activate', `Versão ${v.slot} ativada`);
+    return v;
+  },
+  deactivateVersion: (c) => {
+    const v = versionOf(c.params.id, c.params.slot);
+    Object.assign(v, { state: 'off', origin: null, updatedAt: now() });
+    log(c, 'version', v.id, 'deactivate', `Versão ${v.slot} desativada`);
+    return v;
+  },
+  updateAudioTrack: (c) => {
+    const t = must(fixtures.playables.flatMap((p) => p.audioTracks).find((x) => x.id === c.params.id), 'Faixa de áudio');
+    Object.assign(t, c.body, { updatedAt: now() });
+    return t;
+  },
+  updateSubtitleTrack: (c) => {
+    const t = must(fixtures.playables.flatMap((p) => p.subtitleTracks).find((x) => x.id === c.params.id), 'Legenda');
+    Object.assign(t, c.body, { updatedAt: now() });
+    return t;
+  },
+  listJobs: ({ query: q }) => page(fixtures.jobs.filter((j) => (!q.state || j.state === q.state) && (!q.kind || j.kind === q.kind) && (!q.playableId || j.playableId === q.playableId)), q),
+  cancelJob: (c) => {
+    const j = jobOf(c.params.id);
+    if (j.state !== 'queued' && j.state !== 'running') throw new Fail('CONFLICT', 'A tarefa já terminou', 409);
+    Object.assign(j, { state: 'canceled', finishedAt: now(), updatedAt: now() });
+    log(c, 'job', j.id, 'cancel', `Tarefa cancelada: ${j.label}`);
+    return j;
+  },
+  retryJob: (c) => {
+    const j = jobOf(c.params.id);
+    if (j.state !== 'failed' && j.state !== 'canceled') throw new Fail('CONFLICT', 'Só tarefas que falharam ou foram canceladas voltam para a fila', 409);
+    Object.assign(j, { state: 'queued', progress: 0, error: null, fps: null, etaSeconds: null, startedAt: null, finishedAt: null, attempts: j.attempts + 1, updatedAt: now() });
+    log(c, 'job', j.id, 'retry', `Tarefa reiniciada: ${j.label}`);
+    return j;
+  },
+  listActivity: ({ query: q }) =>
+    page(fixtures.activity.filter((a) => (!q.entity || a.entity === q.entity) && (q.entityId === undefined || a.entityId === q.entityId) && (!q.actor || a.actor === q.actor)), q),
+  listRooms: ({ query }) => page(fixtures.rooms, query),
+  getRoom: ({ params }) => must(fixtures.rooms.find((r) => r.id === params.id), 'Sala'),
+  createRoom: (c) => {
+    const p = playableOf(c.body.playableId);
+    const ep = fixtures.episodes.find((e) => e.playableId === p.playable.id);
+    const season = ep && fixtures.seasons.find((s) => s.id === ep.seasonId);
+    const room = {
+      id: `sala-${Math.random().toString(36).slice(2, 8)}`, name: c.body.name, playableId: p.playable.id, titleName: p.title.name,
+      episodeLabel: ep && season ? `T${season.number}:E${ep.number}` : null, posterUrl: p.title.posterUrl, memberCount: 0, createdAt: now(),
+    };
+    fixtures.rooms.unshift(room);
+    log(c, 'room', null, 'create', `Sala "${room.name}" criada`, null, room);
+    return room;
+  },
+  closeRoom: (c) => {
+    const r = must(fixtures.rooms.find((x) => x.id === c.params.id), 'Sala');
+    fixtures.rooms = fixtures.rooms.filter((x) => x.id !== r.id);
+    log(c, 'room', null, 'delete', `Sala "${r.name}" fechada`, r, null);
+    return ok;
+  },
+};
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
+const fail = (code: ErrorCode, message: string, status: number) => HttpResponse.json({ error: { code, message } }, { status });
+
+export const handlers = (Object.keys(routes) as (keyof typeof routes)[]).map((name) => {
+  const route: RouteDef = routes[name];
+  const method = route.method.toLowerCase() as 'get' | 'post' | 'patch' | 'delete';
+  return http[method](route.path, async ({ request, params }) => {
+    await delay(120);
+    const check = (schema: RouteDef['params'], value: unknown) => {
+      const r = schema ? schema.safeParse(value) : { success: true as const, data: {} };
+      if (!r.success) throw new Fail('VALIDATION', r.error.message, 400);
+      return r.data;
+    };
+    try {
+      const body = request.method === 'GET' || request.method === 'DELETE' ? undefined : await request.json().catch(() => undefined);
+      const ctx: Ctx = {
+        params: check(route.params, params),
+        query: check(route.query, Object.fromEntries(new URL(request.url).searchParams)),
+        body: route.body ? check(route.body, body) : undefined,
+        actor: decodeActor(request.headers.get(ACTOR_HEADER) ?? undefined) ?? 'Anônimo',
+      };
+      return HttpResponse.json(impl[name](ctx) as never);
+    } catch (e) {
+      if (e instanceof Fail) return fail(e.code, e.message, e.status);
+      throw e;
+    }
+  });
+});

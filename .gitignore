@@ -339,3 +339,6 @@ AGENTS.md
 /*.mkv
 /*.mp4
 legacy/package-lock.json
+
+# Mídia simulada do modo dev:mock (gerada por npm -w @friend-cine/web run mock:media)
+apps/web/mock-media/

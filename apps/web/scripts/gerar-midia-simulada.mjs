@@ -101,4 +101,5 @@ art.forEach(([a, b], i) => {
     '-vf', `drawtext=text='EP ${n}':fontcolor=white@0.5:fontsize=40:x=30:y=h-70`, '-frames:v', '1', join(images, `still-${n}.jpg`));
 });
 
+// eslint-disable-next-line no-undef
 console.log(`Mídia simulada em ${root}`);

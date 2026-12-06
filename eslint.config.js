@@ -21,6 +21,10 @@ export default tseslint.config(
   {
     files: ['**/*.svelte', '**/*.svelte.ts'],
     languageOptions: { parserOptions: { parser: tseslint.parser } },
+    rules: {
+      'no-undef': 'off', // o TypeScript já checa os globais do navegador
+      'svelte/no-navigation-without-resolve': 'off', // SPA estático na raiz do domínio: sem base path para resolver
+    },
   },
   prettier,
   ...svelte.configs['flat/prettier'],

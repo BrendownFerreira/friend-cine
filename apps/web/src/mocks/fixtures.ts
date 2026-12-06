@@ -1,0 +1,183 @@
+// Dados SIMULADOS do modo de desenvolvimento sem API. Cada item passa pelo schema do shared.
+import {
+  ActivitySchema, AudioTrackSchema, EpisodeListItemSchema, IMAGES_PREFIX, IncomingFileSchema, JobSchema, MEDIA_PREFIX, PlayableDetailSchema,
+  RoomSchema, SeasonSchema, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema,
+  type Activity, type EpisodeListItem, type Job, type Room, type Season, type Slot, type TitleKind, type VersionState,
+} from '@friend-cine/shared';
+import type { z } from 'zod';
+
+export type IncomingFile = z.infer<typeof IncomingFileSchema>;
+export type PlayableDetail = z.infer<typeof PlayableDetailSchema>;
+
+const DEMO = `${MEDIA_PREFIX}/demo`;
+export const MOCK_MASTER = `${DEMO}/master.m3u8`;
+const THUMBS = `${DEMO}/thumbs/thumbs.vtt`;
+const PREVIEW = `${DEMO}/preview.mp4`;
+const nn = (n: number) => String(((n - 1) % 12) + 1).padStart(2, '0');
+const ago = (hours: number) => new Date(Date.parse('2026-12-05T12:00:00Z') - hours * 3_600_000).toISOString();
+
+type Spec = { id: number; kind: TitleKind; name: string; year: number; genres: string[]; runtime: number | null; overview: string; art: boolean };
+const specs: Spec[] = [
+  { id: 1, kind: 'movie', name: 'Rua das Acácias', year: 2019, genres: ['Drama'], runtime: 112, art: true, overview: 'Uma família disputa o sobrado da avó no último verão antes da demolição do quarteirão.' },
+  { id: 2, kind: 'movie', name: 'Nave Mãe', year: 2023, genres: ['Ficção científica', 'Aventura'], runtime: 128, art: true, overview: 'A tripulação de uma nave de carga descobre que a inteligência de bordo guarda um segredo sobre a rota.' },
+  { id: 3, kind: 'series', name: 'Noites de Cobre', year: 2021, genres: ['Crime', 'Drama'], runtime: 48, art: true, overview: 'Numa cidade portuária, uma perita da polícia cruza com o homem que apagou o próprio passado.' },
+  { id: 4, kind: 'movie', name: 'Ilha Vazia', year: 2017, genres: ['Suspense'], runtime: 98, art: true, overview: 'Cinco amigos chegam a uma ilha sem sinal e percebem que a balsa de volta não existe.' },
+  { id: 5, kind: 'anime', name: 'Kaze no Tabi', year: 2022, genres: ['Aventura', 'Fantasia'], runtime: 24, art: true, overview: 'Uma jovem cartógrafa segue o vento por seis reinos para refazer o mapa que o pai deixou incompleto.' },
+  { id: 6, kind: 'series', name: 'Delegacia 7', year: 2018, genres: ['Comédia'], runtime: 30, art: true, overview: 'O plantão noturno da menor delegacia da cidade, contado com muito café e pouquíssimo crime.' },
+  { id: 7, kind: 'movie', name: 'O Último Farol', year: 2020, genres: ['Drama', 'Mistério'], runtime: 105, art: true, overview: 'O faroleiro aposentado volta ao posto quando a luz se acende sozinha numa noite de tempestade.' },
+  { id: 8, kind: 'movie', name: 'Sombras de Verão', year: 2015, genres: ['Romance'], runtime: 94, art: false, overview: 'Dois estranhos dividem uma casa de praia por engano e combinam de não contar a ninguém.' },
+  { id: 9, kind: 'other', name: 'Rios Perdidos', year: 2024, genres: ['Documentário'], runtime: 72, art: true, overview: 'Uma expedição segue o curso de rios que desapareceram dos mapas e reaparecem na memória de quem vive perto.' },
+  { id: 10, kind: 'movie', name: 'Café com Trovões', year: 2012, genres: ['Comédia', 'Romance'], runtime: 101, art: true, overview: 'Uma confeiteira e um meteorologista disputam o mesmo ponto de esquina e a mesma chuva.' },
+  { id: 11, kind: 'anime', name: 'Hoshi no Kakera', year: 2019, genres: ['Ficção científica'], runtime: 88, art: true, overview: 'Fragmentos de uma estrela caem sobre um vilarejo e cada um concede um desejo pequeno e perigoso.' },
+  { id: 12, kind: 'movie', name: 'Sem Arquivo', year: 2025, genres: ['Drama'], runtime: null, art: true, overview: 'Título cadastrado sem nenhum vídeo ainda, para testar o estado vazio.' },
+];
+
+// temporadas e episódios: [titleId, número da temporada, estados dos episódios; null = sem arquivo]
+const seasonSpecs: [number, number, (VersionState | null)[]][] = [
+  [3, 1, ['ready', 'ready', 'processing', 'queued']],
+  [3, 2, ['ready', 'failed', null]],
+  [6, 1, ['ready', 'ready', 'ready']],
+  [5, 1, ['ready', 'ready', 'off']],
+];
+// filmes com arquivo: [titleId, estado da versão original]
+const movieStates: [number, VersionState][] = [[1, 'ready'], [2, 'ready'], [4, 'ready'], [7, 'processing'], [8, 'ready'], [9, 'ready'], [10, 'ready'], [11, 'ready']];
+
+const titleBase = (s: Spec) => ({
+  id: s.id, kind: s.kind, name: `${s.name} (SIMULADO)`, originalName: s.kind === 'anime' ? s.name : null, year: s.year, overview: s.overview,
+  posterUrl: s.art ? `${IMAGES_PREFIX}/poster-${nn(s.id)}.jpg` : null, backdropUrl: s.art ? `${IMAGES_PREFIX}/backdrop-${nn(s.id)}.jpg` : null,
+  genres: s.genres, tmdbId: null, tmdbKind: null, runtime: s.runtime, createdAt: ago(900 - s.id * 40), updatedAt: ago(100 - s.id),
+});
+
+const seasons: Season[] = [];
+const episodes: EpisodeListItem[] = [];
+const playableSpecs: { id: number; titleId: number; episodeId: number | null; state: VersionState; season: number; ep: number }[] = [];
+let playableId = 0;
+for (const [titleId, state] of movieStates) playableSpecs.push({ id: ++playableId, titleId, episodeId: null, state, season: 0, ep: 0 });
+let episodeId = 0;
+seasonSpecs.forEach(([titleId, number, states], i) => {
+  const seasonId = i + 1;
+  seasons.push(SeasonSchema.parse({ id: seasonId, titleId, number, name: `Temporada ${number}`, overview: null, posterUrl: null, createdAt: ago(800), updatedAt: ago(200) }));
+  states.forEach((state, e) => {
+    episodeId++;
+    const pid = state ? ++playableId : null;
+    if (pid && state) playableSpecs.push({ id: pid, titleId, episodeId, state, season: number, ep: e + 1 });
+    episodes.push(EpisodeListItemSchema.parse({
+      id: episodeId, seasonId, number: e + 1, name: `Episódio ${e + 1} (SIMULADO)`, overview: 'Resumo simulado do episódio, só para ocupar espaço na tela.',
+      stillUrl: `${IMAGES_PREFIX}/still-${nn(episodeId)}.jpg`, airDate: `2021-0${e + 1}-1${number}`, createdAt: ago(800), updatedAt: ago(200),
+      playableId: pid, state, previewUrl: state === 'ready' ? PREVIEW : null, posterUrl: null,
+    }));
+  });
+});
+
+/** id do playable de um filme (season 0) ou de um episódio. */
+const pidOf = (titleId: number, season = 0, ep = 0) => playableSpecs.find((p) => p.titleId === titleId && p.season === season && p.ep === ep)?.id ?? 0;
+
+const titles = specs.map((s) =>
+  TitleListItemSchema.parse({ ...titleBase(s), previewUrl: playableSpecs.some((p) => p.titleId === s.id && p.state === 'ready') ? PREVIEW : null }),
+);
+
+const slotStates = (state: VersionState): [Slot, VersionState][] =>
+  state === 'ready' ? [['original', 'ready'], ['1080p', 'ready'], ['720p', 'ready'], ['360p', 'queued']] : [['original', state], ['720p', 'off']];
+export const stamp = { createdAt: ago(300), updatedAt: ago(20) };
+const source = (id: number, role: 'original' | 'custom', slot: Slot | null) => ({
+  id, playableId: id % 1000, role, slot, size: 2_400_000_000, probe: { simulated: true }, duration: 120, videoCodec: 'h264', width: 1920, height: 1080, pixFmt: 'yuv420p', hdr: false, ...stamp,
+  masterUrl: MOCK_MASTER, thumbsUrl: THUMBS, previewUrl: PREVIEW,
+});
+
+export const buildPlayable = (p: { id: number; titleId: number; episodeId: number | null; state: VersionState }): PlayableDetail => {
+  const title = TitleSchema.parse(titles.find((t) => t.id === p.titleId));
+  const ready = p.state === 'ready';
+  const sources = [source(p.id, 'original', null), ...(p.id === 1 ? [source(1001, 'custom', '720p')] : [])];
+  return PlayableDetailSchema.parse({
+    playable: { id: p.id, titleId: p.titleId, episodeId: p.episodeId, ...stamp },
+    title,
+    sources: ready ? sources : sources.map((s) => ({ ...s, thumbsUrl: null, previewUrl: null })),
+    versions: slotStates(p.state).map(([slot, state], i) =>
+      VersionSchema.parse({
+        id: p.id * 10 + i, playableId: p.id, slot, state, origin: state === 'off' ? null : slot === 'original' ? 'passthrough' : slot === '720p' && p.id === 1 ? 'custom' : 'generated',
+        sourceId: slot === '720p' && p.id === 1 ? 1001 : p.id, codec: state === 'ready' ? 'h264' : null,
+        width: state === 'ready' ? { original: 1920, '2160p': 3840, '1080p': 1920, '720p': 1280, '360p': 640 }[slot] : null,
+        height: state === 'ready' ? { original: 1080, '2160p': 2160, '1080p': 1080, '720p': 720, '360p': 360 }[slot] : null,
+        bitrate: state === 'ready' ? 5_000_000 : null, error: state === 'failed' ? 'ffmpeg terminou com código 1 (simulado)' : null, ...stamp,
+      }),
+    ),
+    audioTracks: [
+      AudioTrackSchema.parse({ id: p.id * 10 + 1, sourceId: p.id, streamIndex: 1, language: 'pt-BR', label: 'Português', codec: 'aac', channels: 2, isOriginal: true, enabled: true, isDefault: true, state: ready ? 'ready' : 'processing', ...stamp }),
+      AudioTrackSchema.parse({ id: p.id * 10 + 2, sourceId: p.id, streamIndex: 2, language: 'en', label: 'English', codec: 'ac3', channels: 6, isOriginal: false, enabled: true, isDefault: false, state: ready ? 'ready' : 'queued', ...stamp }),
+    ],
+    subtitleTracks: [
+      SubtitleTrackSchema.parse({ id: p.id * 10 + 1, sourceId: p.id, streamIndex: 3, language: 'pt-BR', label: 'Português', format: 'subrip', forced: false, enabled: true, isDefault: true, supported: true, vttUrl: ready ? `${DEMO}/subs/pt.vtt` : null, state: ready ? 'ready' : 'queued', ...stamp }),
+      SubtitleTrackSchema.parse({ id: p.id * 10 + 2, sourceId: p.id, streamIndex: 4, language: 'en', label: 'English', format: 'subrip', forced: false, enabled: true, isDefault: false, supported: true, vttUrl: ready ? `${DEMO}/subs/en.vtt` : null, state: ready ? 'ready' : 'queued', ...stamp }),
+      SubtitleTrackSchema.parse({ id: p.id * 10 + 3, sourceId: p.id, streamIndex: 5, language: 'ja', label: null, format: 'hdmv_pgs_subtitle', forced: false, enabled: false, isDefault: false, supported: false, vttUrl: null, state: 'unsupported', ...stamp }),
+    ],
+    activeJobs: [],
+  });
+};
+const playables: PlayableDetail[] = playableSpecs.map((p) => buildPlayable(p));
+
+/** Detalhe do título montado a partir dos playables atuais (as mutações dos handlers mexem neles). */
+export const titleDetail = (titleId: number) =>
+  TitleDetailSchema.parse({
+    ...titles.find((t) => t.id === titleId),
+    playables: playables
+      .filter((p) => p.playable.titleId === titleId)
+      .map((p) => {
+        const original = p.sources.find((s) => s.role === 'original');
+        return {
+          id: p.playable.id, episodeId: p.playable.episodeId, originalSourceId: original?.id ?? null,
+          originalState: p.versions.find((v) => v.slot === 'original')?.state ?? null, posterUrl: null, previewUrl: original?.previewUrl ?? null,
+        };
+      }),
+  });
+
+const job = (id: number, kind: Job['kind'], resource: Job['resource'], state: Job['state'], pid: number | null, label: string, extra: Partial<Job> = {}) =>
+  JobSchema.parse({
+    id, kind, resource, state, progress: state === 'done' ? 1 : 0, fps: null, etaSeconds: null, payload: { simulated: true }, error: null, pid: null, attempts: 1,
+    startedAt: state === 'queued' ? null : ago(2), finishedAt: ['done', 'failed', 'canceled'].includes(state) ? ago(1) : null,
+    targetType: pid ? 'version' : null, targetId: pid ? pid * 10 : null, playableId: pid, label, createdAt: ago(3), updatedAt: ago(1), ...extra,
+  });
+const jobs: Job[] = [
+  job(1, 'video', 'gpu', 'running', pidOf(3, 1, 3), 'Noites de Cobre T1:E3, 720p (SIMULADO)', { progress: 0.42, fps: 88, etaSeconds: 640 }),
+  job(2, 'audio', 'cpu', 'running', pidOf(3, 1, 3), 'Noites de Cobre T1:E3, áudio English (SIMULADO)', { progress: 0.1, fps: null, etaSeconds: 95 }),
+  job(3, 'video', 'gpu', 'queued', pidOf(3, 1, 4), 'Noites de Cobre T1:E4, 720p (SIMULADO)'),
+  job(4, 'thumbnails', 'cpu', 'queued', pidOf(3, 1, 4), 'Noites de Cobre T1:E4, miniaturas (SIMULADO)'),
+  job(5, 'probe', 'io', 'done', pidOf(1), 'Rua das Acácias, análise (SIMULADO)'),
+  job(6, 'video', 'gpu', 'failed', pidOf(3, 2, 2), 'Noites de Cobre T2:E2, 1080p (SIMULADO)', { error: 'ffmpeg terminou com código 1 (simulado)', attempts: 2 }),
+  job(7, 'preview', 'cpu', 'canceled', pidOf(4), 'Ilha Vazia, prévia (SIMULADO)'),
+  job(8, 'subtitle', 'io', 'running', pidOf(7), 'O Último Farol, legenda Português (SIMULADO)', { progress: 0.6, etaSeconds: 12 }),
+];
+for (const p of playables) p.activeJobs = jobs.filter((j) => j.playableId === p.playable.id && (j.state === 'queued' || j.state === 'running'));
+
+const incoming: IncomingFile[] = [
+  { id: 1, filename: 'Noites.de.Cobre.S02E03.1080p.WEB-DL.mkv', size: 2_100_000_000, suggestedKind: 'series', suggestion: { title: 'Noites de Cobre', year: 2021, season: 2, episode: 3, tmdb: null } },
+  { id: 2, filename: 'Nave Mae (2023) 2160p HDR.mkv', size: 14_800_000_000, suggestedKind: 'movie', suggestion: { title: 'Nave Mãe', year: 2023, season: null, episode: null, tmdb: { tmdbId: 9001, tmdbKind: 'movie', name: 'Nave Mãe (SIMULADO)', originalName: 'Mother Ship', year: 2023, overview: 'Resultado simulado do TMDB.', posterPath: '/simulado.jpg' } } },
+  { id: 3, filename: 'video-final-v2.mp4', size: 734_003_200, suggestedKind: 'movie', suggestion: { title: 'video final v2', year: null, season: null, episode: null, tmdb: null } },
+  { id: 4, filename: '[Grupo] Kaze no Tabi - 04 [720p].mkv', size: 410_000_000, suggestedKind: 'anime', suggestion: { title: 'Kaze no Tabi', year: null, season: 1, episode: 4, tmdb: null } },
+].map((f, i) => IncomingFileSchema.parse({ ...f, createdAt: ago(5 + i * 7) }));
+
+const activity: Activity[] = [
+  { id: 1, actor: 'Dono', entity: 'title', entityId: 1, action: 'update', summary: 'Título "Rua das Acácias (SIMULADO)" editado', before: { year: 2018 }, after: { year: 2019 } },
+  { id: 2, actor: 'Dono', entity: 'version', entityId: 12, action: 'activate', summary: 'Versão 720p ativada em "Rua das Acácias (SIMULADO)"', before: { state: 'off' }, after: { state: 'queued' } },
+  { id: 3, actor: 'Ana', entity: 'incoming', entityId: 3, action: 'discard', summary: 'Arquivo "sample.mkv" descartado', before: { filename: 'sample.mkv' }, after: null },
+  { id: 4, actor: 'Dono', entity: 'job', entityId: 6, action: 'retry', summary: 'Tarefa reiniciada: Noites de Cobre T2:E2, 1080p', before: { state: 'failed' }, after: { state: 'queued' } },
+  { id: 5, actor: 'Dono', entity: 'playable', entityId: 3, action: 'classify', summary: 'Arquivo classificado como Noites de Cobre T1:E3', before: null, after: { titleId: 3 } },
+  { id: 6, actor: 'Beto', entity: 'room', entityId: null, action: 'create', summary: 'Sala "Sessão de sexta" criada', before: null, after: { name: 'Sessão de sexta' } },
+].map((a, i) => ActivitySchema.parse({ ...a, at: ago(i * 9 + 1), createdAt: ago(i * 9 + 1), updatedAt: ago(i * 9 + 1) }));
+
+const rooms: Room[] = [
+  { id: 'sala-sexta', name: 'Sessão de sexta', playableId: pidOf(1), titleName: 'Rua das Acácias (SIMULADO)', episodeLabel: null, posterUrl: `${IMAGES_PREFIX}/poster-01.jpg`, memberCount: 3 },
+  { id: 'sala-serie', name: 'Maratona de cobre', playableId: pidOf(3, 1, 2), titleName: 'Noites de Cobre (SIMULADO)', episodeLabel: 'T1:E2', posterUrl: `${IMAGES_PREFIX}/poster-03.jpg`, memberCount: 1 },
+].map((r, i) => RoomSchema.parse({ ...r, createdAt: ago(2 + i) }));
+
+export const fixtures = {
+  titles,
+  titleDetails: specs.map((s) => titleDetail(s.id)),
+  seasons,
+  episodes,
+  playables,
+  incoming,
+  jobs,
+  activity,
+  rooms,
+};
+export type Fixtures = typeof fixtures;

@@ -1,0 +1,31 @@
+const number = (n: number, digits = 1) => n.toLocaleString('pt-BR', { maximumFractionDigits: digits });
+
+/** 5400 vira "1 h 30 min"; abaixo de um minuto, "45 s". */
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h > 0) return m > 0 ? `${h} h ${m} min` : `${h} h`;
+  return m > 0 ? `${m} min` : `${s} s`;
+}
+
+/** 1536 vira "1,5 KB" (base 1024). */
+export function formatBytes(bytes: number): string {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = Math.max(0, bytes);
+  let i = 0;
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024;
+    i++;
+  }
+  return `${number(value, i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+const relative = new Intl.RelativeTimeFormat('pt-BR', { numeric: 'auto' });
+/** "há 5 minutos", "ontem", "há 3 dias". */
+export function formatRelative(iso: string, now = Date.now()): string {
+  const diff = (Date.parse(iso) - now) / 1000;
+  const steps: [Intl.RelativeTimeFormatUnit, number][] = [['day', 86400], ['hour', 3600], ['minute', 60]];
+  for (const [unit, size] of steps) if (Math.abs(diff) >= size) return relative.format(Math.round(diff / size), unit);
+  return 'agora há pouco';
+}
