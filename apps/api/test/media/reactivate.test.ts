@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Db } from '../../src/db/index.js';
+import type { JobEvent } from '../../src/jobs/queue.js';
 import { drain, makeHevc10, seed, setupMedia } from './fixtures.js';
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -44,5 +45,39 @@ describe('reativar posições depois da troca da original', () => {
     expect(await stateOf(db, ids.playableId, '720p')).toEqual({ state: 'off', origin: null, sourceId: null });
     expect(await stateOf(db, ids.playableId, '1080p')).toEqual({ state: 'off', origin: null, sourceId: null });
     expect(await stateOf(db, ids.playableId, 'original')).toMatchObject({ state: 'failed' });
+  }, 60_000);
+
+  it('probe que falha não desliga a posição reativada que virou arquivo próprio', async () => {
+    const { dir, db, media } = await setup();
+    const bad = path.join(dir, 'ruim.mkv');
+    writeFileSync(bad, 'isto não é um vídeo');
+    const ids = await seed(db, bad);
+    const t = new Date();
+    const { id: custom } = await db.source.create({
+      data: { playableId: ids.playableId, role: 'custom', slot: '1080p', path: 'originals/1/9.mkv', size: 1n, createdAt: t, updatedAt: t },
+    });
+    await queueLikeReplace(db, ids.playableId, ids.sourceId, ['720p']);
+    await db.version.updateMany({ where: { playableId: ids.playableId, slot: '1080p' }, data: { state: 'ready', origin: 'custom', sourceId: custom } });
+    await media.sourceAdded(ids.sourceId, { reactivate: ['720p', '1080p'] });
+    await drain(db, media.queue);
+    expect(await stateOf(db, ids.playableId, '1080p')).toEqual({ state: 'ready', origin: 'custom', sourceId: custom });
+    expect(await stateOf(db, ids.playableId, '720p')).toEqual({ state: 'off', origin: null, sourceId: null });
+  }, 60_000);
+});
+
+describe('jobs que o probe enfileira', () => {
+  it('saem avisados como queued (jobs:changed e jobs:progress), antes de rodar', async () => {
+    const { dir, db, media } = await setup();
+    const events: JobEvent[] = [];
+    media.setEmitter((e) => events.push(e));
+    const ids = await seed(db, makeHevc10(dir, 2));
+    await media.sourceAdded(ids.sourceId);
+    await drain(db, media.queue);
+    const derived = await db.job.findMany({ where: { kind: { not: 'probe' } }, select: { id: true } });
+    expect(derived.length).toBeGreaterThan(0);
+    for (const { id } of derived) {
+      expect(events.some((e) => e.event === 'jobs:changed' && e.payload.jobId === id), `changed ${id}`).toBe(true);
+      expect(events.some((e) => e.event === 'jobs:progress' && e.payload.jobId === id && e.payload.state === 'queued'), `queued ${id}`).toBe(true);
+    }
   }, 60_000);
 });

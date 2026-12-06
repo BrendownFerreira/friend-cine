@@ -8,7 +8,7 @@ import path from 'node:path';
 import { recordActivity } from '../activity.js';
 import { originalDestination } from '../catalog/originals.js';
 import { insertIncoming, returnSourceToIncoming, suggestFromFilename } from '../catalog/incoming-store.js';
-import { lockPlayable, type Tx } from '../catalog/mappers.js';
+import { lockPlayable, NOT_CUSTOM, type Tx } from '../catalog/mappers.js';
 import { resolveInside } from '../catalog/paths.js';
 import { VIDEO_EXT } from '../catalog/scanner.js';
 import type { CatalogContext } from '../catalog/plugin.js';
@@ -25,9 +25,6 @@ const CODE_BY_STATUS: Record<number, string> = {
 };
 
 type SourceCreated = Parameters<NonNullable<CatalogContext['hooks']['onSourceCreated']>>[0];
-
-/** `origin IS NOT 'custom'`: NULL também conta (o `not` do Prisma sozinho deixaria NULL de fora) */
-const NOT_CUSTOM = { OR: [{ origin: null }, { origin: { not: 'custom' } }] };
 
 /** A pasta já foi criada (mkdirSync) em uploadRoutes; o mkdir assíncrono do construtor lançaria ENOENT fora de qualquer try se DATA_DIR sumisse logo depois. */
 // @ts-expect-error o método é private no tipo, mas o construtor o chama pelo protótipo

@@ -14,6 +14,8 @@ export type Tx = Prisma.TransactionClient | Db;
  */
 export const lockPlayable = async (tx: Tx, id: number): Promise<boolean> =>
   (await tx.playable.updateMany({ where: { id }, data: { updatedAt: new Date() } })).count === 1;
+/** Versão que não é arquivo próprio (`origin IS NOT 'custom'`): o `not` do Prisma sozinho deixaria NULL de fora. */
+export const NOT_CUSTOM = { OR: [{ origin: null }, { origin: { not: 'custom' } }] } satisfies Prisma.VersionWhereInput;
 /** `include` que traz os gêneros na ordem gravada (`position`). */
 export const WITH_GENRES = { genres: { select: { name: true }, orderBy: { position: 'asc' } } } satisfies Prisma.TitleInclude;
 

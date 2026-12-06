@@ -260,6 +260,29 @@ describe('upload tus: desvio e ganchos', () => {
   });
 
   it.each([
+    ['trocada no lugar (mesmo id, outro arquivo)', async (db: Db, playableId: number, id: number) =>
+      db.source.update({ where: { id }, data: { path: `originals/${playableId}/outro.mkv` } })],
+    ['trocada por outra fonte (outro id)', async (db: Db, playableId: number, id: number) => {
+      const t = new Date();
+      await db.source.delete({ where: { id } });
+      return db.source.create({ data: { playableId, role: 'original', path: `originals/${playableId}/nova.mkv`, size: 1n, createdAt: t, updatedAt: t } });
+    }],
+  ])('original %s durante o gancho → o envio vai para a entrada e a original de agora fica', async (_n, mudar) => {
+    let during = async (): Promise<{ id: number; path: string } | null> => null;
+    const seen: { now?: { id: number; path: string } | null } = {};
+    const beforeDeleteMedia = vi.fn(async () => { seen.now = await during(); });
+    const { db, dataDir, upload } = await mk({ hooks: { beforeDeleteMedia } });
+    const { playableId, sourceId } = await seedMovie(db);
+    during = () => mudar(db, playableId, sourceId);
+    const res = await upload({ filename: 'Novo.mkv', playableId: String(playableId), replaceOriginal: 'true' }, 'novo');
+    expect(res.status).toBe(204);
+    const row = await db.incomingFile.findFirstOrThrow({ where: { originalName: 'Novo.mkv' } });
+    expect(readFileSync(path.join(dataDir, row.path), 'utf8')).toBe('novo');
+    const original = await db.source.findFirstOrThrow({ where: { playableId, role: 'original' }, select: { id: true, path: true } });
+    expect(original).toEqual({ id: seen.now!.id, path: seen.now!.path });
+  });
+
+  it.each([
     ['AppError', () => new AppError('CONFLICT', 'x', 409)],
     ['Error', () => new Error('boom')],
   ])('onSourceCreated que lança %s → 204, fonte criada e nada na entrada', async (_n, make) => {

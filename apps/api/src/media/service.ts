@@ -7,7 +7,7 @@ import {
 import type { z } from 'zod';
 import { recordActivity } from '../activity.js';
 import { orConflict } from '../catalog/conflict.js';
-import { lockPlayable, toPlayable, toTitle, WITH_GENRES, type Tx } from '../catalog/mappers.js';
+import { lockPlayable, NOT_CUSTOM, toPlayable, toTitle, WITH_GENRES, type Tx } from '../catalog/mappers.js';
 import type { Config } from '../config.js';
 import type { Db } from '../db/index.js';
 import { AppError } from '../errors.js';
@@ -53,6 +53,13 @@ const SLOT_ORDER: Record<string, number> = { original: 0, '2160p': 1, '1080p': 2
 const LABEL_INCLUDE = {
   playable: { select: { title: { select: { name: true } }, episode: { select: { number: true, season: { select: { number: true } } } } } },
 } satisfies Prisma.JobInclude;
+
+/**
+ * A versão do job de vídeo, só se ela ainda for do mesmo tipo do job: um job de posição gerada (refeito, por exemplo)
+ * nunca escreve numa versão que virou arquivo próprio no meio-tempo, e vice-versa.
+ */
+const ownVersion = (job: JobRow): Prisma.VersionWhereInput =>
+  ({ id: job.target_id!, ...((job.payload as VideoPayload).origin === 'custom' ? { origin: 'custom' } : NOT_CUSTOM) });
 
 const KIND_LABEL: Record<JobKind, string> = {
   probe: 'análise', video: 'vídeo', audio: 'áudio', subtitle: 'legenda', thumbnails: 'miniaturas', preview: 'prévia',
@@ -193,14 +200,20 @@ export class MediaService {
     if (v.origin === 'custom') throw new AppError('CONFLICT', 'Apague o arquivo próprio para liberar esta posição', 409);
     if (v.state === 'off') return this.toVersion(v);
     await this.queue.cancelWhere({ targetType: 'version', targetId: v.id });
-    await this.db.$transaction(async (tx) => {
-      await this.setVersionOff(tx, v.id);
+    const hlsDir = await this.db.$transaction(async (tx) => {
+      // trava o playable e relê: uma ativação ou um arquivo próprio depois do cancelamento não podem ser desligados às cegas
+      await lockPlayable(tx, playableId);
+      const cur = await this.version(playableId, slot, tx);
+      if (cur.origin === 'custom') throw new AppError('CONFLICT', 'Apague o arquivo próprio para liberar esta posição', 409);
+      if (await this.activeJobFor(tx, cur.id)) throw new AppError('CONFLICT', 'Esta posição mudou; recarregue', 409);
+      await this.setVersionOff(tx, cur.id);
       await recordActivity(tx, {
-        actor, entity: 'version', entityId: v.id, action: 'deactivate', before: { state: v.state },
+        actor, entity: 'version', entityId: cur.id, action: 'deactivate', before: { state: v.state },
         after: { state: 'off' }, summary: `Desativou a versão ${slot}`,
       });
+      return cur.hlsDir ?? v.hlsDir;
     });
-    if (v.hlsDir) this.remove(v.hlsDir);
+    if (hlsDir) this.remove(hlsDir);
     return this.toVersion(await this.version(playableId, slot));
   }
 
@@ -431,10 +444,12 @@ export class MediaService {
   private videoHandler(): JobHandler {
     return {
       started: async (job) => {
-        await this.db.version.updateMany({ where: { id: job.target_id! }, data: { state: 'processing', updatedAt: now() } });
+        await this.db.version.updateMany({ where: ownVersion(job), data: { state: 'processing', updatedAt: now() } });
       },
       run: async (job, ctx) => {
-        const { slot, sourceId } = job.payload as VideoPayload;
+        const { slot, sourceId, origin } = job.payload as VideoPayload;
+        if (!(await this.db.version.findFirst({ where: ownVersion(job), select: { id: true } })))
+          throw new Error(origin === 'custom' ? 'O arquivo próprio desta posição foi removido' : 'Esta posição agora usa um arquivo próprio');
         const src = await this.source(sourceId);
         const video = this.videoInfo(src);
         const original = await this.db.source.findFirst({ where: { playableId: src.playableId, role: 'original' } });
@@ -461,7 +476,7 @@ export class MediaService {
         const init = parseProbe(await ffprobeJson(path.join(outDir, 'init.mp4'), [], ctx.signal)).video;
         const { average, peak } = measureHls(outDir);
         await this.db.version.updateMany({
-          where: { id: job.target_id! },
+          where: ownVersion(job),
           data: {
             codec: avc1(init?.profile, init?.level), width: init?.width ?? plan.width, height: init?.height ?? plan.height,
             bitrate: average, peakBitrate: peak, hlsDir: rel, updatedAt: now(),
@@ -469,21 +484,22 @@ export class MediaService {
         });
       },
       settle: async (job, outcome, error) => {
-        const v = await this.db.version.findUnique({ where: { id: job.target_id! } });
-        if (!v) return;
+        const v = await this.db.version.findFirst({ where: ownVersion(job) });
+        if (!v) return; // apagada, ou virou de outro tipo: o fim deste job não é dela
         if (outcome === 'done') {
-          await this.db.version.updateMany({ where: { id: v.id }, data: { state: 'ready', error: null, updatedAt: now() } });
+          await this.db.version.updateMany({ where: ownVersion(job), data: { state: 'ready', error: null, updatedAt: now() } });
         } else if (outcome === 'canceled' && v.slot !== 'original' && v.origin === 'generated') {
           await this.setVersionOff(this.db, v.id);
           this.remove(`${v.playableId}/${(job.payload as VideoPayload).sourceId}/video/${v.slot}`);
         } else {
           await this.db.version.updateMany({
-            where: { id: v.id }, data: { state: 'failed', error: outcome === 'canceled' ? 'Cancelado' : error, updatedAt: now() },
+            where: ownVersion(job), data: { state: 'failed', error: outcome === 'canceled' ? 'Cancelado' : error, updatedAt: now() },
           });
         }
       },
       requeued: async (job) => {
-        if (job.target_id) await this.setVersionQueued(this.db, job.target_id, job.payload as VideoPayload);
+        // condicional: um arquivo próprio enviado entre a checagem do retryJob e aqui não pode virar posição gerada
+        if (job.target_id) await this.setVersionQueued(this.db, ownVersion(job), job.payload as VideoPayload);
       },
     };
   }
@@ -633,8 +649,8 @@ export class MediaService {
     return Boolean(await tx.job.findFirst({ where: { targetType: 'version', targetId: versionId, state: { in: ACTIVE } }, select: { id: true } }));
   }
 
-  private async setVersionQueued(db: Tx, id: number, p: VideoPayload): Promise<void> {
-    await db.version.updateMany({ where: { id }, data: { state: 'queued', origin: p.origin, sourceId: p.sourceId, error: null, updatedAt: now() } });
+  private async setVersionQueued(db: Tx, which: number | Prisma.VersionWhereInput, p: VideoPayload): Promise<void> {
+    await db.version.updateMany({ where: typeof which === 'number' ? { id: which } : which, data: { state: 'queued', origin: p.origin, sourceId: p.sourceId, error: null, updatedAt: now() } });
   }
 
   private async setVersionOff(db: Tx, id: number): Promise<void> {
