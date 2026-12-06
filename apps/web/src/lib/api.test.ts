@@ -15,7 +15,7 @@ describe('apiCall', () => {
   it('monta o caminho, envia x-actor e valida a resposta', async () => {
     nickname.set('Ana');
     expect(store.get('friend-cine:nickname')).toBe('Ana');
-    const fetchMock = vi.fn(async () => Response.json({ status: 'ok', uptime: 1, version: '3', tmdbAvailable: false, hwEncoder: null }));
+    const fetchMock = vi.fn(async () => Response.json({ status: 'ok', uptime: 1, version: '3', tmdbAvailable: false, hwEncoder: null, dbDriver: 'sqlite' }));
     vi.stubGlobal('fetch', fetchMock);
     await apiCall('health', {});
     expect(fetchMock).toHaveBeenCalledOnce();

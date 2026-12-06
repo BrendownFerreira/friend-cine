@@ -1,8 +1,9 @@
 import { loadConfig } from '../src/config.js';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { openDb, type Db } from '../src/db/index.js';
+import type { Db } from '../src/db/index.js';
 import { RoomRegistry, roomsPlugin, type Timers } from '../src/rooms/index.js';
+import { testDb } from './db.helpers.js';
 
 /** Relógio e timers controlados à mão: o socket.io real continua com os timers de verdade. */
 export function fakeClock(start = 1_000_000) {
@@ -45,19 +46,18 @@ export interface RoomsApp {
 
 export async function makeRoomsApp(): Promise<RoomsApp> {
   const clock = fakeClock();
-  const db: Db = openDb(':memory:');
+  const db: Db = await testDb();
   const app = await buildApp({ config: loadConfig({ DATA_DIR: 'x', LOG_LEVEL: 'silent' }), db });
+  app.addHook('onClose', async () => {
+    await db.$disconnect();
+  });
   roomsPlugin(app, new RoomRegistry({ now: clock.now, timers: clock.timers }));
-  const ts = new Date().toISOString();
-  const seed = {
-    movie: Number(
-      db.prepare(`INSERT INTO titles (kind,name,poster_path,created_at,updated_at) VALUES ('movie','Filme','p/f.jpg',?,?)`).run(ts, ts).lastInsertRowid,
-    ),
-  };
-  const titleId = Number(db.prepare(`INSERT INTO titles (kind,name,created_at,updated_at) VALUES ('series','Série',?,?)`).run(ts, ts).lastInsertRowid);
-  const seasonId = Number(db.prepare(`INSERT INTO seasons (title_id,number,created_at,updated_at) VALUES (?,1,?,?)`).run(titleId, ts, ts).lastInsertRowid);
-  const episodeId = Number(db.prepare(`INSERT INTO episodes (season_id,number,created_at,updated_at) VALUES (?,3,?,?)`).run(seasonId, ts, ts).lastInsertRowid);
-  const playable = (title: number, episode: number | null) =>
-    Number(db.prepare(`INSERT INTO playables (title_id,episode_id,created_at,updated_at) VALUES (?,?,?,?)`).run(title, episode, ts, ts).lastInsertRowid);
-  return { app, db, clock, moviePlayable: playable(seed.movie, null), episodePlayable: playable(titleId, episodeId) };
+  const t = new Date();
+  const at = { createdAt: t, updatedAt: t };
+  const movie = await db.title.create({ data: { kind: 'movie', name: 'Filme', nameFold: 'filme', posterPath: 'p/f.jpg', ...at } });
+  const series = await db.title.create({ data: { kind: 'series', name: 'Série', nameFold: 'serie', ...at } });
+  const season = await db.season.create({ data: { titleId: series.id, number: 1, ...at } });
+  const episode = await db.episode.create({ data: { seasonId: season.id, number: 3, ...at } });
+  const playable = async (titleId: number, episodeId: number | null) => (await db.playable.create({ data: { titleId, episodeId, ...at } })).id;
+  return { app, db, clock, moviePlayable: await playable(movie.id, null), episodePlayable: await playable(series.id, episode.id) };
 }

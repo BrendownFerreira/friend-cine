@@ -377,7 +377,7 @@ describe('dono da sala', () => {
     const bodies = [
       (await ctx.app.inject({ url: '/api/v1/rooms' })).body,
       (await ctx.app.inject({ url: `/api/v1/rooms/${id}` })).body,
-      JSON.stringify(ctx.db.prepare('SELECT * FROM activity').all()),
+      JSON.stringify(await ctx.db.activity.findMany()),
     ];
     for (const b of bodies) expect(b).not.toContain(ownerKey);
   });

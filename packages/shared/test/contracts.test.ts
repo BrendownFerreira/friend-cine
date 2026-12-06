@@ -58,7 +58,7 @@ describe('contratos', () => {
     expect(routes.activateVersion.params.parse({ id: '1', slot: '720p' })).toEqual({ id: 1, slot: '720p' });
   });
   it('health informa tmdb e codificador', () => {
-    expect(routes.health.response.safeParse({ status: 'ok', uptime: 1, version: '3', tmdbAvailable: false, hwEncoder: null }).success).toBe(true);
+    expect(routes.health.response.safeParse({ status: 'ok', uptime: 1, version: '3', tmdbAvailable: false, hwEncoder: null, dbDriver: 'sqlite' }).success).toBe(true);
   });
   it('upload: metadados chegam como texto', () => {
     expect(UPLOAD_PATH).toBe('/uploads');

@@ -231,7 +231,7 @@ describe('classifyIncoming', () => {
     rmSync(path.join(dataDir, 'importar/a.mkv'));
     const res = await classify(app, id, { newTitle: { kind: 'movie', name: 'X' } }, actorHeaders);
     expect(res.statusCode).toBe(409);
-    for (const m of ['title', 'playable', 'source', 'version', 'activity'] as const) expect(await db[m].count(), m).toBe(0);
+    for (const m of ['title', 'playable', 'source', 'version', 'activity'] as const) expect(await (db[m] as { count(): Promise<number> }).count(), m).toBe(0);
     expect(await db.incomingFile.count()).toBe(1);
   });
   it('404 e 400 sem ator', async () => {

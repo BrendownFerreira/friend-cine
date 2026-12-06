@@ -65,7 +65,7 @@ function removePlayable(id: number, deleteOriginals: boolean, name: string) {
 }
 
 const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
-  health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc' }),
+  health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite' }),
   listTitles: ({ query: q }) => {
     const text = q.q?.toLowerCase();
     const list = fixtures.titles

@@ -10,15 +10,19 @@ import { requireActor } from '../src/actor.js';
 import { AppError } from '../src/errors.js';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
-import { openDb } from '../src/db/index.js';
+import { testDb } from './db.helpers.js';
 import { attachSocket } from '../src/socket.js';
 
 const fixtureWeb = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixture-web');
 const make = async (webDir: string | undefined = fixtureWeb) => {
+  const db = await testDb();
   const app = await buildApp({
     config: loadConfig({ DATA_DIR: 'x', LOG_LEVEL: 'silent' }),
-    db: openDb(':memory:'),
+    db,
     webDir,
+  });
+  app.addHook('onClose', async () => {
+    await db.$disconnect();
   });
   app.withTypeProvider<ZodTypeProvider>().post('/api/v1/_teste', { schema: { body: z.object({ n: z.number() }) } }, async (r) => r.body);
   app.get('/api/v1/_ator', async (r) => ({ actor: requireActor(r) }));
@@ -48,6 +52,23 @@ describe('app', () => {
     const spa = await app.inject('/titulo/42');
     expect(spa.statusCode).toBe(200);
     expect(spa.headers['content-type']).toContain('text/html');
+  });
+
+  it('health: mostra o driver e nenhuma credencial', async () => {
+    const db = await testDb();
+    const config = loadConfig({
+      DATA_DIR: 'x', LOG_LEVEL: 'silent', DB_DRIVER: 'sqlite', DB_HOST: 'host-secreto', DB_USER: 'usuario-secreto',
+      DB_PASSWORD: 'senha-secreta', DB_NAME: 'banco-secreto',
+    });
+    const app = await buildApp({ config, db });
+    try {
+      const res = await app.inject('/api/v1/health');
+      expect(res.json()).toMatchObject({ status: 'ok', dbDriver: 'sqlite' });
+      for (const v of ['host-secreto', 'usuario-secreto', 'senha-secreta', 'banco-secreto', config.DB_FILE]) expect(res.body).not.toContain(v);
+    } finally {
+      await app.close();
+      await db.$disconnect();
+    }
   });
 
   it('sem webDir, rota desconhecida dá 404 JSON', async () => {

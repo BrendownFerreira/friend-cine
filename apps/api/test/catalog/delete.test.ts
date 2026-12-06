@@ -9,7 +9,7 @@ afterEach(closeApps);
 const exists = (dataDir: string, rel: string) => existsSync(path.join(dataDir, rel));
 const incoming = (db: Db) => db.incomingFile.findMany({ orderBy: { id: 'asc' }, select: { path: true, originalName: true } });
 const activity = (db: Db) => db.activity.findMany({ orderBy: { id: 'asc' }, select: { entity: true, action: true, actor: true, before: true, summary: true } });
-const count = (db: Db, table: 'title' | 'season' | 'episode' | 'playable' | 'source' | 'version') => db[table].count();
+const count = (db: Db, table: 'title' | 'season' | 'episode' | 'playable' | 'source' | 'version') => (db[table] as { count(): Promise<number> }).count();
 
 /** Arquivos em disco de um playable semeado: original, mídia derivada. */
 function files(dataDir: string, p: number, s: number) {

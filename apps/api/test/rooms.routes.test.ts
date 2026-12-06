@@ -55,10 +55,10 @@ describe('rotas de sala', () => {
     expect(r.json()).toEqual({ ok: true });
     expect(open.app.rooms.get(id)).toBeUndefined();
     expect((await open.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${id}`, headers })).statusCode).toBe(404);
-    const rows = open.db.prepare(`SELECT actor, entity, entity_id, action, summary FROM activity ORDER BY id`).all();
+    const rows = await open.db.activity.findMany({ orderBy: { id: 'asc' }, select: { actor: true, entity: true, entityId: true, action: true, summary: true } });
     expect(rows).toEqual([
-      { actor: 'Ana', entity: 'room', entity_id: null, action: 'create', summary: expect.stringContaining('Cine') },
-      { actor: 'Ana', entity: 'room', entity_id: null, action: 'delete', summary: expect.stringContaining(id) },
+      { actor: 'Ana', entity: 'room', entityId: null, action: 'create', summary: expect.stringContaining('Cine') },
+      { actor: 'Ana', entity: 'room', entityId: null, action: 'delete', summary: expect.stringContaining(id) },
     ]);
   });
 

@@ -122,7 +122,7 @@ export const routes = {
     method: 'GET', path: `${V1}/health`,
     response: z.object({
       status: z.literal('ok'), uptime: z.number(), version: z.string(),
-      tmdbAvailable: z.boolean(), hwEncoder: z.string().nullable(),
+      tmdbAvailable: z.boolean(), hwEncoder: z.string().nullable(), dbDriver: z.enum(['mysql', 'sqlite']),
     }),
   },
   listTitles: {
