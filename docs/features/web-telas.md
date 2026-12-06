@@ -1,0 +1,152 @@
+# Interface web: telas e player
+
+Plano de origem: [docs/planos/2026-12-05-web-telas.md](../planos/2026-12-05-web-telas.md). Sistema visual: [web-sistema-visual](../design/2026-12-05-web-sistema-visual.md). Contratos: `packages/shared/src` (rotas em `api/routes*`).
+
+Regras comuns: tudo por `apiCall`; imagens e mídia só pelas URLs que a API devolve; sockets por `connectSocket` (`jobsSocket` em `/jobs`); texto em pt-BR; tudo por teclado e setas; alvos de 44px ou mais; contraste AA; de 360px a 3840px. Estados de toda tela: carregando, vazio, erro (ver sistema visual). Sem apelido, o diálogo de apelido bloqueia a entrada.
+
+## Fluxo principal
+
+```mermaid
+flowchart LR
+  C["Catálogo /"] -->|"cartão"| T["Título /titulo/id"]
+  T -->|"Assistir junto"| D{"Diálogo: nome da sala"}
+  D -->|"Criar sala (createRoom)"| S["Sala /sala/id"]
+  S -->|"Sair ou sala encerrada"| L["Salas /salas"]
+  L -->|"Entrar"| S
+  T -->|"Editar"| E["Editor /titulo/id/editar"]
+  I["Entrada /entrada"] -->|"classificar"| T
+```
+
+## Sequência do player e da sincronia
+
+O `Player` fala com o `<video>`; a sincronia só conhece o contrato `PlayerAdapter`, o que permite trocar a implementação local pela biblioteca da Sala sem mexer no player.
+
+```mermaid
+sequenceDiagram
+  participant U as Pessoa
+  participant P as Player
+  participant A as PlayerAdapter
+  participant R as createRoomSync
+  participant K as Socket /rooms
+  U->>P: toca em reproduzir
+  P->>A: play()
+  A->>A: video.play(), eventos play, pause, seeked
+  A-->>R: on(evento, callback)
+  R->>K: envia estado (tempo, pausado)
+  K-->>R: estado dos outros (e erros: sala encerrada)
+  R->>A: seek, setRate, play, pause para alinhar
+  Note over R,A: autoplay bloqueado (NotAllowedError) sobe até a sincronia e vira aviso visível
+  U->>P: escreve no chat
+  P->>R: sendChat(texto)
+  R->>K: mensagem com o apelido
+  K-->>R: mensagem de volta, aparece no chat
+```
+
+`createPlayerAdapter(video)` está em `lib/player/adapter.ts`; `createRoomSync` vem de `lib/sala/sync.ts`.
+
+## Catálogo (`/`)
+
+- Problema: achar o que ver rápido, sem lista seca.
+- Requisitos: destaque com fundo do título e ação direta; trilho "Salas abertas"; grade de cartões com pôster (prévia em vídeo ao segurar ou passar o mouse, desligada com movimento reduzido); busca e filtros por tipo, gênero e ano, guardados na URL.
+- Estados: esqueleto da grade; vazio ("nenhum título para esses filtros" com limpar filtros); erro com tentar de novo.
+- Acessibilidade: cartões são links com nome; filtros em lista própria navegável por setas; foco visível.
+- Critérios: filtrar atualiza a URL e a grade; abrir cartão leva ao título.
+- Rotas da API: `listTitles`, `getTitle` (destaque), `listRooms`.
+
+## Título (`/titulo/[id]`)
+
+- Problema: decidir e começar a assistir junto.
+- Requisitos: fundo grande com degradê, pôster, nome, ano, tipo, gêneros, duração, sinopse; filme: "Assistir junto" e estado das versões; série e anime: seletor de temporada, episódios com imagem, número, nome, duração e estado (Pronto, Em preparo, Sem versão) e "Assistir junto" por episódio; link "Editar". Elenco não existe no contrato (ver Pendências).
+- Estados: esqueleto; 404 "Título não encontrado" com volta ao catálogo; episódio sem versão com botão desabilitado e o porquê.
+- Acessibilidade: diálogo modal com foco inicial no nome, Esc cancela, foco volta a quem abriu.
+- Critérios: trocar temporada recarrega episódios; criar sala navega para `/sala/{id}`.
+- Rotas da API: `getTitle`, `listSeasons`, `listEpisodes`, `getPlayable`, `createRoom`.
+
+## Editor (`/titulo/[id]/editar`)
+
+- Problema: o dono corrige metadados e cuida de versões e faixas.
+- Requisitos: dados do título com busca TMDB (`tmdbSearch`, `tmdbDetails`); versões e vagas; áudios e legendas com padrão e rótulos; fontes (informação e remoção, com confirmação); envio do arquivo próprio e troca do original por tus.
+- Estados: salvando por campo, erro junto ao controle, confirmação antes de remover.
+- Acessibilidade: `Confirm` com foco em Cancelar; botões de ícone com rótulo.
+- Critérios: salvar muda o título; remover fonte pede confirmação; padrão de áudio e de legenda são exclusivos.
+- Rotas da API: `getTitle`, `updateTitle`, `getPlayable`, `updateAudioTrack`, `updateSubtitleTrack`, `deleteSource`, `tmdbSearch`, `tmdbDetails`; envio em `UPLOAD_PATH` (tus).
+
+## Entrada (`/entrada`)
+
+- Problema: classificar arquivos novos sem digitar tudo.
+- Requisitos: área de soltar e botão "Escolher arquivos" (vários); lista de pendentes com sugestão (tipo, nome, ano, temporada, episódio, TMDB); a sugestão que casa com título existente já vem apontando para ele; seleção e classificação em lote; descartar; lista de envios com progresso, velocidade e pausa.
+- Estados: vazio ("nada pendente"), erro de carga, linha ocupada ou com erro (`role="alert"`).
+- Acessibilidade: campos agrupados em `fieldset` com legenda; checkbox com nome do arquivo.
+- Critérios: nunca mostra caminho de disco; classificar envia `titleId` ou `newTitle`, nunca os dois.
+- Rotas da API: `listIncoming`, `classifyIncoming`, `discardIncoming`, `listTitles`; envio tus.
+
+## Fila (`/fila`)
+
+- Problema: ver o que a máquina está processando.
+- Requisitos: pistas por recurso (GPU, CPU, E/S) com trabalhos em andamento, na fila, concluídos, falhos e cancelados; progresso, velocidade e tempo restante; cancelar e tentar de novo; atualização ao vivo pelo socket `/jobs`.
+- Estados: vazio por pista; erro de carga; reconexão sem perder a lista.
+- Critérios: evento do socket atualiza a linha sem recarregar.
+- Rotas da API: `listJobs`, `cancelJob`, `retryJob`; socket `/jobs`.
+
+## Atividade (`/atividade`)
+
+- Problema: saber quem mudou o quê.
+- Requisitos: linha do tempo com ator, ação, resumo e diferença antes e depois; filtros.
+- Estados: vazio; erro; carregar mais.
+- Critérios: cada item mostra o diff legível, sem JSON cru.
+- Rotas da API: `listActivity`.
+
+## Salas (`/salas`)
+
+- Problema: voltar para uma sessão em andamento.
+- Requisitos: lista com pôster, nome, título e episódio, pessoas e "Entrar"; "Criar sala" leva ao catálogo com a dica "Escolha um título e toque em Assistir junto".
+- Estados: vazio com a dica; erro; esqueleto.
+- Rotas da API: `listRooms`.
+
+## Sala (`/sala/[id]`)
+
+- Problema: assistir em sincronia e conversar.
+- Requisitos: player grande; ao lado (embaixo no celular) quem está, com "carregando" de quem está em buffer, e o chat; cabeçalho com nome da sala, título e episódio, copiar link, sair e encerrar sala. Erros da sincronia viram faixa; "A sala foi encerrada" volta para Salas. Na TV o painel lateral recolhe por botão. Autoplay bloqueado aparece de forma visível, com ação para tocar.
+- Estados: carregando sala; sala inexistente; sala encerrada; chat sem mensagens.
+- Acessibilidade: chat é `role="log"` com campo rotulado; `Esc` fecha menus.
+- Critérios: vídeo toca e `currentTime` avança; mensagem enviada aparece no chat.
+- Rotas da API: `getRoom`, `getPlayable`, `closeRoom`; socket `/rooms`.
+
+## Apelido
+
+- Problema: a sala precisa de um nome para cada pessoa, sem conta.
+- Requisitos: diálogo modal na primeira visita (1 a 32 caracteres, `ActorSchema`); "Trocar" reabre com Cancelar; guardado em `localStorage` (`friend-cine:nickname`), na memória se o armazenamento falhar.
+- Critérios: sem apelido não há `Assistir junto`; valor inválido guardado vale como ausente.
+- Rotas da API: nenhuma.
+
+## Player
+
+- Problema: tocar HLS com controles bons em mouse, toque e controle remoto.
+- Requisitos: hls.js com ABR (`abr.ts`); controles próprios (reproduzir, posição com miniaturas, volume, tela cheia, áudio, legenda, qualidade); `data-nav-trap` com `nav:leave` nas bordas; Cast (`cast.ts`); modo controle remoto em `hover: none` ou `data-tv`.
+- Acessibilidade: `aria-label` em todo botão de ícone e na posição e volume; menus com `data-nav-layer`.
+- Rotas da API: nenhuma própria; recebe `masterUrl`, `thumbsUrl` e legendas do playable.
+
+## Modo simulado
+
+Permite desenvolver e demonstrar a interface sem a API.
+
+| Item | Como |
+|---|---|
+| Gerar a mídia | `npm -w @friend-cine/web run mock:media` (precisa de `ffmpeg` no PATH); grava em `apps/web/mock-media/`, fora do git |
+| Subir | `npm -w @friend-cine/web run dev:mock` |
+| Fixtures | `apps/web/src/mocks/fixtures.ts` (cada item passa pelo schema do shared; nomes levam "(SIMULADO)") |
+| Handlers | `apps/web/src/mocks/handlers.ts` (MSW), `jobs-socket.ts` (socket falso da fila), `browser.ts` |
+| Servidor da mídia | `apps/web/vite.mock.ts`, plugin ativo só no modo `mock` |
+| Fumaça | `python apps/web/scripts/fumaca.py` |
+
+Sem API, o `socket.io` da sala recebe 404; a sincronia local não depende dele.
+
+Na integração com a API real: trocar `src/lib/sala/sync.ts` para re-exportar `../sync` quando a biblioteca da Sala chegar. Apagar `src/mocks` e `vite.mock.ts` não é necessário: não vão ao build (há teste e a conferência `grep -rli "msw\|mockServiceWorker\|SIMULADO" apps/web/build` deve achar 0 arquivos).
+
+## Pendências
+
+- Sem aparelho real: Cast, Safari e iOS, e TV (controle remoto de verdade) não foram testados.
+- ABR não foi exercitado com rede lenta real.
+- Envio tus concluído de ponta a ponta não foi testado (o simulado não implementa o servidor tus).
+- Elenco ausente na página do título, por falta no contrato.
+- Pedidos de mudança no shared: seção "Pedidos ao shared" do [plano](../planos/2026-12-05-web-telas.md#pedidos-ao-shared).
