@@ -3,6 +3,7 @@
   import Icon from '../ui/Icon.svelte';
 
   let { rooms }: { rooms: Room[] } = $props();
+  let broken = $state<Record<string, boolean>>({});
   const people = (n: number) => (n === 0 ? 'Sala vazia' : n === 1 ? '1 pessoa' : `${n} pessoas`);
 </script>
 
@@ -13,15 +14,15 @@
       <li>
         <a class="room" href={`/sala/${r.id}`}>
           <span class="thumb">
-            {#if r.posterUrl}
-              <img src={r.posterUrl} alt="" loading="lazy" draggable="false" />
+            {#if r.posterUrl && !broken[r.id]}
+              <img src={r.posterUrl} alt="" loading="lazy" draggable="false" onerror={() => (broken[r.id] = true)} />
             {:else}
               <Icon name="play" size={24} />
             {/if}
           </span>
           <span class="info">
             <span class="room-name">{r.name}</span>
-            <span class="what">{r.titleName}</span>
+            <span class="what" title={r.titleName}>{r.titleName}</span>
             {#if r.episodeLabel}<span class="ep">{r.episodeLabel}</span>{/if}
             <span class="who"><Icon name="rooms" size={16} />{people(r.memberCount)}</span>
           </span>

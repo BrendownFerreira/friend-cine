@@ -23,10 +23,14 @@
     </p>
     {#if title.overview}<p class="overview">{title.overview}</p>{/if}
     <div class="actions">
-      <Button variant="primary" icon="play" href={`/titulo/${title.id}`} disabled={!ready}>Assistir junto</Button>
+      {#if ready}
+        <Button variant="primary" icon="play" href={`/titulo/${title.id}`}>Assistir junto</Button>
+      {:else}
+        <Button variant="primary" icon="play" class="off" aria-disabled="true" aria-describedby="hero-why" onclick={(e) => e.preventDefault()}>Assistir junto</Button>
+      {/if}
       <Button href={`/titulo/${title.id}`}>Detalhes</Button>
     </div>
-    {#if !ready}<p class="why" role="status">Nenhuma versão pronta para assistir ainda.</p>{/if}
+    {#if !ready}<p class="why" id="hero-why">Nenhuma versão pronta para assistir ainda.</p>{/if}
   </div>
 </section>
 
@@ -103,6 +107,10 @@
     flex-wrap: wrap;
     gap: 12px;
     margin-top: 8px;
+  }
+  .hero :global(.off) {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
   .why {
     color: var(--muted);

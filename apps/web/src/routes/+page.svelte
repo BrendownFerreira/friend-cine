@@ -2,7 +2,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import type { Room, Title, TitleListItem } from '@friend-cine/shared';
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../lib/api';
   import FilterBar from '../lib/catalogo/FilterBar.svelte';
   import { DEFAULT_FILTERS, fromQuery, toQuery, type Filters } from '../lib/catalogo/filters';
@@ -12,6 +12,7 @@
   import Button from '../lib/ui/Button.svelte';
   import EmptyState from '../lib/ui/EmptyState.svelte';
   import ErrorState from '../lib/ui/ErrorState.svelte';
+  import { watchState } from '../lib/titulo/playable-state';
   import Skeleton from '../lib/ui/Skeleton.svelte';
 
   const PAGE_SIZE = 30;
@@ -34,11 +35,13 @@
         const { items } = await apiCall('listTitles', { query: { sort: 'createdAt', pageSize: 200 } });
         genres = [...new Set(items.flatMap((t) => t.genres))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
         years = [...new Set(items.flatMap((t) => (t.year === null ? [] : [t.year])))].sort((a, b) => b - a);
-        const newest = items.filter((t) => t.backdropUrl).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-        if (!newest) return void (hero = null);
-        // se o detalhe falhar, a página do título explica; o botão não fica travado por isso
-        const detail = await apiCall('getTitle', { params: { id: newest.id } }).catch(() => null);
-        hero = { title: newest, ready: detail ? detail.playables.some((p) => p.originalState === 'ready') : true };
+        const cands = items.filter((t) => t.backdropUrl).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5);
+        if (!cands.length) return void (hero = null);
+        // o destaque é o mais novo que dá para assistir; sem nenhum, o mais novo mesmo
+        const details = await Promise.all(cands.map((c) => apiCall('getTitle', { params: { id: c.id } }).catch(() => null)));
+        const i = details.findIndex((d) => d?.playables.some((p) => watchState({ originalState: p.originalState }).canWatch));
+        // detalhe que falhou não trava o botão: a página do título explica
+        hero = i >= 0 ? { title: cands[i]!, ready: true } : { title: cands[0]!, ready: details[0] === null };
       } catch {
         hero = null;
       }
@@ -68,8 +71,11 @@
       });
       if (mine !== seq) return; // chegou depois de o filtro mudar
       pageNo++;
-      items = reset ? res.items : [...items, ...res.items];
-      total = res.total;
+      const known = new Set(items.map((t) => t.id));
+      const fresh = reset ? res.items : res.items.filter((t) => !known.has(t.id));
+      items = reset ? fresh : [...items, ...fresh];
+      // página sem novidade: para de pedir mais
+      total = !reset && fresh.length === 0 ? items.length : res.total;
       status = 'ready';
     } catch (e) {
       if (mine !== seq) return;
@@ -82,6 +88,22 @@
     untrack(() => load(true));
   });
   const more = () => status === 'ready' && items.length < total && load(false);
+
+  // voltar do título devolve a lista, a rolagem e o foco no cartão de onde saiu
+  export const snapshot = {
+    capture: () => ({ key, items, total, pageNo, scrollY, from: (document.activeElement as HTMLElement | null)?.closest('a')?.getAttribute('href') ?? null }),
+    async restore(s: { key: string; items: TitleListItem[]; total: number; pageNo: number; scrollY: number; from: string | null }) {
+      if (s.key !== key) return;
+      seq++; // descarta a carga inicial que já saiu
+      ({ items, total, pageNo } = s);
+      status = 'ready';
+      await tick();
+      scrollTo(0, s.scrollY);
+      if (s.from) document.querySelector<HTMLElement>(`a[href="${s.from}"]`)?.focus({ preventScroll: true });
+    },
+  };
+
+  const count = $derived(status !== 'ready' ? '' : total === 0 ? 'Nenhum título' : total === 1 ? '1 título' : `${total} títulos`);
 
   const setFilters = (f: Filters) => goto(`${page.url.pathname}${toQuery(f)}`, { replace: true, reset: false });
 </script>
@@ -104,6 +126,7 @@
   <section class="titles" aria-labelledby="todos">
     <h2 id="todos" class="visually-hidden">Títulos</h2>
     <FilterBar filters={filters} {genres} {years} onchange={setFilters} />
+    <p class="visually-hidden" aria-live="polite">{count}</p>
 
     {#if status === 'error' && items.length === 0}
       <ErrorState message={errorText} onretry={() => load(true)} />
@@ -113,7 +136,9 @@
           <Button onclick={() => setFilters(DEFAULT_FILTERS)}>Limpar filtros</Button>
         </EmptyState>
       {:else}
-        <EmptyState title="Nenhum título ainda" text="Envie arquivos em Gerenciar › Entrada." icon="play" />
+        <EmptyState title="Nenhum título ainda" text="Envie arquivos em Gerenciar › Entrada." icon="play">
+          <Button variant="primary" href="/entrada">Ir para Entrada</Button>
+        </EmptyState>
       {/if}
     {:else}
       <PosterGrid {items} loading={status === 'loading'} hasMore={status === 'ready' && items.length < total} onmore={more} />

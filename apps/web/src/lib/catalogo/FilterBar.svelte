@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { TitleKind } from '@friend-cine/shared';
+  import { untrack } from 'svelte';
   import Icon from '../ui/Icon.svelte';
   import type { Filters } from './filters';
+  import Select from './Select.svelte';
 
   type Props = { filters: Filters; genres: string[]; years: number[]; onchange: (f: Filters) => void };
   let { filters, genres, years, onchange }: Props = $props();
@@ -19,14 +21,24 @@
   let text = $state(filters.q);
   let timer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
-    if (!timer && filters.q !== text) text = filters.q;
+    const q = filters.q;
+    untrack(() => {
+      if (!timer && q !== text.trim()) text = q;
+    });
   });
   function typed() {
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      timer = undefined;
-      onchange({ ...filters, q: text.trim() });
-    }, 250);
+    timer = setTimeout(apply, 250);
+  }
+  function apply() {
+    clearTimeout(timer);
+    timer = undefined;
+    onchange({ ...filters, q: text.trim() });
+  }
+  function onkeydown(e: KeyboardEvent) {
+    if (e.key !== 'Enter') return;
+    apply();
+    (e.currentTarget as HTMLElement).blur();
   }
 </script>
 
@@ -37,24 +49,12 @@
     {/each}
   </div>
   <div class="fields">
-    <label class="field">
-      <span class="visually-hidden">Gênero</span>
-      <select value={filters.genre} onchange={(e) => onchange({ ...filters, genre: e.currentTarget.value })}>
-        <option value="">Todos os gêneros</option>
-        {#each genres as g (g)}<option value={g}>{g}</option>{/each}
-      </select>
-    </label>
-    <label class="field">
-      <span class="visually-hidden">Ano</span>
-      <select value={filters.year ?? ''} onchange={(e) => onchange({ ...filters, year: e.currentTarget.value ? Number(e.currentTarget.value) : null })}>
-        <option value="">Todos os anos</option>
-        {#each years as y (y)}<option value={y}>{y}</option>{/each}
-      </select>
-    </label>
+    <Select label="Gênero" value={filters.genre} allLabel="Todos os gêneros" options={genres} onchange={(v) => onchange({ ...filters, genre: v })} />
+    <Select label="Ano" value={filters.year === null ? '' : String(filters.year)} allLabel="Todos os anos" options={years.map(String)} onchange={(v) => onchange({ ...filters, year: v ? Number(v) : null })} />
     <label class="field search">
       <span class="visually-hidden">Buscar título</span>
       <Icon name="search" size={18} />
-      <input type="search" placeholder="Buscar título" autocomplete="off" bind:value={text} oninput={typed} />
+      <input type="search" placeholder="Buscar título" autocomplete="off" bind:value={text} oninput={typed} {onkeydown} />
     </label>
   </div>
 </div>
@@ -68,7 +68,7 @@
     display: flex;
     gap: 8px;
     margin-inline: calc(var(--gutter) * -1);
-    padding: 4px var(--gutter);
+    padding: 6px var(--gutter);
     overflow-x: auto;
     scrollbar-width: none;
   }
@@ -107,7 +107,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: var(--tap);
+    height: var(--tap);
     padding: 0 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius);
@@ -124,7 +124,6 @@
   .search {
     grid-column: 1 / -1;
   }
-  select,
   input {
     flex: 1;
     min-width: 0;
@@ -133,12 +132,6 @@
     background: transparent;
     color: var(--text);
     outline: none;
-  }
-  select {
-    cursor: pointer;
-  }
-  select option {
-    background: var(--surface);
   }
   input::-webkit-search-cancel-button {
     filter: invert(1) opacity(0.6);
