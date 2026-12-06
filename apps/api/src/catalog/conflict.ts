@@ -10,6 +10,8 @@ export async function orConflict<T>(message: string, fn: () => Promise<T>): Prom
     return await fn();
   } catch (err) {
     if (isUniqueViolation(err)) throw new AppError('CONFLICT', message, 409);
+    // P2034: escrita concorrente ou deadlock; a transação já voltou, quem chamou pode repetir
+    if ((err as { code?: unknown } | null)?.code === 'P2034') throw new AppError('CONFLICT', 'Outro pedido mexeu no mesmo item; tente de novo', 409);
     throw err;
   }
 }

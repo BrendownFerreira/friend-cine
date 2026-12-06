@@ -24,7 +24,8 @@ export async function createDb(config: Config): Promise<Db> {
       connectTimeout: 3000,
       acquireTimeout: 5000,
     });
-    const db = new PrismaClient({ adapter });
+    // commit assíncrono e arquivos movidos dentro da transação: mais folga que os 5 s padrão
+    const db = new PrismaClient({ adapter, transactionOptions: { timeout: 15_000, maxWait: 5_000 } });
     try {
       await db.$queryRaw`SELECT 1`;
     } catch (err) {
@@ -46,6 +47,7 @@ export async function createDb(config: Config): Promise<Db> {
   mkdirSync(path.dirname(config.DB_FILE), { recursive: true });
   const db = new SqliteClient({
     adapter: new PrismaBetterSqlite3({ url: config.DB_FILE }, { timestampFormat: 'iso8601' }),
+    transactionOptions: { timeout: 15_000, maxWait: 5_000 },
   }) as unknown as Db;
   await db.$queryRawUnsafe('PRAGMA journal_mode = WAL');
   await db.$executeRawUnsafe('PRAGMA foreign_keys = ON');

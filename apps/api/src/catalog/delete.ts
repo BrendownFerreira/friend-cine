@@ -58,6 +58,10 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
     }
   }
 
+  /** Pai antes do filho, sempre: apagar título e apagar filho em série (no MariaDB as linhas de tabelas diferentes não se travam sozinhas). */
+  const lockTitleThen = async (tx: Tx, titleId: number, then: () => Promise<{ count: number }>) =>
+    (await tx.title.updateMany({ where: { id: titleId }, data: { updatedAt: new Date() } })).count === 0 ? { count: 0 } : then();
+
   const sameIds = (a: number[], b: number[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
 
   /** Devolve a fonte à entrada; sem arquivo no disco não há linha a criar. */
@@ -123,7 +127,7 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
     const { title } = row;
     const playablesNow = async (tx: Tx) => ((await tx.playable.findUnique({ where: { id: row.id }, select: { id: true } })) ? [row.id] : null);
     await deletePlayables(req, 'Vídeo', playablesNow, req.query.deleteOriginals,
-      (tx) => tx.playable.updateMany({ where: { id: row.id }, data: { updatedAt: new Date() } }), async (tx) => {
+      (tx) => lockTitleThen(tx, row.titleId, () => tx.playable.updateMany({ where: { id: row.id }, data: { updatedAt: new Date() } })), async (tx) => {
       await tx.playable.deleteMany({ where: { id: row.id } });
       await recordActivity(tx, {
         actor, entity: 'playable', entityId: row.id, action: 'delete', before: toPlayable(row), after: null,
@@ -140,10 +144,13 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
     const row = await db.source.findUnique({ where: { id: req.params.id } });
     if (!row) throw notFound('Fonte');
     if (row.role !== 'custom') throw new AppError('VALIDATION', 'A fonte original se troca, não se apaga', 400);
+    const owner = await db.playable.findUnique({ where: { id: row.playableId }, select: { titleId: true } });
+    if (!owner) throw notFound('Fonte');
     await hooks.beforeDeleteMedia?.({ playableIds: [], sourceIds: [row.id] });
     await orConflict('Já existe um arquivo com esse caminho na entrada', () => db.$transaction(async (tx) => {
       // outro pedido pode ter apagado a fonte durante o gancho (o gatilho sources_before_delete desliga as versões dela);
-      // o SQLite reaproveita ids: confere o path para não apagar uma fonte nova com o mesmo id
+      // trava o título antes (como os outros apagar) e confere o path para não apagar uma fonte nova
+      if ((await tx.title.updateMany({ where: { id: owner.titleId }, data: { updatedAt: new Date() } })).count === 0) throw notFound('Fonte');
       if ((await tx.source.deleteMany({ where: { id: row.id, path: row.path } })).count === 0) throw notFound('Fonte');
       await giveBack(tx, req, row);
       await recordActivity(tx, {

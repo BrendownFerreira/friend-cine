@@ -271,3 +271,32 @@ describe('robustez do apagar', () => {
     expect(await incoming(db)).toEqual([]);
   });
 });
+
+describe('pai e filho ao mesmo tempo', () => {
+  // só morde no MariaDB (REPEATABLE READ, linhas de tabelas diferentes sem trava entre si); no SQLite as escritas já são em série
+  const barrier = (n: number) => {
+    let release!: () => void;
+    const p = new Promise<void>((r) => (release = r));
+    let c = 0;
+    return async () => { if (++c === n) release(); await p; };
+  };
+  it.each([[false, true], [true, false], [false, false], [true, true]])(
+    'título (deleteOriginals=%s) e vídeo 1 (deleteOriginals=%s): nenhum 500 e nenhuma entrada apontando para arquivo apagado',
+    async (tDel, pDel) => {
+      for (const ordem of [[0, 1], [1, 0]]) {
+        const { app, db, dataDir, actorHeaders } = await makeApp({ hooks: { beforeDeleteMedia: barrier(2) } });
+        const e1 = await seedEpisode(db, { name: 'Dark', episode: 1 });
+        const e2 = await seedEpisode(db, { titleId: e1.titleId, episode: 2 });
+        for (const e of [e1, e2]) touch(dataDir, `originals/${e.playableId}/1.mkv`);
+        const reqs = [
+          () => app.inject({ method: 'DELETE', url: `/api/v1/titles/${e1.titleId}?deleteOriginals=${tDel}`, headers: actorHeaders }),
+          () => app.inject({ method: 'DELETE', url: `/api/v1/playables/${e1.playableId}?deleteOriginals=${pDel}`, headers: actorHeaders }),
+        ];
+        const res = await Promise.all(ordem.map((k) => reqs[k]!()));
+        expect(res.map((r) => r.statusCode).filter((c) => c >= 500), JSON.stringify(res.map((r) => r.body))).toEqual([]);
+        for (const r of await db.incomingFile.findMany({ select: { path: true } })) expect(exists(dataDir, r.path), r.path).toBe(true);
+        await closeApps();
+      }
+    },
+  );
+});

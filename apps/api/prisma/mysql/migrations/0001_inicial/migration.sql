@@ -84,7 +84,7 @@ CREATE TABLE `sources` (
     `playable_id` INTEGER NOT NULL,
     `role` VARCHAR(191) NOT NULL,
     `slot` VARCHAR(191) NULL,
-    `path` TEXT NOT NULL,
+    `path` TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin NOT NULL,
     `size` BIGINT NOT NULL DEFAULT 0,
     `probe` JSON NULL,
     `duration` DOUBLE NULL,
@@ -215,7 +215,7 @@ CREATE TABLE `activity` (
 -- CreateTable
 CREATE TABLE `incoming_files` (
     `id` INTEGER NOT NULL AUTO_INCREMENT,
-    `path` VARCHAR(768) NOT NULL,
+    `path` VARCHAR(768) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin NOT NULL,
     `original_name` TEXT NOT NULL,
     `size` BIGINT NOT NULL DEFAULT 0,
     `suggested_kind` VARCHAR(191) NOT NULL DEFAULT 'movie',

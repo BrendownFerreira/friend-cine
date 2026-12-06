@@ -71,6 +71,16 @@ describe('insertIncoming', () => {
   });
 });
 
+describe('caminhos exatos', () => {
+  it('só caixa ou acento diferente: as duas linhas entram (sem colisão de collation)', async () => {
+    const { db } = await mkApp({ scanIntervalMs: 0 });
+    for (const p of ['importar/Amelie.mkv', 'importar/amélie.mkv', 'importar/AMELIE.mkv'])
+      await insertIncoming(db, { path: p, originalName: p, size: 1, ...suggestFromFilename(p) });
+    expect(await db.incomingFile.count()).toBe(3);
+    expect(await db.incomingFile.findFirst({ where: { path: 'importar/amelie.mkv' } })).toBeNull();
+  });
+});
+
 describe('listIncoming com muitas linhas', () => {
   const seed = async (db: Db, dataDir: string) => {
     for (let i = 0; i < 10; i++) await addIncoming(db, dataDir, `importar/Filme${i}.2020.mkv`);
@@ -261,6 +271,13 @@ describe('discardIncoming', () => {
     expect(res.statusCode).toBe(409);
     expect(existsSync(path.join(dataDir, 'originals/9/9.mkv'))).toBe(true);
     expect(await db.incomingFile.count()).toBe(1);
+  });
+  it('dois descartes simultâneos: um 200 e um 404, uma atividade', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+    const res = await Promise.all([1, 2].map(() => app.inject({ method: 'DELETE', url: `${IN}/${id}`, headers: actorHeaders })));
+    expect(res.map((r) => r.statusCode).sort()).toEqual([200, 404]);
+    expect(await db.activity.count()).toBe(1);
   });
   it('arquivo já ausente não é erro; 404; 400 sem ator', async () => {
     const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });

@@ -51,7 +51,7 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
           });
           if (first) {
             suggestion.tmdb = first;
-            // a linha pode ter sido classificada (e o id reaproveitado) durante o await
+            // a linha pode ter sido classificada ou descartada durante o await: o path confere que é a mesma
             await db.incomingFile.updateMany({
               where: { id: r.id, path: r.path },
               data: { suggestion: suggestion as Prisma.InputJsonValue, updatedAt: new Date() },
@@ -77,6 +77,8 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     const actor = requireActor(req);
     const b = req.body;
     const row = await mustIncoming(req.params.id);
+    // o arquivo é movido dentro da transação; se ela falhar depois (commit), o arquivo volta para a entrada
+    let moved = null as { from: string; to: string } | null;
     const { playable, sourceId } = await db.$transaction(async (tx) => {
       let titleId: number;
       let kind: string;
@@ -142,6 +144,7 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
       try {
         mkdirSync(path.dirname(to), { recursive: true });
         renameSync(from, to);
+        moved = { from, to };
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code;
         if (code === 'ENOENT') throw new AppError('CONFLICT', 'Arquivo não encontrado na entrada', 409);
@@ -149,6 +152,11 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
         throw err;
       }
       return { playable, sourceId };
+    }).catch((err) => {
+      if (moved) {
+        try { renameSync(moved.to, moved.from); } catch (e) { req.log.warn({ err: e, path: row.path }, 'Não foi possível devolver o arquivo à entrada após a falha'); }
+      }
+      throw err;
     });
     try {
       ctx.hooks.onSourceCreated?.({ id: sourceId, playableId: playable.id, role: 'original', slot: null });
@@ -167,9 +175,12 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     if (!['importar/', 'incoming/', 'originals/'].some((p) => row.path.startsWith(p)))
       throw new AppError('CONFLICT', 'Caminho fora das pastas de entrada; não é possível descartar', 409);
     await db.$transaction(async (tx) => {
+      // apagar a linha vem primeiro (trava e, no MariaDB, evita ler com snapshot velho); 0 linhas: outro descarte ou a classificação já a levou
+      if ((await tx.incomingFile.deleteMany({ where: { id: row.id } })).count === 0)
+        throw new AppError('NOT_FOUND', 'Arquivo da entrada não encontrado', 404);
+      // o 409 desfaz o delete acima
       if (await tx.source.findFirst({ where: { path: row.path }, select: { id: true } }))
         throw new AppError('CONFLICT', 'O arquivo está em uso por uma fonte', 409);
-      await tx.incomingFile.deleteMany({ where: { id: row.id } });
       await recordActivity(tx, {
         actor, entity: 'incoming', entityId: row.id, action: 'discard', before: incomingInfo(row), after: null,
         summary: `Arquivo "${row.originalName}" descartado`,

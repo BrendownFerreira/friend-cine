@@ -55,6 +55,14 @@ describe('varredura de importar/', () => {
     expect(r!.suggestion).toMatchObject({ season: 1, episode: 2, tmdb: null });
     expect(dataDir).toBeTruthy();
   });
+  it('nomes que diferem só em caixa ou acento entram os dois', async () => {
+    const { scanner, put, rows } = await setup();
+    put('importar/Dir/Amelie.mkv', 'a');
+    put('importar/Dir/amélie.mkv', 'bb');
+    await scanner.scan();
+    await scanner.scan();
+    expect((await rows()).map((r) => r.path).sort()).toEqual(['importar/Dir/Amelie.mkv', 'importar/Dir/amélie.mkv']);
+  });
   it('tamanho mudando adia; extensão não-vídeo é ignorada; subpasta entra', async () => {
     const { scanner, put, rows } = await setup();
     const growing = put('importar/a.mkv', '1');
