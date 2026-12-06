@@ -47,7 +47,12 @@ function lerTabela(antigo: Database.Database, tabela: string): Linha[] {
   if (tabela === 'title_genres')
     return antigo.prepare('SELECT id, genres FROM titles ORDER BY id').all().flatMap((r) => {
       const { id, genres } = r as { id: number; genres: string };
-      const nomes = JSON.parse(genres) as unknown;
+      let nomes: unknown;
+      try {
+        nomes = JSON.parse(genres);
+      } catch (err) {
+        throw new Error(`Cópia: titles id ${id}, coluna genres: ${(err as Error).message}`, { cause: err });
+      }
       if (!Array.isArray(nomes)) throw new Error(`Cópia: titles id ${id}, coluna genres não é uma lista`);
       return nomes.map((name, position) => ({ titleId: id, position, name: String(name) }));
     });
@@ -71,11 +76,22 @@ async function contarDestino(db: Db | Prisma.TransactionClient): Promise<number>
   return total;
 }
 
+/** Os dados foram copiados (commit feito), mas o ajuste do AUTO_INCREMENT do MySQL falhou depois. */
+export class AjusteIdsFalhou extends Error {
+  constructor(
+    readonly contagens: Contagens,
+    cause: unknown,
+  ) {
+    super(`Dados copiados, mas o ajuste do contador de ids (AUTO_INCREMENT) falhou: ${(cause as Error)?.message ?? String(cause)}`, { cause });
+    this.name = 'AjusteIdsFalhou';
+  }
+}
+
 /**
  * Copia o SQLite antigo (aberto só para leitura) para o banco novo, numa transação só e com os mesmos ids.
  * Recusa se o destino tem linhas em qualquer tabela menos `incoming_files`, que não é copiada e fica vazia.
  */
-export async function copiarSqliteAntigo(origem: string, db: Db): Promise<Contagens> {
+export async function copiarSqliteAntigo(origem: string, db: Db, driver: Config['DB_DRIVER']): Promise<Contagens> {
   const antigo = new Database(origem, { readonly: true, fileMustExist: true });
   let contagens: Contagens;
   try {
@@ -100,11 +116,15 @@ export async function copiarSqliteAntigo(origem: string, db: Db): Promise<Contag
   } finally {
     antigo.close();
   }
-  if ((db as unknown as { _activeProvider: string })._activeProvider === 'mysql') {
+  if (driver === 'mysql') {
     // depois do commit: ALTER TABLE faz commit implícito no MariaDB
-    for (const [tabela] of TABELAS) {
-      const [m] = await db.$queryRawUnsafe<{ m: number | null }[]>(`SELECT MAX(id) AS m FROM \`${tabela}\``);
-      if (m?.m != null) await db.$executeRawUnsafe(`ALTER TABLE \`${tabela}\` AUTO_INCREMENT = ${Number(m.m) + 1}`);
+    try {
+      for (const [tabela] of TABELAS) {
+        const [m] = await db.$queryRawUnsafe<{ m: number | null }[]>(`SELECT MAX(id) AS m FROM \`${tabela}\``);
+        if (m?.m != null) await db.$executeRawUnsafe(`ALTER TABLE \`${tabela}\` AUTO_INCREMENT = ${Number(m.m) + 1}`);
+      }
+    } catch (err) {
+      throw new AjusteIdsFalhou(contagens, err);
     }
   }
   return contagens;
@@ -122,11 +142,26 @@ export async function copiaNaPartida(config: Config, db: Db, log: Pick<Console, 
   const antigo = path.join(config.DATA_DIR, 'friend-cine.db');
   if (!existsSync(antigo) || (await contarDestino(db)) > 0) return null;
   if (config.DB_DRIVER === 'mysql') {
-    log.warn(`Há um banco antigo em ${antigo} e o MySQL está vazio: rode "npm run db:copiar" para trazer os dados.`);
+    // o fcine.db existe se o app já rodou em SQLite depois da atualização: o que mudou desde então está nele
+    const novo = existsSync(config.DB_FILE)
+      ? ` Atenção: ${antigo} é de antes da atualização; o que mudou depois está em ${config.DB_FILE}, que o db:copiar não copia.`
+      : '';
+    log.warn(
+      `Há um banco antigo em ${antigo} e o MySQL está vazio. Para trazer os dados: pare o Friend Cine antes de copiar, rode "npm run db:copiar" e inicie depois.${novo}`,
+    );
     return null;
   }
   log.log(`Copiando o banco antigo ${antigo} para ${config.DB_FILE}...`);
-  const c = await copiarSqliteAntigo(antigo, db);
+  let c: Contagens;
+  try {
+    c = await copiarSqliteAntigo(antigo, db, config.DB_DRIVER);
+  } catch (err) {
+    throw new Error(
+      `Cópia automática de ${antigo} falhou; nada foi gravado e o antigo está intacto: ${(err as Error).message}\n` +
+        `Para subir: corrija ou renomeie ${antigo} (sem ele o Friend Cine começa com um banco vazio), ou use outro banco com DB_DRIVER no .env.`,
+      { cause: err },
+    );
+  }
   log.log(`Cópia concluída:\n${formatarContagens(c)}`);
   return c;
 }

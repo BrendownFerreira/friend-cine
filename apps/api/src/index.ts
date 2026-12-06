@@ -13,7 +13,11 @@ mkdirSync(config.DATA_DIR, { recursive: true });
 await migrar(config);
 const db = await createDb(config);
 // antes do scanner e do HTTP: quem atualiza do banco antigo (friend-cine.db) chega com os dados já copiados
-await copiaNaPartida(config, db);
+await copiaNaPartida(config, db).catch(async (err: unknown) => {
+  console.error((err as Error).message);
+  await db.$disconnect();
+  process.exit(1);
+});
 // apps/api/{src,dist} → apps/web/build
 const webBuild = fileURLToPath(new URL('../../web/build', import.meta.url));
 const webDir = existsSync(webBuild) ? webBuild : undefined; // sem build do SPA, só a API responde

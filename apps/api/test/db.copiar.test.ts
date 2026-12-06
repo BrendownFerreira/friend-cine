@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
@@ -8,6 +9,7 @@ import type { Db } from '../src/db/index.js';
 import { AppError } from '../src/errors.js';
 import { novoBancoTeste } from './db.helpers.js';
 
+const sha256 = (f: string) => createHash('sha256').update(readFileSync(f)).digest('hex');
 const FIXTURE = new URL('./fixtures/sqlite-antigo/', import.meta.url);
 const T1 = '2025-03-04T05:06:07.890Z';
 const T2 = '2025-11-12T13:14:15.160Z';
@@ -82,8 +84,21 @@ const ids = async (db: Db) => ({
 
 describe('cópia do SQLite antigo', () => {
   it('cópia: leva títulos, gêneros, temporadas, episódios, fontes, versões, faixas, jobs e atividade com os mesmos ids', async () => {
-    const { db } = await destino();
-    await copiarSqliteAntigo(sqliteAntigo().arquivo, db);
+    const { db, config } = await destino();
+    const { arquivo } = sqliteAntigo();
+    const antes = sha256(arquivo);
+    await copiarSqliteAntigo(arquivo, db, config.DB_DRIVER);
+    // a origem é só lida: os bytes do arquivo antigo não mudam
+    expect(sha256(arquivo)).toBe(antes);
+    if (config.DB_DRIVER === 'mysql') {
+      // o contador do AUTO_INCREMENT fica acima do maior id copiado (no SQLite o sqlite_sequence acompanha sozinho;
+      // lá vale a checagem dos ids novos logo abaixo)
+      const ai = await db.$queryRaw<{ t: string; ai: bigint | number | null }[]>`
+        SELECT table_name AS t, auto_increment AS ai FROM information_schema.tables WHERE table_schema = database()`;
+      const contador = Object.fromEntries(ai.map((r) => [r.t, Number(r.ai)]));
+      const maiores = { titles: 7, seasons: 4, episodes: 9, playables: 6, sources: 12, versions: 22, audio_tracks: 31, subtitle_tracks: 41, jobs: 52, activity: 61 };
+      for (const [t, m] of Object.entries(maiores)) expect(contador[t], t).toBeGreaterThan(m);
+    }
     expect(await ids(db)).toEqual({
       titles: [3, 7], seasons: [4], episodes: [9], playables: [5, 6], sources: [11, 12], versions: [21, 22],
       audio_tracks: [31], subtitle_tracks: [41], jobs: [51, 52], activity: [61],
@@ -105,47 +120,48 @@ describe('cópia do SQLite antigo', () => {
   }, 30_000);
 
   it('cópia: contagens de origem e destino batem por tabela', async () => {
-    const { db } = await destino();
-    const c = await copiarSqliteAntigo(sqliteAntigo().arquivo, db);
+    const { db, config } = await destino();
+    const c = await copiarSqliteAntigo(sqliteAntigo().arquivo, db, config.DB_DRIVER);
     const esperado = { titles: 2, title_genres: 2, seasons: 1, episodes: 1, playables: 2, sources: 2, versions: 2, audio_tracks: 1, subtitle_tracks: 1, jobs: 2, activity: 1 };
     expect(c).toEqual(Object.fromEntries(Object.entries(esperado).map(([k, n]) => [k, { origem: n, destino: n }])));
     expect(await contar(db)).toEqual(esperado);
   }, 30_000);
 
   it('cópia: destino com dados → recusa e não grava nada', async () => {
-    const { db } = await destino();
-    await db.title.create({ data: { kind: 'movie', name: 'Já aqui', nameFold: 'ja aqui', ...ts } });
+    const { db, config } = await destino();
+    // só uma linha de atividade (nenhum título): uma guarda que olhasse só `titles` deixaria passar
+    await db.activity.create({ data: { at: new Date(T1), actor: 'Bruno', entity: 'room', action: 'create', summary: 'Sala', ...ts } });
     await entrada(db);
-    const err = await copiarSqliteAntigo(sqliteAntigo().arquivo, db).catch((e: unknown) => e);
+    const err = await copiarSqliteAntigo(sqliteAntigo().arquivo, db, config.DB_DRIVER).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(AppError);
     expect(err).toMatchObject({ code: 'CONFLICT', status: 409 });
-    expect(await contar(db)).toEqual({ ...VAZIO, titles: 1 });
+    expect(await contar(db)).toEqual({ ...VAZIO, activity: 1 });
     expect(await db.incomingFile.count()).toBe(1);
   }, 30_000);
 
   it('cópia: falha no meio → destino continua vazio', async () => {
-    const { db } = await destino();
+    const { db, config } = await destino();
     await entrada(db);
     // faixa de legenda de uma fonte que não existe: o antigo aceita com as chaves desligadas, o novo recusa no
     // penúltimo passo, depois de títulos, fontes e versões já gravados na transação
     const { arquivo } = sqliteAntigo(`PRAGMA foreign_keys = OFF;
       INSERT INTO subtitle_tracks (id,source_id,stream_index,language,created_at,updated_at) VALUES (42,999,4,'spa','${T1}','${T1}');`);
-    await expect(copiarSqliteAntigo(arquivo, db)).rejects.toThrow();
+    await expect(copiarSqliteAntigo(arquivo, db, config.DB_DRIVER)).rejects.toThrow();
     expect(await contar(db)).toEqual(VAZIO);
     expect(await db.incomingFile.count()).toBe(1);
   }, 30_000);
 
   it('cópia: incoming_files não é copiada e é esvaziada', async () => {
-    const { db } = await destino();
+    const { db, config } = await destino();
     await entrada(db);
-    const c = await copiarSqliteAntigo(sqliteAntigo().arquivo, db);
+    const c = await copiarSqliteAntigo(sqliteAntigo().arquivo, db, config.DB_DRIVER);
     expect(c).not.toHaveProperty('incoming_files');
     expect(await db.incomingFile.count()).toBe(0);
   }, 30_000);
 
   it('cópia: name_fold preenchido e datas ISO viram DateTime iguais', async () => {
-    const { db } = await destino();
-    await copiarSqliteAntigo(sqliteAntigo().arquivo, db);
+    const { db, config } = await destino();
+    await copiarSqliteAntigo(sqliteAntigo().arquivo, db, config.DB_DRIVER);
     const t = await db.title.findUniqueOrThrow({ where: { id: 3 } });
     expect(t).toMatchObject({ name: 'Ação Final', nameFold: 'acao final', originalNameFold: 'final action' });
     expect(t.createdAt.toISOString()).toBe(T1);
@@ -164,7 +180,7 @@ describe('cópia do SQLite antigo', () => {
     if (config.DB_DRIVER === 'mysql') {
       // no MySQL a partida só avisa: a cópia é pelo comando
       expect(c).toBeNull();
-      expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('npm run db:copiar'));
+      expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('pare o Friend Cine antes de copiar'));
       expect(await contar(db)).toEqual(VAZIO);
       return;
     }
@@ -176,5 +192,37 @@ describe('cópia do SQLite antigo', () => {
     // sem o antigo: nada a fazer
     const vazio = await destino();
     expect(await copiaNaPartida({ ...vazio.config, DATA_DIR: path.join(pasta, 'nada') }, vazio.db, log)).toBeNull();
+  }, 30_000);
+
+  it('partida no MySQL: só avisa, manda parar o Friend Cine e cita o fcine.db quando ele existe', async () => {
+    const { db, config } = await destino();
+    const { pasta } = sqliteAntigo();
+    const mysql = { ...config, DB_DRIVER: 'mysql' as const, DATA_DIR: pasta, DB_FILE: path.join(pasta, 'fcine.db') };
+    const log = { log: vi.fn(), warn: vi.fn() };
+    expect(await copiaNaPartida(mysql, db, log)).toBeNull();
+    expect(log.warn).toHaveBeenLastCalledWith(expect.stringContaining('pare o Friend Cine antes de copiar, rode "npm run db:copiar" e inicie depois'));
+    expect(log.warn).toHaveBeenLastCalledWith(expect.not.stringContaining('antes da atualização'));
+    // já rodou em SQLite depois da atualização: o friend-cine.db está velho e o db:copiar não leva o fcine.db
+    writeFileSync(mysql.DB_FILE, '');
+    expect(await copiaNaPartida(mysql, db, log)).toBeNull();
+    expect(log.warn).toHaveBeenLastCalledWith(
+      expect.stringContaining(`é de antes da atualização; o que mudou depois está em ${mysql.DB_FILE}, que o db:copiar não copia`),
+    );
+    expect(await contar(db)).toEqual(VAZIO);
+  }, 30_000);
+
+  it('cópia: gêneros que não são JSON → erro cita tabela, id e coluna; na partida, diz o que fazer e nada é gravado', async () => {
+    const { db, config } = await destino();
+    const { arquivo, pasta } = sqliteAntigo(`UPDATE titles SET genres = 'Drama' WHERE id = 3;`);
+    const antes = sha256(arquivo);
+    await expect(copiarSqliteAntigo(arquivo, db, config.DB_DRIVER)).rejects.toThrow('Cópia: titles id 3, coluna genres:');
+    if (config.DB_DRIVER === 'sqlite') {
+      const err = (await copiaNaPartida({ ...config, DATA_DIR: pasta }, db, { log: vi.fn(), warn: vi.fn() }).catch((e: unknown) => e)) as Error;
+      expect(err.message).toContain(`Cópia automática de ${arquivo} falhou; nada foi gravado e o antigo está intacto: Cópia: titles id 3, coluna genres:`);
+      expect(err.message).toContain(`corrija ou renomeie ${arquivo}`);
+      expect(err.message).toContain('DB_DRIVER');
+    }
+    expect(await contar(db)).toEqual(VAZIO);
+    expect(sha256(arquivo)).toBe(antes);
   }, 30_000);
 });

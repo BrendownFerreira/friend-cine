@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config.js';
-import { copiarSqliteAntigo, formatarContagens } from '../src/db/copiar.js';
+import { AjusteIdsFalhou, copiarSqliteAntigo, formatarContagens } from '../src/db/copiar.js';
 import { createDb, semSenha } from '../src/db/index.js';
 import { migrar } from '../src/db/migrar.js';
 
@@ -20,15 +20,20 @@ try {
   const config = loadConfig();
   const origem = argumento ?? path.join(config.DATA_DIR, 'friend-cine.db');
   if (!existsSync(origem)) throw new Error(`banco antigo não encontrado em ${origem}`);
+  console.log('Pare o Friend Cine antes de copiar e inicie depois.');
   console.log(`Copiando ${origem} para o banco ${config.DB_DRIVER} do .env...`);
   await migrar(config);
   const db = await createDb(config);
   try {
-    console.log(`Cópia concluída (incoming_files fica vazia; o scanner a refaz):\n${formatarContagens(await copiarSqliteAntigo(origem, db))}`);
+    const c = await copiarSqliteAntigo(origem, db, config.DB_DRIVER);
+    console.log(`Cópia concluída (incoming_files fica vazia; o scanner a refaz):\n${formatarContagens(c)}`);
   } finally {
     await db.$disconnect();
   }
 } catch (err) {
-  console.error(`Cópia não feita: ${semSenha((err as Error).message ?? String(err), process.env.DB_PASSWORD)}`);
+  const msg = semSenha((err as Error).message ?? String(err), process.env.DB_PASSWORD);
+  // o commit já foi feito: os dados estão no destino, só o contador de ids ficou para trás
+  if (err instanceof AjusteIdsFalhou) console.error(`${formatarContagens(err.contagens)}\n${msg}`);
+  else console.error(`Cópia não feita: ${msg}`);
   process.exitCode = 1;
 }
