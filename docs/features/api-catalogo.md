@@ -1,8 +1,8 @@
 # API do catálogo
 
-Títulos, temporadas, episódios, TMDB, imagens, entrada de arquivos (pasta `importar/` e upload tus) e atividade.
+Títulos (formato, categorias, gêneros, tags e coleções), temporadas, episódios, TMDB, imagens, entrada de arquivos (pasta `importar/` e upload tus) e atividade.
 Contratos em `packages/shared` (`routes`, `UploadMetadataSchema`); desenho em `docs/design/2026-12-05-friend-cine-3-design.md`
-(§6, §7.8, §9, §15); plano em `docs/planos/2026-12-05-api-catalogo.md`.
+(§6, §7.8, §9, §15); plano em `docs/planos/2026-12-05-api-catalogo.md`. A organização do catálogo (categorias, gêneros em árvore, tags, coleções aninhadas, parecidos): [desenho](../design/2026-12-07-organizacao-catalogo-design.md) e [plano](../planos/2026-12-07-organizacao-catalogo.md).
 
 ## Integração
 
@@ -31,17 +31,69 @@ await app.register(catalogPlugin, {
 
 | Rota | Observações |
 |---|---|
-| `GET /api/v1/titles` | filtros `kind`, `genre`, `q` (sem acento e sem caixa), `year`; `sort` name/year/createdAt; `previewUrl` e pôster de reserva |
-| `GET/POST/PATCH/DELETE /api/v1/titles/:id` | `posterPath`/`backdropPath` aceitam caminho do TMDB (`/abc.jpg`) ou `/images/tmdb/<tam>/<arq>`; trocar filme/outro ↔ série/anime com vídeo ou temporada → 409 |
+| `GET /api/v1/titles` | filtros `kind` (`movie`, `series` ou `other`), `category` (slug), `genre` (id; traz também os títulos dos gêneros filhos), `tag` (id), `collection` (id; traz também as descendentes), `q` (sem acento e sem caixa), `year`; `sort` name/year/createdAt; `previewUrl` e pôster de reserva |
+| `GET/POST/PATCH/DELETE /api/v1/titles/:id` | `kind` é o formato: `movie`, `series` ou `other` (só `series` tem temporadas; Anime é categoria). `posterPath`/`backdropPath` aceitam caminho do TMDB (`/abc.jpg`) ou `/images/tmdb/<tam>/<arq>`; trocar filme/outro ↔ série com vídeo ou temporada → 409. O título traz `categories`, `genres`, `tags` e `collections` (com `kind`, `role` e `position`); o detalhe traz também `collectionPaths` (ver "Catálogo organizado") |
+| `GET /api/v1/titles/:id/similar` | até 12 títulos parecidos (ver "Parecidos") |
 | `GET /api/v1/titles/:id/seasons`, `GET /api/v1/seasons/:id/episodes`, `PATCH /api/v1/episodes/:id` | número de episódio repetido → 409 |
 | `DELETE /api/v1/playables/:id`, `DELETE /api/v1/sources/:id` | ver "Apagar" |
-| `GET /api/v1/tmdb/search`, `GET /api/v1/tmdb/:kind/:id` | sem `TMDB_API_TOKEN` nem `TMDB_API_KEY` → 503 `TMDB_UNAVAILABLE` (modo manual) |
+| `GET /api/v1/tmdb/search`, `GET /api/v1/tmdb/:kind/:id` | sem `TMDB_API_TOKEN` nem `TMDB_API_KEY` → 503 `TMDB_UNAVAILABLE` (modo manual). O detalhe traz `collection`, `suggested` (`categoryIds` e `genreIds` já traduzidos para o catálogo) e `keywords` (`tmdbId`, `name`, e `tagId`/`tagName` quando já ligada a uma tag) |
 | `GET /images/*` | serve `DATA_DIR/images`; `tmdb/<tam>/<arq>` ausente é baixado do TMDB uma vez e guardado. Busca/sugestão: o cliente usa `/images/tmdb/w185<posterPath>` |
 | `GET /api/v1/incoming`, `POST /api/v1/incoming/:id/classify`, `DELETE /api/v1/incoming/:id` | descartar apaga o arquivo (senão a varredura o traria de volta) |
 | `/uploads` (tus 1.0) | cabeçalho `x-actor` em **toda** requisição tus (configure `headers` no cliente tus); limite 200 GiB; envio parado expira em 24 h; o cliente web manda `PATCH` de 50 MB (`chunkSize`), porque atrás de túnel ou proxy um pedido com o arquivo inteiro passa do limite de corpo (Cloudflare: 100 MB no plano grátis) e nunca chega ao servidor |
 | `GET /api/v1/activity` | filtros `entity`, `entityId`, `actor` |
 
+### Categorias, gêneros, tags e coleções
+
+| Rota | Observações |
+|---|---|
+| `GET/POST /api/v1/categories`, `PATCH/DELETE /api/v1/categories/:id` | corpo `{ names, position? }`; apagar tira a categoria dos títulos e solta os gêneros presos a ela; a lista é renumerada |
+| `GET/POST /api/v1/genres`, `PATCH/DELETE /api/v1/genres/:id` | `GET` devolve a árvore achatada (`parentId`, `categoryId`, `tmdbGenreId`, `count`), filtro `q`; corpo `{ names, parentId?, categoryId? }`; pôr o gênero dentro dele mesmo ou de um descendente → 409; apagar solta os filhos para a raiz e tira o gênero dos títulos |
+| `GET /api/v1/tags`, `PATCH/DELETE /api/v1/tags/:id` | filtro `q`; cada tag traz `names`, `tmdbKeywordIds` (várias palavras-chave do TMDB) e `count`; `PATCH { names }` substitui todos os nomes; apagar tira a tag dos títulos. Não há `POST`: a tag nasce ao salvar um título |
+| `GET /api/v1/collections` | filtros `q` (nome em qualquer idioma), `kind`, `root=1` (só as que não estão dentro de nenhuma), paginação |
+| `POST /api/v1/collections`, `PATCH/DELETE /api/v1/collections/:id`, `GET /api/v1/collections/:id` | ver "Coleções aninhadas" |
+| `POST /api/v1/collections/tmdb-fill` | percorre os filmes com `tmdbId`, cria as coleções do TMDB e põe os títulos nelas (respeita as recusas); devolve `added` e as coleções tocadas |
+
+`names` é um objeto por idioma (`{ "pt-BR": "Ação", "en": "Action" }`, ao menos um); `PATCH` troca o objeto inteiro e nome repetido no mesmo idioma (sem acento e sem caixa) → 409. O nome mostrado (`name`) é o pt-BR, senão o en, senão o primeiro. Categoria, gênero e tag aceitam até 100 caracteres por nome; coleção, até 255.
+
+Ao criar ou salvar um título, os campos de classificação aceitam:
+
+| Campo | Formas aceitas |
+|---|---|
+| `categories` | ids; id inexistente → 404 |
+| `genres` | ids ou `{ name }` (nome novo cria o gênero em pt-BR) |
+| `tags` | `{ id }`, `{ name }` (acha a tag pelo nome em qualquer idioma, senão cria em pt-BR) ou `{ tmdbKeywordId, name }` (usa a tag já ligada àquela palavra-chave, senão acha ou cria pelo nome em `en` e liga a palavra-chave) |
+| `collections` | `{ id, role? }`, `{ name, kind? }` (cria ao salvar, com a imagem do título; se o nome pt-BR já existe, usa a existente) ou `{ tmdbId, name, posterPath, backdropPath }` (coleção do TMDB) |
+
+Tirar a última tag de um título não a apaga: ela fica, com os nomes e as palavras-chave, e continua em `GET /tags` com `count: 0`; só some das sugestões das telas (filtro do catálogo e editor oferecem as tags com título). Quem apaga tag é o dono, por `DELETE /api/v1/tags/:id`.
+
 Toda rota que muda estado exige `x-actor` e grava `activity` na mesma transação.
+
+## Catálogo organizado
+
+Cada título tem um **formato** (`kind`: `movie`, `series`, `other`) e se organiza em quatro eixos, todos com nomes por idioma:
+
+| Eixo | Forma | Observações |
+|---|---|---|
+| Categoria | lista plana, em ordem (`position`) | semente: Anime, Documentário, Infantil, Reality, Talk show, Novela e Stand-up |
+| Gênero | árvore (`parentId`); pode ficar preso a uma categoria (`categoryId`) | filtrar por um gênero traz os dos filhos; `tmdbGenreId` liga ao gênero do TMDB |
+| Tag | solta, com nomes por idioma e várias palavras-chave do TMDB (`tmdbKeywordIds`) | digitar o nome em outro idioma cai na mesma tag |
+| Coleção | árvore (uma coleção contém títulos e coleções filhas, e pode ter vários pais) | ver abaixo |
+
+O TMDB sugere categorias e gêneros (`suggested` em `tmdbDetails`): "Action & Adventure" vira Ação e Aventura, `Kids` vira a categoria Infantil, `Documentary` vira Documentário. A migração `0004` leva os dados que já existiam para este modelo e grava a semente.
+
+### Coleções aninhadas
+
+- `kind`: `universe`, `franchise`, `saga`, `theme`, `studio` (decide o visual da página). `PATCH { kind }` troca.
+- Cada item da coleção é um título ou uma coleção filha, com `role` (`main`, `prequel`, `sequel`, `spinoff`, `special`, `crossover`, `related`) e `position`. `PATCH { items: [{ titleId } | { collectionId }, { role? }] }` **substitui** os itens, na ordem; item repetido → 400, inexistente → 404.
+- Pôr uma coleção dentro dela mesma ou de uma neta fecha um ciclo: 409, e nada é gravado.
+- `GET /collections/:id` devolve a coleção, os `parents` e os `items` em ordem (`type: 'title'` ou `'collection'`). `posterFromTitleId` e `backdropFromTitleId` copiam a imagem de um título da coleção (ou de uma coleção de dentro dela).
+- Apagar a coleção solta as filhas (sem outro pai, aparecem como raiz) e fecha o buraco na ordem dos pais; os títulos ficam.
+- `collectionPaths` no detalhe do título dá os caminhos da raiz até cada coleção direta (a trilha "Marvel › Homem-Aranha"); no máximo 20 caminhos de 10 níveis, o resto é cortado.
+- Título que sai de uma coleção do TMDB vira recusa, e o `tmdb-fill` não o põe de volta.
+
+### Parecidos
+
+`GET /titles/:id/similar` pontua cada outro título: categoria em comum vale 1 ponto, gênero em comum 1, tag em comum 2 (por item em comum). Ordem: mais pontos, depois ano mais próximo, depois nome. Sem nenhum ponto, devolve os mais novos do mesmo formato. Máximo de 12. Só os títulos de **franquia** e **saga** do título (e das franquias e sagas irmãs sob o mesmo pai, com as descendentes delas) ficam de fora; universo, tema e estúdio não excluem ninguém. A conta é feita em memória sobre o catálogo inteiro (atalho assumido, ver Pendências).
 
 ## Fluxos
 
@@ -81,12 +133,12 @@ ocupada), o arquivo vira item de entrada em vez de se perder.
 - Classificar dois arquivos ao mesmo tempo na mesma temporada nova: no MariaDB o segundo esbarra na unicidade da temporada
   (`P2002`) ou num deadlock (`P2034`); a transação inteira é repetida uma vez (já enxerga a temporada criada) e, se falhar de
   novo, vira 409 "tente de novo". O descarte converte `P2034` no mesmo 409.
-- Nome e nome original do título vão até 255 caracteres e cada gênero até 100 (schemas do `packages/shared`): acima disso, 400
+- Nome e nome original do título vão até 255 caracteres e cada nome de categoria, gênero ou tag até 100 (schemas do `packages/shared`): acima disso, 400
   nos dois bancos, em vez de 500 no MariaDB.
 
 ## Testes
 
-`apps/api/test/catalog/`: `titles`, `activity`, `paths`, `delete`, `tmdb`, `images`, `scanner`, `incoming`, `uploads`
+`apps/api/test/catalog/`: `titles`, `categorias-generos`, `tags`, `tags-colecoes-banco`, `collections`, `colecoes-aninhadas`, `similar`, `activity`, `paths`, `delete`, `tmdb`, `images`, `scanner`, `incoming`, `uploads`
 (tus falado de verdade num servidor em porta aleatória). Rodam em SQLite; `npm run test:mysql` repete a suíte da API no MariaDB.
 
 ## Pendências
@@ -96,6 +148,7 @@ ocupada), o arquivo vira item de entrada em vez de se perder.
 - Parser: `Show S2 - 2019` vira episódio 2019 (com a coordenação).
 - Se o registro do fim de um upload tus falhar (raro: o próprio desvio para a entrada falhou), `incoming/<id>` fica sem linha
   e a expiração do tus não o limpa (upload completo). Falta registrar na inicialização os arquivos de `incoming/` sem linha.
+- `getSimilar` lê o catálogo inteiro em memória; `listTags`, `listCollections` e `fillCollectionsFromTmdb` também leem tudo (atalhos marcados no código): trocar por SQL agregado se passar de alguns milhares.
 - `listTitles` faz uma consulta e dois `stat` por título (até 200 por página); trocar por uma consulta com `ROW_NUMBER()`
   se pesar.
 - A mídia aceita `sources.path` absoluto; `returnSourceToIncoming` só devolve caminhos relativos a `DATA_DIR`. Importa só se a

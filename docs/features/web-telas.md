@@ -15,6 +15,11 @@ flowchart LR
   L -->|"Entrar"| S
   T -->|"Editar"| E["Editor /titulo/id/editar"]
   I["Entrada /entrada"] -->|"classificar"| T
+  C -->|"Coleções"| K["Coleções /colecoes"]
+  K -->|"coleção"| P["Coleção /colecao/id"]
+  T -->|"trilha"| P
+  P -->|"título"| T
+  G["Classificação /classificacao"] -.->|"nomes que o editor usa"| E
 ```
 
 ## Sequência do player e da sincronia
@@ -47,47 +52,69 @@ sequenceDiagram
 ## Início (`/`)
 
 - Problema: achar o que ver e quem já está assistindo, como num streaming.
-- Requisitos: destaque com fundo do título e ação direta; "Salas abertas agora" (ou um convite para abrir uma, quando não há nenhuma); trilhos horizontais "Adicionados recentemente", um por tipo (Filmes, Séries, Animes, Outros vídeos) e os quatro gêneros com mais títulos, cada um com "Ver tudo" para o Catálogo já filtrado. Trilho com menos de 3 títulos não aparece. No mouse, setas nas bordas passam uma página de cartazes; teclado e controle andam pelos cartões.
+- Requisitos: destaque com fundo do título e ação direta; "Salas abertas agora" (ou um convite para abrir uma, quando não há nenhuma); trilhos horizontais: "Adicionados recentemente" (seguido do trilho "Coleções", com "Ver tudo" em `/colecoes`, quando há coleções), um por categoria com título (na ordem das categorias, com o nome que o dono deu), um por formato (Filmes, Séries, Outros vídeos) e os quatro gêneros com mais títulos, cada um com "Ver tudo" para o Catálogo já filtrado. Trilho de formato ou de gênero com menos de 3 títulos não aparece. No mouse, setas nas bordas passam uma página de cartazes; teclado e controle andam pelos cartões.
 - Estados: esqueleto do destaque e de um trilho; vazio com ida à Entrada; erro com tentar de novo.
-- Rotas da API: `listTitles` (200 mais novos), `getTitle` (destaque), `listRooms`.
+- Rotas da API: `listTitles` (200 mais novos), `getTitle` (destaque), `listRooms`, `listCategories`, `listCollections`.
 
 ## Catálogo (`/catalogo`)
 
 - Problema: procurar no acervo inteiro.
-- Requisitos: grade de cartões em ordem alfabética, com rolagem infinita e prévia em vídeo ao segurar ou passar o mouse (desligada com movimento reduzido); busca e filtros por tipo, gênero e ano, guardados na URL (`?tipo=&genero=&ano=&q=`), os mesmos que o "Ver tudo" dos trilhos usa.
+- Requisitos: grade de cartões em ordem alfabética, com rolagem infinita e prévia em vídeo ao segurar ou passar o mouse (desligada com movimento reduzido); busca e filtros por formato (Tudo, Filmes, Séries, Outros), categoria, gênero, etiqueta (a tag) e ano, guardados na URL (`?tipo=&categoria=&genero=&tag=&ano=&q=`), os mesmos que o "Ver tudo" dos trilhos e os links do título usam. `categoria` é o slug; `genero` e `tag` são ids. Trocar a categoria solta o gênero preso a outra. Gênero e etiqueta só oferecem os que têm título (o escolhido fica mesmo vazio); o gênero mostra o caminho pelos pais ("Fantasia › Isekai") e filtra também os filhos.
 - Estados: esqueleto da grade; vazio ("nada com esses filtros" com limpar filtros); erro com tentar de novo.
 - Acessibilidade: cartões são links com nome; filtros em lista própria navegável por setas; foco visível.
 - Critérios: filtrar atualiza a URL e a grade; abrir cartão leva ao título; voltar devolve a lista e a rolagem.
-- Rotas da API: `listTitles`.
+- Rotas da API: `listTitles`, `listCategories`, `listGenres`, `listTags`.
 
 ## Título (`/titulo/[id]`)
 
 - Problema: decidir e começar a assistir junto.
-- Requisitos: fundo grande com degradê, pôster, nome, ano, tipo, gêneros, duração, sinopse; filme: "Assistir junto" e estado das versões; série e anime: seletor de temporada, episódios com imagem, número, nome, duração e estado (Pronto, Em preparo, Sem versão) e "Assistir junto" por episódio; link "Editar". Elenco não existe no contrato (ver Pendências).
+- Requisitos: fundo grande com degradê, pôster, nome, ano, formato, duração, sinopse; trilha de coleções ("Marvel › Homem-Aranha", um caminho por coleção direta, cada nível um link para `/colecao/id`); categorias, gêneros e etiquetas como links para o Catálogo já filtrado; filme ou outro vídeo: "Assistir junto" e estado das versões; série: seletor de temporada, episódios com imagem, número, nome, duração e estado (Pronto, Em preparo, Sem versão) e "Assistir junto" por episódio; link "Editar". Abaixo, um trilho por coleção direta ("Ver tudo" leva à coleção) e o trilho "Parecidos" (`getSimilar`; sem parecidos, não aparece). Elenco não existe no contrato (ver Pendências).
 - Estados: esqueleto; 404 "Título não encontrado" com volta ao catálogo; episódio sem versão com botão desabilitado e o porquê.
 - Acessibilidade: diálogo modal com foco inicial no nome, Esc cancela, foco volta a quem abriu.
 - Critérios: trocar temporada recarrega episódios; criar sala navega para `/sala/{id}`.
-- Rotas da API: `getTitle`, `listSeasons`, `listEpisodes`, `getPlayable`, `createRoom`.
+- Rotas da API: `getTitle`, `getSimilar`, `getCollection`, `listSeasons`, `listEpisodes`, `getPlayable`, `createRoom`.
 
 ## Editor (`/titulo/[id]/editar`)
 
 - Problema: o dono corrige metadados e cuida de versões e faixas.
 - Requisitos: dados do título com busca TMDB (`tmdbSearch`, `tmdbDetails`); versões e vagas; áudios e legendas com padrão e rótulos; fontes (informação e remoção, com confirmação); envio do arquivo próprio e troca do original por tus.
+- Classificação do título (`MetadataForm`): Formato em pílulas (Filme, Série, Outro; só `series` tem temporadas, Anime é categoria); Categorias (só as que existem, sem criar), Gêneros (sugere os que cabem nas categorias marcadas, com o caminho pelos pais; nome novo cria o gênero em pt-BR), Tags (palavras soltas; sugere as que têm título e as ligadas às palavras-chave do TMDB do título) e Coleções (cada uma com o papel do título nela: principal, prequel, sequência, spin-off, especial, crossover, relacionado; a coleção do TMDB aparece como sugestão). Ao escolher um resultado do TMDB, categorias e gêneros vêm da tradução do servidor (`suggested`), a coleção do TMDB entra, e as palavras-chave aparecem num grupo "Do TMDB" para adicionar uma a uma ou todas.
 - Faixas: `LanguageSelect` (lista curta, o código atual se estiver fora dela e "Outro…" para digitar) em cada áudio e legenda; salva na hora e preenche o rótulo só se vazio. `SubtitleUpload` (botão "Enviar legenda": `.srt`/`.vtt`, idioma, rótulo que acompanha o idioma até ser editado, arquivo de destino só se houver arquivo próprio; UTF-8 e, se falhar, windows-1252). `SubtitleTracks` mostra o chip "Enviada" e o botão Apagar (com `Confirm`) nas legendas enviadas.
 - Fontes (`SourcesInfo`): botão "Refazer miniaturas e prévia" por arquivo; desabilitado como "Na fila…" com job ativo e ausente enquanto o arquivo não tem largura e altura (a mesma condição do 409 da API).
 - Estados: salvando por campo, erro junto ao controle, confirmação antes de remover.
 - Acessibilidade: `Confirm` com foco em Cancelar; botões de ícone com rótulo.
 - Critérios: salvar muda o título; remover fonte pede confirmação; padrão de áudio e de legenda são exclusivos.
-- Rotas da API: `getTitle`, `updateTitle`, `getPlayable`, `updateAudioTrack`, `updateSubtitleTrack`, `addSubtitle`, `deleteSubtitleTrack`, `refreshThumbnails`, `deleteSource`, `tmdbSearch`, `tmdbDetails`; envio em `UPLOAD_PATH` (tus).
+- Rotas da API: `getTitle`, `updateTitle`, `listCategories`, `listGenres`, `listTags`, `listCollections`, `getPlayable`, `updateAudioTrack`, `updateSubtitleTrack`, `addSubtitle`, `deleteSubtitleTrack`, `refreshThumbnails`, `deleteSource`, `tmdbSearch`, `tmdbDetails`; envio em `UPLOAD_PATH` (tus).
 
 ## Entrada (`/entrada`)
 
 - Problema: classificar arquivos novos sem digitar tudo.
-- Requisitos: área de soltar e botão "Escolher arquivos" (vários); lista de pendentes com sugestão (tipo, nome, ano, temporada, episódio, TMDB); a sugestão que casa com título existente já vem apontando para ele; seleção e classificação em lote; descartar; lista de envios com progresso, velocidade e pausa.
+- Requisitos: área de soltar e botão "Escolher arquivos" (vários); lista de pendentes com sugestão (formato, nome, ano, temporada, episódio, TMDB); a sugestão que casa com título existente já vem apontando para ele; seleção e classificação em lote; descartar; lista de envios com progresso, velocidade e pausa.
 - Estados: vazio ("nada pendente"), erro de carga, linha ocupada ou com erro (`role="alert"`).
 - Acessibilidade: campos agrupados em `fieldset` com legenda; checkbox com nome do arquivo.
 - Critérios: nunca mostra caminho de disco; classificar envia `titleId` ou `newTitle`, nunca os dois.
 - Rotas da API: `listIncoming`, `classifyIncoming`, `discardIncoming`, `listTitles`; envio tus.
+
+## Coleções (`/colecoes`)
+
+- Problema: ver e criar as coleções do acervo.
+- Requisitos: só as coleções de topo (`listCollections` com `root=1`), agrupadas por tipo (Universos, Franquias, Sagas, Coleções temáticas, Estúdios), cada uma um cartão com a imagem e a contagem; "Nova coleção" (nome em pt-BR e o tipo em pílulas) e "Buscar coleções no TMDB" (`fillCollectionsFromTmdb`, mostra quantos títulos entraram).
+- Estados: esqueleto; vazio; erro com tentar de novo.
+- Rotas da API: `listCollections`, `createCollection`, `fillCollectionsFromTmdb`.
+
+## Coleção (`/colecao/[id]`)
+
+- Problema: assistir uma coleção na ordem certa e organizá-la.
+- Requisitos: o visual segue o tipo. Universo e estúdio mostram um trilho por coleção filha (e "Outros títulos" ou "Títulos" para os itens soltos); franquia e saga mostram os títulos numa lista numerada, com o papel de cada um e a troca "Ordem da história" / "Ordem de lançamento"; tema mostra uma grade. Trilha "Onde esta coleção está" com os pais. Edição na própria página: nome (pt-BR) e tipo, itens (buscar título ou coleção para pôr, tirar, reordenar e escolher o papel), imagem (de um título da coleção) e apagar (as filhas ficam).
+- Estados: esqueleto; coleção inexistente; vazia; erro. Pôr uma coleção dentro dela mesma ou de uma neta mostra o 409 da API.
+- Rotas da API: `getCollection`, `updateCollection`, `deleteCollection`, `listTitles` (`collection`), `listCollections`.
+
+## Classificação (`/classificacao`)
+
+- Problema: o dono cuida dos nomes que os títulos usam para se organizar.
+- Requisitos: três abas (Categorias, Gêneros, Tags) com setas, Home e End. Categorias: criar, renomear, subir, descer e apagar. Gêneros: árvore com filhos e categoria; criar (também "Novo filho"), editar (nomes, pai e categoria) e apagar (os filhos sobem para a raiz). Tags: lista filtrável com a contagem de títulos, renomear e apagar (a tag sem título continua até o dono apagá-la). Todo nome tem pt-BR e en (`names`); a tela mostra o pt-BR e, sem ele, o en.
+- Estados: esqueleto; vazio; erro com tentar de novo; `Confirm` antes de apagar, dizendo em quantos títulos ela está.
+- Rotas da API: `listCategories`, `createCategory`, `updateCategory`, `deleteCategory`, `listGenres`, `createGenre`, `updateGenre`, `deleteGenre`, `listTags`, `updateTag`, `deleteTag`.
 
 ## Fila (`/fila`)
 
