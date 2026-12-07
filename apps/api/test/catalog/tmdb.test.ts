@@ -65,6 +65,18 @@ describe('tmdb', () => {
     expect((await app.inject('/api/v1/tmdb/movie/1')).json().keywords[0]).toMatchObject({ tagId: tag.id, tagName: 'Distopia' });
   });
 
+  it('sugere categorias e gêneros do catálogo por ids; id do TMDB sem gênero no catálogo não sugere nem cria', async () => {
+    const f = vi.fn(async () => json({ ...movie, original_language: 'ja', genres: [{ id: 16, name: 'Animação' }, { id: 10759, name: 'Ação e Aventura' }, { id: 10770, name: 'Cinema TV' }] }));
+    const { app } = await make(f as never, 'k3y');
+    const antes = await openDb!.genre.count();
+    const d = (await app.inject('/api/v1/tmdb/movie/1')).json();
+    const bySlug = async (slugs: string[]) => (await openDb!.genre.findMany({ where: { slug: { in: slugs } } })).map((g) => g.id).sort();
+    const anime = await openDb!.category.findUniqueOrThrow({ where: { slug: 'anime' } });
+    expect(d.suggested.categoryIds).toEqual([anime.id]);
+    expect([...d.suggested.genreIds].sort()).toEqual(await bySlug(['animacao', 'acao', 'aventura']));
+    expect(await openDb!.genre.count()).toBe(antes);
+  });
+
   it('descarta item fora do contrato, corpo nulo vira lista vazia e runtime 0 vira null', async () => {
     const f = vi.fn(async (u: URL) =>
       String(u).includes('/search/') ? json({ results: [null, { ...movie, id: undefined }, { ...movie, id: 1.5 }, movie] })

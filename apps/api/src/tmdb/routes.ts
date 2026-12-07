@@ -1,4 +1,4 @@
-import { routes } from '@friend-cine/shared';
+import { routes, suggestFromTmdb } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { pickName } from '../catalog/labels.js';
@@ -14,8 +14,16 @@ export function tmdbRoutes(app: FastifyInstance, tmdb: TmdbClient): void {
   const d = routes.tmdbDetails;
   typed.get(d.path, { schema: { params: d.params, response: { 200: d.response } } }, async (req) => {
     const det = await tmdb.details(req.params.kind, req.params.id);
-    // shortcut: sem sugestão de categorias e gêneros por enquanto; chega com a tradução dos gêneros do TMDB
-    const suggested = { categoryIds: [], genreIds: [] };
+    const { genreSlugs, categorySlugs } = suggestFromTmdb(det.genres.map((g) => g.tmdbId), det.originalLanguage);
+    // gênero do catálogo por id do TMDB ou por slug da semente; sem par no catálogo, não sugere (e não cria)
+    const [genres, categories] = await Promise.all([
+      app.db.genre.findMany({
+        where: { OR: [{ tmdbGenreId: { in: det.genres.map((g) => g.tmdbId) } }, { slug: { in: genreSlugs } }] },
+        select: { id: true },
+      }),
+      app.db.category.findMany({ where: { slug: { in: categorySlugs } }, select: { id: true } }),
+    ]);
+    const suggested = { categoryIds: categories.map((c) => c.id), genreIds: genres.map((g) => g.id) };
     if (!det.keywords.length) return { ...det, suggested };
     const known = await app.db.tagTmdbKeyword.findMany({
       where: { tmdbKeywordId: { in: det.keywords.map((k) => k.tmdbId) } }, select: { tmdbKeywordId: true, tag: { select: { id: true, names: NAMES } } },
