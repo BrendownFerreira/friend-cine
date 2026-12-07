@@ -146,6 +146,16 @@
     }
   });
 
+  // o autofocus não vale quando o pedido aparece depois do getRoom (o afterNavigate do layout leva o foco a #conteudo)
+  let passInput = $state<HTMLInputElement>();
+  $effect(() => {
+    if (askPassword === null || !passInput) return;
+    void askPassword; // de novo a cada aviso ("Senha errada")
+    void tick().then(() => {
+      if (!document.querySelector('dialog[open]')) passInput?.focus();
+    });
+  });
+
   function submitPassword(e: SubmitEvent) {
     e.preventDefault();
     if (!room) return;
@@ -216,7 +226,7 @@
       <p class="what">{room.name}</p>
       <label for="sala-pass">Senha</label>
       <!-- svelte-ignore a11y_autofocus -->
-      <input id="sala-pass" bind:value={typed} inputmode="numeric" maxlength="6" autocomplete="off" autofocus aria-invalid={askPassword ? 'true' : undefined} aria-describedby={askPassword ? 'sala-pass-error' : undefined} />
+      <input id="sala-pass" bind:this={passInput} bind:value={typed} inputmode="numeric" maxlength="6" autocomplete="off" autofocus aria-invalid={askPassword ? 'true' : undefined} aria-describedby={askPassword ? 'sala-pass-error' : undefined} />
       {#if askPassword}<p id="sala-pass-error" class="bad" role="alert">{askPassword}</p>{/if}
       <div class="actions">
         <Button variant="ghost" href="/salas">Ver salas abertas</Button>

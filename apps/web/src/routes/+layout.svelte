@@ -65,7 +65,8 @@
     if (!firstNickname || !$nickname) return;
     firstNickname = false;
     await tick();
-    document.getElementById('conteudo')?.focus({ preventScroll: true });
+    // um campo com autofocus na página (ex.: o pedido de senha da sala) tem preferência
+    (document.querySelector<HTMLElement>('#conteudo [autofocus]') ?? document.getElementById('conteudo'))?.focus({ preventScroll: true });
   }
   function closeMenu() {
     menuOpen = null;

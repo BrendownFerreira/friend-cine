@@ -55,7 +55,7 @@
   <label for="share-link">Link</label>
   <input id="share-link" value={link} readonly onfocus={(e) => e.currentTarget.select()} />
   {#if password}
-    <label class="check"><input type="checkbox" bind:checked={withPassword} /> Enviar com a senha</label>
+    <label class="check"><input type="checkbox" bind:checked={withPassword} onchange={() => (status = '')} /> Enviar com a senha</label>
     {#if !withPassword}<p class="hint">Quem receber vai digitar a senha.</p>{/if}
   {/if}
   <p class="status" role="status">{status}</p>
