@@ -248,7 +248,7 @@ describe('handlers simulados', () => {
     await ok('updateCollection', { params: { id: mae }, body: { items: [{ collectionId: neta }] } });
     const r = await call('updateCollection', { params: { id: neta }, body: { items: [{ titleId: 1 }, { collectionId: avo, role: 'related' }] } });
     expect(r.status).toBe(409);
-    expect((r.data as { error: { message: string } }).error.message).toMatch(/dentro dela mesma/);
+    expect((r.data as { error: { message: string } }).error.message).toBe('Uma coleção não pode ficar dentro dela mesma');
     // a recusa não grava nada pela metade: o título 1 não entrou na neta
     expect(((await ok('getCollection', { params: { id: neta } })) as never as { items: unknown[] }).items).toEqual([]);
   });

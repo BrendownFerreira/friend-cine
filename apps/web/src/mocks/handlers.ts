@@ -389,7 +389,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
         return { titleId: i.titleId, role };
       }
       collectionOf(i.collectionId);
-      if (descendants(i.collectionId).has(col.id)) throw new Fail('CONFLICT', 'Uma coleção não pode ficar dentro dela mesma nem de uma filha', 409);
+      if (descendants(i.collectionId).has(col.id)) throw new Fail('CONFLICT', 'Uma coleção não pode ficar dentro dela mesma', 409);
       return { collectionId: i.collectionId, role };
     });
     const poster = c.body.posterFromTitleId ? titleOf(c.body.posterFromTitleId) : null;

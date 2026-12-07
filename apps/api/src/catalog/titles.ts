@@ -7,7 +7,9 @@ import { recordActivity } from '../activity.js';
 import { requireActor } from '../actor.js';
 import { AppError } from '../errors.js';
 import { isForeignKeyViolation, isUniqueViolation, isWriteConflict, orConflict } from './conflict.js';
-import { findOrCreateTmdbCollection, setTitleCollections, type CollectionRef } from './collections.js';
+import {
+  collectionPaths, findOrCreateManualCollection, findOrCreateTmdbCollection, selfAndDescendants, setTitleCollections, type CollectionRef,
+} from './collections.js';
 import { setTitleCategories } from './categories.js';
 import { genreWithDescendants, resolveGenres, setTitleGenres, type GenreInput } from './genres.js';
 import { ensureTags, setTitleTags } from './tags.js';
@@ -102,10 +104,11 @@ export function titleRoutes(app: FastifyInstance) {
     const { page, pageSize, kind, category, genre, tag, collection, q, year, sort } = req.query;
     const where: Prisma.TitleWhereInput = { kind, year };
     if (category) where.categories = { some: { category: { slug: category } } };
-    // gênero e tag por id (o nome muda com o idioma); o gênero traz os filhos; descendentes da coleção chegam depois
+    // gênero e tag por id (o nome muda com o idioma); gênero e coleção trazem os descendentes
     if (genre) where.genres = { some: { genreId: { in: await genreWithDescendants(db, genre) } } };
     if (tag) where.tags = { some: { tagId: tag } };
-    if (collection) where.collectionItems = { some: { collectionId: collection } };
+    // a coleção e as descendentes; o `some` não repete o título que está em mais de uma
+    if (collection) where.collectionItems = { some: { collectionId: { in: [...await selfAndDescendants(db, collection)] } } };
     if (q) {
       // o `contains` do Prisma não escapa % nem _ ; LIKE cru com ESCAPE '!' (vale nos dois bancos) sobre o texto sem acento nem caixa
       const like = `%${fold(q).replace(/[!%_]/g, '!$&')}%`;
@@ -170,8 +173,7 @@ export function titleRoutes(app: FastifyInstance) {
         id: p.id, episodeId: p.episodeId, originalSourceId: p.sources[0]?.id ?? null,
         originalState: (p.versions[0]?.state ?? null) as never, ...playableMediaUrls(p.sources[0]),
       })),
-      // shortcut: uma coleção por caminho; a trilha raiz → coleção (coleções aninhadas) chega com elas
-      collectionPaths: title.collections.map(({ id, name }) => [{ id, name }]),
+      collectionPaths: await collectionPaths(db, row.id),
     };
   });
 
@@ -211,11 +213,9 @@ export function titleRoutes(app: FastifyInstance) {
       } else if ('tmdbId' in ref) {
         imageRel(ref.posterPath, 'w500');
         imageRel(ref.backdropPath, 'w1280');
-      } else {
-        throw new AppError('VALIDATION', 'Criar coleção pelo nome no título ainda não é aceito; crie a coleção antes', 400);
       }
     }
-    // coleções do TMDB nascem (ou são adotadas) fora da transação, pelo mesmo motivo das tags
+    // coleções do TMDB e as criadas pelo nome nascem (ou são adotadas) fora da transação, pelo mesmo motivo das tags
     let collectionRefs: CollectionRef[] | undefined;
     if (b.collections) {
       collectionRefs = [];
@@ -224,7 +224,11 @@ export function titleRoutes(app: FastifyInstance) {
           collectionRefs.push(ref);
           continue;
         }
-        if (!('tmdbId' in ref)) continue; // recusado acima
+        if (!('tmdbId' in ref)) {
+          // pelo nome: a de mesmo nome pt-BR, ou uma nova com a imagem do título
+          collectionRefs.push({ id: await findOrCreateManualCollection(db, ref.name, ref.kind ?? 'franchise', row0!.id) });
+          continue;
+        }
         const { id } = await findOrCreateTmdbCollection(db, ref, b.year === undefined ? row0!.year : b.year);
         // a sugestão do TMDB respeita a recusa; só a forma { id } (escolha explícita) repõe o título e apaga a recusa
         const refused = await db.collectionRefusal.findUnique({ where: { collectionId_titleId: { collectionId: id, titleId: row0!.id } }, select: { id: true } });
