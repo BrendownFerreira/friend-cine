@@ -1,9 +1,32 @@
 import type { Category, Genre, IncomingFileSchema, TitleKind, TmdbKind } from '@friend-cine/shared';
 import type { z } from 'zod';
+import { genreLabel } from '../catalogo/genre-tree';
 import { formatBytes } from '../ui/format';
 
-/** Categorias e gêneros do catálogo, para escolher e para dar nome aos ids da linha. */
-export type Catalog = { categories: Category[]; genres: Genre[] };
+/** Categorias e gêneros do catálogo, com os rótulos já montados uma vez (o gênero sai como "Fantasia › Isekai"). */
+export type Catalog = { categories: Category[]; genres: Genre[]; catLabels: Map<number, string>; genLabels: Map<number, string> };
+/** O catálogo da tela: ainda vindo, falhou, ou pronto. Nunca se confunde "não veio" com "não tem". */
+export type CatalogState = 'carregando' | 'falhou' | Catalog;
+
+export const buildCatalog = (categories: Category[], genres: Genre[]): Catalog => ({
+  categories,
+  genres,
+  catLabels: new Map(categories.map((c) => [c.id, c.name])),
+  genLabels: new Map(genres.map((g) => [g.id, genreLabel(g, genres)])),
+});
+
+/** ChipInput trabalha com rótulos e a linha guarda ids: ids que o catálogo não conhece não viram etiqueta. */
+export const labelsOf = (ids: number[], names: Map<number, string>): string[] => ids.flatMap((id) => names.get(id) ?? []);
+/** Rótulos de volta para ids. Rótulos iguais mantêm os ids que a linha já tinha (`current`), sem trocar um pelo outro. */
+export function idsOf(labels: string[], names: Map<number, string>, current: number[] = []): number[] {
+  const used = new Set<number>();
+  return labels.flatMap((l) => {
+    const id = [...current, ...names.keys()].find((i) => names.get(i) === l && !used.has(i));
+    if (id === undefined) return [];
+    used.add(id);
+    return id;
+  });
+}
 
 export type IncomingFile = z.infer<typeof IncomingFileSchema>;
 
@@ -17,6 +40,10 @@ export type Row = {
   /** ids de Category e Genre do título novo; o TMDB sugere e o dono tira o que não serve */
   categories: number[];
   genres: number[];
+  /** o que a sugestão do TMDB pôs na linha (para desmarcar tirar); null enquanto não houve sugestão */
+  tmdbSuggested: { categories: number[]; genres: number[] } | null;
+  /** a busca da sugestão falhou: a linha segue classificável à mão */
+  tmdbFailed: boolean;
   mode: 'new' | 'existing';
   title: string;
   year: string;
@@ -54,6 +81,8 @@ export function toRow(f: IncomingFile): Row {
     kind: f.suggestedKind,
     categories: [],
     genres: [],
+    tmdbSuggested: null,
+    tmdbFailed: false,
     mode: 'new',
     title: s.title,
     year: text(s.year),
@@ -88,21 +117,43 @@ export const existingOf = (t: ExistingTitle) => ({
   titleGenres: t.genres.map((g) => g.id),
 });
 
-/** O que o TMDB sugere entra na linha: o formato dele e as categorias e gêneros que faltavam. O dono tira o que não serve antes de classificar. */
-export function applyTmdb(row: Row, d: { tmdbKind: TmdbKind; suggested: { categoryIds: number[]; genreIds: number[] } }): Row {
-  const add = (have: number[], more: number[]) => [...have, ...more.filter((id) => !have.includes(id))];
+/**
+ * O que o TMDB sugere entra na linha: o formato dele e as categorias e gêneros que faltavam, só os que o catálogo tem
+ * (id sem etiqueta não pode seguir escondido). `askedKind` é o formato da linha quando o pedido saiu: se o dono mudou
+ * enquanto esperava, o formato dele fica. O dono tira o que não serve antes de classificar.
+ */
+export function applyTmdb(
+  row: Row,
+  d: { tmdbKind: TmdbKind; suggested: { categoryIds: number[]; genreIds: number[] } },
+  catalog: Catalog,
+  askedKind: TitleKind = row.kind,
+): Row {
+  const added = (have: number[], more: number[], known: Map<number, string>) => more.filter((id, i) => known.has(id) && !have.includes(id) && more.indexOf(id) === i);
+  const categories = added(row.categories, d.suggested.categoryIds, catalog.catLabels);
+  const genres = added(row.genres, d.suggested.genreIds, catalog.genLabels);
   return {
     ...row,
-    kind: d.tmdbKind === 'tv' ? 'series' : 'movie',
-    categories: add(row.categories, d.suggested.categoryIds),
-    genres: add(row.genres, d.suggested.genreIds),
+    kind: row.kind === askedKind ? (d.tmdbKind === 'tv' ? 'series' : 'movie') : row.kind,
+    categories: [...row.categories, ...categories],
+    genres: [...row.genres, ...genres],
+    tmdbSuggested: { categories, genres },
+    tmdbFailed: false,
   };
 }
 
-/** Recarga depois de um envio: linhas conhecidas mantêm a edição, novas entram, as que sumiram saem. */
-export function mergeRows(prev: Row[], items: IncomingFile[]): Row[] {
+/** Desmarcar "Usar dados do TMDB" tira da linha o que a sugestão trouxe; o que o dono pôs fica. */
+export const dropTmdb = (row: Row): Row => ({
+  ...row,
+  categories: row.categories.filter((id) => !row.tmdbSuggested?.categories.includes(id)),
+  genres: row.genres.filter((id) => !row.tmdbSuggested?.genres.includes(id)),
+  tmdbSuggested: null,
+  tmdbFailed: false,
+});
+
+/** Recarga depois de um envio: linhas conhecidas mantêm a edição, novas entram (já com o que foi buscado para elas, se houver), as que sumiram saem. `prev` deve ser a lista de agora, lida depois de qualquer espera. */
+export function mergeRows(prev: Row[], items: IncomingFile[], fetched: Map<number, Row> = new Map()): Row[] {
   const known = new Map(prev.map((r) => [r.id, r]));
-  return items.map((f) => known.get(f.id) ?? toRow(f));
+  return items.map((f) => known.get(f.id) ?? fetched.get(f.id) ?? toRow(f));
 }
 
 /** Tipo que vale para a linha: o do título escolhido ou o do novo. */
@@ -122,7 +173,7 @@ export function validateRow(r: Row): string | null {
 }
 
 /** Corpo de classifyIncoming: titleId ou newTitle, nunca os dois. Chame depois de validateRow. */
-export function toClassify(r: Row): ClassifyBody {
+export function toClassify(r: Row, catalog: Catalog | null): ClassifyBody {
   const body: ClassifyBody =
     r.mode === 'existing' && r.titleId !== null
       ? { titleId: r.titleId }
@@ -131,8 +182,9 @@ export function toClassify(r: Row): ClassifyBody {
             kind: r.kind,
             name: r.title.trim(),
             year: number(r.year),
-            categories: r.categories,
-            genres: r.genres,
+            // só o que a tela mostra como etiqueta: sem catálogo, nada
+            categories: catalog ? r.categories.filter((id) => catalog.catLabels.has(id)) : [],
+            genres: catalog ? r.genres.filter((id) => catalog.genLabels.has(id)) : [],
             ...(r.useTmdb && r.tmdb ? { tmdbId: r.tmdb.tmdbId, tmdbKind: r.tmdb.tmdbKind, posterPath: r.tmdb.posterPath } : {}),
           },
         };

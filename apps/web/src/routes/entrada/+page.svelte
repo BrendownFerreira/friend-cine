@@ -1,5 +1,4 @@
 <script lang="ts">
-  import type { Category, Genre } from '@friend-cine/shared';
   import { onMount, tick } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { ApiClientError, apiCall } from '../../lib/api';
@@ -7,16 +6,17 @@
   import Confirm from '../../lib/editor/Confirm.svelte';
   import DropZone from '../../lib/entrada/DropZone.svelte';
   import IncomingList from '../../lib/entrada/IncomingList.svelte';
-  import { matchExisting, mergeRows, smoothSpeed, toClassify, validateRow, type Row, type UploadItem } from '../../lib/entrada/incoming-view';
-  import { withSuggestion } from '../../lib/entrada/suggest';
+  import { buildCatalog, matchExisting, mergeRows, smoothSpeed, toClassify, toRow, validateRow, type CatalogState, type Row, type UploadItem } from '../../lib/entrada/incoming-view';
   import UploadList from '../../lib/entrada/UploadList.svelte';
+  import Button from '../../lib/ui/Button.svelte';
   import EmptyState from '../../lib/ui/EmptyState.svelte';
   import ErrorState from '../../lib/ui/ErrorState.svelte';
   import Skeleton from '../../lib/ui/Skeleton.svelte';
 
   let rows = $state<Row[]>([]);
-  // só para escolher e mostrar nomes; se falhar, a linha segue classificável sem categorias e gêneros
-  let catalog = $state<{ categories: Category[]; genres: Genre[] } | null>(null);
+  // só para escolher e dar nome aos ids; se falhar, as linhas seguem classificáveis, sem categorias e gêneros
+  let catalog = $state<CatalogState>('carregando');
+  const readyCatalog = $derived(typeof catalog === 'object' ? catalog : null);
   let loading = $state(true);
   let loadError = $state('');
   let working = $state(false);
@@ -32,25 +32,24 @@
   async function load() {
     try {
       const page = await apiCall('listIncoming', { query: { pageSize: 200 } });
+      // só as linhas novas procuram título igual; a busca que falha deixa a linha como está
       const known = new Set(rows.map((r) => r.id));
-      rows = mergeRows(rows, page.items);
-      // só as linhas novas procuram título igual e pedem a sugestão do TMDB; a busca que falha deixa a linha como está
-      rows = await Promise.all(
-        rows.map(async (r) => {
-          if (known.has(r.id)) return r;
-          let row = r;
-          if (r.title.trim()) {
+      const matched = await Promise.all(
+        page.items
+          .filter((f) => !known.has(f.id))
+          .map(async (f) => {
+            const r = toRow(f);
+            if (!r.title.trim()) return r;
             try {
               const { items } = await apiCall('listTitles', { query: { q: r.title, pageSize: 8 } });
-              row = matchExisting(r, items);
+              return matchExisting(r, items);
             } catch {
-              /* segue como título novo */
+              return r; // segue como título novo
             }
-          }
-          // também as que já apontam para um título existente: se o dono trocar para "Título novo", a sugestão já está lá
-          return row.useTmdb ? withSuggestion(row) : row;
-        }),
+          }),
       );
+      // `rows` é lido depois da espera: o que o dono editou enquanto os títulos eram buscados não se perde
+      rows = mergeRows(rows, page.items, new Map(matched.map((r) => [r.id, r])));
       loadError = '';
     } catch (e) {
       loadError = message(e);
@@ -59,11 +58,12 @@
     }
   }
   async function loadCatalog() {
+    catalog = 'carregando';
     try {
       const [c, g] = await Promise.all([apiCall('listCategories', {}), apiCall('listGenres', { query: {} })]);
-      catalog = { categories: c.items, genres: g.items };
+      catalog = buildCatalog(c.items, g.items);
     } catch {
-      catalog = null;
+      catalog = 'falhou';
     }
   }
   onMount(() => {
@@ -152,7 +152,7 @@
       }
       Object.assign(r, { status: 'busy', message: '' });
       try {
-        await apiCall('classifyIncoming', { params: { id: r.id }, body: toClassify(r) });
+        await apiCall('classifyIncoming', { params: { id: r.id }, body: toClassify(r, readyCatalog) });
         rows = rows.filter((x) => x.id !== r.id);
         done++;
       } catch (e) {
@@ -160,7 +160,7 @@
       }
     }
     const failed = chosen.length - done;
-    notice = `${done} ${done === 1 ? 'arquivo classificado' : 'arquivos classificados'}${failed ? `, ${failed} com erro` : ''}.`;
+    notice = `${done} ${done === 1 ? 'arquivo classificado' : 'arquivos classificados'}${failed ? `, ${failed} com erro` : ''}.${readyCatalog || !done ? '' : ' Sem categorias e gêneros: o catálogo deles não carregou.'}`;
     working = false;
     await settleFocus();
   }
@@ -217,7 +217,13 @@
         <EmptyState icon="inbox" title="Nada esperando classificação." text="Arraste arquivos aqui." />
       {:else}
         {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
-        <IncomingList bind:rows {catalog} {working}onconfirm={confirmSelected} ondiscard={() => (asking = true)} />
+        {#if catalog === 'falhou'}
+          <p class="alert" role="alert">
+            Categorias e gêneros indisponíveis. Os arquivos ainda podem ser classificados, mas sem eles.
+            <Button variant="ghost" onclick={loadCatalog}>Tentar de novo</Button>
+          </p>
+        {/if}
+        <IncomingList bind:rows {catalog} {working} onconfirm={confirmSelected} ondiscard={() => (asking = true)} />
       {/if}
     </section>
   </div>
@@ -277,6 +283,10 @@
     gap: 12px;
   }
   .alert {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
     margin-bottom: 16px;
     color: var(--bad);
   }

@@ -1,14 +1,15 @@
 <script lang="ts">
   import type { TitleKind } from '@friend-cine/shared';
+  import { untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../api';
-  import { genreLabel, genreOptions } from '../catalogo/genre-tree';
+  import { genreOptions } from '../catalogo/genre-tree';
   import Button from '../ui/Button.svelte';
   import ChipInput from '../ui/ChipInput.svelte';
   import Spinner from '../ui/Spinner.svelte';
-  import { existingOf, hasEpisode, type Catalog, type ExistingTitle, type Row } from './incoming-view';
-  import { withSuggestion } from './suggest';
+  import { applyTmdb, dropTmdb, existingOf, hasEpisode, idsOf, labelsOf, type Catalog, type CatalogState, type ExistingTitle, type Row } from './incoming-view';
+  import { detailsOf } from './suggest';
 
-  type Props = { row: Row; catalog: Catalog | null; disabled: boolean };
+  type Props = { row: Row; catalog: CatalogState; disabled: boolean };
   let { row = $bindable(), catalog, disabled }: Props = $props();
 
   const uid = $props.id();
@@ -51,24 +52,34 @@
   function choose(t: (typeof results)[number]) {
     Object.assign(row, existingOf(t), { title: t.name });
   }
-  // o TMDB sugere ao marcar "Usar dados do TMDB"; o que o dono já tirou ou pôs não some, só o que faltava entra
+  // o TMDB sugere quando a linha é (ou vira) "Título novo" com "Usar dados do TMDB" marcado e o catálogo carregado:
+  // sem catálogo, id sugerido ficaria sem etiqueta e seria gravado às cegas
+  const cat = $derived(typeof catalog === 'object' ? catalog : null);
   let suggesting = $state(false);
-  async function toggleTmdb() {
-    if (!row.useTmdb) return;
+  async function suggest(c: Catalog) {
+    const tmdb = row.tmdb;
+    if (!tmdb) return;
+    const asked = row.kind;
     suggesting = true;
-    const { kind, categories, genres } = await withSuggestion($state.snapshot(row));
-    Object.assign(row, { kind, categories, genres });
+    const d = await detailsOf(tmdb);
     suggesting = false;
+    // a linha pode ter mudado durante a espera: lê de novo e só aplica sobre o que ela é agora
+    if (!row.useTmdb || row.mode !== 'new' || row.tmdb?.tmdbId !== tmdb.tmdbId || row.tmdbSuggested) return;
+    if (!d) row.tmdbFailed = true;
+    else Object.assign(row, applyTmdb($state.snapshot(row), d, c, asked));
+  }
+  $effect(() => {
+    if (cat && row.mode === 'new' && row.useTmdb && row.tmdb && !row.tmdbSuggested && !row.tmdbFailed) untrack(() => void suggest(cat));
+  });
+  function setTmdb(on: boolean) {
+    row.useTmdb = on;
+    if (!on) Object.assign(row, dropTmdb($state.snapshot(row))); // o que a sugestão trouxe sai; o que o dono pôs fica
   }
 
-  // ChipInput trabalha com rótulos; a linha guarda ids
-  const catLabels = $derived(new Map((catalog?.categories ?? []).map((c) => [c.id, c.name])));
-  const genLabels = $derived(new Map((catalog?.genres ?? []).map((g) => [g.id, genreLabel(g, catalog!.genres)])));
-  const catOptions = $derived((catalog?.categories ?? []).map((c) => ({ label: c.name })));
-  const genOptions = $derived(catalog ? genreOptions(catalog.genres, row.categories).map((g) => ({ label: genLabels.get(g.id)! })) : []);
-  const idsOf = (labels: string[], names: Map<number, string>) => labels.flatMap((l) => [...names].find(([, n]) => n === l)?.[0] ?? []);
-  const labelsOf = (ids: number[], names: Map<number, string>) => ids.flatMap((id) => names.get(id) ?? []);
-  const readOnly = $derived({ cats: labelsOf(row.titleCategories, catLabels), gens: labelsOf(row.titleGenres, genLabels) });
+  const catOptions = $derived(cat ? cat.categories.map((c) => ({ label: c.name })) : []);
+  const genOptions = $derived(cat ? genreOptions(cat.genres, row.categories).map((g) => ({ label: cat.genLabels.get(g.id)! })) : []);
+  const named = (ids: number[], names: Map<number, string> | undefined) => (names ? ids.flatMap((id) => (names.has(id) ? [{ id, label: names.get(id)! }] : [])) : []);
+  const readOnly = $derived({ cats: named(row.titleCategories, cat?.catLabels), gens: named(row.titleGenres, cat?.genLabels) });
   const chosenName = $derived(row.titleId === null ? '' : (results.find((r) => r.id === row.titleId)?.name ?? row.title));
 </script>
 
@@ -115,24 +126,27 @@
         </div>
       </div>
       {#if row.tmdb}
-        <label class="tmdb">
-          <input type="checkbox" bind:checked={row.useTmdb} onchange={toggleTmdb} />
-          <span>Usar dados do TMDB: {row.tmdb.name}{row.tmdb.year ? ` (${row.tmdb.year})` : ''}</span>
-          {#if suggesting}<Spinner size={16} />{/if}
-        </label>
+        <div class="tmdb">
+          <label>
+            <input type="checkbox" checked={row.useTmdb} onchange={(e) => setTmdb(e.currentTarget.checked)} />
+            <span>Usar dados do TMDB: {row.tmdb.name}{row.tmdb.year ? ` (${row.tmdb.year})` : ''}</span>
+          </label>
+          {#if suggesting}<Spinner size={16} label="Buscando sugestões do TMDB" />{/if}
+        </div>
+        {#if row.tmdbFailed}
+          <p class="msg bad" role="alert">Não foi possível buscar as sugestões do TMDB. Desmarque e marque de novo para tentar outra vez.</p>
+        {/if}
       {/if}
-      {#if catalog}
+      {#if cat}
         <div class="field">
-          <ChipInput id="{uid}-cat" label="Categorias" bind:values={() => labelsOf(row.categories, catLabels), (v) => (row.categories = idsOf(v, catLabels))} suggestions={catOptions} allowCreate={false} describedby="{uid}-cg-h" />
+          <ChipInput id="{uid}-cat" label="Categorias" bind:values={() => labelsOf(row.categories, cat.catLabels), (v) => (row.categories = idsOf(v, cat.catLabels, row.categories))} suggestions={catOptions} allowCreate={false} describedby="{uid}-cg-h" />
         </div>
         <div class="field">
-          <ChipInput id="{uid}-gen" label="Gêneros" bind:values={() => labelsOf(row.genres, genLabels), (v) => (row.genres = idsOf(v, genLabels))} suggestions={genOptions} allowCreate={false} describedby="{uid}-cg-h" />
+          <ChipInput id="{uid}-gen" label="Gêneros" bind:values={() => labelsOf(row.genres, cat.genLabels), (v) => (row.genres = idsOf(v, cat.genLabels, row.genres))} suggestions={genOptions} allowCreate={false} describedby="{uid}-cg-h" />
+          <p id="{uid}-cg-h" class="hint">{row.tmdbSuggested ? 'Sugeridos pelo TMDB. Tire o que não serve antes de classificar.' : 'Opcionais. Dá para ajustar depois, em Editar.'}</p>
         </div>
-        <p id="{uid}-cg-h" class="hint">
-          {row.useTmdb && row.tmdb ? 'Sugeridos pelo TMDB. Tire o que não serve antes de classificar.' : 'Opcionais. Dá para ajustar depois, em Editar.'}
-        </p>
-      {:else}
-        <p class="msg">Não foi possível carregar categorias e gêneros. O arquivo ainda pode ser classificado.</p>
+      {:else if catalog === 'carregando'}
+        <p class="msg">Carregando categorias e gêneros…</p>
       {/if}
     {:else}
       <div class="field">
@@ -148,14 +162,18 @@
           <p>Título escolhido: <strong>{chosenName}</strong></p>
           <dl class="was">
             <div><dt>Formato</dt><dd>{kindLabel(row.titleKind)}</dd></div>
-            <div>
-              <dt>Categorias</dt>
-              <dd>{#each readOnly.cats as c (c)}<span class="tag">{c}</span>{:else}<span class="none">Nenhuma</span>{/each}</dd>
-            </div>
-            <div>
-              <dt>Gêneros</dt>
-              <dd>{#each readOnly.gens as g (g)}<span class="tag">{g}</span>{:else}<span class="none">Nenhum</span>{/each}</dd>
-            </div>
+            {#if cat}
+              <div>
+                <dt>Categorias</dt>
+                <dd>{#each readOnly.cats as c (c.id)}<span class="tag">{c.label}</span>{:else}<span class="none">Nenhuma</span>{/each}</dd>
+              </div>
+              <div>
+                <dt>Gêneros</dt>
+                <dd>{#each readOnly.gens as g (g.id)}<span class="tag">{g.label}</span>{:else}<span class="none">Nenhum</span>{/each}</dd>
+              </div>
+            {:else if catalog === 'carregando'}
+              <div><dt>Categorias e gêneros</dt><dd><span class="none">Carregando…</span></dd></div>
+            {/if}
           </dl>
         </div>
       {/if}
@@ -259,12 +277,17 @@
     gap: 4px 20px;
   }
   .modes label,
-  .tmdb {
+  .tmdb label {
     display: flex;
     align-items: center;
     gap: 10px;
     min-height: var(--tap);
     cursor: pointer;
+  }
+  .tmdb {
+    display: flex;
+    align-items: center;
+    gap: 10px;
   }
   .grid,
   .ep {
@@ -330,7 +353,6 @@
     font-size: 0.9375rem;
   }
   .hint {
-    margin-top: -6px;
     color: var(--muted);
     font-size: var(--text-sm);
   }

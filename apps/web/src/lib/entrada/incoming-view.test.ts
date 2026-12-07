@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { fixtures } from '../../mocks/fixtures';
-import { applyTmdb, hasEpisode, matchExisting, mergeRows, toClassify, toRow, validateRow } from './incoming-view';
+import type { Category, Genre } from '@friend-cine/shared';
+import { applyTmdb, buildCatalog, dropTmdb, hasEpisode, idsOf, labelsOf, matchExisting, mergeRows, toClassify, toRow, validateRow } from './incoming-view';
 
 const base = fixtures.incoming[0]!;
+const cat = (id: number, name: string): Category => ({ id, slug: name.toLowerCase(), name, names: { 'pt-BR': name }, position: id, count: 0 });
+const gen = (id: number, name: string, extra: Partial<Genre> = {}): Genre => ({ id, slug: null, name, names: { 'pt-BR': name }, parentId: null, categoryId: null, tmdbGenreId: null, count: 0, ...extra });
+// categorias 1 e 7, gêneros 2, 3 e 6 (6 é filho do 2)
+const catalog = buildCatalog([cat(1, 'Anime'), cat(7, 'Documentário')], [gen(2, 'Fantasia'), gen(3, 'Drama'), gen(6, 'Isekai', { parentId: 2 })]);
 const withName = (filename: string) => toRow({ ...base, filename });
 
 describe('toRow', () => {
@@ -25,24 +30,34 @@ describe('toRow', () => {
 describe('toClassify', () => {
   it('gera titleId quando um título existente foi escolhido, nunca os dois', () => {
     const row = { ...toRow(base), mode: 'existing' as const, titleId: 7, titleKind: 'series' as const };
-    const body = toClassify(row);
+    const body = toClassify(row, catalog);
     expect(body).toEqual({ titleId: 7, seasonNumber: 2, episodeNumber: 3 });
     expect('newTitle' in body).toBe(false);
   });
 
   it('gera newTitle quando não, sem titleId', () => {
-    const body = toClassify(toRow(base));
+    const body = toClassify(toRow(base), catalog);
     expect(body).toMatchObject({ newTitle: { kind: 'series', name: 'Noites de Cobre', year: 2021 }, seasonNumber: 2, episodeNumber: 3 });
     expect('titleId' in body).toBe(false);
   });
 
   it('toClassify leva categorias e gêneros', () => {
-    const body = toClassify({ ...toRow(base), kind: 'series', categories: [1], genres: [2] });
+    const body = toClassify({ ...toRow(base), kind: 'series', categories: [1], genres: [2] }, catalog);
     expect(body.newTitle).toMatchObject({ kind: 'series', categories: [1], genres: [2] });
   });
 
+  it('só manda ids que existem no catálogo: o que não aparece como etiqueta não é gravado', () => {
+    const body = toClassify({ ...toRow(base), categories: [1, 99], genres: [2, 98] }, catalog);
+    expect(body.newTitle).toMatchObject({ categories: [1], genres: [2] });
+  });
+
+  it('sem catálogo (carregando ou falhou) manda listas vazias', () => {
+    const body = toClassify({ ...toRow(base), categories: [1], genres: [2] }, null);
+    expect(body.newTitle).toMatchObject({ categories: [], genres: [] });
+  });
+
   it('filme não leva temporada nem episódio, e o TMDB sugerido vai junto', () => {
-    const body = toClassify(toRow(fixtures.incoming[1]!));
+    const body = toClassify(toRow(fixtures.incoming[1]!), catalog);
     expect(body).toMatchObject({ newTitle: { kind: 'movie', tmdbId: 9001, tmdbKind: 'movie' } });
     expect('seasonNumber' in body).toBe(false);
   });
@@ -60,12 +75,43 @@ describe('hasEpisode', () => {
 
 describe('applyTmdb', () => {
   const details = { tmdbKind: 'tv' as const, suggested: { categoryIds: [1], genreIds: [2, 3] } };
-  it('põe o formato do TMDB e as sugestões, sem repetir o que já está', () => {
-    const row = applyTmdb({ ...toRow(base), kind: 'other', categories: [1], genres: [3] }, details);
-    expect(row).toMatchObject({ kind: 'series', categories: [1], genres: [3, 2] });
+  it('põe o formato do TMDB e as sugestões, sem repetir o que já está, e guarda o que veio dele', () => {
+    const row = applyTmdb({ ...toRow(base), kind: 'other', categories: [1], genres: [3] }, details, catalog);
+    expect(row).toMatchObject({ kind: 'series', categories: [1], genres: [3, 2], tmdbSuggested: { categories: [], genres: [2] } });
   });
   it('filme do TMDB vira Filme', () => {
-    expect(applyTmdb(toRow(base), { ...details, tmdbKind: 'movie' }).kind).toBe('movie');
+    expect(applyTmdb(toRow(base), { ...details, tmdbKind: 'movie' }, catalog).kind).toBe('movie');
+  });
+  it('ignora ids que o catálogo não tem: o que não vira etiqueta não entra na linha', () => {
+    const row = applyTmdb(toRow(base), { tmdbKind: 'tv', suggested: { categoryIds: [1, 99], genreIds: [98, 3] } }, catalog);
+    expect(row).toMatchObject({ categories: [1], genres: [3], tmdbSuggested: { categories: [1], genres: [3] } });
+  });
+  it('formato que o dono mudou durante a espera fica como ele pôs', () => {
+    const row = applyTmdb({ ...toRow(base), kind: 'other' }, details, catalog, 'series');
+    expect(row.kind).toBe('other');
+  });
+});
+
+describe('dropTmdb', () => {
+  it('desmarcar tira só o que veio da sugestão e deixa o que o dono pôs', () => {
+    const applied = applyTmdb({ ...toRow(base), genres: [3] }, { tmdbKind: 'tv', suggested: { categoryIds: [1], genreIds: [2, 3] } }, catalog);
+    const dropped = dropTmdb(applied);
+    expect(dropped).toMatchObject({ categories: [], genres: [3], tmdbSuggested: null, tmdbFailed: false });
+  });
+});
+
+describe('idsOf e labelsOf', () => {
+  const names = new Map([[1, 'Ação'], [2, 'Drama'], [3, 'Ação']]);
+  it('labelsOf dá o rótulo de cada id e pula id desconhecido', () => {
+    expect(labelsOf([2, 99, 1], names)).toEqual(['Drama', 'Ação']);
+  });
+  it('idsOf acha o id do rótulo e ignora rótulo desconhecido', () => {
+    expect(idsOf(['Drama', 'Nada'], names)).toEqual([2]);
+  });
+  it('rótulos iguais: mantém os ids que a linha já tinha, sem trocar um pelo outro', () => {
+    expect(idsOf(['Ação', 'Ação'], names, [3, 1])).toEqual([3, 1]);
+    expect(idsOf(['Ação'], names, [3, 1])).toEqual([3]);
+    expect(idsOf(['Ação', 'Ação'], names)).toEqual([1, 3]);
   });
 });
 
@@ -86,6 +132,14 @@ describe('mergeRows', () => {
     const merged = mergeRows([edited], [a!, b!]);
     expect(merged.map((r) => r.id)).toEqual([a!.id, b!.id]);
     expect(merged[0]).toMatchObject({ title: 'Editado', selected: true });
+  });
+  it('linha editada durante a espera do carregamento não perde a edição; a nova entra com o que foi buscado', () => {
+    const [a, b] = fixtures.incoming;
+    const edited = { ...toRow(a!), title: 'Editado' };
+    const enriched = new Map([[b!.id, { ...toRow(b!), mode: 'existing' as const, titleId: 9 }]]);
+    const merged = mergeRows([edited], [a!, b!], enriched);
+    expect(merged[0]!.title).toBe('Editado');
+    expect(merged[1]).toMatchObject({ id: b!.id, mode: 'existing', titleId: 9 });
   });
   it('tira as que sumiram do servidor', () => {
     const [a, b] = fixtures.incoming;
