@@ -1,0 +1,169 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { collectionName } from '../../src/catalog/collections.js';
+import { closeApps, makeApp, seedMovie } from './helpers.js';
+
+afterEach(closeApps);
+
+const T = '/api/v1/titles';
+const C = '/api/v1/collections';
+type Ctx = Awaited<ReturnType<typeof makeApp>>;
+type Ref = { id: number } | { tmdbId: number; name: string; posterPath: string | null; backdropPath: string | null };
+const patchCols = (c: Ctx, id: number, collections: Ref[]) =>
+  c.app.inject({ method: 'PATCH', url: `${T}/${id}`, headers: c.actorHeaders, payload: { collections } });
+const get = async (c: Ctx, url: string) => (await c.app.inject({ method: 'GET', url })).json();
+const post = (c: Ctx, payload: object) => c.app.inject({ method: 'POST', url: C, headers: c.actorHeaders, payload });
+const patch = (c: Ctx, id: number, payload: object) => c.app.inject({ method: 'PATCH', url: `${C}/${id}`, headers: c.actorHeaders, payload });
+const jv = (tmdbId = 131635, name = 'Jogos Vorazes: Coleção') => ({ tmdbId, name, posterPath: '/c.jpg', backdropPath: null });
+const names = (d: { titles: { name: string }[] }) => d.titles.map((t) => t.name);
+
+describe('coleções', () => {
+  it('nome do TMDB perde o sufixo', () => {
+    expect(collectionName('Jogos Vorazes: Coleção')).toBe('Jogos Vorazes');
+    expect(collectionName('Alien - Coleção')).toBe('Alien');
+    expect(collectionName('Alien Collection')).toBe('Alien');
+    expect(collectionName('Alien coleção ')).toBe('Alien');
+  });
+
+  it('salvar título com coleção do TMDB cria e põe na ordem do ano', async () => {
+    const c = await makeApp();
+    for (const [name, year] of [['JV1', 2012], ['JV3', 2015], ['JV2', 2013]] as const) {
+      const { titleId } = await seedMovie(c.db, { name, year });
+      expect((await patchCols(c, titleId, [jv()])).statusCode).toBe(200);
+    }
+    expect(await c.db.collection.count()).toBe(1);
+    const { id } = (await c.db.collection.findFirst())!;
+    const d = await get(c, `${C}/${id}`);
+    expect(names(d)).toEqual(['JV1', 'JV2', 'JV3']);
+    expect(d.name).toBe('Jogos Vorazes');
+    expect(d.count).toBe(3);
+    expect(d.posterUrl).toBe('/images/tmdb/w500/c.jpg');
+  });
+
+  it('coleção manual com o mesmo nome adota o id do TMDB', async () => {
+    const c = await makeApp();
+    await post(c, { name: 'Jogos Vorazes' });
+    const { titleId } = await seedMovie(c.db, { year: 2012 });
+    await patchCols(c, titleId, [jv()]);
+    expect(await c.db.collection.count()).toBe(1);
+    expect((await c.db.collection.findFirst())!.tmdbCollectionId).toBe(131635);
+  });
+
+  it('mesmo nome com outro id leva o ano', async () => {
+    const c = await makeApp();
+    await post(c, { name: 'Alien', tmdbCollectionId: 1 });
+    const { titleId } = await seedMovie(c.db, { name: 'Alien 1979', year: 1979 });
+    const res = await patchCols(c, titleId, [{ tmdbId: 2, name: 'Alien', posterPath: null, backdropPath: null }]);
+    expect(res.json().collections.map((x: { name: string }) => x.name)).toEqual(['Alien (1979)']);
+  });
+
+  it('createCollection com o mesmo tmdb devolve a existente', async () => {
+    const c = await makeApp();
+    const a = (await post(c, { name: 'JV', tmdbCollectionId: 7 })).json();
+    const b = await post(c, { name: 'Outro nome', tmdbCollectionId: 7 });
+    expect(b.statusCode).toBe(200);
+    expect(b.json().id).toBe(a.id);
+    expect(await c.db.collection.count()).toBe(1);
+  });
+
+  it('tirar título de coleção do TMDB grava recusa; pôr de novo apaga', async () => {
+    const c = await makeApp();
+    const { titleId } = await seedMovie(c.db);
+    await patchCols(c, titleId, [jv()]);
+    const { id } = (await c.db.collection.findFirst())!;
+    expect((await patchCols(c, titleId, [])).json().collections).toEqual([]);
+    expect(await c.db.collectionItem.count()).toBe(0);
+    expect(await c.db.collectionRefusal.count()).toBe(1);
+    await patchCols(c, titleId, [{ id }]);
+    expect(await c.db.collectionRefusal.count()).toBe(0);
+    expect(await c.db.collectionItem.count()).toBe(1);
+  });
+
+  it('tirar de coleção manual não grava recusa', async () => {
+    const c = await makeApp();
+    const { titleId } = await seedMovie(c.db);
+    const { id } = (await post(c, { name: 'Minha' })).json();
+    await patchCols(c, titleId, [{ id }]);
+    await patchCols(c, titleId, []);
+    expect(await c.db.collectionRefusal.count()).toBe(0);
+  });
+
+  it('título em duas coleções', async () => {
+    const c = await makeApp();
+    const { titleId } = await seedMovie(c.db);
+    const a = (await post(c, { name: 'A' })).json();
+    const b = (await post(c, { name: 'B' })).json();
+    const res = await patchCols(c, titleId, [{ id: a.id }, { id: b.id }]);
+    expect(res.json().collections).toEqual([{ id: a.id, name: 'A' }, { id: b.id, name: 'B' }]);
+  });
+
+  it('coleção inexistente em collections dá 404 e não muda nada', async () => {
+    const c = await makeApp();
+    const { titleId } = await seedMovie(c.db);
+    expect((await patchCols(c, titleId, [{ id: 999 }])).statusCode).toBe(404);
+  });
+
+  it('reordenar', async () => {
+    const c = await makeApp();
+    const { id } = (await post(c, { name: 'S' })).json();
+    const ids: number[] = [];
+    for (const [name, year] of [['A', 2001], ['B', 2002], ['C', 2003]] as const) {
+      const { titleId } = await seedMovie(c.db, { name, year });
+      await patchCols(c, titleId, [{ id }]);
+      ids.push(titleId);
+    }
+    expect((await patch(c, id, { order: [...ids].reverse() })).statusCode).toBe(200);
+    expect(names(await get(c, `${C}/${id}`))).toEqual(['C', 'B', 'A']);
+    const bad = await patch(c, id, { order: [ids[0]!, ids[1]!] });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error.code).toBe('VALIDATION');
+  });
+
+  it('renomear para nome existente dá 409', async () => {
+    const c = await makeApp();
+    await post(c, { name: 'Alien' });
+    const { id } = (await post(c, { name: 'Predador' })).json();
+    expect((await patch(c, id, { name: 'ALIEN' })).statusCode).toBe(409);
+    expect((await post(c, { name: 'alien' })).statusCode).toBe(409);
+    expect((await patch(c, id, { name: 'Predador 2' })).json().name).toBe('Predador 2');
+  });
+
+  it('apagar coleção mantém os títulos', async () => {
+    const c = await makeApp();
+    const { titleId } = await seedMovie(c.db);
+    const { id } = (await post(c, { name: 'S' })).json();
+    await patchCols(c, titleId, [{ id }]);
+    const before = await c.db.title.count();
+    const res = await c.app.inject({ method: 'DELETE', url: `${C}/${id}`, headers: c.actorHeaders });
+    expect(res.statusCode).toBe(200);
+    expect(await c.db.title.count()).toBe(before);
+    expect(await c.db.collection.count()).toBe(0);
+    expect(await c.db.collectionItem.count()).toBe(0);
+  });
+
+  it('filtro collection no catálogo e lista de coleções', async () => {
+    const c = await makeApp();
+    const a = await seedMovie(c.db, { name: 'A' });
+    await seedMovie(c.db, { name: 'B' });
+    const { id } = (await post(c, { name: 'Saga' })).json();
+    await patchCols(c, a.titleId, [{ id }]);
+    const list = await get(c, `${T}?collection=${id}`);
+    expect(list.items.map((t: { name: string }) => t.name)).toEqual(['A']);
+    const cols = await get(c, `${C}?q=SAG`);
+    expect(cols.total).toBe(1);
+    expect(cols.items[0].count).toBe(1);
+  });
+
+  it('atividade da coleção', async () => {
+    const c = await makeApp();
+    const { id } = (await post(c, { name: 'Saga' })).json();
+    const row = await c.db.activity.findFirst({ where: { entity: 'collection', entityId: id } });
+    expect(row?.action).toBe('create');
+  });
+
+  it('sem apelido não cria', async () => {
+    const c = await makeApp();
+    const res = await c.app.inject({ method: 'POST', url: C, payload: { name: 'X' } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.message).toContain('Informe seu apelido');
+  });
+});

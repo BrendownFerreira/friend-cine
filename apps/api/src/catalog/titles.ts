@@ -7,6 +7,7 @@ import { recordActivity } from '../activity.js';
 import { requireActor } from '../actor.js';
 import { AppError } from '../errors.js';
 import { orConflict } from './conflict.js';
+import { findOrCreateTmdbCollection, setTitleCollections } from './collections.js';
 import { ensureTags, setTitleTags } from './tags.js';
 import { playableMediaUrls, toEpisode, toSeason, toTitle, TITLE_INCLUDE, type Tx, type TitleRow } from './mappers.js';
 
@@ -17,7 +18,7 @@ const OWN_URL = /^\/images\/(tmdb\/(?:w92|w154|w185|w342|w500|w780|w1280|origina
 export const fold = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 /** Entrada (caminho do TMDB ou nossa URL) → caminho relativo a DATA_DIR/images; a imagem é baixada sob demanda por /images. */
-function imageRel(input: string | null, size: 'w500' | 'w1280'): string | null {
+export function imageRel(input: string | null, size: 'w500' | 'w1280'): string | null {
   if (input === null) return null;
   const tmdb = TMDB_PATH.exec(input);
   if (tmdb) return `tmdb/${size}/${tmdb[1]}`;
@@ -51,6 +52,20 @@ export async function insertTitle(tx: Tx, b: z.infer<typeof routes.createTitle.b
   return id;
 }
 
+// primeiro playable do título (filme, ou episódio de menor temporada/número) que tem fonte original
+const mediaOfTitle = async (tx: Tx, titleId: number) => {
+  const first = await tx.playable.findFirst({
+    where: { titleId, sources: { some: { role: 'original' } } }, orderBy: BY_EPISODE, select: ORIGINAL,
+  });
+  return playableMediaUrls(first?.sources[0]);
+};
+
+/** Item de lista (com pôster de reserva e prévia do vídeo): o mesmo na lista do catálogo e na coleção. */
+export const toListItem = async (tx: Tx, row: TitleRow) => {
+  const media = await mediaOfTitle(tx, row.id);
+  return { ...toTitle(row, media.posterUrl), previewUrl: media.previewUrl };
+};
+
 const group = (kind: string) => (kind === 'movie' || kind === 'other' ? 'single' : 'episodic');
 
 export function titleRoutes(app: FastifyInstance) {
@@ -64,22 +79,16 @@ export function titleRoutes(app: FastifyInstance) {
     return row;
   };
 
-  // primeiro playable do título (filme, ou episódio de menor temporada/número) que tem fonte original
-  const mediaOfTitle = async (tx: Tx, titleId: number) => {
-    const first = await tx.playable.findFirst({
-      where: { titleId, sources: { some: { role: 'original' } } }, orderBy: BY_EPISODE, select: ORIGINAL,
-    });
-    return playableMediaUrls(first?.sources[0]);
-  };
   const titleOut = async (tx: Tx, row: TitleRow) => toTitle(row, (await mediaOfTitle(tx, row.id)).posterUrl);
 
   typed.get(routes.listTitles.path, {
     schema: { querystring: routes.listTitles.query, response: { 200: routes.listTitles.response } },
   }, async (req) => {
-    const { page, pageSize, kind, genre, tag, q, year, sort } = req.query;
+    const { page, pageSize, kind, genre, tag, collection, q, year, sort } = req.query;
     const where: Prisma.TitleWhereInput = { kind, year };
     if (genre) where.genres = { some: { name: genre } };
     if (tag) where.tags = { some: { tag: { nameFold: fold(tag) } } };
+    if (collection) where.collectionItems = { some: { collectionId: collection } };
     if (q) {
       // o `contains` do Prisma não escapa % nem _ ; LIKE cru com ESCAPE '!' (vale nos dois bancos) sobre o texto sem acento nem caixa
       const like = `%${fold(q).replace(/[!%_]/g, '!$&')}%`;
@@ -99,10 +108,7 @@ export function titleRoutes(app: FastifyInstance) {
       db.title.findMany({ where, orderBy: orderBy[sort], take: pageSize, skip: (page - 1) * pageSize, include: TITLE_INCLUDE }),
     ]);
     return {
-      items: await Promise.all(rows.map(async (row) => {
-        const media = await mediaOfTitle(db, row.id);
-        return { ...toTitle(row, media.posterUrl), previewUrl: media.previewUrl };
-      })),
+      items: await Promise.all(rows.map((row) => toListItem(db, row))),
       total,
     };
   });
@@ -154,6 +160,18 @@ export function titleRoutes(app: FastifyInstance) {
       await mustTitle(db, req.params.id); // 404 antes de criar tag, para não deixar órfã
       await ensureTags(db, b.tags);
     }
+    // coleções do TMDB nascem (ou são adotadas) fora da transação, pelo mesmo motivo das tags
+    let collectionIds: number[] | undefined;
+    if (b.collections) {
+      const row = await mustTitle(db, req.params.id);
+      collectionIds = [];
+      for (const ref of b.collections) {
+        if ('id' in ref) {
+          if (!(await db.collection.findUnique({ where: { id: ref.id }, select: { id: true } }))) throw new AppError('NOT_FOUND', 'Coleção não encontrada', 404);
+          collectionIds.push(ref.id);
+        } else collectionIds.push((await findOrCreateTmdbCollection(db, ref, b.year === undefined ? row.year : b.year)).id);
+      }
+    }
     return db.$transaction(async (tx) => {
       const row = await mustTitle(tx, req.params.id);
       if (b.kind !== undefined && group(b.kind) !== group(row.kind)) {
@@ -175,6 +193,7 @@ export function titleRoutes(app: FastifyInstance) {
         },
       });
       if (b.tags) await setTitleTags(tx, row.id, b.tags);
+      if (collectionIds) await setTitleCollections(tx, row.id, collectionIds);
       const after = await titleOut(tx, (await getTitleRow(tx, row.id))!);
       await recordActivity(tx, {
         actor, entity: 'title', entityId: row.id, action: 'update', before, after,
