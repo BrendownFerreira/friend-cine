@@ -16,6 +16,9 @@ export default defineConfig(({ mode }) => ({
   // @friend-cine/shared: dev, teste e build usam a fonte TS, sem exigir dist/.
   // (resolve.conditions substitui as condições padrão do Vite e quebra o build do Kit)
   resolve: { alias: { '@friend-cine/shared': fileURLToPath(new URL('../../packages/shared/src/index.ts', import.meta.url)) } },
+  // O nó da sala (hls.js, ~520 kB minificado) passa de 500 kB. Dividir com import() não adianta:
+  // o hls.js continua sendo um chunk de ~520 kB e a sala sempre precisa dele. Limite acima do tamanho atual.
+  build: { chunkSizeWarningLimit: 700 },
   // modo mock: sem API, o MSW e o plugin respondem tudo
   server: mode === 'mock' ? {} : {
     // todos os prefixos do backend (API, mídia, imagens, uploads, socket) vêm do shared.
