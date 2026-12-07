@@ -4,9 +4,11 @@ import type { Db } from './index.js';
 
 /** Tabela do Prisma → delegate do cliente, filhas antes das mães (a ordem de apagar; a de inserir é a inversa). */
 const DELEGATES = {
-  title_tags: 'titleTag', collection_items: 'collectionItem', collection_refusals: 'collectionRefusal', title_genres: 'titleGenre',
+  title_tags: 'titleTag', tag_names: 'tagName', tag_tmdb_keywords: 'tagTmdbKeyword', collection_items: 'collectionItem',
+  collection_names: 'collectionName', collection_refusals: 'collectionRefusal', title_genres: 'titleGenre', genre_names: 'genreName',
+  title_categories: 'titleCategory', category_names: 'categoryName',
   audio_tracks: 'audioTrack', subtitle_tracks: 'subtitleTrack', versions: 'version', jobs: 'job', sources: 'source', playables: 'playable',
-  episodes: 'episode', seasons: 'season', tags: 'tag', collections: 'collection', tmdb_keyword_names: 'tmdbKeywordName', titles: 'title',
+  episodes: 'episode', seasons: 'season', tags: 'tag', collections: 'collection', genres: 'genre', categories: 'category', titles: 'title',
   activity: 'activity', incoming_files: 'incomingFile',
 } as const;
 

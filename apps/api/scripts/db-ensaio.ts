@@ -2,8 +2,9 @@
 import { fileURLToPath } from 'node:url';
 import mariadb from 'mariadb';
 import { loadConfig } from '../src/config.js';
+import { ajustarNomesDobrados } from '../src/db/ajustar-nomes.js';
 import { clonarMysql, TABELAS_EM_ORDEM } from '../src/db/clonar.js';
-import { semSenha } from '../src/db/index.js';
+import { createDb, semSenha } from '../src/db/index.js';
 import { migrar } from '../src/db/migrar.js';
 
 process.chdir(fileURLToPath(new URL('../../../', import.meta.url)));
@@ -13,7 +14,7 @@ try {
   /* sem .env: vale o ambiente */
 }
 
-const tabela = (c: Record<string, number>) => TABELAS_EM_ORDEM.map((t) => `  ${t}: ${c[t] ?? 0}`).join('\n');
+const tabela = (c: Record<string, number>, nomes: readonly string[] = TABELAS_EM_ORDEM) => nomes.map((t) => `  ${t}: ${c[t] ?? 0}`).join('\n');
 
 try {
   const base = loadConfig({ ...process.env, DB_DRIVER: 'mysql' });
@@ -23,8 +24,15 @@ try {
   try {
     console.log(`Clonando ${base.DB_NAME} (só leitura) em ${teste}...`);
     const antes = await clonarMysql(conn, base.DB_NAME!, teste);
-    console.log(`Depois do clone:\n${tabela(antes)}`);
+    // as tabelas da origem, que podem ser de antes das migrações novas (tmdb_keyword_names)
+    console.log(`Depois do clone:\n${tabela(antes, Object.keys(antes))}`);
     await migrar({ ...base, DB_NAME: teste });
+    const db = await createDb({ ...base, DB_NAME: teste });
+    try {
+      console.log(`Nomes dobrados acertados: ${await ajustarNomesDobrados(db)}`);
+    } finally {
+      await db.$disconnect();
+    }
     const depois: Record<string, number> = {};
     for (const t of TABELAS_EM_ORDEM) depois[t] = Number(((await conn.query(`SELECT COUNT(*) AS n FROM \`${teste}\`.\`${t}\``)) as { n: number }[])[0]!.n);
     console.log(`Depois de migrar ${teste}:\n${tabela(depois)}`);

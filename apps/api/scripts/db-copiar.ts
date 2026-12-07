@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config.js';
+import { ajustarNomesDobrados } from '../src/db/ajustar-nomes.js';
 import { AjusteIdsFalhou, copiarSqliteAntigo, formatarContagens } from '../src/db/copiar.js';
 import { createDb, semSenha } from '../src/db/index.js';
 import { migrar } from '../src/db/migrar.js';
@@ -25,6 +26,7 @@ try {
   await migrar(config);
   const db = await createDb(config);
   try {
+    await ajustarNomesDobrados(db);
     const c = await copiarSqliteAntigo(origem, db, config.DB_DRIVER);
     console.log(`Cópia concluída:\n${formatarContagens(c)}`);
   } finally {

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
+import { ajustarNomesDobrados } from './db/ajustar-nomes.js';
 import { copiaNaPartida } from './db/copiar.js';
 import { createDb, semSenha } from './db/index.js';
 import { migrar } from './db/migrar.js';
@@ -13,6 +14,7 @@ mkdirSync(config.DATA_DIR, { recursive: true });
 console.log('Preparando o banco de dados…');
 await migrar(config);
 const db = await createDb(config);
+await ajustarNomesDobrados(db);
 // antes do scanner e do HTTP: quem atualiza do banco antigo (friend-cine.db) chega com os dados já copiados
 await copiaNaPartida(config, db).catch(async (err: unknown) => {
   console.error((err as Error).message);

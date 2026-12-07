@@ -34,6 +34,7 @@ model Title {
   collectionRefusals CollectionRefusal[]
   tags             TitleTag[]
   collectionItems  CollectionItem[]
+  categories       TitleCategory[]
 
   @@index([nameFold])
   @@index([originalNameFold])
@@ -43,13 +44,86 @@ model Title {
 model TitleGenre {
   id       Int    @id @default(autoincrement())
   titleId  Int    @map("title_id")
+  genreId  Int    @map("genre_id")
   position Int
-  name     String
   title    Title  @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  genre    Genre  @relation(fields: [genreId], references: [id], onDelete: Cascade)
 
   @@unique([titleId, position])
-  @@index([name])
+  @@unique([titleId, genreId])
+  @@index([genreId])
   @@map("title_genres")
+}
+
+// Categorias, gêneros, tags e coleções têm nomes por idioma (lang BCP 47). name_fold é único por idioma em cada eixo
+// e, no MariaDB, fica em utf8mb4_nopad_bin como titles.name_fold (a migração 0004 escreve a colação).
+model Category {
+  id        Int             @id @default(autoincrement())
+  slug      String          @unique
+  position  Int
+  createdAt DateTime        @map("created_at")
+  updatedAt DateTime        @map("updated_at")
+  names     CategoryName[]
+  titles    TitleCategory[]
+  genres    Genre[]
+
+  @@map("categories")
+}
+
+model CategoryName {
+  id         Int      @id @default(autoincrement())
+  categoryId Int      @map("category_id")
+  lang       String   @db.VarChar(16)
+  name       String   @db.VarChar(255)
+  nameFold   String   @map("name_fold") @db.VarChar(255)
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([categoryId, lang])
+  @@unique([lang, nameFold])
+  @@map("category_names")
+}
+
+model TitleCategory {
+  id         Int      @id @default(autoincrement())
+  titleId    Int      @map("title_id")
+  categoryId Int      @map("category_id")
+  title      Title    @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([titleId, categoryId])
+  @@map("title_categories")
+}
+
+model Genre {
+  id          Int          @id @default(autoincrement())
+  // a semente tem slug; o gênero criado pelo dono não
+  slug        String?      @unique
+  // apagar o pai solta os filhos para a raiz
+  parentId    Int?         @map("parent_id")
+  categoryId  Int?         @map("category_id")
+  tmdbGenreId Int?         @unique @map("tmdb_genre_id")
+  createdAt   DateTime     @map("created_at")
+  updatedAt   DateTime     @map("updated_at")
+  parent      Genre?       @relation("GenreTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children    Genre[]      @relation("GenreTree")
+  category    Category?    @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  names       GenreName[]
+  titles      TitleGenre[]
+
+  @@map("genres")
+}
+
+model GenreName {
+  id       Int    @id @default(autoincrement())
+  genreId  Int    @map("genre_id")
+  lang     String @db.VarChar(16)
+  name     String @db.VarChar(255)
+  nameFold String @map("name_fold") @db.VarChar(255)
+  genre    Genre  @relation(fields: [genreId], references: [id], onDelete: Cascade)
+
+  @@unique([genreId, lang])
+  @@unique([lang, nameFold])
+  @@map("genre_names")
 }
 
 model Season {
@@ -258,10 +332,10 @@ model IncomingFile {
 }
 
 model Tag {
-  id        Int        @id @default(autoincrement())
-  name      String     @db.VarChar(100)
-  nameFold  String     @unique @map("name_fold") @db.VarChar(100)
-  createdAt DateTime   @map("created_at")
+  id        Int              @id @default(autoincrement())
+  createdAt DateTime         @map("created_at")
+  names     TagName[]
+  keywords  TagTmdbKeyword[]
   titles    TitleTag[]
 
   @@map("tags")
@@ -278,38 +352,76 @@ model TitleTag {
   @@map("title_tags")
 }
 
-model TmdbKeywordName {
-  id            Int    @id @default(autoincrement())
-  tmdbKeywordId Int    @unique @map("tmdb_keyword_id")
-  name          String @db.VarChar(100)
+model TagName {
+  id       Int    @id @default(autoincrement())
+  tagId    Int    @map("tag_id")
+  lang     String @db.VarChar(16)
+  name     String @db.VarChar(255)
+  nameFold String @map("name_fold") @db.VarChar(255)
+  tag      Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
 
-  @@map("tmdb_keyword_names")
+  @@unique([tagId, lang])
+  @@unique([lang, nameFold])
+  @@map("tag_names")
+}
+
+// memória das palavras-chave do TMDB: a próxima vez que a palavra-chave aparecer, cai nesta tag
+model TagTmdbKeyword {
+  id            Int @id @default(autoincrement())
+  tmdbKeywordId Int @unique @map("tmdb_keyword_id")
+  tagId         Int @map("tag_id")
+  tag           Tag @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@map("tag_tmdb_keywords")
 }
 
 model Collection {
   id               Int                 @id @default(autoincrement())
-  name             String              @db.VarChar(255)
-  nameFold         String              @unique @map("name_fold") @db.VarChar(255)
+  // universe | franchise | saga | theme | studio (CHECK na 0004)
+  kind             String              @default("franchise")
   tmdbCollectionId Int?                @unique @map("tmdb_collection_id")
   posterPath       String?             @map("poster_path") @db.Text
   backdropPath     String?             @map("backdrop_path") @db.Text
   createdAt        DateTime            @map("created_at")
   updatedAt        DateTime            @map("updated_at")
-  items            CollectionItem[]
+  names            CollectionName[]
+  items            CollectionItem[]    @relation("CollectionItems")
+  // itens de outras coleções em que esta é a filha
+  parentItems      CollectionItem[]    @relation("ChildCollection")
   refusals         CollectionRefusal[]
 
   @@map("collections")
 }
 
-model CollectionItem {
+model CollectionName {
   id           Int        @id @default(autoincrement())
   collectionId Int        @map("collection_id")
-  titleId      Int        @map("title_id")
-  position     Int
+  lang         String     @db.VarChar(16)
+  name         String     @db.VarChar(255)
+  nameFold     String     @map("name_fold") @db.VarChar(255)
   collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
-  title        Title      @relation(fields: [titleId], references: [id], onDelete: Cascade)
+
+  @@unique([collectionId, lang])
+  @@unique([lang, nameFold])
+  @@map("collection_names")
+}
+
+// um título ou uma coleção filha, exatamente um dos dois (CHECK collection_items_one_ck na 0004)
+model CollectionItem {
+  id                Int         @id @default(autoincrement())
+  collectionId      Int         @map("collection_id")
+  titleId           Int?        @map("title_id")
+  childCollectionId Int?        @map("child_collection_id")
+  position          Int
+  // main | prequel | sequel | spinoff | special | crossover | related (CHECK na 0004)
+  role              String      @default("main")
+  collection        Collection  @relation("CollectionItems", fields: [collectionId], references: [id], onDelete: Cascade)
+  // onUpdate: Restrict: o MariaDB recusa CHECK sobre coluna de chave estrangeira com ON UPDATE CASCADE (erro 1901)
+  title             Title?      @relation(fields: [titleId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  childCollection   Collection? @relation("ChildCollection", fields: [childCollectionId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
   @@unique([collectionId, titleId])
+  @@unique([collectionId, childCollectionId])
   @@map("collection_items")
 }
 
