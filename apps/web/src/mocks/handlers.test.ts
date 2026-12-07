@@ -239,6 +239,17 @@ describe('handlers simulados', () => {
     expect(c.posterUrl).toContain('poster-06');
   });
 
+  it('editar o título cria a coleção Cyberpunk como franquia e a lista passa a trazê-la', async () => {
+    const t = (await ok('updateTitle', { params: { id: 6 }, body: { collections: [{ name: 'Cyberpunk' }] } })) as never as { collections: { name: string; kind: string }[] };
+    expect(t.collections).toMatchObject([{ name: 'Cyberpunk', kind: 'franchise' }]);
+    expect((await ok('listCollections')).items.map((c) => c.name)).toContain('Cyberpunk');
+  });
+
+  it('editar o título com palavra-chave do TMDB devolve a tag', async () => {
+    const t = (await ok('updateTitle', { params: { id: 6 }, body: { tags: [{ tmdbKeywordId: 4565, name: 'dystopia' }] } })) as never as { tags: { name: string }[] };
+    expect(t.tags.map((x) => x.name)).toEqual(['Distopia']);
+  });
+
   it('buscar coleções no TMDB traz títulos na primeira vez e nada na segunda', async () => {
     const first = (await ok('fillCollectionsFromTmdb')) as never as { added: number };
     expect(first.added).toBeGreaterThan(0);

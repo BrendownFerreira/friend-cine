@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { acceptChip, chipOptions, type Suggestion } from './chips';
 
   type Props = {
@@ -11,8 +12,10 @@
     max?: number;
     inputEl?: HTMLInputElement;
     onadd?: (value: string) => void;
+    /** conteúdo extra dentro da etiqueta, depois do texto (ex.: o papel da coleção) */
+    extra?: Snippet<[value: string, index: number]>;
   };
-  let { id, label, values = $bindable(), suggestions, allowCreate = true, describedby, max, inputEl = $bindable(), onadd }: Props = $props();
+  let { id, label, values = $bindable(), suggestions, allowCreate = true, describedby, max, inputEl = $bindable(), onadd, extra }: Props = $props();
 
   let text = $state('');
   let open = $state(false);
@@ -72,6 +75,7 @@
     {#each values as v, i (i)}
       <span class="chip">
         {v}
+        {@render extra?.(v, i)}
         <button type="button" aria-label="Remover {v}" onclick={() => remove(i)}>
           <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
         </button>
