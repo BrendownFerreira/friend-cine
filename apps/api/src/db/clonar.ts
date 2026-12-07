@@ -69,6 +69,11 @@ type Delegate = {
 
 /** Copia as linhas de um banco para outro na mesma versão de migração (esvazia o destino antes); recusa se as listas de _prisma_migrations diferem. */
 export async function trazerParaSqlite(origem: Db, destino: Db): Promise<Record<string, number>> {
+  // o PRAGMA só existe no SQLite; no MariaDB dá erro, e o destino que não é SQLite nunca é esvaziado
+  const arquivo = async (db: Db) => (await db.$queryRawUnsafe<{ file: string }[]>('PRAGMA database_list').catch(() => undefined))?.[0]?.file;
+  const [arqOrigem, arqDestino] = [await arquivo(origem), await arquivo(destino)];
+  if (arqDestino === undefined) throw new Error('o destino precisa ser um SQLite: a cópia o esvazia');
+  if (arqOrigem === arqDestino) throw new Error('origem e destino são o mesmo banco: a cópia apagaria a origem antes de lê-la');
   const [a, b] = [await migracoes(origem), await migracoes(destino)];
   if (a.join() !== b.join())
     throw new Error(
