@@ -76,6 +76,10 @@ describe('startUpload', () => {
     fail(new Error('rede'));
     expect(onError.mock.calls.map((c) => c[0])).toEqual(['Arquivo grande demais', expect.stringContaining('O envio falhou')]);
   });
+  it('envia em pedaços de 50 MB, abaixo do limite de corpo do Cloudflare', () => {
+    startUpload(file, { filename: 'a.mkv' }, {});
+    expect(created.options[0]).toMatchObject({ chunkSize: 50 * 1024 ** 2 });
+  });
   it('guarda a URL do envio para retomar e a esquece quando termina', () => {
     startUpload(file, { filename: 'a.mkv' }, {});
     expect(created.options[0]).toMatchObject({ storeFingerprintForResuming: true, removeFingerprintOnSuccess: true });

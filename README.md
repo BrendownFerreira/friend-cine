@@ -65,6 +65,8 @@ You need **Node.js 24+** and **FFmpeg**. The installers ask before installing an
 
 The terminal prints the addresses, for example `http://localhost:4000` and `http://192.168.0.10:4000`. People on the same network open the second one. For friends outside your network, expose the port the way you prefer (reverse proxy, VPN or tunnel); Friend Cine only listens on one port and never touches your firewall or router.
 
+Uploads through a proxy or tunnel go in 50 MB pieces, so they fit under request body limits such as Cloudflare's (100 MB per request on the free plan). If your proxy caps the body lower than that, raise its limit (in nginx, `client_max_body_size`) or upload from the local network.
+
 ### Adding videos
 
 - **From the Entrada (Inbox) screen:** drag your files in (many at once; uploads resume if interrupted).

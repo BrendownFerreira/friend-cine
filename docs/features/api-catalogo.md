@@ -38,7 +38,7 @@ await app.register(catalogPlugin, {
 | `GET /api/v1/tmdb/search`, `GET /api/v1/tmdb/:kind/:id` | sem `TMDB_API_TOKEN` nem `TMDB_API_KEY` → 503 `TMDB_UNAVAILABLE` (modo manual) |
 | `GET /images/*` | serve `DATA_DIR/images`; `tmdb/<tam>/<arq>` ausente é baixado do TMDB uma vez e guardado. Busca/sugestão: o cliente usa `/images/tmdb/w185<posterPath>` |
 | `GET /api/v1/incoming`, `POST /api/v1/incoming/:id/classify`, `DELETE /api/v1/incoming/:id` | descartar apaga o arquivo (senão a varredura o traria de volta) |
-| `/uploads` (tus 1.0) | cabeçalho `x-actor` em **toda** requisição tus (configure `headers` no cliente tus); limite 200 GiB; envio parado expira em 24 h |
+| `/uploads` (tus 1.0) | cabeçalho `x-actor` em **toda** requisição tus (configure `headers` no cliente tus); limite 200 GiB; envio parado expira em 24 h; o cliente web manda `PATCH` de 50 MB (`chunkSize`), porque atrás de túnel ou proxy um pedido com o arquivo inteiro passa do limite de corpo (Cloudflare: 100 MB no plano grátis) e nunca chega ao servidor |
 | `GET /api/v1/activity` | filtros `entity`, `entityId`, `actor` |
 
 Toda rota que muda estado exige `x-actor` e grava `activity` na mesma transação.

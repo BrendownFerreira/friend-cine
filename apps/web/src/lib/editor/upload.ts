@@ -39,6 +39,8 @@ export function startUpload(file: File, meta: UploadMetadata, handlers: UploadHa
     metadata,
     headers: { [ACTOR_HEADER]: encodeActor(get(nickname)) },
     retryDelays: [0, 1000, 3000],
+    // pedaços abaixo do limite de corpo do Cloudflare (100 MB no plano grátis): pelo túnel, um PATCH com o arquivo inteiro nunca chega
+    chunkSize: 50 * 1024 ** 2,
     // a URL do envio fica guardada para o "Retomar"; quando termina, sai (arquivo igual enviado de novo começa do zero)
     storeFingerprintForResuming: true,
     removeFingerprintOnSuccess: true,
