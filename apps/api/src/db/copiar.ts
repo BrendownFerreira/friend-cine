@@ -2,7 +2,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { GENRE_MAX, TITLE_NAME_MAX } from '@friend-cine/shared';
 import Database from 'better-sqlite3';
-import { genreId } from '../catalog/tags.js';
+import { genreIdsForNames } from '../catalog/genres.js';
 import { fold } from '../catalog/titles.js';
 import type { Config } from '../config.js';
 import { AppError } from '../errors.js';
@@ -80,24 +80,33 @@ function lerTabela(antigo: Database.Database, tabela: string): Linha[] {
 const delegate = (db: Db | Prisma.TransactionClient, modelo: string) => (db as unknown as Record<string, Delegate>)[modelo]!;
 
 /**
- * Nomes de gênero do antigo → ids do catálogo: o gênero de mesmo nome (sem caixa nem acento, em qualquer idioma), senão um
- * novo em pt-BR; na ordem antiga, sem repetir o par título–gênero.
+ * Nomes de gênero do antigo → ids do catálogo por `genreIdsForNames` (semente, nomes duplos desdobrados, os que eram
+ * categoria viram categoria, o resto nasce em pt-BR); na ordem antiga, sem repetir o par título–gênero nem título–categoria.
  */
-async function generosPorId(tx: Prisma.TransactionClient, linhas: Linha[]): Promise<Linha[]> {
-  const porNome = new Map<string, number>();
+type TituloCategoria = { titleId: number; categoryId: number };
+async function generosPorId(tx: Prisma.TransactionClient, linhas: Linha[]): Promise<{ generos: Linha[]; categorias: TituloCategoria[] }> {
+  const porNome = new Map<string, Awaited<ReturnType<typeof genreIdsForNames>>>();
   const proxima = new Map<number, number>();
   const vistos = new Set<string>();
-  const out: Linha[] = [];
+  const generos: Linha[] = [];
+  const categorias: TituloCategoria[] = [];
   for (const { titleId, name } of linhas as { titleId: number; name: string }[]) {
-    const id = porNome.get(name) ?? (await genreId(tx, name));
-    porNome.set(name, id);
-    if (vistos.has(`${titleId}:${id}`)) continue;
-    vistos.add(`${titleId}:${id}`);
-    const position = proxima.get(titleId) ?? 0;
-    proxima.set(titleId, position + 1);
-    out.push({ titleId, genreId: id, position });
+    const alvo = porNome.get(name) ?? (await genreIdsForNames(tx, [name]));
+    porNome.set(name, alvo);
+    for (const id of alvo.genreIds) {
+      if (vistos.has(`g${titleId}:${id}`)) continue;
+      vistos.add(`g${titleId}:${id}`);
+      const position = proxima.get(titleId) ?? 0;
+      proxima.set(titleId, position + 1);
+      generos.push({ titleId, genreId: id, position });
+    }
+    for (const id of alvo.categoryIds) {
+      if (vistos.has(`c${titleId}:${id}`)) continue;
+      vistos.add(`c${titleId}:${id}`);
+      categorias.push({ titleId, categoryId: id });
+    }
   }
-  return out;
+  return { generos, categorias };
 }
 
 /**
@@ -138,14 +147,17 @@ export async function copiarSqliteAntigo(origem: string, db: Db, driver: Config[
         // trocar e não juntar: as do scanner têm ids que colidiriam com os do antigo, e ele refaz as de importar/ que faltarem
         await tx.incomingFile.deleteMany();
         const c: Contagens = {};
+        let categorias: TituloCategoria[] = [];
         for (const [tabela, modelo] of TABELAS) {
-          const lidas = lerTabela(antigo, tabela);
-          const linhas = tabela === 'title_genres' ? await generosPorId(tx, lidas) : lidas;
+          let linhas = lerTabela(antigo, tabela);
+          if (tabela === 'title_genres') ({ generos: linhas, categorias } = await generosPorId(tx, linhas));
           for (let i = 0; i < linhas.length; i += LOTE) await delegate(tx, modelo).createMany({ data: linhas.slice(i, i + LOTE) });
           c[tabela] = { origem: linhas.length, destino: await delegate(tx, modelo).count() };
           if (c[tabela].origem !== c[tabela].destino)
             throw new Error(`Cópia: ${tabela} tem ${c[tabela].origem} linhas na origem e ${c[tabela].destino} no destino`);
         }
+        // gêneros antigos que eram categoria ("Kids", "Documentary"…)
+        if (categorias.length) await tx.titleCategory.createMany({ data: categorias });
         // como a migração 0004: anime vira série com a categoria Anime (a API não aceita mais o formato anime)
         const animes = await tx.title.findMany({ where: { kind: 'anime' }, select: { id: true } });
         const anime = animes.length ? await tx.category.findUnique({ where: { slug: 'anime' }, select: { id: true } }) : null;

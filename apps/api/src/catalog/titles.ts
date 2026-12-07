@@ -8,7 +8,9 @@ import { requireActor } from '../actor.js';
 import { AppError } from '../errors.js';
 import { isForeignKeyViolation, isUniqueViolation, isWriteConflict, orConflict } from './conflict.js';
 import { findOrCreateTmdbCollection, setTitleCollections, type CollectionRef } from './collections.js';
-import { ensureTags, resolveGenres, setTitleTags } from './tags.js';
+import { setTitleCategories } from './categories.js';
+import { genreWithDescendants, resolveGenres, setTitleGenres, type GenreInput } from './genres.js';
+import { ensureTags, setTitleTags } from './tags.js';
 import { playableMediaUrls, toEpisode, toSeason, toTitle, TITLE_INCLUDE, type Tx, type TitleRow } from './mappers.js';
 
 const TMDB_PATH = /^\/([A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))$/;
@@ -34,22 +36,22 @@ const ORIGINAL = {
 } satisfies Prisma.PlayableSelect;
 const BY_EPISODE = [{ episode: { season: { number: 'asc' } } }, { episode: { number: 'asc' } }, { id: 'asc' }] satisfies Prisma.PlayableOrderByWithRelationInput[];
 
-/** Ids de categoria sem repetir; id inexistente → 404. */
-export async function checkCategories(tx: Tx, ids: number[]): Promise<number[]> {
-  const want = [...new Set(ids)];
-  if ((await tx.category.count({ where: { id: { in: want } } })) !== want.length) throw new AppError('NOT_FOUND', 'Categoria não encontrada', 404);
-  return want;
+/** 404 de categoria ou gênero por id: chame antes de criar tag ou gênero pelo nome, para o pedido que falha não deixar nada criado. */
+export async function checkTitleRefs(tx: Tx, b: { categories?: number[]; genres?: GenreInput[] }): Promise<void> {
+  const categories = [...new Set(b.categories ?? [])];
+  if ((await tx.category.count({ where: { id: { in: categories } } })) !== categories.length) throw new AppError('NOT_FOUND', 'Categoria não encontrada', 404);
+  const genres = [...new Set((b.genres ?? []).filter((g) => typeof g === 'number'))];
+  if ((await tx.genre.count({ where: { id: { in: genres } } })) !== genres.length) throw new AppError('NOT_FOUND', 'Gênero não encontrado', 404);
 }
 
 /**
  * Insere um título novo (normaliza as imagens; caminho inválido → 400 e nada gravado); devolve o id. Gênero de nome novo
- * nasce aqui se faltar: chame `resolveGenres(db, b.genres)` antes, fora da transação (ver `ensureTags`).
+ * nasce aqui se faltar: chame `checkTitleRefs` e `resolveGenres(db, b.genres)` antes, fora da transação (ver `ensureTags`).
  */
 export async function insertTitle(tx: Tx, b: z.infer<typeof routes.createTitle.body>): Promise<number> {
   const poster = imageRel(b.posterPath ?? null, 'w500');
   const backdrop = imageRel(b.backdropPath ?? null, 'w1280');
   const genreIds = await resolveGenres(tx, b.genres ?? []);
-  const categoryIds = await checkCategories(tx, b.categories ?? []);
   const now = new Date();
   const { id } = await tx.title.create({
     data: {
@@ -57,11 +59,11 @@ export async function insertTitle(tx: Tx, b: z.infer<typeof routes.createTitle.b
       originalNameFold: b.originalName ? fold(b.originalName) : null, year: b.year ?? null, overview: b.overview ?? null,
       posterPath: poster, backdropPath: backdrop, tmdbId: b.tmdbId ?? null, tmdbKind: b.tmdbKind ?? null,
       runtime: b.runtime ?? null, createdAt: now, updatedAt: now,
-      genres: { create: genreIds.map((genreId, position) => ({ position, genreId })) },
-      categories: { create: categoryIds.map((categoryId) => ({ categoryId })) },
     },
     select: { id: true },
   });
+  await setTitleGenres(tx, id, genreIds);
+  await setTitleCategories(tx, id, b.categories ?? []);
   return id;
 }
 
@@ -100,8 +102,8 @@ export function titleRoutes(app: FastifyInstance) {
     const { page, pageSize, kind, category, genre, tag, collection, q, year, sort } = req.query;
     const where: Prisma.TitleWhereInput = { kind, year };
     if (category) where.categories = { some: { category: { slug: category } } };
-    // gênero e tag por id (o nome muda com o idioma); filhos do gênero e descendentes da coleção chegam depois
-    if (genre) where.genres = { some: { genreId: genre } };
+    // gênero e tag por id (o nome muda com o idioma); o gênero traz os filhos; descendentes da coleção chegam depois
+    if (genre) where.genres = { some: { genreId: { in: await genreWithDescendants(db, genre) } } };
     if (tag) where.tags = { some: { tagId: tag } };
     if (collection) where.collectionItems = { some: { collectionId: collection } };
     if (q) {
@@ -178,7 +180,8 @@ export function titleRoutes(app: FastifyInstance) {
   }, async (req) => {
     const actor = requireActor(req);
     const b = req.body;
-    // gêneros novos nascem fora da transação (ver ensureTags)
+    // gêneros novos nascem fora da transação (ver ensureTags), depois do 404 dos ids
+    await checkTitleRefs(db, b);
     if (b.genres) await resolveGenres(db, b.genres);
     return db.$transaction(async (tx) => {
       const id = await insertTitle(tx, b);
@@ -201,6 +204,7 @@ export function titleRoutes(app: FastifyInstance) {
     const backdropPath = b.backdropPath === undefined ? undefined : imageRel(b.backdropPath, 'w1280');
     // 404 do título e das coleções antes de criar qualquer coisa: pedido que falha não deixa tag órfã nem cria ou adota coleção
     const row0 = b.tags || b.genres || b.collections ? await mustTitle(db, req.params.id) : undefined;
+    await checkTitleRefs(db, b);
     for (const ref of b.collections ?? []) {
       if ('id' in ref) {
         if (!(await db.collection.findUnique({ where: { id: ref.id }, select: { id: true } }))) throw new AppError('NOT_FOUND', 'Coleção não encontrada', 404);
@@ -238,7 +242,6 @@ export function titleRoutes(app: FastifyInstance) {
             ?? (await tx.season.findFirst({ where: { titleId: row.id }, select: { id: true } }));
           if (has) throw new AppError('CONFLICT', 'Não é possível trocar entre filme/outro e série com vídeos ou temporadas', 409);
         }
-        const categoryIds = b.categories ? await checkCategories(tx, b.categories) : undefined;
         const before = await titleOut(tx, row);
         await tx.title.update({
           where: { id: row.id },
@@ -247,14 +250,10 @@ export function titleRoutes(app: FastifyInstance) {
             runtime: b.runtime, originalName: b.originalName, posterPath, backdropPath, updatedAt: new Date(),
             nameFold: b.name === undefined ? undefined : fold(b.name),
             originalNameFold: b.originalName === undefined ? undefined : b.originalName === null ? null : fold(b.originalName),
-            genres: genreIds === undefined ? undefined : {
-              deleteMany: {}, create: genreIds.map((genreId, position) => ({ position, genreId })),
-            },
-            categories: categoryIds === undefined ? undefined : {
-              deleteMany: {}, create: categoryIds.map((categoryId) => ({ categoryId })),
-            },
           },
         });
+        if (genreIds) await setTitleGenres(tx, row.id, genreIds);
+        if (b.categories) await setTitleCategories(tx, row.id, b.categories);
         if (b.tags) await setTitleTags(tx, row.id, b.tags);
         if (collectionRefs) await setTitleCollections(tx, row.id, collectionRefs);
         const after = await titleOut(tx, (await getTitleRow(tx, row.id))!);

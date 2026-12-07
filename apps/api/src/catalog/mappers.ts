@@ -5,7 +5,7 @@ import type {
   Prisma, Activity as ActivityRow, Category as CategoryRow, Collection as CollectionRow, Episode as EpisodeRow, Genre as GenreRow,
   Playable as PlayableRow, Season as SeasonRow, Title as TitleModel,
 } from '../generated/mysql/client.js';
-import { pickName } from './labels.js';
+import { namesRecord, pickName } from './labels.js';
 
 /** Cliente ou transação: o que as funções de escrita do catálogo aceitam. */
 export type Tx = Prisma.TransactionClient | Db;
@@ -39,8 +39,6 @@ export type TitleRow = TitleModel & {
 };
 
 const imageUrl = (p: string | null): string | null => (p ? `${IMAGES_PREFIX}/${p}` : null);
-/** `{ 'pt-BR': 'Ação', en: 'Action' }` a partir das linhas de nome. */
-const namesRecord = (names: Names['names']): Record<string, string> => Object.fromEntries(names.map((n) => [n.lang, n.name]));
 const byName = (a: { id: number; name: string }, b: { id: number; name: string }) =>
   a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }) || a.id - b.id;
 
