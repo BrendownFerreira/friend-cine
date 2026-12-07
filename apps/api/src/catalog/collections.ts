@@ -1,4 +1,4 @@
-import { routes, type CollectionDetail, type CollectionRole } from '@friend-cine/shared';
+import { routes, type CollectionDetail, type CollectionKind, type CollectionRole } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { recordActivity } from '../activity.js';
@@ -12,9 +12,11 @@ import { pickName } from './labels.js';
 import { NAMES, toCollection, TITLE_INCLUDE, type Tx } from './mappers.js';
 import { fold, imageRel, toListItem } from './titles.js';
 
-export interface TmdbCollectionRef { tmdbId: number; name: string; posterPath: string | null; backdropPath: string | null }
+/** `names`: os nomes por idioma que a coleção nova também ganha (o pt-BR é sempre `name`). */
+export interface TmdbCollectionRef { tmdbId: number; name: string; posterPath: string | null; backdropPath: string | null; names?: Record<string, string> }
 
 const DUPLICATE = 'Já existe uma coleção com esse nome';
+const CYCLE = 'Uma coleção não pode ficar dentro dela mesma';
 /** Nome com sufixo que cabe no limite: encurta o nome, não o sufixo. */
 const withSuffix = (name: string, suffix: string) => `${name.slice(0, TITLE_NAME_MAX - suffix.length).trimEnd()}${suffix}`;
 
@@ -37,6 +39,114 @@ const TITLE_COUNT = { _count: { select: { items: { where: { titleId: { not: null
 async function renumber(tx: Tx, collectionId: number): Promise<void> {
   const items = await tx.collectionItem.findMany({ where: { collectionId }, orderBy: [{ position: 'asc' }, { id: 'asc' }], select: { id: true, position: true } });
   for (const [i, it] of items.entries()) if (it.position !== i) await tx.collectionItem.update({ where: { id: it.id }, data: { position: i } });
+}
+
+/** Ligações pai → filha de todas as coleções. shortcut: lê todas de uma vez; vale enquanto forem milhares. */
+async function childLinks(tx: Tx): Promise<{ parent: number; child: number }[]> {
+  const rows = await tx.collectionItem.findMany({ where: { childCollectionId: { not: null } }, select: { collectionId: true, childCollectionId: true } });
+  return rows.map((r) => ({ parent: r.collectionId, child: r.childCollectionId! }));
+}
+
+/** A coleção e todas as descendentes. O conjunto é a guarda de visitados: o banco pode ter ciclo gravado à mão. */
+export async function selfAndDescendants(tx: Tx, collectionId: number): Promise<Set<number>> {
+  const links = await childLinks(tx);
+  const seen = new Set([collectionId]);
+  // o laço do Set também visita o que entra durante ele
+  for (const id of seen) for (const l of links) if (l.parent === id) seen.add(l.child);
+  return seen;
+}
+
+/** Verdadeiro se pôr `childId` dentro de `parentId` fecha um ciclo (inclui parentId === childId). */
+export async function wouldCycle(tx: Tx, parentId: number, childId: number): Promise<boolean> {
+  return (await selfAndDescendants(tx, childId)).has(parentId);
+}
+
+/** Ids dos títulos da coleção e de todas as descendentes, sem repetir. */
+export async function titleIdsDeep(tx: Tx, collectionId: number): Promise<number[]> {
+  const rows = await tx.collectionItem.findMany({
+    where: { collectionId: { in: [...await selfAndDescendants(tx, collectionId)] }, titleId: { not: null } }, select: { titleId: true },
+  });
+  return [...new Set(rows.map((r) => r.titleId!))];
+}
+
+/** Caminhos raiz → coleção direta, um por coleção direta e por pai (vários pais dão vários caminhos). */
+export async function collectionPaths(tx: Tx, titleId: number): Promise<{ id: number; name: string }[][]> {
+  const direct = await tx.collectionItem.findMany({ where: { titleId }, select: { collectionId: true } });
+  const links = await childLinks(tx);
+  // `seen` guarda o caminho já percorrido: um pai que já está nele (ciclo) é ignorado
+  const up = (id: number, seen: Set<number>): number[][] => {
+    const parents = links.filter((l) => l.child === id && !seen.has(l.parent)).map((l) => l.parent).sort((a, b) => a - b);
+    if (parents.length === 0) return [[id]];
+    return parents.flatMap((p) => up(p, new Set([...seen, p])).map((path) => [...path, id]));
+  };
+  const groups = direct.map(({ collectionId }) => up(collectionId, new Set([collectionId])));
+  const ids = [...new Set(groups.flat(2))];
+  const rows = await tx.collectionName.findMany({ where: { collectionId: { in: ids } }, select: { collectionId: true, lang: true, name: true } });
+  const name = new Map(ids.map((id) => [id, pickName(rows.filter((r) => r.collectionId === id))]));
+  const sortKey = (g: number[][]) => fold(name.get(g[0]!.at(-1)!)!);
+  return groups
+    .sort((a, b) => sortKey(a).localeCompare(sortKey(b)) || a[0]!.at(-1)! - b[0]!.at(-1)!)
+    .flat()
+    .map((path) => path.map((id) => ({ id, name: name.get(id)! })));
+}
+
+/** Caminhos do pôster e do fundo do título; título inexistente → 404. */
+async function titleImages(tx: Tx, titleId: number): Promise<{ posterPath: string | null; backdropPath: string | null }> {
+  const t = await tx.title.findUnique({ where: { id: titleId }, select: { posterPath: true, backdropPath: true } });
+  if (!t) throw new AppError('NOT_FOUND', 'Título não encontrado', 404);
+  return t;
+}
+
+/** Cria a coleção manual com a imagem do título; nome pt-BR já existente → devolve a existente. Fora da transação. */
+export async function findOrCreateManualCollection(db: Tx, name: string, kind: CollectionKind, imageFromTitleId: number): Promise<number> {
+  const known = await byName(db, name);
+  if (known) return known.id;
+  const image = await titleImages(db, imageFromTitleId);
+  const now = new Date();
+  try {
+    return (await db.collection.create({
+      data: { names: { create: nameRows({ 'pt-BR': name }) }, kind, ...image, createdAt: now, updatedAt: now }, select: { id: true },
+    })).id;
+  } catch (err) {
+    if (!isUniqueViolation(err)) throw err;
+    const again = await byName(db, name); // outro pedido criou primeiro
+    if (!again) throw err;
+    return again.id;
+  }
+}
+
+type ItemInput = ({ titleId: number } | { collectionId: number }) & { role?: CollectionRole };
+const itemKey = (i: { titleId: number | null } | { collectionId: number }) =>
+  'collectionId' in i ? `c${i.collectionId}` : `t${i.titleId}`;
+
+/**
+ * Troca os itens da coleção pelos dados, na ordem (posição = índice). Sem papel, o item mantém o que tinha (novo: `main`).
+ * Título que sai de coleção do TMDB vira recusa; título que entra apaga a recusa. Filha que fecha ciclo → 409.
+ */
+async function replaceItems(tx: Tx, collectionId: number, items: ItemInput[]): Promise<void> {
+  if (new Set(items.map(itemKey)).size !== items.length) throw new AppError('VALIDATION', 'Item repetido na lista', 400);
+  const titleIds = items.flatMap((i) => ('titleId' in i ? [i.titleId] : []));
+  const childIds = items.flatMap((i) => ('collectionId' in i ? [i.collectionId] : []));
+  if ((await tx.title.count({ where: { id: { in: titleIds } } })) !== titleIds.length) throw new AppError('NOT_FOUND', 'Título não encontrado', 404);
+  if ((await tx.collection.count({ where: { id: { in: childIds } } })) !== childIds.length) throw new AppError('NOT_FOUND', 'Coleção não encontrada', 404);
+  for (const child of childIds) if (await wouldCycle(tx, collectionId, child)) throw new AppError('CONFLICT', CYCLE, 409);
+  const current = await tx.collectionItem.findMany({ where: { collectionId }, select: { titleId: true, childCollectionId: true, role: true } });
+  const oldRole = new Map(current.map((c) => [c.childCollectionId === null ? itemKey(c) : itemKey({ collectionId: c.childCollectionId }), c.role]));
+  await tx.collectionItem.deleteMany({ where: { collectionId } });
+  await tx.collectionItem.createMany({
+    data: items.map((i, position) => ({
+      collectionId, position, role: i.role ?? oldRole.get(itemKey(i)) ?? 'main',
+      titleId: 'titleId' in i ? i.titleId : null, childCollectionId: 'collectionId' in i ? i.collectionId : null,
+    })),
+  });
+  const { tmdbCollectionId } = (await tx.collection.findUnique({ where: { id: collectionId }, select: { tmdbCollectionId: true } }))!;
+  if (tmdbCollectionId !== null) {
+    for (const c of current) {
+      if (c.titleId === null || titleIds.includes(c.titleId)) continue;
+      await tx.collectionRefusal.upsert({ where: { collectionId_titleId: { collectionId, titleId: c.titleId } }, create: { collectionId, titleId: c.titleId }, update: {} });
+    }
+  }
+  await tx.collectionRefusal.deleteMany({ where: { collectionId, titleId: { in: titleIds } } });
 }
 
 /**
@@ -78,9 +188,13 @@ export async function findOrCreateTmdbCollection(tx: Tx, ref: TmdbCollectionRef,
     name = free;
   }
   const now = new Date();
+  const others = Object.entries(ref.names ?? {}).map(([lang, n]) => [lang, collectionName(n)]).filter(([lang, n]) => lang !== 'pt-BR' && n);
   try {
     const { id } = await tx.collection.create({
-      data: { names: { create: nameRows({ 'pt-BR': name }) }, tmdbCollectionId: ref.tmdbId, posterPath, backdropPath, createdAt: now, updatedAt: now },
+      data: {
+        names: { create: nameRows({ ...Object.fromEntries(others), 'pt-BR': name }) }, tmdbCollectionId: ref.tmdbId, posterPath, backdropPath,
+        createdAt: now, updatedAt: now,
+      },
       select: { id: true },
     });
     return { id, created: true };
@@ -242,18 +356,23 @@ export function collectionRoutes(app: FastifyInstance, opts: { tmdb: TmdbClient;
   }, async (req) => {
     const actor = requireActor(req);
     const b = req.body;
-    if (b.imageFromTitleId !== undefined) throw new AppError('VALIDATION', 'Copiar a imagem de um título ainda não é aceito', 400);
+    // sem imagem do TMDB, a do título
+    const image = b.imageFromTitleId === undefined ? null : await titleImages(db, b.imageFromTitleId);
     let id: number;
     if (b.tmdbCollectionId !== undefined) {
       const r = await findOrCreateTmdbCollection(db, {
-        tmdbId: b.tmdbCollectionId, name: pickName(Object.entries(b.names).map(([lang, name]) => ({ lang, name }))),
+        tmdbId: b.tmdbCollectionId, name: pickName(Object.entries(b.names).map(([lang, name]) => ({ lang, name }))), names: b.names,
         posterPath: b.posterPath ?? null, backdropPath: b.backdropPath ?? null,
       });
       if (!r.created) return out(db, r.id);
       id = r.id;
+      if (image) {
+        await db.collection.updateMany({ where: { id, posterPath: null }, data: { posterPath: image.posterPath } });
+        await db.collection.updateMany({ where: { id, backdropPath: null }, data: { backdropPath: image.backdropPath } });
+      }
     } else {
-      const posterPath = imageRel(b.posterPath ?? null, 'w500');
-      const backdropPath = imageRel(b.backdropPath ?? null, 'w1280');
+      const posterPath = imageRel(b.posterPath ?? null, 'w500') ?? image?.posterPath ?? null;
+      const backdropPath = imageRel(b.backdropPath ?? null, 'w1280') ?? image?.backdropPath ?? null;
       const now = new Date();
       id = (await orConflict(DUPLICATE, () => db.collection.create({
         data: { names: { create: nameRows(b.names) }, kind: b.kind, posterPath, backdropPath, createdAt: now, updatedAt: now }, select: { id: true },
@@ -273,30 +392,23 @@ export function collectionRoutes(app: FastifyInstance, opts: { tmdb: TmdbClient;
   }, async (req) => {
     const actor = requireActor(req);
     const { names, kind, items, posterFromTitleId, backdropFromTitleId } = req.body;
-    if (posterFromTitleId !== undefined || backdropFromTitleId !== undefined) throw new AppError('VALIDATION', 'Copiar a imagem de um título ainda não é aceito', 400);
-    // shortcut: só títulos; coleção dentro de coleção (com a checagem de ciclo) chega com as coleções aninhadas
-    const titleItems = items?.map((i) => {
-      if (!('titleId' in i)) throw new AppError('VALIDATION', 'Pôr uma coleção dentro de outra ainda não é aceito', 400);
-      return i;
-    });
     return orConflict(DUPLICATE, () => db.$transaction(async (tx) => {
       const before = await out(tx, req.params.id);
-      if (titleItems) {
-        const current = await tx.collectionItem.findMany({ where: { collectionId: before.id, titleId: { not: null } }, select: { titleId: true } });
-        const ids = new Set(current.map((i) => i.titleId));
-        const order = titleItems.map((i) => i.titleId);
-        if (order.length !== ids.size || !order.every((id) => ids.has(id)) || new Set(order).size !== order.length) {
-          throw new AppError('VALIDATION', 'A ordem deve conter exatamente os títulos da coleção', 400);
-        }
-        for (const [position, { titleId, role }] of titleItems.entries()) {
-          await tx.collectionItem.update({ where: { collectionId_titleId: { collectionId: before.id, titleId } }, data: { position, role } });
+      if (items) await replaceItems(tx, before.id, items);
+      const image: { posterPath?: string | null; backdropPath?: string | null } = {};
+      if (posterFromTitleId !== undefined || backdropFromTitleId !== undefined) {
+        const inside = new Set(await titleIdsDeep(tx, before.id));
+        for (const [key, titleId] of [['posterPath', posterFromTitleId], ['backdropPath', backdropFromTitleId]] as const) {
+          if (titleId === undefined) continue;
+          if (!inside.has(titleId)) throw new AppError('VALIDATION', 'A imagem tem de vir de um título da coleção ou de uma coleção de dentro dela', 400);
+          image[key] = (await titleImages(tx, titleId))[key];
         }
       }
       if (names) {
         await tx.collectionName.deleteMany({ where: { collectionId: before.id } });
         await tx.collectionName.createMany({ data: nameRows(names).map((n) => ({ ...n, collectionId: before.id })) });
       }
-      await tx.collection.update({ where: { id: before.id }, data: { kind, updatedAt: new Date() } });
+      await tx.collection.update({ where: { id: before.id }, data: { kind, ...image, updatedAt: new Date() } });
       const after = await out(tx, before.id);
       await recordActivity(tx, {
         actor, entity: 'collection', entityId: before.id, action: 'update', before, after, summary: `Coleção "${after.name}" atualizada`,
@@ -311,7 +423,10 @@ export function collectionRoutes(app: FastifyInstance, opts: { tmdb: TmdbClient;
     const actor = requireActor(req);
     return db.$transaction(async (tx) => {
       const before = await out(tx, req.params.id);
+      // as filhas ficam (sem outro pai, viram raiz); os pais perdem o item e fecham o buraco na ordem
+      const parents = await tx.collectionItem.findMany({ where: { childCollectionId: before.id }, select: { collectionId: true } });
       await tx.collection.delete({ where: { id: before.id } });
+      for (const p of parents) await renumber(tx, p.collectionId);
       await recordActivity(tx, {
         actor, entity: 'collection', entityId: before.id, action: 'delete', before, after: null, summary: `Coleção "${before.name}" apagada`,
       });

@@ -195,12 +195,15 @@ describe('coleções', () => {
     // sem papel, o item mantém o que tinha
     await patch(c, id, { items: items(ids) });
     expect((await get(c, `${C}/${id}`)).items.map((i: { role: string }) => i.role)).toEqual(['main', 'main', 'sequel']);
-    const bad = await patch(c, id, { items: items([ids[0]!, ids[1]!]) });
-    expect(bad.statusCode).toBe(400);
-    expect(bad.json().error.code).toBe('VALIDATION');
-    // coleção dentro de coleção chega com as coleções aninhadas
+    // a lista substitui os itens: quem fica de fora sai; coleção entra como item
     const other = (await post(c, { name: 'Outra' })).json();
-    expect((await patch(c, id, { items: [...items(ids), { collectionId: other.id }] })).statusCode).toBe(400);
+    expect((await patch(c, id, { items: [...items([ids[0]!, ids[1]!]), { collectionId: other.id }] })).statusCode).toBe(200);
+    const after = await get(c, `${C}/${id}`);
+    expect(names(after)).toEqual(['A', 'B']);
+    expect(after.items.map((i: { type: string; position: number }) => [i.type, i.position])).toEqual([['title', 0], ['title', 1], ['collection', 2]]);
+    const dup = await patch(c, id, { items: items([ids[0]!, ids[0]!]) });
+    expect(dup.statusCode).toBe(400);
+    expect(dup.json().error.code).toBe('VALIDATION');
   });
 
   it('renomear para nome existente dá 409', async () => {
