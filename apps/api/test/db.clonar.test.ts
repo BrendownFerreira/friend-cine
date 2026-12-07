@@ -91,7 +91,8 @@ describe('semDefiner', () => {
 // bancos estão no mesmo servidor local; a leitura é só leitura, como no db:ensaio). Só com TEST_DB_DRIVER=mysql e DB_SHADOW_NAME (o
 // destino, que o teste esvazia). O servidor é sempre o de DB_TEST_HOST: configTeste recusa o da produção.
 const mysql = process.env.TEST_DB_DRIVER === 'mysql' ? configTeste() : undefined;
-const roda = !!mysql?.DB_SHADOW_NAME && mysql.DB_SHADOW_NAME.toLowerCase() !== mysql.DB_NAME?.toLowerCase();
+// o destino é esvaziado: nunca o banco de teste (mysql.DB_NAME) nem o da produção (DB_NAME do .env), sem caixa como em configTeste
+const roda = !!mysql?.DB_SHADOW_NAME && ![mysql.DB_NAME, process.env.DB_NAME].some((n) => n?.toLowerCase() === mysql.DB_SHADOW_NAME!.toLowerCase());
 
 describe.runIf(roda)('clonarMysql com duas conexões', () => {
   const origem = mysql?.DB_NAME ?? '';

@@ -161,6 +161,8 @@ npm -w @friend-cine/web run dev:mock
 
 With `DB_TEST_NAME` set, `npm run test:mysql` runs the API test suite against MariaDB. It needs a separate MariaDB for the tests: `DB_TEST_HOST`, `DB_TEST_USER` (and optionally `DB_TEST_PORT`, `DB_TEST_PASSWORD`), with `DB_TEST_NAME` and `DB_SHADOW_NAME` created on that server. Nothing is inherited from the `DB_*` keys, and `test:mysql`, `db:ensaio`, `db:trazer` and `db:migracao` refuse to run without `DB_TEST_HOST` or when it points at the production host and port. `npm run db:ensaio` reads the production database through `DB_*` in a READ ONLY session (the read-only guarantee and the separation of the two connections hold only with a separate test server) and clones it into `DB_TEST_NAME` on the test server; `npm run db:trazer` copies a test-server database into the local SQLite.
 
+The refusal of the production server compares the *text* of the host and port (case-insensitive): `localhost` and `127.0.0.1`, or an IP and a host name, count as different servers, so check by hand that `DB_TEST_HOST` is not the production machine under another name.
+
 More documentation (in Portuguese):
 
 - [System design](docs/design/2026-12-05-friend-cine-3-design.md)

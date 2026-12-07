@@ -38,7 +38,7 @@ async function abrir(): Promise<Banco> {
     const config = configTeste();
     const conn = await mariadb.createConnection({
       host: config.DB_HOST, port: config.DB_PORT, user: config.DB_USER, password: config.DB_PASSWORD, database: config.DB_NAME,
-      multipleStatements: true, bigIntAsNumber: true,
+      multipleStatements: true, bigIntAsNumber: true, logParam: false,
     });
     await esvaziarMysql(conn); // os gatilhos caem com as tabelas
     return {
@@ -100,7 +100,7 @@ describe(`migração 0004 (${MYSQL ? 'MySQL' : 'SQLite'})`, () => {
     if (!MYSQL) return;
     // devolve o fcine_test migrado pelo Prisma (com _prisma_migrations) para os outros testes e a próxima execução
     const config = configTeste();
-    const conn = await mariadb.createConnection({ host: config.DB_HOST, port: config.DB_PORT, user: config.DB_USER, password: config.DB_PASSWORD, database: config.DB_NAME, multipleStatements: true });
+    const conn = await mariadb.createConnection({ host: config.DB_HOST, port: config.DB_PORT, user: config.DB_USER, password: config.DB_PASSWORD, database: config.DB_NAME, multipleStatements: true, logParam: false });
     try {
       await esvaziarMysql(conn);
     } finally {

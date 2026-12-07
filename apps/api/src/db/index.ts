@@ -26,6 +26,7 @@ export async function createDb(config: Config): Promise<Db> {
       database: config.DB_NAME,
       connectTimeout: 3000,
       acquireTimeout: 5000,
+      logParam: false, // o conector poria os valores da consulta na mensagem de erro
     });
     // commit assíncrono e arquivos movidos dentro da transação: mais folga que os 5 s padrão
     const db = new PrismaClient({ adapter, transactionOptions: { timeout: 15_000, maxWait: 5_000 } });
