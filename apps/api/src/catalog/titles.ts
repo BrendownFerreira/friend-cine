@@ -164,12 +164,18 @@ export function titleRoutes(app: FastifyInstance) {
     let collectionIds: number[] | undefined;
     if (b.collections) {
       const row = await mustTitle(db, req.params.id);
-      collectionIds = [];
+      // valida tudo antes de criar qualquer coisa: pedido que falha não cria nem adota coleção
       for (const ref of b.collections) {
         if ('id' in ref) {
           if (!(await db.collection.findUnique({ where: { id: ref.id }, select: { id: true } }))) throw new AppError('NOT_FOUND', 'Coleção não encontrada', 404);
-          collectionIds.push(ref.id);
-        } else collectionIds.push((await findOrCreateTmdbCollection(db, ref, b.year === undefined ? row.year : b.year)).id);
+        } else {
+          imageRel(ref.posterPath, 'w500');
+          imageRel(ref.backdropPath, 'w1280');
+        }
+      }
+      collectionIds = [];
+      for (const ref of b.collections) {
+        collectionIds.push('id' in ref ? ref.id : (await findOrCreateTmdbCollection(db, ref, b.year === undefined ? row.year : b.year)).id);
       }
     }
     return db.$transaction(async (tx) => {

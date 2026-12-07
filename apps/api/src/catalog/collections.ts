@@ -4,6 +4,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { recordActivity } from '../activity.js';
 import { requireActor } from '../actor.js';
 import { AppError } from '../errors.js';
+import { TITLE_NAME_MAX } from '@friend-cine/shared';
 import { isUniqueViolation, orConflict } from './conflict.js';
 import { toCollection, TITLE_INCLUDE, type Tx } from './mappers.js';
 import { fold, imageRel, toListItem } from './titles.js';
@@ -11,6 +12,8 @@ import { fold, imageRel, toListItem } from './titles.js';
 export interface TmdbCollectionRef { tmdbId: number; name: string; posterPath: string | null; backdropPath: string | null }
 
 const DUPLICATE = 'Já existe uma coleção com esse nome';
+/** Nome com sufixo que cabe no limite: encurta o nome, não o sufixo. */
+const withSuffix = (name: string, suffix: string) => `${name.slice(0, TITLE_NAME_MAX - suffix.length).trimEnd()}${suffix}`;
 
 /** Nome da coleção do TMDB sem o sufixo "Coleção"/"Collection". */
 export const collectionName = (tmdbName: string): string => tmdbName.replace(/(?::| -)? (?:Coleção|Collection)\s*$/i, '').trim();
@@ -33,6 +36,7 @@ export async function findOrCreateTmdbCollection(tx: Tx, ref: TmdbCollectionRef,
   const posterPath = imageRel(ref.posterPath, 'w500');
   const backdropPath = imageRel(ref.backdropPath, 'w1280');
   let name = collectionName(ref.name);
+  const base = name;
   const same = await tx.collection.findUnique({ where: { nameFold: fold(name) } });
   if (same && same.tmdbCollectionId === null) {
     try {
@@ -48,7 +52,16 @@ export async function findOrCreateTmdbCollection(tx: Tx, ref: TmdbCollectionRef,
       return { id: again.id, created: false };
     }
   }
-  if (same) name = firstYear ? `${name} (${firstYear})` : `${name} (TMDB ${ref.tmdbId})`;
+  if (same) {
+    // nome tomado por outra coleção do TMDB: tenta com o ano e depois com o id; esgotado, 409
+    const candidates = [...(firstYear ? [withSuffix(base, ` (${firstYear})`)] : []), withSuffix(base, ` (TMDB ${ref.tmdbId})`)];
+    let free: string | undefined;
+    for (const c of candidates) {
+      if (!(await tx.collection.findUnique({ where: { nameFold: fold(c) }, select: { id: true } }))) { free = c; break; }
+    }
+    if (!free) throw new AppError('CONFLICT', DUPLICATE, 409);
+    name = free;
+  }
   const now = new Date();
   try {
     const { id } = await tx.collection.create({
@@ -58,7 +71,7 @@ export async function findOrCreateTmdbCollection(tx: Tx, ref: TmdbCollectionRef,
   } catch (err) {
     if (!isUniqueViolation(err)) throw err;
     const again = await byTmdb();
-    if (!again) throw err;
+    if (!again) throw new AppError('CONFLICT', DUPLICATE, 409); // o nome foi tomado no meio do caminho
     return { id: again.id, created: false };
   }
 }
@@ -70,8 +83,15 @@ export async function addToCollection(tx: Tx, collectionId: number, titleId: num
   const items = await tx.collectionItem.findMany({ where: { collectionId }, select: { title: { select: { year: true } } } });
   const position = year === null ? items.length : items.filter((i) => i.title.year !== null && i.title.year <= year).length;
   await tx.collectionItem.updateMany({ where: { collectionId, position: { gte: position } }, data: { position: { increment: 1 } } });
-  await tx.collectionItem.create({ data: { collectionId, titleId, position } });
+  let added = true;
+  try {
+    await tx.collectionItem.create({ data: { collectionId, titleId, position } });
+  } catch (err) {
+    if (!isUniqueViolation(err)) throw err;
+    added = false; // outro pedido pôs o título primeiro
+  }
   await renumber(tx, collectionId);
+  if (!added) return false;
   await tx.collectionRefusal.deleteMany({ where: { collectionId, titleId } });
   return true;
 }
@@ -108,7 +128,13 @@ export function collectionRoutes(app: FastifyInstance) {
     schema: { querystring: routes.listCollections.query, response: { 200: routes.listCollections.response } },
   }, async (req) => {
     const { page, pageSize, q } = req.query;
-    const where = q ? { nameFold: { contains: fold(q) } } : {};
+    let where = {};
+    if (q) {
+      // LIKE cru com ESCAPE, como em listTitles: o `contains` do Prisma não escapa % nem _
+      const like = `%${fold(q).replace(/[!%_]/g, '!$&')}%`;
+      const found = await db.$queryRaw<{ id: number }[]>`SELECT id FROM collections WHERE name_fold LIKE ${like} ESCAPE '!'`;
+      where = { id: { in: found.map((r) => r.id) } };
+    }
     const [total, rows] = await Promise.all([
       db.collection.count({ where }),
       db.collection.findMany({

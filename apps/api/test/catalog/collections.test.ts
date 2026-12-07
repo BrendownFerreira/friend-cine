@@ -96,10 +96,46 @@ describe('coleções', () => {
     expect(res.json().collections).toEqual([{ id: a.id, name: 'A' }, { id: b.id, name: 'B' }]);
   });
 
-  it('coleção inexistente em collections dá 404 e não muda nada', async () => {
+  it('coleção inexistente em collections dá 404 e não cria nenhuma', async () => {
     const c = await makeApp();
     const { titleId } = await seedMovie(c.db);
-    expect((await patchCols(c, titleId, [{ id: 999 }])).statusCode).toBe(404);
+    expect((await patchCols(c, titleId, [jv(), { id: 999 }])).statusCode).toBe(404);
+    expect((await patchCols(c, titleId, [{ ...jv(), posterPath: 'lixo' }])).statusCode).toBe(400);
+    expect(await c.db.collection.count()).toBe(0);
+  });
+
+  it('terceiro nome igual leva o id do TMDB; esgotado dá 409', async () => {
+    const c = await makeApp();
+    await post(c, { name: 'Alien', tmdbCollectionId: 1 });
+    const a = await seedMovie(c.db, { name: 'A', year: 1979 });
+    const b = await seedMovie(c.db, { name: 'B', year: 1979 });
+    const d = await seedMovie(c.db, { name: 'D', year: 1979 });
+    const alien = (id: number) => ({ tmdbId: id, name: 'Alien', posterPath: null, backdropPath: null });
+    expect((await patchCols(c, a.titleId, [alien(2)])).json().collections[0].name).toBe('Alien (1979)');
+    expect((await patchCols(c, b.titleId, [alien(3)])).json().collections[0].name).toBe('Alien (TMDB 3)');
+    await c.db.collection.create({ data: { name: 'Alien (TMDB 4)', nameFold: 'alien (tmdb 4)', createdAt: new Date(), updatedAt: new Date() } });
+    const res = await patchCols(c, d.titleId, [alien(4)]);
+    expect(res.statusCode).toBe(409);
+    expect(await c.db.collection.count()).toBe(4);
+  });
+
+  it('nome com sufixo cabe em 255 caracteres', async () => {
+    const c = await makeApp();
+    const long = 'x'.repeat(255);
+    await post(c, { name: long, tmdbCollectionId: 1 });
+    const { titleId } = await seedMovie(c.db, { year: 1979 });
+    const res = await patchCols(c, titleId, [{ tmdbId: 2, name: long, posterPath: null, backdropPath: null }]);
+    const name: string = res.json().collections[0].name;
+    expect(name).toHaveLength(255);
+    expect(name.endsWith(' (1979)')).toBe(true);
+  });
+
+  it('busca por coleção escapa % e _', async () => {
+    const c = await makeApp();
+    await post(c, { name: 'Saga' });
+    await post(c, { name: '100%' });
+    expect((await get(c, `${C}?q=%25`)).total).toBe(1);
+    expect((await get(c, `${C}?q=_`)).total).toBe(0);
   });
 
   it('reordenar', async () => {
