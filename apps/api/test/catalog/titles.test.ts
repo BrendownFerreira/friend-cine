@@ -4,7 +4,7 @@ import { TITLE_INCLUDE } from '../../src/catalog/mappers.js';
 import { closeApps, makeApp, seedEpisode, seedMovie, touch } from './helpers.js';
 import type { Db } from '../../src/db/index.js';
 import { isUniqueViolation, orConflict } from '../../src/catalog/conflict.js';
-import { genreId } from '../../src/catalog/tags.js';
+import { genreId } from '../../src/catalog/genres.js';
 
 /** Nomes como a tela mostra (o título traz `{ id, name }`). */
 const names = (list: { name: string }[]) => list.map((x) => x.name);

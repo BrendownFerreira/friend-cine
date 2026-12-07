@@ -7,7 +7,7 @@ import { buildApp } from '../../src/app.js';
 import { catalogPlugin, type CatalogOptions } from '../../src/catalog/plugin.js';
 import { loadConfig } from '../../src/config.js';
 import type { Db } from '../../src/db/index.js';
-import { genreId } from '../../src/catalog/tags.js';
+import { genreId } from '../../src/catalog/genres.js';
 import { fold } from '../../src/catalog/titles.js';
 import { novoBancoTeste } from '../db.helpers.js';
 
