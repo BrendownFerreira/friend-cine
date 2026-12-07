@@ -113,6 +113,7 @@
     f.overview = d.overview ?? '';
     f.genres = [...d.genres];
     detailsSeq++;
+    picked.length = 0; // os ids do filme anterior não valem mais
     keywords = d.keywords;
     tmdbCollection = d.collection;
     const c = d.collection;
@@ -154,7 +155,10 @@
           year: f.year.trim() ? Number(f.year) : null,
           overview: f.overview.trim() || null,
           genres: f.genres,
-          tags: f.tags.map((name) => ({ name, ...(picked.find((p) => sameChip(p.text, name)) && { tmdbKeywordId: picked.find((p) => sameChip(p.text, name))!.id }) })),
+          tags: f.tags.map((name) => {
+            const hit = picked.findLast((p) => sameChip(p.text, name));
+            return hit ? { name, tmdbKeywordId: hit.id } : { name };
+          }),
           collections: f.collections.map((c) => ('id' in c ? { id: c.id } : c)),
           tmdbId: extra.tmdbId,
           tmdbKind: extra.tmdbKind,
