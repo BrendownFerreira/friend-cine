@@ -209,7 +209,7 @@ echo "=== Instalando dependências (feche o Friend Cine se ele estiver aberto) =
 rodar npm ci
 echo
 echo "=== Montando o aplicativo ==="
-rodar npm run build
+rodar npm run build:quieto
 if [ "$SIMULAR" = 0 ]; then touch node_modules/.fcine-montado; fi
 
 relatar_ffmpeg
