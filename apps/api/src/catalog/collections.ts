@@ -47,13 +47,17 @@ async function childLinks(tx: Tx): Promise<{ parent: number; child: number }[]> 
   return rows.map((r) => ({ parent: r.collectionId, child: r.childCollectionId! }));
 }
 
-/** A coleção e todas as descendentes. O conjunto é a guarda de visitados: o banco pode ter ciclo gravado à mão. */
-export async function selfAndDescendants(tx: Tx, collectionId: number): Promise<Set<number>> {
-  const links = await childLinks(tx);
+/** A coleção e todas as descendentes, sobre ligações já lidas. O conjunto é a guarda de visitados (ciclo gravado à mão). */
+function descendantsIn(links: { parent: number; child: number }[], collectionId: number): Set<number> {
   const seen = new Set([collectionId]);
   // o laço do Set também visita o que entra durante ele
   for (const id of seen) for (const l of links) if (l.parent === id) seen.add(l.child);
   return seen;
+}
+
+/** A coleção e todas as descendentes. */
+export async function selfAndDescendants(tx: Tx, collectionId: number): Promise<Set<number>> {
+  return descendantsIn(await childLinks(tx), collectionId);
 }
 
 /** Verdadeiro se pôr `childId` dentro de `parentId` fecha um ciclo (inclui parentId === childId). */
@@ -69,25 +73,36 @@ export async function titleIdsDeep(tx: Tx, collectionId: number): Promise<number
   return [...new Set(rows.map((r) => r.titleId!))];
 }
 
-/** Caminhos raiz → coleção direta, um por coleção direta e por pai (vários pais dão vários caminhos). */
+/** Teto da trilha: vários pais multiplicam os caminhos; o que passa disso é cortado sem aviso. */
+const MAX_PATHS = 20;
+const MAX_DEPTH = 10;
+
+/**
+ * Caminhos raiz → coleção direta, um por coleção direta e por pai (vários pais dão vários caminhos), as diretas na ordem
+ * do nome. No máximo MAX_PATHS caminhos de MAX_DEPTH coleções (a mais alta além disso conta como raiz).
+ */
 export async function collectionPaths(tx: Tx, titleId: number): Promise<{ id: number; name: string }[][]> {
-  const direct = await tx.collectionItem.findMany({ where: { titleId }, select: { collectionId: true } });
+  const direct = (await tx.collectionItem.findMany({ where: { titleId }, select: { collectionId: true } })).map((d) => d.collectionId);
   const links = await childLinks(tx);
-  // `seen` guarda o caminho já percorrido: um pai que já está nele (ciclo) é ignorado
-  const up = (id: number, seen: Set<number>): number[][] => {
-    const parents = links.filter((l) => l.child === id && !seen.has(l.parent)).map((l) => l.parent).sort((a, b) => a - b);
-    if (parents.length === 0) return [[id]];
-    return parents.flatMap((p) => up(p, new Set([...seen, p])).map((path) => [...path, id]));
+  const name = new Map<number, string>();
+  const loadNames = async (ids: number[]) => {
+    const rows = await tx.collectionName.findMany({ where: { collectionId: { in: ids } }, select: { collectionId: true, lang: true, name: true } });
+    for (const id of ids) name.set(id, pickName(rows.filter((r) => r.collectionId === id)));
   };
-  const groups = direct.map(({ collectionId }) => up(collectionId, new Set([collectionId])));
-  const ids = [...new Set(groups.flat(2))];
-  const rows = await tx.collectionName.findMany({ where: { collectionId: { in: ids } }, select: { collectionId: true, lang: true, name: true } });
-  const name = new Map(ids.map((id) => [id, pickName(rows.filter((r) => r.collectionId === id))]));
-  const sortKey = (g: number[][]) => fold(name.get(g[0]!.at(-1)!)!);
-  return groups
-    .sort((a, b) => sortKey(a).localeCompare(sortKey(b)) || a[0]!.at(-1)! - b[0]!.at(-1)!)
-    .flat()
-    .map((path) => path.map((id) => ({ id, name: name.get(id)! })));
+  await loadNames(direct);
+  direct.sort((a, b) => fold(name.get(a)!).localeCompare(fold(name.get(b)!)) || a - b);
+  const paths: number[][] = [];
+  // sobe da direta à raiz; um pai que já está no caminho (ciclo gravado à mão) é ignorado; para ao juntar MAX_PATHS
+  const walk = (up: number[]) => {
+    if (paths.length >= MAX_PATHS) return;
+    const top = up.at(-1)!;
+    const parents = up.length >= MAX_DEPTH ? [] : links.filter((l) => l.child === top && !up.includes(l.parent)).map((l) => l.parent).sort((a, b) => a - b);
+    if (parents.length === 0) paths.push([...up].reverse());
+    for (const p of parents) walk([...up, p]);
+  };
+  for (const id of direct) walk([id]);
+  await loadNames([...new Set(paths.flat())].filter((id) => !name.has(id)));
+  return paths.map((path) => path.map((id) => ({ id, name: name.get(id)! })));
 }
 
 /** Caminhos do pôster e do fundo do título; título inexistente → 404. */
@@ -129,7 +144,8 @@ async function replaceItems(tx: Tx, collectionId: number, items: ItemInput[]): P
   const childIds = items.flatMap((i) => ('collectionId' in i ? [i.collectionId] : []));
   if ((await tx.title.count({ where: { id: { in: titleIds } } })) !== titleIds.length) throw new AppError('NOT_FOUND', 'Título não encontrado', 404);
   if ((await tx.collection.count({ where: { id: { in: childIds } } })) !== childIds.length) throw new AppError('NOT_FOUND', 'Coleção não encontrada', 404);
-  for (const child of childIds) if (await wouldCycle(tx, collectionId, child)) throw new AppError('CONFLICT', CYCLE, 409);
+  const links = await childLinks(tx);
+  if (childIds.some((child) => descendantsIn(links, child).has(collectionId))) throw new AppError('CONFLICT', CYCLE, 409);
   const current = await tx.collectionItem.findMany({ where: { collectionId }, select: { titleId: true, childCollectionId: true, role: true } });
   const oldRole = new Map(current.map((c) => [c.childCollectionId === null ? itemKey(c) : itemKey({ collectionId: c.childCollectionId }), c.role]));
   await tx.collectionItem.deleteMany({ where: { collectionId } });
@@ -188,7 +204,13 @@ export async function findOrCreateTmdbCollection(tx: Tx, ref: TmdbCollectionRef,
     name = free;
   }
   const now = new Date();
-  const others = Object.entries(ref.names ?? {}).map(([lang, n]) => [lang, collectionName(n)]).filter(([lang, n]) => lang !== 'pt-BR' && n);
+  // nome de outro idioma que já é de outra coleção fica de fora: o sufixo acima só resolve o pt-BR
+  const others: [string, string][] = [];
+  for (const [lang, raw] of Object.entries(ref.names ?? {})) {
+    const n = collectionName(raw);
+    if (lang === 'pt-BR' || !n) continue;
+    if (!(await tx.collectionName.findUnique({ where: { lang_nameFold: { lang, nameFold: fold(n) } }, select: { id: true } }))) others.push([lang, n]);
+  }
   try {
     const { id } = await tx.collection.create({
       data: {
@@ -393,6 +415,11 @@ export function collectionRoutes(app: FastifyInstance, opts: { tmdb: TmdbClient;
     const actor = requireActor(req);
     const { names, kind, items, posterFromTitleId, backdropFromTitleId } = req.body;
     return orConflict(DUPLICATE, () => db.$transaction(async (tx) => {
+      if (items?.some((i) => 'collectionId' in i)) {
+        // MariaDB: dois pedidos cruzados (A em B e B em A) fechariam ciclo; a trava antes da 1ª leitura os enfileira, em ordem crescente contra deadlock
+        const ids = [...new Set([req.params.id, ...items.flatMap((i) => ('collectionId' in i ? [i.collectionId] : []))])].sort((a, b) => a - b);
+        for (const id of ids) await tx.$executeRaw`UPDATE collections SET updated_at = updated_at WHERE id = ${id}`;
+      }
       const before = await out(tx, req.params.id);
       if (items) await replaceItems(tx, before.id, items);
       const image: { posterPath?: string | null; backdropPath?: string | null } = {};

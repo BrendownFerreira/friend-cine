@@ -159,6 +159,48 @@ describe('coleções aninhadas', () => {
     expect(await c.db.collectionRefusal.count()).toBe(0);
   });
 
+  it('trilha corta em 20 caminhos e 10 níveis', async () => {
+    const c = await makeApp();
+    const { titleId } = await seedMovie(c.db);
+    const link = (parent: number, child: number) => c.db.collectionItem.create({ data: { collectionId: parent, childCollectionId: child, position: 0 } });
+    // losango triplo repetido 3 vezes: 27 caminhos de 7 coleções
+    let bottom = (await post(c, 'X0')).id;
+    await setItems(c, bottom, [{ titleId }]);
+    for (let level = 1; level <= 3; level++) {
+      const top = (await post(c, `X${level}`)).id;
+      for (const side of ['A', 'B', 'C']) {
+        const mid = (await post(c, `${side}${level}`)).id;
+        await link(mid, bottom);
+        await link(top, mid);
+      }
+      bottom = top;
+    }
+    const paths: { name: string }[][] = (await get(c, `${T}/${titleId}`)).collectionPaths;
+    expect(paths).toHaveLength(20);
+    expect(paths.every((p) => p.length === 7 && p[0]!.name === 'X3' && p[6]!.name === 'X0')).toBe(true);
+    // corrente de 12: a trilha guarda só os 10 níveis mais perto do título
+    const { titleId: t2 } = await seedMovie(c.db, { name: 'Fundo' });
+    let child = (await post(c, 'N0')).id;
+    await setItems(c, child, [{ titleId: t2 }]);
+    for (let i = 1; i < 12; i++) {
+      const parent = (await post(c, `N${i}`)).id;
+      await link(parent, child);
+      child = parent;
+    }
+    const chain: { name: string }[][] = (await get(c, `${T}/${t2}`)).collectionPaths;
+    expect(chain.map((p) => p.map((x) => x.name))).toEqual([['N9', 'N8', 'N7', 'N6', 'N5', 'N4', 'N3', 'N2', 'N1', 'N0']]);
+  });
+
+  it('coleção do TMDB com nome en já de outra coleção nasce sem ele, em vez de 409', async () => {
+    const c = await makeApp();
+    const names = { 'pt-BR': 'Alien', en: 'Alien Collection' };
+    const a = await post(c, 'Alien', { tmdbCollectionId: 1, names });
+    expect(await get(c, `${C}/${a.id}`)).toMatchObject({ names: { 'pt-BR': 'Alien', en: 'Alien' } });
+    const res = await c.app.inject({ method: 'POST', url: C, headers: c.actorHeaders, payload: { names, tmdbCollectionId: 2 } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().names).toEqual({ 'pt-BR': 'Alien (TMDB 2)' });
+  });
+
   it('ciclo gravado à mão no banco não trava os percursos', async () => {
     const c = await makeApp();
     const a = await post(c, 'A');
