@@ -37,7 +37,8 @@ describe('trazerParaSqlite', () => {
     const t1 = await a.title.create({ data: { kind: 'movie', name: 'Um', nameFold: 'um', ...agora() } });
     const t2 = await a.title.create({ data: { kind: 'movie', name: 'Dois', nameFold: 'dois', ...agora() } });
     await a.title.delete({ where: { id: t1.id } }); // o id 2 só sobrevive se o id for copiado, não regerado
-    await a.titleGenre.create({ data: { titleId: t2.id, position: 0, name: 'Drama' } });
+    const drama = await a.genre.findUniqueOrThrow({ where: { slug: 'drama' } });
+    await a.titleGenre.create({ data: { titleId: t2.id, position: 0, genreId: drama.id } });
     const c = await trazerParaSqlite(a, b);
     expect(c.titles).toBe(1);
     expect(c.title_genres).toBe(1);

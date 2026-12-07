@@ -13,9 +13,11 @@ const agora = new Date();
 const atividade = (entity: string) => ({ at: agora, createdAt: agora, updatedAt: agora, actor: 'Ana', entity, entityId: 1, action: 'create', summary: 's' });
 
 describe('tabelas de tags e coleções', () => {
-  it('nome dobrado de tag é único', async () => {
-    await db.tag.create({ data: { name: 'Distopia', nameFold: 'distopia', createdAt: agora } });
-    await expect(db.tag.create({ data: { name: 'distopia', nameFold: 'distopia', createdAt: agora } })).rejects.toThrow();
+  it('nome dobrado de tag é único por idioma', async () => {
+    const nome = (lang: string, name: string) => ({ data: { createdAt: agora, names: { create: { lang, name, nameFold: 'distopia' } } } });
+    await db.tag.create(nome('pt-BR', 'Distopia'));
+    await expect(db.tag.create(nome('pt-BR', 'distopia'))).rejects.toThrow();
+    await db.tag.create(nome('en', 'distopia'));
   });
 
   it('atividade aceita a entidade collection e recusa outra', async () => {
@@ -25,8 +27,8 @@ describe('tabelas de tags e coleções', () => {
 
   it('apagar título apaga ligações de tag, coleção e recusa', async () => {
     const title = await db.title.create({ data: { kind: 'movie', name: 'A', nameFold: 'a', createdAt: agora, updatedAt: agora } });
-    const tag = await db.tag.create({ data: { name: 'T', nameFold: 't', createdAt: agora } });
-    const col = await db.collection.create({ data: { name: 'C', nameFold: 'c', createdAt: agora, updatedAt: agora } });
+    const tag = await db.tag.create({ data: { createdAt: agora, names: { create: { lang: 'pt-BR', name: 'T', nameFold: 't' } } } });
+    const col = await db.collection.create({ data: { names: { create: { lang: 'pt-BR', name: 'C', nameFold: 'c' } }, createdAt: agora, updatedAt: agora } });
     await db.titleTag.create({ data: { titleId: title.id, tagId: tag.id } });
     await db.collectionItem.create({ data: { collectionId: col.id, titleId: title.id, position: 0 } });
     await db.collectionRefusal.create({ data: { collectionId: col.id, titleId: title.id } });

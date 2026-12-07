@@ -3,7 +3,8 @@ import type { z } from 'zod';
 import { AppError } from '../errors.js';
 
 export type TmdbResult = z.infer<typeof TmdbResultSchema>;
-export type TmdbDetails = z.infer<(typeof routes.tmdbDetails)['response']>;
+/** O que o TMDB dá; a sugestão para o catálogo (`suggested`) quem monta é a rota. */
+export type TmdbDetails = Omit<z.infer<(typeof routes.tmdbDetails)['response']>, 'suggested'>;
 
 export interface TmdbClient {
   readonly available: boolean;
@@ -30,11 +31,11 @@ function collectionOf(c: unknown): TmdbDetails['collection'] {
   return { tmdbId: c.id as number, name: c.name as string, posterPath: str(c.poster_path), backdropPath: str(c.backdrop_path) };
 }
 
-// filme manda `keywords.keywords`, série manda `keywords.results`; `tagName` quem preenche é a rota
+// filme manda `keywords.keywords`, série manda `keywords.results`; `tagId` e `tagName` quem preenche é a rota
 function keywordsOf(kind: 'movie' | 'tv', k: unknown): TmdbDetails['keywords'] {
   const list = isObj(k) ? k[kind === 'movie' ? 'keywords' : 'results'] : undefined;
   if (!Array.isArray(list)) return [];
-  return list.flatMap((x) => (isObj(x) && Number.isInteger(x.id) && str(x.name) ? [{ tmdbId: x.id as number, name: x.name as string, tagName: null }] : []));
+  return list.flatMap((x) => (isObj(x) && Number.isInteger(x.id) && str(x.name) ? [{ tmdbId: x.id as number, name: x.name as string, tagId: null, tagName: null }] : []));
 }
 
 function mapResult(kind: 'movie' | 'tv', r: Raw): TmdbResult {
@@ -127,7 +128,10 @@ export function createTmdbClient(opts: {
       const runtime = kind === 'movie' ? r.runtime : eps[0];
       return {
         ...mapResult(kind, { ...r, id }),
-        genres: Array.isArray(r.genres) ? (r.genres as Raw[]).flatMap((g) => (typeof g?.name === 'string' ? [g.name] : [])) : [],
+        genres: Array.isArray(r.genres)
+          ? (r.genres as Raw[]).flatMap((g) => (isObj(g) && Number.isInteger(g.id) && typeof g.name === 'string' ? [{ tmdbId: g.id as number, name: g.name }] : []))
+          : [],
+        originalLanguage: str(r.original_language),
         // o TMDB manda 0 quando não sabe
         runtime: Number.isInteger(runtime) && (runtime as number) > 0 ? (runtime as number) : null,
         backdropPath: str(r.backdrop_path),

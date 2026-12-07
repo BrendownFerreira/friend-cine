@@ -2,6 +2,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { GENRE_MAX, TITLE_NAME_MAX } from '@friend-cine/shared';
 import Database from 'better-sqlite3';
+import { genreId } from '../catalog/tags.js';
 import { fold } from '../catalog/titles.js';
 import type { Config } from '../config.js';
 import { AppError } from '../errors.js';
@@ -79,6 +80,27 @@ function lerTabela(antigo: Database.Database, tabela: string): Linha[] {
 const delegate = (db: Db | Prisma.TransactionClient, modelo: string) => (db as unknown as Record<string, Delegate>)[modelo]!;
 
 /**
+ * Nomes de gênero do antigo → ids do catálogo: o gênero de mesmo nome (sem caixa nem acento, em qualquer idioma), senão um
+ * novo em pt-BR; na ordem antiga, sem repetir o par título–gênero.
+ */
+async function generosPorId(tx: Prisma.TransactionClient, linhas: Linha[]): Promise<Linha[]> {
+  const porNome = new Map<string, number>();
+  const proxima = new Map<number, number>();
+  const vistos = new Set<string>();
+  const out: Linha[] = [];
+  for (const { titleId, name } of linhas as { titleId: number; name: string }[]) {
+    const id = porNome.get(name) ?? (await genreId(tx, name));
+    porNome.set(name, id);
+    if (vistos.has(`${titleId}:${id}`)) continue;
+    vistos.add(`${titleId}:${id}`);
+    const position = proxima.get(titleId) ?? 0;
+    proxima.set(titleId, position + 1);
+    out.push({ titleId, genreId: id, position });
+  }
+  return out;
+}
+
+/**
  * Linhas no banco novo, menos as de `incoming_files`: com as outras tabelas vazias, só o scanner gravou ali (envio e
  * devolução à entrada gravam atividade junto), e o que ele gravou de importar/ ele refaz.
  */
@@ -117,12 +139,19 @@ export async function copiarSqliteAntigo(origem: string, db: Db, driver: Config[
         await tx.incomingFile.deleteMany();
         const c: Contagens = {};
         for (const [tabela, modelo] of TABELAS) {
-          const linhas = lerTabela(antigo, tabela);
+          const lidas = lerTabela(antigo, tabela);
+          const linhas = tabela === 'title_genres' ? await generosPorId(tx, lidas) : lidas;
           for (let i = 0; i < linhas.length; i += LOTE) await delegate(tx, modelo).createMany({ data: linhas.slice(i, i + LOTE) });
           c[tabela] = { origem: linhas.length, destino: await delegate(tx, modelo).count() };
           if (c[tabela].origem !== c[tabela].destino)
             throw new Error(`Cópia: ${tabela} tem ${c[tabela].origem} linhas na origem e ${c[tabela].destino} no destino`);
         }
+        // como a migração 0004: anime vira série com a categoria Anime (a API não aceita mais o formato anime)
+        const animes = await tx.title.findMany({ where: { kind: 'anime' }, select: { id: true } });
+        const anime = animes.length ? await tx.category.findUnique({ where: { slug: 'anime' }, select: { id: true } }) : null;
+        if (anime) await tx.titleCategory.createMany({ data: animes.map((t) => ({ titleId: t.id, categoryId: anime.id })) });
+        await tx.title.updateMany({ where: { kind: 'anime' }, data: { kind: 'series' } });
+        await tx.incomingFile.updateMany({ where: { suggestedKind: 'anime' }, data: { suggestedKind: 'series' } });
         return c;
       },
       { timeout: 10 * 60_000, maxWait: 10_000 },

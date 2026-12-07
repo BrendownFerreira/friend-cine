@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { copyFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SEMENTE_CATEGORIAS, SEMENTE_GENEROS } from '@friend-cine/shared';
 import { inject } from 'vitest';
+import { fold } from '../src/catalog/titles.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { TABELAS_EM_ORDEM } from '../src/db/clonar.js';
 import { createDb, type Db } from '../src/db/index.js';
@@ -41,6 +43,23 @@ export function configTeste(dbFile?: string): Config {
 // filhos antes dos pais; sources antes de versions não importa, o gatilho só desliga versões
 const TABELAS = TABELAS_EM_ORDEM;
 
+/** Categorias e gêneros da semente com os mesmos ids (ordem das listas), slugs e nomes que a migração 0004 grava. */
+export async function gravarSemente(db: Db): Promise<void> {
+  const agora = new Date();
+  const idDe = (lista: readonly { slug: string }[], slug: string | null) => (slug === null ? null : lista.findIndex((x) => x.slug === slug) + 1);
+  const nomes = (x: { ptBR: string; en: string }) => [{ lang: 'pt-BR', name: x.ptBR, nameFold: fold(x.ptBR) }, { lang: 'en', name: x.en, nameFold: fold(x.en) }];
+  await db.category.createMany({ data: SEMENTE_CATEGORIAS.map((c, i) => ({ id: i + 1, slug: c.slug, position: i, createdAt: agora, updatedAt: agora })) });
+  await db.categoryName.createMany({ data: SEMENTE_CATEGORIAS.flatMap((c, i) => nomes(c).map((n) => ({ ...n, categoryId: i + 1 }))) });
+  // pais antes dos filhos (a lista já vem assim)
+  await db.genre.createMany({
+    data: SEMENTE_GENEROS.map((g, i) => ({
+      id: i + 1, slug: g.slug, parentId: idDe(SEMENTE_GENEROS, g.parent), categoryId: idDe(SEMENTE_CATEGORIAS, g.category), tmdbGenreId: g.tmdbGenreId,
+      createdAt: agora, updatedAt: agora,
+    })),
+  });
+  await db.genreName.createMany({ data: SEMENTE_GENEROS.flatMap((g, i) => nomes(g).map((n) => ({ ...n, genreId: i + 1 }))) });
+}
+
 /** Banco novo e migrado para um teste, com a config que o abre. */
 export async function novoBancoTeste(): Promise<{ db: Db; config: Config }> {
   if (process.env.TEST_DB_DRIVER === 'mysql') {
@@ -60,6 +79,8 @@ export async function novoBancoTeste(): Promise<{ db: Db; config: Config }> {
       if (Number(s?.linhas)) await db.$executeRawUnsafe(`DELETE FROM \`${t}\``);
       if (Number(s?.linhas) || Number(s?.ai ?? 1) > 1) await db.$executeRawUnsafe(`ALTER TABLE \`${t}\` AUTO_INCREMENT = 1`);
     }
+    // a limpeza levou a semente que a 0004 grava; o SQLite modelo a tem, então o MySQL a recebe de volta
+    await gravarSemente(db);
     return { db, config };
   }
   const pasta = inject('pastaBancosTeste');

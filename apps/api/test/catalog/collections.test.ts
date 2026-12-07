@@ -7,14 +7,18 @@ afterEach(closeApps);
 const T = '/api/v1/titles';
 const C = '/api/v1/collections';
 type Ctx = Awaited<ReturnType<typeof makeApp>>;
-type Ref = { id: number } | { tmdbId: number; name: string; posterPath: string | null; backdropPath: string | null };
+type Ref = { id: number; role?: string } | { tmdbId: number; name: string; posterPath: string | null; backdropPath: string | null };
 const patchCols = (c: Ctx, id: number, collections: Ref[]) =>
   c.app.inject({ method: 'PATCH', url: `${T}/${id}`, headers: c.actorHeaders, payload: { collections } });
 const get = async (c: Ctx, url: string) => (await c.app.inject({ method: 'GET', url })).json();
-const post = (c: Ctx, payload: object) => c.app.inject({ method: 'POST', url: C, headers: c.actorHeaders, payload });
+/** Cria a coleção com `name` como o nome pt-BR (o resto do corpo vai como veio). */
+const post = (c: Ctx, { name, ...rest }: { name: string } & Record<string, unknown>) =>
+  c.app.inject({ method: 'POST', url: C, headers: c.actorHeaders, payload: { names: { 'pt-BR': name }, ...rest } });
 const patch = (c: Ctx, id: number, payload: object) => c.app.inject({ method: 'PATCH', url: `${C}/${id}`, headers: c.actorHeaders, payload });
 const jv = (tmdbId = 131635, name = 'Jogos Vorazes: Coleção') => ({ tmdbId, name, posterPath: '/c.jpg', backdropPath: null });
-const names = (d: { titles: { name: string }[] }) => d.titles.map((t) => t.name);
+/** Nomes dos títulos da coleção, na ordem dos itens. */
+const names = (d: { items: { type: string; title?: { name: string } }[] }) => d.items.flatMap((i) => (i.type === 'title' ? [i.title!.name] : []));
+const idName = (cols: { id: number; name: string }[]) => cols.map(({ id, name }) => ({ id, name }));
 
 describe('coleções', () => {
   it('nome do TMDB perde o sufixo', () => {
@@ -110,7 +114,22 @@ describe('coleções', () => {
     const a = (await post(c, { name: 'A' })).json();
     const b = (await post(c, { name: 'B' })).json();
     const res = await patchCols(c, titleId, [{ id: a.id }, { id: b.id }]);
-    expect(res.json().collections).toEqual([{ id: a.id, name: 'A' }, { id: b.id, name: 'B' }]);
+    expect(idName(res.json().collections)).toEqual([{ id: a.id, name: 'A' }, { id: b.id, name: 'B' }]);
+    expect(res.json().collections[0]).toMatchObject({ kind: 'franchise', role: 'main', position: 0 });
+    expect((await get(c, `${T}/${titleId}`)).collectionPaths).toEqual([[{ id: a.id, name: 'A' }], [{ id: b.id, name: 'B' }]]);
+  });
+
+  it('{ id } sem papel mantém o papel que o título já tem; com papel, troca; ligação nova entra como main', async () => {
+    const c = await makeApp();
+    const { titleId } = await seedMovie(c.db);
+    const a = (await post(c, { name: 'A' })).json();
+    const b = (await post(c, { name: 'B' })).json();
+    expect((await patchCols(c, titleId, [{ id: a.id, role: 'spinoff' }])).json().collections[0].role).toBe('spinoff');
+    // o editar da web manda só { id }: salvar não pode zerar o papel
+    const res = await patchCols(c, titleId, [{ id: a.id }, { id: b.id }]);
+    expect(res.json().collections.map((x: { name: string; role: string }) => [x.name, x.role])).toEqual([['A', 'spinoff'], ['B', 'main']]);
+    expect((await patchCols(c, titleId, [{ id: a.id, role: 'prequel' }, { id: b.id }])).json().collections.map((x: { role: string }) => x.role))
+      .toEqual(['prequel', 'main']);
   });
 
   it('coleção inexistente em collections dá 404 e não cria nenhuma', async () => {
@@ -130,7 +149,9 @@ describe('coleções', () => {
     const alien = (id: number) => ({ tmdbId: id, name: 'Alien', posterPath: null, backdropPath: null });
     expect((await patchCols(c, a.titleId, [alien(2)])).json().collections[0].name).toBe('Alien (1979)');
     expect((await patchCols(c, b.titleId, [alien(3)])).json().collections[0].name).toBe('Alien (TMDB 3)');
-    await c.db.collection.create({ data: { name: 'Alien (TMDB 4)', nameFold: 'alien (tmdb 4)', createdAt: new Date(), updatedAt: new Date() } });
+    await c.db.collection.create({
+      data: { names: { create: { lang: 'pt-BR', name: 'Alien (TMDB 4)', nameFold: 'alien (tmdb 4)' } }, createdAt: new Date(), updatedAt: new Date() },
+    });
     const res = await patchCols(c, d.titleId, [alien(4)]);
     expect(res.statusCode).toBe(409);
     expect(await c.db.collection.count()).toBe(4);
@@ -164,20 +185,32 @@ describe('coleções', () => {
       await patchCols(c, titleId, [{ id }]);
       ids.push(titleId);
     }
-    expect((await patch(c, id, { order: [...ids].reverse() })).statusCode).toBe(200);
-    expect(names(await get(c, `${C}/${id}`))).toEqual(['C', 'B', 'A']);
-    const bad = await patch(c, id, { order: [ids[0]!, ids[1]!] });
+    const items = (order: number[]) => order.map((titleId) => ({ titleId }));
+    expect((await patch(c, id, { items: [{ titleId: ids[2]!, role: 'sequel' }, ...items([ids[1]!, ids[0]!])] })).statusCode).toBe(200);
+    const d = await get(c, `${C}/${id}`);
+    expect(names(d)).toEqual(['C', 'B', 'A']);
+    expect(d.items.map((i: { type: string; role: string; position: number }) => [i.type, i.role, i.position]))
+      .toEqual([['title', 'sequel', 0], ['title', 'main', 1], ['title', 'main', 2]]);
+    expect(d.parents).toEqual([]);
+    // sem papel, o item mantém o que tinha
+    await patch(c, id, { items: items(ids) });
+    expect((await get(c, `${C}/${id}`)).items.map((i: { role: string }) => i.role)).toEqual(['main', 'main', 'sequel']);
+    const bad = await patch(c, id, { items: items([ids[0]!, ids[1]!]) });
     expect(bad.statusCode).toBe(400);
     expect(bad.json().error.code).toBe('VALIDATION');
+    // coleção dentro de coleção chega com as coleções aninhadas
+    const other = (await post(c, { name: 'Outra' })).json();
+    expect((await patch(c, id, { items: [...items(ids), { collectionId: other.id }] })).statusCode).toBe(400);
   });
 
   it('renomear para nome existente dá 409', async () => {
     const c = await makeApp();
     await post(c, { name: 'Alien' });
     const { id } = (await post(c, { name: 'Predador' })).json();
-    expect((await patch(c, id, { name: 'ALIEN' })).statusCode).toBe(409);
+    expect((await patch(c, id, { names: { 'pt-BR': 'ALIEN' } })).statusCode).toBe(409);
     expect((await post(c, { name: 'alien' })).statusCode).toBe(409);
-    expect((await patch(c, id, { name: 'Predador 2' })).json().name).toBe('Predador 2');
+    const ok = (await patch(c, id, { names: { 'pt-BR': 'Predador 2', en: 'Predator 2' }, kind: 'saga' })).json();
+    expect(ok).toMatchObject({ name: 'Predador 2', names: { 'pt-BR': 'Predador 2', en: 'Predator 2' }, kind: 'saga' });
   });
 
   it('apagar coleção mantém os títulos', async () => {
@@ -273,7 +306,7 @@ describe('coleções', () => {
 
   it('sem apelido não cria', async () => {
     const c = await makeApp();
-    const res = await c.app.inject({ method: 'POST', url: C, payload: { name: 'X' } });
+    const res = await c.app.inject({ method: 'POST', url: C, payload: { names: { 'pt-BR': 'X' } } });
     expect(res.statusCode).toBe(400);
     expect(res.json().error.message).toContain('Informe seu apelido');
   });

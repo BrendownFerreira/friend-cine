@@ -4,6 +4,14 @@ import { TITLE_INCLUDE } from '../../src/catalog/mappers.js';
 import { closeApps, makeApp, seedEpisode, seedMovie, touch } from './helpers.js';
 import type { Db } from '../../src/db/index.js';
 import { isUniqueViolation, orConflict } from '../../src/catalog/conflict.js';
+import { genreId } from '../../src/catalog/tags.js';
+
+/** Nomes como a tela mostra (o título traz `{ id, name }`). */
+const names = (list: { name: string }[]) => list.map((x) => x.name);
+/** Nomes pt-BR dos gêneros gravados do título, na ordem. */
+const genreNamesOf = async (db: Db, titleId: number) =>
+  (await db.titleGenre.findMany({ where: { titleId }, orderBy: { position: 'asc' }, select: { genre: { select: { names: { where: { lang: 'pt-BR' } } } } } }))
+    .map((g) => g.genre.names[0]?.name);
 
 // recordActivity de verdade; `gravaEFalha` grava a atividade no cliente recebido e falha depois, como um erro no fim da transação
 const real = vi.hoisted(() => ({ fn: undefined as undefined | typeof import('../../src/activity.js').recordActivity }));
@@ -37,10 +45,11 @@ describe('createTitle', () => {
     const { app, db, actorHeaders } = await makeApp();
     const res = await app.inject({
       method: 'POST', url: T, headers: actorHeaders,
-      payload: { kind: 'movie', name: 'Duna', year: 2021, genres: ['Ficção'], posterPath: '/abc_1.jpg', backdropPath: '/images/tmdb/w780/xyz.jpg' },
+      payload: { kind: 'movie', name: 'Duna', year: 2021, genres: [{ name: 'Ficção' }], posterPath: '/abc_1.jpg', backdropPath: '/images/tmdb/w780/xyz.jpg' },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ name: 'Duna', genres: ['Ficção'], posterUrl: '/images/tmdb/w500/abc_1.jpg', backdropUrl: '/images/tmdb/w780/xyz.jpg' });
+    expect(res.json()).toMatchObject({ name: 'Duna', posterUrl: '/images/tmdb/w500/abc_1.jpg', backdropUrl: '/images/tmdb/w780/xyz.jpg' });
+    expect(names(res.json().genres)).toEqual(['Ficção']);
     expect(await db.title.findFirstOrThrow({ select: { posterPath: true, backdropPath: true } })).toEqual({ posterPath: 'tmdb/w500/abc_1.jpg', backdropPath: 'tmdb/w780/xyz.jpg' });
     expect(await activityOf(db)).toEqual([{ entity: 'title', action: 'create', actor: 'Ana', summary: 'Título "Duna" criado' }]);
   });
@@ -67,9 +76,9 @@ describe('createTitle', () => {
   it('títulos: nome e nome original até 255 e gênero até 100 entram; acima → 400 nos dois bancos', async () => {
     const { app, db, actorHeaders } = await makeApp();
     const post = (payload: object) => app.inject({ method: 'POST', url: T, headers: actorHeaders, payload: { kind: 'movie', ...payload } });
-    const ok = await post({ name: 'n'.repeat(255), originalName: 'o'.repeat(255), genres: ['g'.repeat(100)] });
+    const ok = await post({ name: 'n'.repeat(255), originalName: 'o'.repeat(255), genres: [{ name: 'g'.repeat(100) }] });
     expect(ok.statusCode).toBe(200);
-    for (const payload of [{ name: 'n'.repeat(256) }, { name: 'N', originalName: 'o'.repeat(256) }, { name: 'N', genres: ['g'.repeat(101)] }]) {
+    for (const payload of [{ name: 'n'.repeat(256) }, { name: 'N', originalName: 'o'.repeat(256) }, { name: 'N', genres: [{ name: 'g'.repeat(101) }] }]) {
       const res = await post(payload);
       expect(res.statusCode, Object.keys(payload).join()).toBe(400);
       expect(res.json().error.code).toBe('VALIDATION');
@@ -84,17 +93,17 @@ describe('transação', () => {
   it('falha depois de gravar a atividade desfaz o título, os gêneros e a própria atividade', async () => {
     const { app, db, actorHeaders } = await makeApp();
     gravaEFalha();
-    const res = await app.inject({ method: 'POST', url: T, headers: actorHeaders, payload: { kind: 'movie', name: 'X', genres: ['A'] } });
+    const res = await app.inject({ method: 'POST', url: T, headers: actorHeaders, payload: { kind: 'movie', name: 'X', genres: [{ name: 'A' }] } });
     expect(res.statusCode).toBe(500);
     expect(await db.title.count()).toBe(0);
     expect(await db.titleGenre.count()).toBe(0);
     expect(await db.activity.count()).toBe(0); // a atividade usa o mesmo tx
     const { titleId } = await seedMovie(db, { name: 'Antes', genres: ['G'] });
     gravaEFalha();
-    const upd = await app.inject({ method: 'PATCH', url: `${T}/${titleId}`, headers: actorHeaders, payload: { name: 'Depois', genres: ['H'] } });
+    const upd = await app.inject({ method: 'PATCH', url: `${T}/${titleId}`, headers: actorHeaders, payload: { name: 'Depois', genres: [{ name: 'H' }] } });
     expect(upd.statusCode).toBe(500);
     expect(await db.title.findUniqueOrThrow({ where: { id: titleId } })).toMatchObject({ name: 'Antes', nameFold: 'antes' });
-    expect((await db.titleGenre.findMany({ where: { titleId } })).map((g) => g.name)).toEqual(['G']);
+    expect(await genreNamesOf(db, titleId)).toEqual(['G']);
     expect(await db.activity.count()).toBe(0);
   });
 });
@@ -103,12 +112,12 @@ describe('updateTitle', () => {
   it('atualiza só o enviado, grava before/after', async () => {
     const { app, db, actorHeaders } = await makeApp();
     const { titleId } = await seedMovie(db, { name: 'Duna', year: 2021 });
-    const res = await app.inject({ method: 'PATCH', url: `${T}/${titleId}`, headers: actorHeaders, payload: { name: 'Duna 2', overview: null, genres: ['A'], posterPath: '/p.webp' } });
+    const res = await app.inject({ method: 'PATCH', url: `${T}/${titleId}`, headers: actorHeaders, payload: { name: 'Duna 2', overview: null, genres: [{ name: 'A' }], posterPath: '/p.webp' } });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ name: 'Duna 2', year: 2021, genres: ['A'], posterUrl: '/images/tmdb/w500/p.webp' });
+    expect(res.json()).toMatchObject({ name: 'Duna 2', year: 2021, genres: [{ name: 'A' }], posterUrl: '/images/tmdb/w500/p.webp' });
     const act = await db.activity.findFirstOrThrow();
     expect(act.before).toMatchObject({ name: 'Duna' });
-    expect(act.after).toMatchObject({ name: 'Duna 2', genres: ['A'] });
+    expect(act.after).toMatchObject({ name: 'Duna 2', genres: [{ name: 'A' }] });
   });
   it('404, 400 sem ator, 400 de validação', async () => {
     const { app, db, actorHeaders } = await makeApp();
@@ -128,7 +137,34 @@ describe('updateTitle', () => {
     expect(res.json().error.code).toBe('CONFLICT');
     expect((await patch(titleId, 'other')).statusCode).toBe(200);
     const empty = (await app.inject({ method: 'POST', url: T, headers: actorHeaders, payload: { kind: 'movie', name: 'V' } })).json();
-    expect((await patch(empty.id, 'anime')).statusCode).toBe(200);
+    expect((await patch(empty.id, 'series')).statusCode).toBe(200);
+    // o formato anime saiu do contrato (virou a categoria Anime)
+    expect((await patch(empty.id, 'anime')).statusCode).toBe(400);
+  });
+  it('categorias: grava por id, devolve com slug e nome; id inexistente → 404 sem gravar', async () => {
+    const { app, db, actorHeaders } = await makeApp();
+    const { titleId } = await seedMovie(db);
+    const anime = await db.category.findUniqueOrThrow({ where: { slug: 'anime' } });
+    const patch = (categories: number[]) => app.inject({ method: 'PATCH', url: `${T}/${titleId}`, headers: actorHeaders, payload: { categories } });
+    const res = await patch([anime.id, anime.id]);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().categories).toEqual([{ id: anime.id, slug: 'anime', name: 'Anime' }]);
+    expect((await patch([anime.id, 9999])).statusCode).toBe(404);
+    expect(await db.titleCategory.count()).toBe(1);
+    expect((await app.inject(`${T}?category=anime`)).json().total).toBe(1);
+    expect((await app.inject(`${T}?category=documentario`)).json().total).toBe(0);
+  });
+  it('gêneros: id da semente ou nome novo (criado em pt-BR); id inexistente → 404', async () => {
+    const { app, db, actorHeaders } = await makeApp();
+    const { titleId } = await seedMovie(db);
+    const drama = await genreId(db, 'Drama');
+    const patch = (genres: unknown[]) => app.inject({ method: 'PATCH', url: `${T}/${titleId}`, headers: actorHeaders, payload: { genres } });
+    const res = await patch([drama, { name: 'Cyberpunk' }, { name: 'drama' }]);
+    expect(res.statusCode).toBe(200);
+    expect(names(res.json().genres)).toEqual(['Drama', 'Cyberpunk']);
+    expect((await db.genreName.findFirstOrThrow({ where: { name: 'Cyberpunk' } })).lang).toBe('pt-BR');
+    expect((await patch([9999])).statusCode).toBe(404);
+    expect(await genreNamesOf(db, titleId)).toEqual(['Drama', 'Cyberpunk']);
   });
 });
 
@@ -141,7 +177,7 @@ describe('listTitles', () => {
     await seedMovie(db, { name: 'Lobo_x', year: 2020 });
     const list = async (qs: string) => (await app.inject(`${T}?${qs}`)).json() as { items: { name: string }[]; total: number };
     expect((await list('kind=other')).items.map((i) => i.name)).toEqual(['100% Lobo']);
-    expect((await list('genre=Terror')).items.map((i) => i.name)).toEqual(['alien']);
+    expect((await list(`genre=${await genreId(db, 'Terror')}`)).items.map((i) => i.name)).toEqual(['alien']);
     expect((await list('q=100%25')).items.map((i) => i.name)).toEqual(['100% Lobo']);
     expect((await list('q=Lobo_')).items.map((i) => i.name)).toEqual(['Lobo_x']);
     expect((await list('q=%25')).total).toBe(1);
@@ -159,39 +195,41 @@ describe('listTitles', () => {
     await seedMovie(db, { name: 'Matrix', genres: ['Ação', 'Ficção'] });
     await seedMovie(db, { name: 'Alien', genres: ['Terror'] });
     const list = async (qs: string) => (await app.inject(`${T}?${qs}`)).json() as { items: { name: string }[]; total: number };
-    const ficcao = await list('genre=' + encodeURIComponent('Ficção'));
+    const ficcao = await list(`genre=${await genreId(db, 'Ficção')}`);
     expect(ficcao.items.map((i) => i.name)).toEqual(['Duna', 'Matrix']);
     expect(ficcao.total).toBe(2);
-    expect((await list('genre=Terror')).items.map((i) => i.name)).toEqual(['Alien']);
-    expect((await list('genre=Inexistente')).total).toBe(0);
+    expect((await list(`genre=${await genreId(db, 'Terror')}`)).items.map((i) => i.name)).toEqual(['Alien']);
+    expect((await list('genre=9999')).total).toBe(0);
   });
   it('títulos: gêneros voltam na ordem gravada', async () => {
     const { app, db, actorHeaders } = await makeApp();
-    const created = (await app.inject({ method: 'POST', url: T, headers: actorHeaders, payload: { kind: 'movie', name: 'X', genres: ['Zebra', 'Ação', 'Drama'] } })).json();
-    expect(created.genres).toEqual(['Zebra', 'Ação', 'Drama']);
-    expect((await app.inject(`${T}/${created.id}`)).json().genres).toEqual(['Zebra', 'Ação', 'Drama']);
-    expect((await app.inject(T)).json().items[0].genres).toEqual(['Zebra', 'Ação', 'Drama']);
-    const upd = (await app.inject({ method: 'PATCH', url: `${T}/${created.id}`, headers: actorHeaders, payload: { genres: ['Drama', 'Zebra'] } })).json();
-    expect(upd.genres).toEqual(['Drama', 'Zebra']);
-    expect((await db.titleGenre.findMany({ where: { titleId: created.id }, orderBy: { position: 'asc' } })).map((g) => g.name)).toEqual(['Drama', 'Zebra']);
+    const created = (await app.inject({ method: 'POST', url: T, headers: actorHeaders, payload: { kind: 'movie', name: 'X', genres: [{ name: 'Zebra' }, { name: 'Ação' }, { name: 'Drama' }] } })).json();
+    expect(names(created.genres)).toEqual(['Zebra', 'Ação', 'Drama']);
+    expect(names((await app.inject(`${T}/${created.id}`)).json().genres)).toEqual(['Zebra', 'Ação', 'Drama']);
+    expect(names((await app.inject(T)).json().items[0].genres)).toEqual(['Zebra', 'Ação', 'Drama']);
+    const [drama, zebra] = [await genreId(db, 'Drama'), await genreId(db, 'Zebra')];
+    const upd = (await app.inject({ method: 'PATCH', url: `${T}/${created.id}`, headers: actorHeaders, payload: { genres: [drama, zebra] } })).json();
+    expect(names(upd.genres)).toEqual(['Drama', 'Zebra']);
+    expect(await genreNamesOf(db, created.id)).toEqual(['Drama', 'Zebra']);
   });
   it('títulos: a ordem vem de position, não da ordem de inserção nem do id', async () => {
     const { app, db } = await makeApp();
     const { titleId } = await seedMovie(db, { name: 'Ordem' });
     // posição 1 entra antes da 0 (id menor para a posição maior)
-    await db.titleGenre.create({ data: { titleId, position: 1, name: 'Segundo' } });
-    await db.titleGenre.create({ data: { titleId, position: 0, name: 'Primeiro' } });
-    expect((await app.inject(`${T}/${titleId}`)).json().genres).toEqual(['Primeiro', 'Segundo']);
-    expect((await app.inject(T)).json().items[0].genres).toEqual(['Primeiro', 'Segundo']);
+    await db.titleGenre.create({ data: { titleId, position: 1, genreId: await genreId(db, 'Segundo') } });
+    await db.titleGenre.create({ data: { titleId, position: 0, genreId: await genreId(db, 'Primeiro') } });
+    expect(names((await app.inject(`${T}/${titleId}`)).json().genres)).toEqual(['Primeiro', 'Segundo']);
+    expect(names((await app.inject(T)).json().items[0].genres)).toEqual(['Primeiro', 'Segundo']);
     // o índice único (title_id, position) já devolve nessa ordem por acaso; o contrato é o orderBy explícito
     expect(TITLE_INCLUDE.genres.orderBy).toEqual({ position: 'asc' });
   });
-  it('títulos: o filtro de gênero é exato (caixa, acento e espaço não casam)', async () => {
+  it('títulos: o filtro de gênero é pelo id (o nome muda com o idioma); texto no lugar do id → 400', async () => {
     const { app, db } = await makeApp();
     await seedMovie(db, { name: 'Duna', genres: ['Ficção'] });
-    const total = async (genre: string) => (await app.inject(`${T}?genre=${encodeURIComponent(genre)}`)).json().total;
-    expect(await total('Ficção')).toBe(1);
-    for (const g of ['ficção', 'Ficcao', 'FICÇÃO', 'Ficção ']) expect(await total(g), g).toBe(0);
+    const res = async (genre: string) => app.inject(`${T}?genre=${encodeURIComponent(genre)}`);
+    expect((await (await res(String(await genreId(db, 'Ficção')))).json()).total).toBe(1);
+    expect((await res(String(await genreId(db, 'Drama')))).json().total).toBe(0);
+    expect((await res('Ficção')).statusCode).toBe(400);
   });
   it('ordena e busca ignorando acento e caixa', async () => {
     const { app, db } = await makeApp();

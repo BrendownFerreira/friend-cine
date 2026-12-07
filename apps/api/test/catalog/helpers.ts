@@ -7,6 +7,7 @@ import { buildApp } from '../../src/app.js';
 import { catalogPlugin, type CatalogOptions } from '../../src/catalog/plugin.js';
 import { loadConfig } from '../../src/config.js';
 import type { Db } from '../../src/db/index.js';
+import { genreId } from '../../src/catalog/tags.js';
 import { fold } from '../../src/catalog/titles.js';
 import { novoBancoTeste } from '../db.helpers.js';
 
@@ -52,21 +53,24 @@ async function seedPlayable(db: Db, titleId: number, episodeId: number | null, s
   return { playableId, sourceId };
 }
 
+/** `genres`: nomes; o gênero de mesmo nome (da semente ou já criado) ou um novo em pt-BR. */
 export interface SeedMovieOpts { name?: string; kind?: 'movie' | 'other'; year?: number | null; genres?: string[]; posterPath?: string | null; state?: string }
 export async function seedMovie(db: Db, o: SeedMovieOpts = {}) {
   const t = new Date();
   const name = o.name ?? 'Duna';
+  const genreIds = [];
+  for (const g of o.genres ?? []) genreIds.push(await genreId(db, g));
   const { id: titleId } = await db.title.create({
     data: {
       kind: o.kind ?? 'movie', name, nameFold: fold(name), year: o.year === undefined ? 2021 : o.year,
       posterPath: o.posterPath ?? null, createdAt: t, updatedAt: t,
-      genres: { create: (o.genres ?? []).map((g, position) => ({ position, name: g })) },
+      genres: { create: genreIds.map((id, position) => ({ position, genreId: id })) },
     },
   });
   return { titleId, ...(await seedPlayable(db, titleId, null, o.state ?? 'queued')) };
 }
 
-export interface SeedEpisodeOpts { titleId?: number; season?: number; episode?: number; name?: string; kind?: 'series' | 'anime'; state?: string; withPlayable?: boolean }
+export interface SeedEpisodeOpts { titleId?: number; season?: number; episode?: number; name?: string; kind?: 'series'; state?: string; withPlayable?: boolean }
 /** Cria (ou reaproveita) título, temporada e episódio; com `withPlayable: false` o episódio fica sem vídeo. */
 export async function seedEpisode(db: Db, o: SeedEpisodeOpts = {}) {
   const t = new Date();

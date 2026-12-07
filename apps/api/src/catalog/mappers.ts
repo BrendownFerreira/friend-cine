@@ -1,10 +1,11 @@
-import type { Activity, Collection, Episode, Playable, Season, Title } from '@friend-cine/shared';
+import type { Activity, Category, Collection, Episode, Genre, Playable, Season, Tag, Title, TitleCollectionRef } from '@friend-cine/shared';
 import { IMAGES_PREFIX, MEDIA_PREFIX } from '@friend-cine/shared';
 import type { Db } from '../db/index.js';
 import type {
-  Prisma, Activity as ActivityRow, Collection as CollectionRow, Episode as EpisodeRow, Playable as PlayableRow, Season as SeasonRow, Title as TitleModel,
-  TitleGenre,
+  Prisma, Activity as ActivityRow, Category as CategoryRow, Collection as CollectionRow, Episode as EpisodeRow, Genre as GenreRow,
+  Playable as PlayableRow, Season as SeasonRow, Title as TitleModel,
 } from '../generated/mysql/client.js';
+import { pickName } from './labels.js';
 
 /** Cliente ou transação: o que as funções de escrita do catálogo aceitam. */
 export type Tx = Prisma.TransactionClient | Db;
@@ -16,36 +17,68 @@ export const lockPlayable = async (tx: Tx, id: number): Promise<boolean> =>
   (await tx.playable.updateMany({ where: { id }, data: { updatedAt: new Date() } })).count === 1;
 /** Versão que não é arquivo próprio (`origin IS NOT 'custom'`): o `not` do Prisma sozinho deixaria NULL de fora. */
 export const NOT_CUSTOM = { OR: [{ origin: null }, { origin: { not: 'custom' } }] } satisfies Prisma.VersionWhereInput;
-/** `include` que traz gêneros (na ordem gravada), tags e coleções (por nome). */
+/** Nomes por idioma de categoria, gênero, tag ou coleção. */
+export const NAMES = { select: { lang: true, name: true } } as const;
+type Names = { names: { lang: string; name: string }[] };
+
+/** `include` que traz categorias, gêneros (na ordem gravada), tags e coleções diretas, com os nomes por idioma. */
 export const TITLE_INCLUDE = {
-  genres: { select: { name: true }, orderBy: { position: 'asc' } },
-  tags: { select: { tag: { select: { name: true } } }, orderBy: { tag: { name: 'asc' } } },
-  collectionItems: { select: { collection: { select: { id: true, name: true } } }, orderBy: { collection: { name: 'asc' } } },
+  categories: { select: { category: { select: { id: true, slug: true, position: true, names: NAMES } } } },
+  genres: { select: { genre: { select: { id: true, parentId: true, names: NAMES } } }, orderBy: { position: 'asc' } },
+  tags: { select: { tag: { select: { id: true, names: NAMES } } } },
+  collectionItems: { select: { role: true, position: true, collection: { select: { id: true, kind: true, names: NAMES } } } },
 } satisfies Prisma.TitleInclude;
 
 export type { ActivityRow, EpisodeRow, PlayableRow, SeasonRow };
 /** Título lido com `TITLE_INCLUDE`. */
 export type TitleRow = TitleModel & {
-  genres: Pick<TitleGenre, 'name'>[];
-  tags: { tag: { name: string } }[];
-  collectionItems: { collection: { id: number; name: string } }[];
+  categories: { category: { id: number; slug: string; position: number } & Names }[];
+  genres: { genre: { id: number; parentId: number | null } & Names }[];
+  tags: { tag: { id: number } & Names }[];
+  collectionItems: { role: string; position: number; collection: { id: number; kind: string } & Names }[];
 };
 
 const imageUrl = (p: string | null): string | null => (p ? `${IMAGES_PREFIX}/${p}` : null);
+/** `{ 'pt-BR': 'Ação', en: 'Action' }` a partir das linhas de nome. */
+const namesRecord = (names: Names['names']): Record<string, string> => Object.fromEntries(names.map((n) => [n.lang, n.name]));
+const byName = (a: { id: number; name: string }, b: { id: number; name: string }) =>
+  a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }) || a.id - b.id;
 
-/** `fallbackPoster`: quadro do vídeo, usado quando o título não tem pôster. */
-export const toTitle = (r: TitleRow, fallbackPoster: string | null = null): Title => ({
+/** `fallbackPoster`: quadro do vídeo, usado quando o título não tem pôster. `lang`: idioma dos nomes resolvidos. */
+export const toTitle = (r: TitleRow, fallbackPoster: string | null = null, lang = 'pt-BR'): Title => ({
   id: r.id, kind: r.kind as Title['kind'], name: r.name, originalName: r.originalName, year: r.year, overview: r.overview,
   posterUrl: imageUrl(r.posterPath) ?? fallbackPoster, backdropUrl: imageUrl(r.backdropPath),
-  genres: r.genres.map((g) => g.name), tags: r.tags.map((t) => t.tag.name), collections: r.collectionItems.map((c) => c.collection),
+  categories: r.categories.map(({ category: c }) => c)
+    .sort((a, b) => a.position - b.position || a.id - b.id)
+    .map((c) => ({ id: c.id, slug: c.slug, name: pickName(c.names, lang) })),
+  genres: r.genres.map(({ genre: g }) => ({ id: g.id, name: pickName(g.names, lang), parentId: g.parentId })),
+  tags: r.tags.map(({ tag: t }) => ({ id: t.id, name: pickName(t.names, lang) })).sort(byName),
+  collections: r.collectionItems.map((c) => ({
+    id: c.collection.id, name: pickName(c.collection.names, lang), kind: c.collection.kind as Collection['kind'],
+    role: c.role as TitleCollectionRef['role'], position: c.position,
+  })).sort(byName),
   tmdbId: r.tmdbId, tmdbKind: r.tmdbKind as Title['tmdbKind'], runtime: r.runtime,
   createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString(),
 });
 
-/** `count`: quantos títulos a coleção tem (o chamador conta). */
-export const toCollection = (r: CollectionRow, count: number): Collection => ({
-  id: r.id, name: r.name, tmdbCollectionId: r.tmdbCollectionId, posterUrl: imageUrl(r.posterPath), backdropUrl: imageUrl(r.backdropPath), count,
+/** `count`: quantos títulos a coleção tem direto (o chamador conta). */
+export const toCollection = (r: CollectionRow & Names, count: number, lang = 'pt-BR'): Collection => ({
+  id: r.id, name: pickName(r.names, lang), names: namesRecord(r.names), kind: r.kind as Collection['kind'], tmdbCollectionId: r.tmdbCollectionId,
+  posterUrl: imageUrl(r.posterPath), backdropUrl: imageUrl(r.backdropPath), count,
   createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString(),
+});
+
+export const toCategory = (r: CategoryRow & Names, count: number, lang = 'pt-BR'): Category => ({
+  id: r.id, slug: r.slug, name: pickName(r.names, lang), names: namesRecord(r.names), position: r.position, count,
+});
+
+export const toGenre = (r: GenreRow & Names, count: number, lang = 'pt-BR'): Genre => ({
+  id: r.id, slug: r.slug, name: pickName(r.names, lang), names: namesRecord(r.names), parentId: r.parentId, categoryId: r.categoryId,
+  tmdbGenreId: r.tmdbGenreId, count,
+});
+
+export const toTag = (r: { id: number; keywords: { tmdbKeywordId: number }[] } & Names, count: number, lang = 'pt-BR'): Tag => ({
+  id: r.id, name: pickName(r.names, lang), names: namesRecord(r.names), tmdbKeywordIds: r.keywords.map((k) => k.tmdbKeywordId), count,
 });
 
 export const toSeason = (r: SeasonRow): Season => ({

@@ -40,7 +40,8 @@ describe('tmdb', () => {
     const { app } = await make(f as never, 'k3y');
     const d = (await app.inject('/api/v1/tmdb/movie/1')).json();
     expect(d.collection).toEqual({ tmdbId: 131635, name: 'Jogos Vorazes: Coleção', posterPath: '/c.jpg', backdropPath: null });
-    expect(d.keywords).toEqual([{ tmdbId: 4565, name: 'dystopia', tagName: null }]);
+    expect(d.keywords).toEqual([{ tmdbId: 4565, name: 'dystopia', tagId: null, tagName: null }]);
+    expect(d.suggested).toEqual({ categoryIds: [], genreIds: [] });
     expect(urlOf(f).searchParams.get('append_to_response')).toBe('keywords');
   });
 
@@ -49,26 +50,31 @@ describe('tmdb', () => {
     const { app } = await make(f as never, 'k3y');
     const d = (await app.inject('/api/v1/tmdb/tv/2')).json();
     expect(d.collection).toBeNull();
-    expect(d.keywords).toEqual([{ tmdbId: 7, name: 'time travel', tagName: null }]);
+    expect(d.keywords).toEqual([{ tmdbId: 7, name: 'time travel', tagId: null, tagName: null }]);
   });
 
-  it('palavra-chave com tradução lembrada', async () => {
+  it('palavra-chave ligada a uma tag traz o id e o nome pt-BR dela', async () => {
     const f = vi.fn(async () => json({ ...movie, keywords: { keywords: [{ id: 4565, name: 'dystopia' }] } }));
     const { app } = await make(f as never, 'k3y');
-    await openDb!.tmdbKeywordName.create({ data: { tmdbKeywordId: 4565, name: 'Distopia' } });
-    expect((await app.inject('/api/v1/tmdb/movie/1')).json().keywords[0].tagName).toBe('Distopia');
+    const tag = await openDb!.tag.create({
+      data: {
+        createdAt: new Date(), keywords: { create: { tmdbKeywordId: 4565 } },
+        names: { create: [{ lang: 'en', name: 'dystopia', nameFold: 'dystopia' }, { lang: 'pt-BR', name: 'Distopia', nameFold: 'distopia' }] },
+      },
+    });
+    expect((await app.inject('/api/v1/tmdb/movie/1')).json().keywords[0]).toMatchObject({ tagId: tag.id, tagName: 'Distopia' });
   });
 
   it('descarta item fora do contrato, corpo nulo vira lista vazia e runtime 0 vira null', async () => {
     const f = vi.fn(async (u: URL) =>
       String(u).includes('/search/') ? json({ results: [null, { ...movie, id: undefined }, { ...movie, id: 1.5 }, movie] })
-      : json({ ...movie, runtime: 0, genres: [null, { name: 'Drama' }] }));
+      : json({ ...movie, runtime: 0, genres: [null, { name: 'Sem id' }, { id: 18, name: 'Drama' }] }));
     const { app } = await make(f as never, 'k3y');
     const s = await app.inject('/api/v1/tmdb/search?q=filme&kind=movie');
     expect(s.statusCode).toBe(200);
     expect(s.json().items.map((i: { tmdbId: number }) => i.tmdbId)).toEqual([1]);
     const d = await app.inject('/api/v1/tmdb/movie/1');
-    expect(d.json()).toMatchObject({ runtime: null, genres: ['Drama'] });
+    expect(d.json()).toMatchObject({ runtime: null, genres: [{ tmdbId: 18, name: 'Drama' }] });
     const g = vi.fn(async () => new Response('null'));
     const { app: app2 } = await make(g as never, 'k3y');
     expect((await app2.inject('/api/v1/tmdb/search?q=x')).json()).toEqual({ items: [] });
@@ -109,13 +115,13 @@ describe('tmdb', () => {
   it('detalhes de filme e de série', async () => {
     const f = vi
       .fn()
-      .mockResolvedValueOnce(json({ ...movie, runtime: 120, genres: [{ id: 1, name: 'Ação' }], backdrop_path: '/b.jpg' }))
+      .mockResolvedValueOnce(json({ ...movie, runtime: 120, genres: [{ id: 1, name: 'Ação' }], backdrop_path: '/b.jpg', original_language: 'en' }))
       .mockResolvedValueOnce(json({ ...show, episode_run_time: [45], genres: [] }));
     const { app } = await make(f as never, 'k3y');
     const m = await app.inject('/api/v1/tmdb/movie/1');
-    expect(m.json()).toMatchObject({ tmdbId: 1, genres: ['Ação'], runtime: 120, backdropPath: '/b.jpg' });
+    expect(m.json()).toMatchObject({ tmdbId: 1, genres: [{ tmdbId: 1, name: 'Ação' }], originalLanguage: 'en', runtime: 120, backdropPath: '/b.jpg' });
     const t = await app.inject('/api/v1/tmdb/tv/2');
-    expect(t.json()).toMatchObject({ tmdbId: 2, tmdbKind: 'tv', runtime: 45, backdropPath: null });
+    expect(t.json()).toMatchObject({ tmdbId: 2, tmdbKind: 'tv', originalLanguage: null, runtime: 45, backdropPath: null });
   });
 
   it('cacheia por URL e só sucesso', async () => {

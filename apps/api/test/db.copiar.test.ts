@@ -105,8 +105,9 @@ describe('cópia do SQLite antigo', () => {
       titles: [3, 7], seasons: [4], episodes: [9], playables: [5, 6], sources: [11, 12], versions: [21, 22],
       audio_tracks: [31], subtitle_tracks: [41], jobs: [51, 52], activity: [61],
     });
-    const genres = await db.titleGenre.findMany({ where: { titleId: 3 }, orderBy: { position: 'asc' }, select: { name: true } });
-    expect(genres.map((g) => g.name)).toEqual(['Ação', 'Drama']);
+    // os nomes antigos caem nos gêneros da semente de mesmo nome
+    const genres = await db.titleGenre.findMany({ where: { titleId: 3 }, orderBy: { position: 'asc' }, select: { genre: { select: { slug: true } } } });
+    expect(genres.map((g) => g.genre.slug)).toEqual(['acao', 'drama']);
     const s = await db.source.findUniqueOrThrow({ where: { id: 11 } });
     expect(s).toMatchObject({ size: 5_000_000_000n, probe: { streams: [{ i: 0 }] }, duration: 7200.5, hdr: 1, thumbsVttPath: 't.vtt', previewPath: null });
     expect(await db.version.findUniqueOrThrow({ where: { id: 21 } })).toMatchObject({ sourceId: 11, peakBitrate: 900, hlsDir: 'h/o' });
@@ -195,6 +196,21 @@ describe('cópia do SQLite antigo', () => {
     const { arquivo } = sqliteAntigo(`UPDATE titles SET name = '${'n'.repeat(255)}', original_name = '${'o'.repeat(255)}', genres = '["${'g'.repeat(100)}"]' WHERE id = 7;`);
     await copiarSqliteAntigo(arquivo, db, config.DB_DRIVER);
     expect((await db.title.findUniqueOrThrow({ where: { id: 7 } })).name).toHaveLength(255);
+  }, 30_000);
+
+  it('cópia: anime vira série com a categoria Anime; gênero sem par nasce em pt-BR, repetido conta uma vez', async () => {
+    const { db, config } = await destino();
+    const extra = `UPDATE titles SET kind = 'anime', genres = '["Cyberpunk","drama","Drama"]' WHERE id = 7; UPDATE incoming_files SET suggested_kind = 'anime' WHERE id = 73;`;
+    const c = await copiarSqliteAntigo(sqliteAntigo(extra).arquivo, db, config.DB_DRIVER);
+    expect(c.title_genres).toEqual({ origem: 4, destino: 4 });
+    const t = await db.title.findUniqueOrThrow({ where: { id: 7 }, select: { kind: true, categories: { select: { category: { select: { slug: true } } } } } });
+    expect(t).toEqual({ kind: 'series', categories: [{ category: { slug: 'anime' } }] });
+    const genres = await db.titleGenre.findMany({ where: { titleId: 7 }, orderBy: { position: 'asc' }, select: { position: true, genre: { select: { slug: true, names: { select: { lang: true, name: true } } } } } });
+    expect(genres).toEqual([
+      { position: 0, genre: { slug: null, names: [{ lang: 'pt-BR', name: 'Cyberpunk' }] } },
+      { position: 1, genre: expect.objectContaining({ slug: 'drama' }) },
+    ]);
+    expect((await db.incomingFile.findUniqueOrThrow({ where: { id: 73 } })).suggestedKind).toBe('series');
   }, 30_000);
 
   it('cópia: name_fold preenchido e datas ISO viram DateTime iguais', async () => {

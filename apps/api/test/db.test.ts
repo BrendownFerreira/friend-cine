@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { ActivitySchema } from '@friend-cine/shared';
+import { ActivitySchema, SEMENTE_CATEGORIAS, SEMENTE_GENEROS } from '@friend-cine/shared';
 import { describe, expect, it } from 'vitest';
 import { DERIVADO, FONTE, derivarSchemaSqlite } from '../scripts/gerar-schema-sqlite.js';
 import { loadConfig, tmdbCredential } from '../src/config.js';
@@ -58,6 +58,21 @@ describe('banco', () => {
     expect(await db.activity.findFirst({ select: { actor: true, action: true } })).toEqual({ actor: 'Bruno', action: 'create' });
     await db.$disconnect();
   }, 30_000);
+
+  it('banco de teste começa com a semente de categorias e gêneros da 0004, mesmo depois de um teste mexer nela', async () => {
+    const sujo = await testDb();
+    await sujo.genreName.updateMany({ where: { lang: 'pt-BR', name: 'Drama' }, data: { name: 'Mexido', nameFold: 'mexido' } });
+    await sujo.category.deleteMany({ where: { slug: 'stand-up' } });
+    await sujo.$disconnect();
+    const db = await testDb();
+    expect((await db.category.findMany({ orderBy: { id: 'asc' }, select: { id: true, slug: true, position: true } })))
+      .toEqual(SEMENTE_CATEGORIAS.map((c, i) => ({ id: i + 1, slug: c.slug, position: i })));
+    const genres = await db.genre.findMany({ orderBy: { id: 'asc' }, select: { id: true, slug: true, parentId: true, names: { where: { lang: 'pt-BR' }, select: { name: true } } } });
+    expect(genres.map((g) => [g.id, g.slug, g.names[0]?.name])).toEqual(SEMENTE_GENEROS.map((g, i) => [i + 1, g.slug, g.ptBR]));
+    expect(genres.find((g) => g.slug === 'isekai')?.parentId).toBe(SEMENTE_GENEROS.findIndex((g) => g.slug === 'fantasia') + 1);
+    expect(await db.genreName.count()).toBe(SEMENTE_GENEROS.length * 2);
+    await db.$disconnect();
+  });
 
   it('a data gravada pela atividade passa no contrato do shared', async () => {
     const db = await testDb();
@@ -139,7 +154,8 @@ describe('regras de integridade', () => {
     const p = (await db.playable.create({ data: { titleId: t, episodeId: ep, ...ts } })).id;
     const src = await source(db, p, 'original', null);
     await db.audioTrack.create({ data: { sourceId: src, streamIndex: 0, language: 'por', ...ts } });
-    await db.titleGenre.create({ data: { titleId: t, position: 0, name: 'Drama' } });
+    const drama = await db.genre.findUniqueOrThrow({ where: { slug: 'drama' } });
+    await db.titleGenre.create({ data: { titleId: t, position: 0, genreId: drama.id } });
     await db.job.create({ data: { kind: 'video', resource: 'gpu', playableId: p, ...ts } });
     await db.title.delete({ where: { id: t } });
     expect([await db.season.count(), await db.episode.count(), await db.playable.count(), await db.source.count(), await db.audioTrack.count(), await db.titleGenre.count()])

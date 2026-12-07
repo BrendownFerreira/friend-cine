@@ -48,7 +48,7 @@ describe('parecidos', () => {
     const a = await seedMovie(c.db, { name: 'A', genres: ['Ação'] });
     const b = await seedMovie(c.db, { name: 'B', genres: ['Ação'] });
     await seedMovie(c.db, { name: 'C', genres: ['Ação'] });
-    const col = await c.db.collection.create({ data: { name: 'Col', nameFold: 'col', createdAt: new Date(), updatedAt: new Date() } });
+    const col = await c.db.collection.create({ data: { names: { create: { lang: 'pt-BR', name: 'Col', nameFold: 'col' } }, createdAt: new Date(), updatedAt: new Date() } });
     await c.db.collectionItem.createMany({ data: [a.titleId, b.titleId].map((titleId, position) => ({ collectionId: col.id, titleId, position })) });
     expect((await similar(c, a.titleId)).names).toEqual(['C']);
   });
@@ -63,7 +63,7 @@ describe('parecidos', () => {
     const now = Date.now();
     await c.db.title.update({ where: { id: recente.titleId }, data: { createdAt: new Date(now + 10000) } });
     await c.db.title.update({ where: { id: antigo.titleId }, data: { createdAt: new Date(now - 10000) } });
-    const col = await c.db.collection.create({ data: { name: 'Col', nameFold: 'col', createdAt: new Date(), updatedAt: new Date() } });
+    const col = await c.db.collection.create({ data: { names: { create: { lang: 'pt-BR', name: 'Col', nameFold: 'col' } }, createdAt: new Date(), updatedAt: new Date() } });
     await c.db.collectionItem.createMany({ data: [a.titleId, membro.titleId].map((titleId, position) => ({ collectionId: col.id, titleId, position })) });
     expect((await similar(c, a.titleId)).names).toEqual(['Recente', 'Antigo']);
   });

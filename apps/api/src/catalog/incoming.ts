@@ -15,6 +15,7 @@ import type { CatalogContext } from './plugin.js';
 import { originalDestination } from './originals.js';
 import { resolveInside } from './paths.js';
 import { VIDEO_EXT } from './scanner.js';
+import { resolveGenres } from './tags.js';
 import { insertTitle } from './titles.js';
 
 // o caminho no servidor não sai pela API (nem pela atividade)
@@ -91,8 +92,8 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
         const n = b.newTitle!;
         // série com o mesmo TMDB já no acervo: o episódio entra nela (lote de episódios classificado como "novo título")
         // shortcut: dois classify simultâneos da mesma série nova ainda criam dois títulos; trava ou único no banco se acontecer
-        const same = (n.kind === 'series' || n.kind === 'anime') && n.tmdbId != null && n.tmdbKind != null
-          ? await tx.title.findFirst({ where: { tmdbId: n.tmdbId, tmdbKind: n.tmdbKind, kind: { in: ['series', 'anime'] } }, orderBy: { id: 'asc' }, select: { id: true, kind: true } })
+        const same = n.kind === 'series' && n.tmdbId != null && n.tmdbKind != null
+          ? await tx.title.findFirst({ where: { tmdbId: n.tmdbId, tmdbKind: n.tmdbKind, kind: 'series' }, orderBy: { id: 'asc' }, select: { id: true, kind: true } })
           : null;
         if (same) ({ id: titleId, kind } = same);
         else {
@@ -100,7 +101,7 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
           titleId = await insertTitle(tx, n);
         }
       }
-      const episodic = kind === 'series' || kind === 'anime';
+      const episodic = kind === 'series';
       if (episodic && (b.seasonNumber == null || b.episodeNumber == null))
         throw new AppError('VALIDATION', 'Informe temporada e episódio', 400);
       const titleName = (await tx.title.findUniqueOrThrow({ where: { id: titleId }, select: { name: true } })).name;
@@ -171,6 +172,8 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     });
     // dois arquivos na mesma temporada nova ao mesmo tempo: no MariaDB o segundo esbarra na unicidade da temporada (P2002)
     // ou num deadlock (P2034) e a transação volta inteira; repetir uma vez já enxerga a temporada que o primeiro criou
+    // gêneros novos do título novo nascem fora da transação (ver ensureTags)
+    if (b.newTitle?.genres) await resolveGenres(db, b.newTitle.genres);
     const { playable, sourceId } = await orConflict('Outro pedido mexeu no mesmo item; tente de novo', () =>
       classificar().catch((err: unknown) => (isUniqueViolation(err) || isWriteConflict(err) ? classificar() : Promise.reject(err))));
     try {
