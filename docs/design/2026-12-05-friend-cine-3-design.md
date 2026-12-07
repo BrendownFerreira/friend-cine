@@ -154,7 +154,7 @@ Escala sempre cabe na caixa da posição sem distorcer (`force_original_aspect_r
 
 - Texto (SRT, ASS/SSA, mov_text, WebVTT) → WebVTT. ASS perde estilo (registrar no rótulo).
 - Imagem (PGS, VobSub, DVB) → `supported=false`, listada como "não suportada" no editor.
-- Forçada/padrão vêm das flags do arquivo e podem ser editadas.
+- Forçada vem da flag do arquivo; o Padrão da legenda não (nasce desmarcado, só o dono marca; vale para análises novas, ver `docs/midia.md`). Ambas podem ser editadas.
 
 ### 7.5 Empacotamento
 

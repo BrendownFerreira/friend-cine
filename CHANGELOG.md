@@ -6,7 +6,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ### Adicionado
 
-- Idioma editável em cada faixa de áudio e legenda (com região: `pt-BR`, `es-419`), enviar e apagar legenda `.srt`/`.vtt` no editor do título e "Refazer miniaturas e prévia" por arquivo. Sem legenda marcada como Padrão, o master liga a legenda portuguesa conforme o idioma do áudio, e o player segue o master. Miniaturas, pôster e prévia levam o carimbo de tempo no nome do arquivo. Ver [mídia](docs/midia.md).
+- Idioma editável em cada faixa de áudio e legenda (com região: `pt-BR`, `es-419`), enviar e apagar legenda `.srt`/`.vtt` no editor do título e "Refazer miniaturas e prévia" por arquivo. Sem legenda marcada como Padrão, o master liga a legenda portuguesa conforme o idioma do áudio, e o player segue o master. Miniaturas, pôster e prévia levam o carimbo de tempo no nome do arquivo. A regra nova do Padrão da legenda (o arquivo não marca mais) vale só para análises novas; o que já está no banco fica como está. Ver [mídia](docs/midia.md).
 - Banco pelo Prisma, escolhido por `DB_DRIVER`: SQLite (padrão) ou MariaDB/MySQL (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`), com migrações versionadas aplicadas na inicialização. `npm run db:copiar` leva os dados do `friend-cine.db` antigo (feita sozinha na primeira partida com SQLite) e `npm run test:mysql` roda os testes no MariaDB. `/api/v1/health` mostra `dbDriver`.
 - `iniciar.bat` e `iniciar.sh` reinstalam e remontam o app quando o `package-lock.json` muda (`npm ci` + montagem, uma vez por atualização).
 - `npm run db:migracao -- <nome>` escreve a próxima migração do MySQL com `prisma migrate diff`, sem alterar nenhum banco do app (só o rascunho `DB_SHADOW_NAME`).

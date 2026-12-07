@@ -43,7 +43,7 @@ sequenceDiagram
 - Sprite: `-skip_frame nokey` + `fps=1/10`, 240 px, folhas 10×10, `thumbs.vtt` com `#xywh`, em `thumbs-<ms>/`.
 - Prévia: 8 trechos de 1,5 s entre 10% e 85%, 854×480 no máximo, sem áudio, pelo codificador detectado, em `preview-<ms>.mp4`.
 - Pôster de reserva: filtro `thumbnail` perto de 20% da duração, em `poster-<ms>.jpg`.
-- **Carimbo no nome**: `<ms>` é a hora da geração. Refazer grava arquivos com nome novo, atualiza os caminhos no banco e apaga os anteriores. A URL muda a cada refação, então navegador e Cloudflare não servem a versão velha (o `max-age=86400` das imagens deixa de atrapalhar). Não há `?v=` nas URLs.
+- **Carimbo no nome**: `<ms>` é a hora da geração; `thumbs-` e `poster-` (mesmo job) dividem um carimbo e `preview-` tem outro. Refazer grava arquivos com nome novo, atualiza os caminhos no banco e apaga os anteriores. A URL muda a cada refação, então navegador e Cloudflare não servem a versão velha (o `max-age=86400` das imagens deixa de atrapalhar). Não há `?v=` nas URLs. Fontes já geradas mantêm os nomes antigos (`thumbs/`, `poster.jpg`, `preview.mp4`) até alguém refazer.
 
 ## Idioma, legenda enviada e refazer miniaturas
 
@@ -57,12 +57,14 @@ Desenho: `docs/design/2026-12-07-faixas-idioma-legendas-design.md`.
 | `POST /api/v1/sources/:id/refresh-thumbnails` | enfileira `thumbnails` (com pôster) e `preview` da fonte, prioridade manual. 409 se a fonte ainda não foi analisada ou se já há job de miniaturas/prévia ativo; responde os jobs |
 
 - **Legenda enviada** = linha de `subtitle_tracks` com `stream_index` nulo (migração `0003_legendas_enviadas`). Os arquivos ficam em `media/<playable>/legendas/<nome>.vtt` e `.m3u8`, fora da pasta da fonte, para a troca do original não os levar. O probe não a apaga, e a troca do original a recria na fonte nova.
-- **Idioma**: `pob` e `pt-BR` ficam `pt-BR`; `pt` e `por` ficam `por`. Faixas antigas não são migradas. Mudar o idioma preenche o rótulo só se ele estiver vazio.
+- **Idioma, servidor**: o probe grava `pob` e `pt-BR` como `pt-BR` e `pt`/`por` como `por`. O PATCH guarda o código como veio (só a região é canonizada: `pt-br` vira `pt-BR`; `pt` continua `pt`). Faixas antigas não são migradas.
+- **Idioma, tela**: ao trocar o idioma, a tela preenche o rótulo só se ele estiver vazio (`languagePatch`); o servidor não toca no rótulo.
 - **Regra de reserva da legenda (`buildMaster`, `hls.ts`)**: a legenda marcada como Padrão sempre vence. Sem nenhuma marcada, o servidor escolhe o `DEFAULT=YES` pelo idioma do áudio inicial (o Padrão, senão a original, senão a primeira):
   - áudio não português: a legenda portuguesa completa (preferindo `pt-BR`, depois `pt`/`por`, depois `pt-PT`); sem completa, a forçada portuguesa;
-  - áudio português ou `und`: só a forçada portuguesa, se houver; nenhuma completa.
-  - O player web liga só a legenda `default` (`initialSubtitle`), igual ao Chromecast, que lê o mesmo master.
-- **Marca de padrão do arquivo**: o áudio segue o MKV (`isDefault` = original = faixa marcada). A legenda marcada no arquivo não vira Padrão; só o dono marca.
+  - áudio português, `und` ou sem faixa de áudio: só a forçada portuguesa, se houver; nenhuma completa.
+  - Empate entre legendas do mesmo rank: a primeira da lista. `AUTOSELECT` segue o `DEFAULT`.
+  - O player web liga só a legenda `default` (`initialSubtitle`). O Chromecast recebe o mesmo master; não conferido em aparelho.
+- **Marca de padrão do arquivo**: o áudio segue o MKV (`isDefault` = original = faixa marcada). A legenda marcada no arquivo não vira Padrão; só o dono marca. Vale só para análises novas: o que já está no banco fica como está.
 
 ## Pastas
 
@@ -108,5 +110,6 @@ Espaço da preparação automática: 3,57 GB (vídeo copiado + áudios + legenda
 - **Alinhamento em pontos raros**: no filme acima, 1515 de 1528 segmentos do 720p batem com a cópia; em 6 pontos o NVENC põe IDR num I-frame que a cópia não usa como corte (o segmento seguinte realinha). Correção possível: gerar só depois da original pronta e forçar os quadros-chave nos instantes de corte da playlist copiada.
 - **Áudio E-AC-3/DTS → AAC** leva ~7 min por faixa num filme de 2 h 30; roda em paralelo com o vídeo, mas é o que mais demora na preparação.
 - Perfis QSV/AMF/VideoToolbox/VAAPI sem medição em aparelho real.
+- **Chromecast e legenda padrão**: `cast.ts` manda só a URL do master, sem `activeTrackIds`. Nunca foi visto num aparelho se o Default Media Receiver liga sozinho a legenda `DEFAULT=YES`; se não ligar, mandar `activeTrackIds`.
 - **Fora do escopo, por decisão do dono: gravar nome e idioma dentro do arquivo de vídeo.** Hoje só o banco guarda. Opções medidas se voltar: `mkvpropedit` (no lugar, só MKV, altera o arquivo real do dono via hard link; MKVToolNix não está instalado) ou `ffmpeg -c copy` (reescreve, quebra o hard link e duplica o espaço).
 - Ajuste de sincronia da legenda enviada; legenda `.ass`/`.ssa`.

@@ -133,6 +133,7 @@ sequenceDiagram
 
 - Problema: tocar HLS com controles bons em mouse, toque e controle remoto.
 - Requisitos: hls.js com ABR (`abr.ts`); controles próprios (reproduzir, posição com miniaturas, volume, tela cheia, áudio, legenda, qualidade); `data-nav-trap` com `nav:leave` nas bordas; Cast (`cast.ts`); modo controle remoto em `hover: none` ou `data-tv`.
+- Legenda inicial: o player deixou de ligar sozinho a legenda forçada; liga só a `default` do master (o servidor aplica o Padrão e a regra de reserva, ver [mídia](../midia.md)).
 - Acessibilidade: `aria-label` em todo botão de ícone e na posição e volume; menus com `data-nav-layer`.
 - Rotas da API: nenhuma própria; recebe `masterUrl`, `thumbsUrl` e legendas do playable.
 
