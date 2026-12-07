@@ -100,6 +100,26 @@ describe('handlers simulados', () => {
     expect(acts.items.map((a) => a.action)).toEqual(['delete', 'update']);
   });
 
+  it('gênero: mover para dentro de si ou de um descendente é 409; para outro pai ou para a raiz vale', async () => {
+    const genres = (await ok('listGenres')).items as { id: number; name: string; parentId: number | null }[];
+    const fantasia = genres.find((g) => g.name === 'Fantasia')!;
+    const isekai = genres.find((g) => g.name === 'Isekai')!;
+    const drama = genres.find((g) => g.name === 'Drama')!;
+    expect((await call('updateGenre', { params: { id: fantasia.id }, body: { parentId: isekai.id } })).status).toBe(409);
+    expect((await call('updateGenre', { params: { id: fantasia.id }, body: { parentId: fantasia.id } })).status).toBe(409);
+    expect(await ok('updateGenre', { params: { id: isekai.id }, body: { parentId: drama.id } })).toMatchObject({ parentId: drama.id });
+    expect(await ok('updateGenre', { params: { id: isekai.id }, body: { parentId: null } })).toMatchObject({ parentId: null });
+  });
+
+  it('renomear a tag troca o nome em listTags e no título', async () => {
+    const tag = ((await ok('listTags')).items as { id: number; name: string; count: number }[]).find((t) => t.name === 'Espaço')!;
+    await ok('updateTag', { params: { id: tag.id }, body: { names: { 'pt-BR': 'Cosmos', en: 'Space' } } });
+    const after = (await ok('listTags')).items as { id: number; name: string; names: Record<string, string> }[];
+    expect(after.find((t) => t.id === tag.id)).toMatchObject({ name: 'Cosmos', names: { en: 'Space' } });
+    expect(after.some((t) => t.name === 'Espaço')).toBe(false);
+    expect((await ok('getTitle', { params: { id: 2 } })).tags).toContainEqual({ id: tag.id, name: 'Cosmos' });
+  });
+
   it('detalhes do TMDB trazem coleção e palavras-chave, e editar aplica as coleções', async () => {
     const d = await ok('tmdbDetails', { params: { kind: 'movie', id: 9001 } });
     expect(d.collection).toMatchObject({ tmdbId: 131635 });
