@@ -23,11 +23,12 @@ describe('fixtures simuladas', () => {
     for (const u of urls) expect(u.startsWith(MEDIA_PREFIX + '/') || u.startsWith(IMAGES_PREFIX + '/')).toBe(true);
   });
 
-  it('cobre os casos de tela: título sem pôster, jobs em todos os estados, duas salas', () => {
+  it('cobre os casos de tela: título sem pôster, jobs em todos os estados, três salas (uma trancada)', () => {
     expect(fixtures.titles).toHaveLength(12);
     expect(fixtures.titles.some((t) => t.posterUrl === null)).toBe(true);
     expect(new Set(fixtures.jobs.map((j) => j.state))).toEqual(new Set(['queued', 'running', 'done', 'failed', 'canceled']));
-    expect(fixtures.rooms).toHaveLength(2);
+    expect(fixtures.rooms).toHaveLength(3);
+    expect(fixtures.rooms.filter((r) => r.hasPassword).map((r) => r.id)).toEqual(['sala-trancada']);
     expect(fixtures.titles.every((t) => t.name.includes('SIMULADO'))).toBe(true);
   });
 });

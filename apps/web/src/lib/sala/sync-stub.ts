@@ -1,7 +1,10 @@
 // Stand-in local da biblioteca de sincronia da Sala (mesma assinatura): sem rede, só o próprio player.
+// Senha: a sala "sala-trancada" (senha 2468, em mocks/room-passwords) recusa como a API — sem senha
+// PASSWORD_REQUIRED, senha diferente PASSWORD_WRONG; o dono (ownerKey) entra sem senha.
 import { writable, type Readable } from 'svelte/store';
 import type { Socket } from 'socket.io-client';
 import type { ChatMessage, Member, RoomState } from '@friend-cine/shared';
+import { mockRoomPasswords } from '../../mocks/room-passwords';
 
 export interface PlayerAdapter {
   getTime(): number;
@@ -30,8 +33,15 @@ export interface RoomSync {
   destroy(): void;
 }
 
-export function createRoomSync(opts: { socket: Socket; roomId: string; nickname: string; player: PlayerAdapter; ownerKey?: string }): RoomSync {
+export function createRoomSync(opts: { socket: Socket; roomId: string; nickname: string; player: PlayerAdapter; ownerKey?: string; password?: string }): RoomSync {
   const { player, nickname } = opts;
+  const required = mockRoomPasswords.get(opts.roomId);
+  const refused: SyncError | null =
+    required === undefined || opts.ownerKey || opts.password === required
+      ? null
+      : opts.password
+        ? { code: 'PASSWORD_WRONG', message: 'Senha errada' }
+        : { code: 'PASSWORD_REQUIRED', message: 'Esta sala tem senha' };
   // no modo simulado quem está na sala é sempre o dono, para o interruptor aparecer
   const self: Member = { id: 'local', nickname, buffering: false, owner: true };
   let controlsOpen = true;
@@ -40,7 +50,7 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
   const state = writable(snapshot());
   const members = writable<Member[]>([self]);
   const chat = writable<ChatMessage[]>([]);
-  const error = writable<SyncError | null>(null);
+  const error = writable<SyncError | null>(refused);
   const offs = (['play', 'pause', 'seeked'] as const).map((e) => player.on(e, () => state.set(snapshot())));
   // como na biblioteca real, tocar de verdade limpa o aviso de autoplay bloqueado
   offs.push(player.on('playing', () => error.update((e) => (e?.code === 'AUTOPLAY_BLOCKED' ? null : e))));

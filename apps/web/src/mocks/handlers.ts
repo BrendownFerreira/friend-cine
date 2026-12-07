@@ -2,6 +2,7 @@
 import { ACTOR_HEADER, decodeActor, routes, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
 import { delay, http, HttpResponse } from 'msw';
 import { buildPlayable, fixtures, stamp, titleDetail } from './fixtures';
+import { mockRoomPasswords } from './room-passwords';
 
 type Collection = (typeof fixtures.collections)[number];
 
@@ -311,8 +312,9 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const season = ep && fixtures.seasons.find((s) => s.id === ep.seasonId);
     const room = {
       id: `sala-${Math.random().toString(36).slice(2, 8)}`, name: c.body.name, playableId: p.playable.id, titleName: p.title.name,
-      episodeLabel: ep && season ? `T${season.number}:E${ep.number}` : null, posterUrl: p.title.posterUrl, memberCount: 0, createdAt: now(), hasPassword: false,
+      episodeLabel: ep && season ? `T${season.number}:E${ep.number}` : null, posterUrl: p.title.posterUrl, memberCount: 0, createdAt: now(), hasPassword: !!c.body.password,
     };
+    if (c.body.password) mockRoomPasswords.set(room.id, c.body.password);
     fixtures.rooms.unshift(room);
     log(c, 'room', null, 'create', `Sala "${room.name}" criada`, null, room);
     return { ...room, ownerKey: `dono-simulado-${room.id}` };
@@ -320,6 +322,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   closeRoom: (c) => {
     const r = must(fixtures.rooms.find((x) => x.id === c.params.id), 'Sala não encontrada');
     fixtures.rooms = fixtures.rooms.filter((x) => x.id !== r.id);
+    mockRoomPasswords.delete(r.id);
     log(c, 'room', null, 'delete', `Sala "${r.name}" fechada`, r, null);
     return ok;
   },

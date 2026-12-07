@@ -110,6 +110,14 @@ describe('createRoomSync', () => {
     sync.destroy();
   });
 
+  it('room:join leva a senha quando há', async () => {
+    socket = fakeSocket();
+    player = fakePlayer();
+    const sync = createRoomSync({ socket: socket as unknown as Socket, roomId: 'r1', nickname: 'Ana', player, password: '007' });
+    expect(socket.emit).toHaveBeenCalledWith('room:join', { roomId: 'r1', nickname: 'Ana', password: '007' });
+    sync.destroy();
+  });
+
   it('entrar no meio salta para a posição atual e toca', async () => {
     const sync = await start();
     welcome({ playing: true, position: 100, at: serverNow() - 10_000 }); // 10 s atrás no servidor

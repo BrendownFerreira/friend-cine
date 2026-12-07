@@ -62,6 +62,16 @@ describe('sincronia local (stub)', () => {
     expect(get(sync.chat)).toEqual([]);
   });
 
+  it('sala trancada do simulado pede a senha e confere', () => {
+    const { player } = fakePlayer();
+    const errorOf = (o: { password?: string; ownerKey?: string }) => get(createRoomSync({ socket, roomId: 'sala-trancada', nickname: 'Ana', player, ...o }).error);
+    expect(errorOf({})).toEqual({ code: 'PASSWORD_REQUIRED', message: 'Esta sala tem senha' });
+    expect(errorOf({ password: '1111' })).toEqual({ code: 'PASSWORD_WRONG', message: 'Senha errada' });
+    expect(errorOf({ password: '2468' })).toBeNull();
+    expect(errorOf({ ownerKey: 'dono' })).toBeNull();
+    expect(get(createRoomSync({ socket, roomId: 'r1', nickname: 'Ana', player }).error)).toBeNull();
+  });
+
   it('destroy() remove os ouvintes do player', () => {
     const { player, count } = fakePlayer();
     const sync = createRoomSync({ socket, roomId: 'r1', nickname: 'Ana', player });
