@@ -3,6 +3,7 @@
   import { untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../lib/api';
   import { DEFAULT_FILTERS, toQuery } from '../../../lib/catalogo/filters';
+  import { roleNote } from '../../../lib/catalogo/roles';
   import TitleRail from '../../../lib/catalogo/TitleRail.svelte';
   import EpisodeList from '../../../lib/titulo/EpisodeList.svelte';
   import { versionLabel, watchState } from '../../../lib/titulo/playable-state';
@@ -16,7 +17,7 @@
 
   let { data } = $props();
 
-  const kinds = { movie: 'Filme', series: 'Série', anime: 'Anime', other: 'Outros' } as const;
+  const kinds = { movie: 'Filme', series: 'Série', other: 'Outros' } as const;
   const message = (e: unknown) => (e instanceof ApiClientError ? e.message : 'Algo deu errado');
 
   let status = $state<'loading' | 'ready' | 'missing' | 'error'>('loading');
@@ -27,7 +28,8 @@
   let seasonId = $state(0);
   let attempt = $state(0);
   let similar = $state<TitleListItem[]>([]);
-  let colRails = $state<{ id: number; name: string; titles: TitleListItem[] }[]>([]);
+  type RailTitle = TitleListItem & { note: string | null; current: boolean };
+  let colRails = $state<{ id: number; name: string; titles: RailTitle[] }[]>([]);
 
   // um vídeo sem episódio (filme, anime em longa) tem a página de filme; o resto é lista por temporada
   const moviePlayable = $derived(title?.playables.find((p) => p.episodeId === null) ?? null);
@@ -53,8 +55,10 @@
   async function loadCollections(t: TitleDetail, mine: number) {
     colRails = [];
     const found = await Promise.all(t.collections.map((c) => apiCall('getCollection', { params: { id: c.id } }).catch(() => null)));
-    // o trilho mostra só os títulos; as coleções filhas ficam para a página da coleção
-    const rails = found.flatMap((c) => (c ? [{ id: c.id, name: c.name, titles: c.items.flatMap((i) => (i.type === 'title' ? [i.title] : [])) }] : []));
+    // o trilho mostra só os títulos, cada um com o papel que tem na coleção; as coleções filhas ficam para a página da coleção
+    const rails = found.flatMap((c) =>
+      c ? [{ id: c.id, name: c.name, titles: c.items.flatMap((i): RailTitle[] => (i.type === 'title' ? [{ ...i.title, note: roleNote(i.role, i.title.id === t.id), current: i.title.id === t.id }] : [])) }] : [],
+    );
     if (mine === seq) colRails = rails.filter((c) => c.titles.length >= 2);
   }
   async function load(id: number | null) {
@@ -172,8 +176,22 @@
           <span class="kind">{kinds[title.kind]}</span>
           {#if title.runtime}<span>{formatDuration(title.runtime * 60)}</span>{/if}
         </p>
-        {#if title.genres.length || title.tags.length}
-          <ul class="links" aria-label="Gêneros e etiquetas">
+        {#if title.collectionPaths.length}
+          <nav class="trail" aria-label="Coleções">
+            <ul>
+              {#each title.collectionPaths as path, n (n)}
+                <li>
+                  {#each path as c, i (c.id)}
+                    {#if i > 0}<span aria-hidden="true">›</span>{/if}<a href={`/colecao/${c.id}`}>{c.name}</a>
+                  {/each}
+                </li>
+              {/each}
+            </ul>
+          </nav>
+        {/if}
+        {#if title.categories.length || title.genres.length || title.tags.length}
+          <ul class="links" aria-label="Categorias, gêneros e etiquetas">
+            {#each title.categories as c (c.id)}<li><a class="category" href={`/catalogo${toQuery({ ...DEFAULT_FILTERS, category: c.slug })}`}>{c.name}</a></li>{/each}
             {#each title.genres as g (g.id)}<li><a href={`/catalogo${toQuery({ ...DEFAULT_FILTERS, genre: g.id })}`}>{g.name}</a></li>{/each}
             {#each title.tags as t (t.id)}<li><a class="tag" href={`/catalogo${toQuery({ ...DEFAULT_FILTERS, tag: t.id })}`}>{t.name}</a></li>{/each}
           </ul>
@@ -356,6 +374,47 @@
   .links a:hover {
     color: var(--text);
     text-decoration: underline;
+  }
+  /* categoria é o que monta as seções do início: leva contorno, para não se confundir com o gênero */
+  .links a.category {
+    padding: 0 12px;
+    border: 1px solid color-mix(in srgb, var(--text) 35%, transparent);
+    border-radius: 999px;
+    color: var(--text);
+    font-weight: 600;
+  }
+  .links a.category:hover {
+    border-color: var(--text);
+  }
+  .trail ul {
+    display: grid;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .trail li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 4px;
+  }
+  .trail a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+    color: var(--muted);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    text-decoration: none;
+    text-underline-offset: 4px;
+  }
+  .trail a:hover {
+    color: var(--text);
+    text-decoration: underline;
+  }
+  .trail span {
+    color: var(--muted);
   }
   /* etiqueta se distingue do gênero pelo "#", sem depender de cor */
   .tag::before {

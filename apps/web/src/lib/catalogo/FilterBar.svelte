@@ -5,9 +5,17 @@
   import type { Filters } from './filters';
   import Select from './Select.svelte';
 
-  type Named = { id: number; name: string };
-  type Props = { filters: Filters; genres: Named[]; tags: Named[]; years: number[]; onchange: (f: Filters) => void };
-  let { filters, genres, tags, years, onchange }: Props = $props();
+  // as opções chegam com o rótulo que a lista mostra; o filtro guarda a chave (slug ou id), nunca o rótulo
+  type Props = {
+    filters: Filters;
+    categories: { slug: string; label: string }[];
+    genres: { id: number; label: string }[];
+    tags: { id: number; label: string }[];
+    years: number[];
+    onchange: (f: Filters) => void;
+    oncategory: (slug: string) => void;
+  };
+  let { filters, categories, genres, tags, years, onchange, oncategory }: Props = $props();
 
   const kinds: { value: TitleKind | 'all'; label: string }[] = [
     { value: 'all', label: 'Tudo' },
@@ -15,9 +23,9 @@
     { value: 'series', label: 'Séries' },
     { value: 'other', label: 'Outros' },
   ];
-  // a lista mostra o nome e o filtro guarda o id
-  const nameOf = (list: Named[], id: number | null) => list.find((x) => x.id === id)?.name ?? '';
-  const idOf = (list: Named[], name: string) => list.find((x) => x.name === name)?.id ?? null;
+  // valor fora da lista (link velho) a página solta quando as listas chegam; o rótulo é único em cada lista
+  const labelOf = <T extends { label: string }>(list: T[], hit: (x: T) => boolean) => list.find(hit)?.label ?? '';
+  const keyOf = <T extends { label: string }>(list: T[], label: string) => list.find((x) => x.label === label);
 
   // a busca espera 250 ms parados; o campo só segue a URL quando a mudança veio de fora (ex.: "Limpar filtros")
   // svelte-ignore state_referenced_locally
@@ -46,20 +54,21 @@
 </script>
 
 <div class="bar" role="search">
-  <div class="kinds" role="group" aria-label="Tipo">
+  <div class="kinds" role="group" aria-label="Formato">
     {#each kinds as k (k.value)}
       <button type="button" class="chip" aria-pressed={filters.kind === k.value} onclick={() => onchange({ ...filters, kind: k.value })}>{k.label}</button>
     {/each}
   </div>
+  <label class="field search">
+    <span class="visually-hidden">Buscar título</span>
+    <Icon name="search" size={18} />
+    <input type="search" placeholder="Buscar título" autocomplete="off" bind:value={text} oninput={typed} {onkeydown} />
+  </label>
   <div class="fields">
-    <Select label="Gênero" value={nameOf(genres, filters.genre)} allLabel="Todos os gêneros" options={genres.map((x) => x.name)} onchange={(v) => onchange({ ...filters, genre: idOf(genres, v) })} />
-    <Select label="Etiqueta" value={nameOf(tags, filters.tag)} allLabel="Todas as etiquetas" options={tags.map((x) => x.name)} onchange={(v) => onchange({ ...filters, tag: idOf(tags, v) })} />
+    <Select label="Categoria" value={labelOf(categories, (x) => x.slug === filters.category)} allLabel="Todas as categorias" options={categories.map((x) => x.label)} onchange={(v) => oncategory(keyOf(categories, v)?.slug ?? '')} />
+    <Select label="Gênero" value={labelOf(genres, (x) => x.id === filters.genre)} allLabel="Todos os gêneros" options={genres.map((x) => x.label)} onchange={(v) => onchange({ ...filters, genre: keyOf(genres, v)?.id ?? null })} />
+    <Select label="Etiqueta" value={labelOf(tags, (x) => x.id === filters.tag)} allLabel="Todas as etiquetas" options={tags.map((x) => x.label)} onchange={(v) => onchange({ ...filters, tag: keyOf(tags, v)?.id ?? null })} />
     <Select label="Ano" value={filters.year === null ? '' : String(filters.year)} allLabel="Todos os anos" options={years.map(String)} onchange={(v) => onchange({ ...filters, year: v ? Number(v) : null })} />
-    <label class="field search">
-      <span class="visually-hidden">Buscar título</span>
-      <Icon name="search" size={18} />
-      <input type="search" placeholder="Buscar título" autocomplete="off" bind:value={text} oninput={typed} {onkeydown} />
-    </label>
   </div>
 </div>
 
@@ -107,6 +116,11 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 8px;
   }
+  /* na coluna da direita a lista abre para a esquerda, para não sair da tela */
+  .fields :global(.select:nth-child(even) .pop) {
+    right: 0;
+    left: auto;
+  }
   .field {
     display: flex;
     align-items: center;
@@ -149,13 +163,17 @@
       margin-inline: 0;
       padding-inline: 0;
     }
-    .fields {
-      grid-template-columns: minmax(140px, 190px) minmax(140px, 190px) minmax(110px, 150px) minmax(180px, 1fr);
-      justify-self: end;
-      width: min(100%, 820px);
-    }
     .search {
-      grid-column: auto;
+      justify-self: end;
+      width: min(100%, 340px);
+    }
+    .fields {
+      grid-column: 1 / -1;
+      grid-template-columns: repeat(4, minmax(0, 220px));
+    }
+    .fields :global(.select:nth-child(even) .pop) {
+      right: auto;
+      left: 0;
     }
   }
 </style>

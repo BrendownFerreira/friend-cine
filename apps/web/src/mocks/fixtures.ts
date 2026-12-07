@@ -74,6 +74,15 @@ export const collections: MockCollection[] = [
     id: 1, names: { 'pt-BR': 'Saga das Estrelas (SIMULADO)' }, kind: 'saga', tmdbCollectionId: null, posterUrl: `${IMAGES_PREFIX}/poster-02.jpg`, backdropUrl: `${IMAGES_PREFIX}/backdrop-02.jpg`,
     items: [{ titleId: 2, role: 'main' }, { titleId: 11, role: 'spinoff' }], createdAt: ago(300), updatedAt: ago(20),
   },
+  // um universo com uma franquia dentro: a franquia não aparece como raiz, e os títulos dela ganham a trilha "Universo › Franquia"
+  {
+    id: 2, names: { 'pt-BR': 'Universo Silêncio (SIMULADO)' }, kind: 'universe', tmdbCollectionId: null, posterUrl: `${IMAGES_PREFIX}/poster-07.jpg`, backdropUrl: `${IMAGES_PREFIX}/backdrop-07.jpg`,
+    items: [{ collectionId: 3, role: 'main' }, { titleId: 1, role: 'related' }], createdAt: ago(290), updatedAt: ago(19),
+  },
+  {
+    id: 3, names: { 'pt-BR': 'Trilogia do Isolamento (SIMULADO)' }, kind: 'franchise', tmdbCollectionId: null, posterUrl: `${IMAGES_PREFIX}/poster-04.jpg`, backdropUrl: `${IMAGES_PREFIX}/backdrop-04.jpg`,
+    items: [{ titleId: 4, role: 'prequel' }, { titleId: 7, role: 'main' }], createdAt: ago(280), updatedAt: ago(18),
+  },
 ];
 
 export const categoryRef = (c: (typeof categories)[number]) => ({ id: c.id, slug: c.slug, name: pick(c.names) });

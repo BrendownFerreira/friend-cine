@@ -4,8 +4,9 @@
 </script>
 
 <script lang="ts">
-  type Props = { href: string; name: string; posterUrl: string | null; previewUrl?: string | null };
-  let { href, name, posterUrl, previewUrl = null }: Props = $props();
+  // `note`: linha curta sob o nome (o papel na coleção); `current`: é o título da página onde a prateleira está
+  type Props = { href: string; name: string; posterUrl: string | null; previewUrl?: string | null; note?: string | null; current?: boolean };
+  let { href, name, posterUrl, previewUrl = null, note = null, current = false }: Props = $props();
 
   const HOLD_MS = 400;
   let previewing = $state(false);
@@ -82,6 +83,7 @@
 <a
   class="card"
   {href}
+  aria-current={current ? 'page' : undefined}
   {onpointerenter}
   {onpointerleave}
   {onpointerdown}
@@ -103,6 +105,7 @@
     {/if}
   </span>
   <span class="name">{name}</span>
+  {#if note}<span class="note" class:current>{note}</span>{/if}
 </a>
 
 <style>
@@ -177,6 +180,20 @@
     font-size: 0.9375rem;
     font-weight: 600;
     line-height: 1.3;
+  }
+  .note {
+    margin-top: -4px;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: 1.25;
+  }
+  .note.current {
+    color: var(--text);
+    font-weight: 700;
+  }
+  .card[aria-current] .poster {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
   }
   @media (max-width: 599px) {
     .card {
