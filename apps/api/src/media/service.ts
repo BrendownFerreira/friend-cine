@@ -281,9 +281,9 @@ export class MediaService {
     const dir = `${src.playableId}/${UPLOADED_SUBS_DIR}`;
     const rel = `${dir}/${name}.vtt`;
     mkdirSync(this.abs(dir), { recursive: true });
-    writeFileSync(this.abs(rel), vtt);
-    writeFileSync(this.abs(`${dir}/${name}.m3u8`), subtitlePlaylist(`${name}.vtt`, Math.max(1, end)));
     try {
+      writeFileSync(this.abs(rel), vtt);
+      writeFileSync(this.abs(`${dir}/${name}.m3u8`), subtitlePlaylist(`${name}.vtt`, Math.max(1, end)));
       return await this.db.$transaction(async (tx) => {
         await lockPlayable(tx, src.playableId);
         await this.source(sourceId, tx); // a troca da original ou o apagar podem ter vencido
@@ -297,7 +297,7 @@ export class MediaService {
         const after = this.toSubtitle(row);
         await recordActivity(tx, {
           actor, entity: 'subtitle_track', entityId: row.id, action: 'upload', before: null, after,
-          summary: `Enviou a legenda ${body.label ?? body.language}`,
+          summary: `Enviou a legenda ${after.label ?? after.language} (${body.filename})`,
         });
         return after;
       });
@@ -312,8 +312,12 @@ export class MediaService {
     const before = await this.db.subtitleTrack.findUnique({ where: { id } });
     if (!before) throw new AppError('NOT_FOUND', 'Legenda não encontrada', 404);
     if (before.streamIndex !== null) throw new AppError('CONFLICT', 'Só legenda enviada pode ser apagada', 409);
+    const src = await this.source(before.sourceId);
     await this.db.$transaction(async (tx) => {
-      await tx.subtitleTrack.deleteMany({ where: { id } });
+      await lockPlayable(tx, src.playableId);
+      // relê pela condição: outro apagar, ou a troca da original, pode ter vencido, e os arquivos não são mais desta linha
+      const { count } = await tx.subtitleTrack.deleteMany({ where: { id, streamIndex: null } });
+      if (count === 0) throw new AppError('NOT_FOUND', 'Legenda não encontrada', 404);
       await recordActivity(tx, {
         actor, entity: 'subtitle_track', entityId: id, action: 'delete', before: this.toSubtitle(before), after: null,
         summary: `Apagou a legenda ${before.label ?? before.language}`,

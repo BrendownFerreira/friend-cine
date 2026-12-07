@@ -34,7 +34,29 @@ it('envio .srt: linha sem streamIndex, WebVTT e playlist no disco, atividade gra
   const vtt = file(t, s.vttUrl.slice('/media/'.length));
   expect(existsSync(vtt)).toBe(true);
   expect(existsSync(vtt.replace(/\.vtt$/, '.m3u8'))).toBe(true);
-  expect(await t.db.activity.count({ where: { entity: 'subtitle_track', action: 'upload' } })).toBe(1);
+  const act = await t.db.activity.findFirst({ where: { entity: 'subtitle_track', action: 'upload' } });
+  expect(act?.summary).toBe('Enviou a legenda Português (Legenda.SRT)');
+});
+
+it('rótulo vazio: o resumo usa o idioma', async () => {
+  const { t, sourceId } = await ready();
+  const s = (await post(t, sourceId, { filename: 'a.srt', language: 'por', label: '', content: SRT })).json();
+  expect(s.label).toBeNull();
+  const act = await t.db.activity.findFirst({ where: { entity: 'subtitle_track', action: 'upload' } });
+  expect(act?.summary).toBe('Enviou a legenda por (a.srt)');
+});
+
+it('apagar uma linha que sumiu (outro id com o mesmo vttPath): 404 e os arquivos da viva ficam', async () => {
+  const { t, sourceId } = await ready();
+  const old = (await post(t, sourceId, { filename: 'a.srt', language: 'por', label: null, content: SRT })).json();
+  const vtt = file(t, old.vttUrl.slice('/media/'.length));
+  const row = await t.db.subtitleTrack.findUniqueOrThrow({ where: { id: old.id } });
+  await t.db.subtitleTrack.delete({ where: { id: old.id } });
+  const at = new Date();
+  await t.db.subtitleTrack.create({ data: { sourceId, streamIndex: null, language: 'por', format: 'webvtt', supported: 1, state: 'ready', vttPath: row.vttPath, createdAt: at, updatedAt: at } });
+  expect((await t.app.inject({ method: 'DELETE', url: `/api/v1/subtitle-tracks/${old.id}`, headers: actor })).statusCode).toBe(404);
+  expect(existsSync(vtt)).toBe(true);
+  expect(await t.db.activity.count({ where: { action: 'delete' } })).toBe(0);
 });
 
 it.each([
@@ -98,6 +120,7 @@ it('probe de novo mantém a enviada', async () => {
   const rows = await t.db.subtitleTrack.findMany({ where: { sourceId } });
   expect(rows.some((r) => r.id === s.id && r.streamIndex === null && r.state === 'ready')).toBe(true);
   expect(rows.filter((r) => r.streamIndex !== null)).toHaveLength(1);
+  expect(existsSync(path.join(t.media.mediaRoot, ...s.vttUrl.slice('/media/'.length).split('/')))).toBe(true);
 }, 120_000);
 
 it('probe: legenda com disposition.default nasce isDefault false', () => {
