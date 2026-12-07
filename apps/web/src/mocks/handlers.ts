@@ -261,6 +261,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const p = must(fixtures.playables.find((x) => x.sources.some((s) => s.id === c.params.id)), 'Fonte não encontrada');
     if (p.sources.find((s) => s.id === c.params.id)?.role === 'original') throw new Fail('CONFLICT', 'A fonte original não se apaga solta, só se troca', 409);
     p.sources = p.sources.filter((s) => s.id !== c.params.id);
+    p.subtitleTracks = p.subtitleTracks.filter((t) => t.sourceId !== c.params.id);
     log(c, 'source', c.params.id, 'delete', `Fonte personalizada de "${p.title.name}" apagada`);
     return ok;
   },

@@ -5,10 +5,11 @@
   import Button from '../ui/Button.svelte';
   import { formatBytes, formatDuration } from '../ui/format';
   import Confirm from './Confirm.svelte';
+  import { uploadedSubtitlesNote } from './tracks';
 
   type Source = z.infer<typeof PlayableDetailSchema>['sources'][number];
-  type Props = { sources: Source[]; activeJobs: Job[]; onreload: () => void };
-  let { sources, activeJobs, onreload }: Props = $props();
+  type Props = { sources: Source[]; subtitleTracks: { sourceId: number; streamIndex: number | null }[]; activeJobs: Job[]; onreload: () => void };
+  let { sources, subtitleTracks, activeJobs, onreload }: Props = $props();
 
   let asking = $state<Source | null>(null);
   let busy = $state(false);
@@ -70,7 +71,7 @@
 <Confirm
   open={asking !== null}
   title="Apagar este arquivo?"
-  text={asking ? `O arquivo próprio de ${asking.slot} (${formatBytes(asking.size)}) será apagado e a versão feita a partir dele sai do ar. Isso não pode ser desfeito.` : ''}
+  text={asking ? `O arquivo próprio de ${asking.slot} (${formatBytes(asking.size)}) será apagado e a versão feita a partir dele sai do ar.${uploadedSubtitlesNote(subtitleTracks, asking.id)} Isso não pode ser desfeito.` : ''}
   confirmLabel="Apagar arquivo"
   danger
   onconfirm={() => asking && remove(asking)}

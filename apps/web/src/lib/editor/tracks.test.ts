@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyTrackUpdate, languageChanger, languageName, latestOnly } from './tracks';
+import { applyTrackUpdate, languageChanger, languageName, latestOnly, uploadedSubtitlesNote } from './tracks';
 
 const t = (id: number, sourceId: number, isDefault: boolean) => ({ id, sourceId, isDefault });
 
@@ -89,6 +89,18 @@ describe('languageChanger', () => {
     release();
     await p;
     expect(patches).toEqual([{ language: 'und', label: 'Indefinido' }]);
+  });
+});
+
+describe('uploadedSubtitlesNote', () => {
+  const sub = (sourceId: number, streamIndex: number | null) => ({ sourceId, streamIndex });
+  it('conta só as enviadas daquela fonte, com singular e plural', () => {
+    const tracks = [sub(7, null), sub(7, 2), sub(8, null), sub(9, null), sub(9, null)];
+    expect(uploadedSubtitlesNote(tracks, 7)).toBe(' A legenda enviada para este arquivo também será apagada.');
+    expect(uploadedSubtitlesNote(tracks, 9)).toBe(' As 2 legendas enviadas para este arquivo também serão apagadas.');
+  });
+  it('sem enviada, sem frase', () => {
+    expect(uploadedSubtitlesNote([sub(7, 3)], 7)).toBe('');
   });
 });
 

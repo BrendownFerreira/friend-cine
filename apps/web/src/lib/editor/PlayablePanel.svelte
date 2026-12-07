@@ -72,7 +72,7 @@
       />
     </Section>
     <Section title="Arquivos de origem">
-      <SourcesInfo sources={detail.sources} activeJobs={detail.activeJobs} onreload={reload} />
+      <SourcesInfo sources={detail.sources} subtitleTracks={detail.subtitleTracks} activeJobs={detail.activeJobs} onreload={reload} />
       <ReplaceOriginal {playableId} onreload={reload} />
     </Section>
   </div>

@@ -29,6 +29,13 @@ export function languageChanger(
   };
 }
 
+/** Aviso do Confirm de apagar uma fonte: as legendas enviadas para ela saem junto (a API as apaga). Vazio quando não há nenhuma. */
+export function uploadedSubtitlesNote(tracks: { sourceId: number; streamIndex: number | null }[], sourceId: number): string {
+  const n = tracks.filter((t) => t.streamIndex === null && t.sourceId === sourceId).length;
+  if (n === 0) return '';
+  return n === 1 ? ' A legenda enviada para este arquivo também será apagada.' : ` As ${n} legendas enviadas para este arquivo também serão apagadas.`;
+}
+
 /** "pt-BR" vira "Português (Brasil)"; código desconhecido volta como veio. */
 export function languageName(code: string): string {
   if (code === 'und') return 'Indefinido';
