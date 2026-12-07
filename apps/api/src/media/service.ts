@@ -210,7 +210,7 @@ export class MediaService {
       await lockPlayable(tx, src.playableId);
       await this.source(sourceId, tx);
       const active = await tx.job.findFirst({
-        where: { kind: { in: ['thumbnails', 'preview'] }, targetType: 'source', targetId: sourceId, state: { in: ACTIVE } }, select: { id: true },
+        where: { kind: { in: ['thumbnails', 'preview', 'probe'] }, targetType: 'source', targetId: sourceId, state: { in: ACTIVE } }, select: { id: true },
       });
       if (active) throw new AppError('CONFLICT', 'Miniaturas e prévia já estão na fila', 409);
       const base = { playableId: src.playableId, targetType: 'source', targetId: sourceId, priority: PRIORITY.manual } as const;

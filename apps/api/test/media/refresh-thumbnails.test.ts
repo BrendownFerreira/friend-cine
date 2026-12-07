@@ -47,6 +47,15 @@ it('de novo com os jobs na fila: 409', async () => {
   await drain(t.db, t.media.queue);
 }, TIMEOUT);
 
+it('com o probe da fonte ativo: 409', async () => {
+  const { t, sourceId, playableId } = await analyzed();
+  // gravado sem avisar a fila: fica 'queued' sem rodar
+  const probe = await t.media.queue.enqueue({ kind: 'probe', resource: 'io', targetType: 'source', targetId: sourceId, playableId }, t.db);
+  const res = await refresh(t, sourceId);
+  expect(res.statusCode).toBe(409);
+  await t.db.job.delete({ where: { id: probe.id } });
+}, TIMEOUT);
+
 it('render que falha não deixa pasta nem arquivo com carimbo', async () => {
   const { t, file, sourceId, playableId } = await analyzed();
   const dir = path.join(t.dir, 'data', 'media', String(playableId), String(sourceId));
