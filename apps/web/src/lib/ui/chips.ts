@@ -20,3 +20,12 @@ export function chipOptions(
   if (allowCreate && t && !exists) out.push({ label: t, create: true });
   return out;
 }
+
+/** Decide o que entra ao confirmar o texto: null se vazio, repetido ou fora da lista sem permissão de criar. */
+export function acceptChip(text: string, chosen: string[], suggestions: Suggestion[], allowCreate: boolean): string | null {
+  const t = text.trim();
+  if (!t || chosen.some((c) => sameChip(c, t))) return null;
+  const hit = suggestions.find((s) => sameChip(s.label, t));
+  if (hit) return hit.label;
+  return allowCreate ? t : null;
+}

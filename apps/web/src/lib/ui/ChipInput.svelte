@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { chipOptions, type Suggestion } from './chips';
+  import { acceptChip, chipOptions, type Suggestion } from './chips';
 
   type Props = {
     id: string;
@@ -16,33 +16,39 @@
   let text = $state('');
   let open = $state(false);
   let active = $state(0);
+  let moved = $state(false); // o usuário navegou com as setas
 
   const options = $derived(chipOptions(text, values, suggestions, allowCreate));
   const shown = $derived(open && options.length > 0);
+  const act = $derived(Math.min(active, Math.max(options.length - 1, 0)));
   const optId = (i: number) => `${id}-opt-${i}`;
 
   function add(v: string) {
-    const t = v.trim();
-    if (!t) return;
-    if (max && t.length > max) return;
+    const t = acceptChip(v, values, suggestions, allowCreate);
+    if (t === null || (max && t.length > max)) return;
     values = [...values, t];
     text = '';
     active = 0;
+    moved = false;
   }
   function remove(i: number) {
     values = values.filter((_, j) => j !== i);
     inputEl?.focus();
   }
   function onkeydown(e: KeyboardEvent) {
+    if (e.isComposing) return;
     if (e.key === 'Enter') {
       e.preventDefault(); // nunca envia o formulário
-      if (shown) add(options[active]?.label ?? text);
+      if (shown && (text.trim() || moved)) add(options[act]?.label ?? text);
       else add(text);
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (!options.length) return;
       if (!open) open = true;
-      else active = (active + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+      else {
+        active = (act + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+        moved = true;
+      }
     } else if (e.key === 'Escape') {
       if (open) {
         e.preventDefault();
@@ -74,13 +80,14 @@
       aria-expanded={shown}
       aria-controls="{id}-list"
       aria-autocomplete="list"
-      aria-activedescendant={shown ? optId(active) : undefined}
+      aria-activedescendant={shown ? optId(act) : undefined}
       aria-describedby={describedby}
       autocomplete="off"
       maxlength={max}
       oninput={() => {
         open = true;
         active = 0;
+        moved = false;
       }}
       onfocus={() => (open = true)}
       onblur={() => (open = false)}
@@ -88,9 +95,9 @@
     />
   </div>
   <ul id="{id}-list" role="listbox" aria-label={label} hidden={!shown}>
-    {#each options as o, i (o.label + o.create)}
+    {#each options as o, i (i)}
       <!-- mousedown evita o blur do campo antes do clique -->
-      <li id={optId(i)} role="option" aria-selected={i === active} class:on={i === active} onmousedown={(e) => { e.preventDefault(); add(o.label); }}>
+      <li id={optId(i)} role="option" aria-selected={i === act} class:on={i === act} onmousedown={(e) => { e.preventDefault(); add(o.label); }}>
         {#if o.create}Criar “{o.label}”{:else}{o.label}{/if}
         {#if o.hint}<span class="hint">{o.hint}</span>{/if}
       </li>
