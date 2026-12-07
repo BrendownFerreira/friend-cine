@@ -59,6 +59,13 @@ describe('tags dos títulos', () => {
     expect(res.statusCode).toBe(404);
     expect(await c.db.tag.count()).toBe(0);
   });
+  it('404 por coleção inexistente não deixa tag órfã', async () => {
+    const c = await makeApp();
+    const { titleId } = await seedMovie(c.db);
+    const res = await c.app.inject({ method: 'PATCH', url: `${T}/${titleId}`, headers: c.actorHeaders, payload: { tags: [{ name: 'Nova' }], collections: [{ id: 999 }] } });
+    expect(res.statusCode).toBe(404);
+    expect(await c.db.tag.count()).toBe(0);
+  });
   it('nomes repetidos na lista valem o primeiro', async () => {
     const c = await makeApp();
     const { titleId } = await seedMovie(c.db);

@@ -78,6 +78,23 @@ describe('coleções', () => {
     expect(await c.db.collectionItem.count()).toBe(1);
   });
 
+  it('sugestão do TMDB respeita recusa; só a escolha por id repõe', async () => {
+    const c = await makeApp();
+    const { titleId } = await seedMovie(c.db);
+    await patchCols(c, titleId, [jv()]);
+    const { id } = (await c.db.collection.findFirst())!;
+    await patchCols(c, titleId, []);
+    expect(await c.db.collectionRefusal.count()).toBe(1);
+    const again = await patchCols(c, titleId, [jv()]);
+    expect(again.statusCode).toBe(200);
+    expect(again.json().collections).toEqual([]);
+    expect(await c.db.collectionItem.count()).toBe(0);
+    expect(await c.db.collectionRefusal.count()).toBe(1);
+    const back = await patchCols(c, titleId, [{ id }]);
+    expect(back.json().collections.map((x: { id: number }) => x.id)).toEqual([id]);
+    expect(await c.db.collectionRefusal.count()).toBe(0);
+  });
+
   it('tirar de coleção manual não grava recusa', async () => {
     const c = await makeApp();
     const { titleId } = await seedMovie(c.db);

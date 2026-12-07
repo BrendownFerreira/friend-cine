@@ -6,7 +6,7 @@ import type { Prisma } from '../generated/mysql/client.js';
 import { recordActivity } from '../activity.js';
 import { requireActor } from '../actor.js';
 import { AppError } from '../errors.js';
-import { orConflict } from './conflict.js';
+import { isForeignKeyViolation, isUniqueViolation, isWriteConflict, orConflict } from './conflict.js';
 import { findOrCreateTmdbCollection, setTitleCollections } from './collections.js';
 import { ensureTags, setTitleTags } from './tags.js';
 import { playableMediaUrls, toEpisode, toSeason, toTitle, TITLE_INCLUDE, type Tx, type TitleRow } from './mappers.js';
@@ -179,58 +179,73 @@ export function titleRoutes(app: FastifyInstance) {
     // fora da transação: imagem inválida → 400 antes de abrir (e undefined = não mexe)
     const posterPath = b.posterPath === undefined ? undefined : imageRel(b.posterPath, 'w500');
     const backdropPath = b.backdropPath === undefined ? undefined : imageRel(b.backdropPath, 'w1280');
-    // tags novas nascem fora da transação (ver ensureTags)
-    if (b.tags) {
-      await mustTitle(db, req.params.id); // 404 antes de criar tag, para não deixar órfã
-      await ensureTags(db, b.tags);
+    // 404 do título e das coleções antes de criar qualquer coisa: pedido que falha não deixa tag órfã nem cria ou adota coleção
+    const row0 = b.tags || b.collections ? await mustTitle(db, req.params.id) : undefined;
+    for (const ref of b.collections ?? []) {
+      if ('id' in ref) {
+        if (!(await db.collection.findUnique({ where: { id: ref.id }, select: { id: true } }))) throw new AppError('NOT_FOUND', 'Coleção não encontrada', 404);
+      } else {
+        imageRel(ref.posterPath, 'w500');
+        imageRel(ref.backdropPath, 'w1280');
+      }
     }
     // coleções do TMDB nascem (ou são adotadas) fora da transação, pelo mesmo motivo das tags
     let collectionIds: number[] | undefined;
     if (b.collections) {
-      const row = await mustTitle(db, req.params.id);
-      // valida tudo antes de criar qualquer coisa: pedido que falha não cria nem adota coleção
-      for (const ref of b.collections) {
-        if ('id' in ref) {
-          if (!(await db.collection.findUnique({ where: { id: ref.id }, select: { id: true } }))) throw new AppError('NOT_FOUND', 'Coleção não encontrada', 404);
-        } else {
-          imageRel(ref.posterPath, 'w500');
-          imageRel(ref.backdropPath, 'w1280');
-        }
-      }
       collectionIds = [];
       for (const ref of b.collections) {
-        collectionIds.push('id' in ref ? ref.id : (await findOrCreateTmdbCollection(db, ref, b.year === undefined ? row.year : b.year)).id);
+        if ('id' in ref) {
+          collectionIds.push(ref.id);
+          continue;
+        }
+        const { id } = await findOrCreateTmdbCollection(db, ref, b.year === undefined ? row0!.year : b.year);
+        // a sugestão do TMDB respeita a recusa; só a forma { id } (escolha explícita) repõe o título e apaga a recusa
+        const refused = await db.collectionRefusal.findUnique({ where: { collectionId_titleId: { collectionId: id, titleId: row0!.id } }, select: { id: true } });
+        if (!refused) collectionIds.push(id);
       }
     }
-    return db.$transaction(async (tx) => {
-      const row = await mustTitle(tx, req.params.id);
-      if (b.kind !== undefined && group(b.kind) !== group(row.kind)) {
-        const has = (await tx.playable.findFirst({ where: { titleId: row.id }, select: { id: true } }))
-          ?? (await tx.season.findFirst({ where: { titleId: row.id }, select: { id: true } }));
-        if (has) throw new AppError('CONFLICT', 'Não é possível trocar entre filme/outro e série/anime com vídeos ou temporadas', 409);
-      }
-      const before = await titleOut(tx, row);
-      await tx.title.update({
-        where: { id: row.id },
-        data: {
-          kind: b.kind, name: b.name, year: b.year, overview: b.overview, tmdbId: b.tmdbId, tmdbKind: b.tmdbKind,
-          runtime: b.runtime, originalName: b.originalName, posterPath, backdropPath, updatedAt: new Date(),
-          nameFold: b.name === undefined ? undefined : fold(b.name),
-          originalNameFold: b.originalName === undefined ? undefined : b.originalName === null ? null : fold(b.originalName),
-          genres: b.genres === undefined ? undefined : {
-            deleteMany: {}, create: b.genres.map((name, position) => ({ position, name })),
+    const write = async () => {
+      // tags novas nascem fora da transação (ver ensureTags)
+      if (b.tags) await ensureTags(db, b.tags);
+      return db.$transaction(async (tx) => {
+        const row = await mustTitle(tx, req.params.id);
+        if (b.kind !== undefined && group(b.kind) !== group(row.kind)) {
+          const has = (await tx.playable.findFirst({ where: { titleId: row.id }, select: { id: true } }))
+            ?? (await tx.season.findFirst({ where: { titleId: row.id }, select: { id: true } }));
+          if (has) throw new AppError('CONFLICT', 'Não é possível trocar entre filme/outro e série/anime com vídeos ou temporadas', 409);
+        }
+        const before = await titleOut(tx, row);
+        await tx.title.update({
+          where: { id: row.id },
+          data: {
+            kind: b.kind, name: b.name, year: b.year, overview: b.overview, tmdbId: b.tmdbId, tmdbKind: b.tmdbKind,
+            runtime: b.runtime, originalName: b.originalName, posterPath, backdropPath, updatedAt: new Date(),
+            nameFold: b.name === undefined ? undefined : fold(b.name),
+            originalNameFold: b.originalName === undefined ? undefined : b.originalName === null ? null : fold(b.originalName),
+            genres: b.genres === undefined ? undefined : {
+              deleteMany: {}, create: b.genres.map((name, position) => ({ position, name })),
+            },
           },
-        },
+        });
+        if (b.tags) await setTitleTags(tx, row.id, b.tags);
+        if (collectionIds) await setTitleCollections(tx, row.id, collectionIds);
+        const after = await titleOut(tx, (await getTitleRow(tx, row.id))!);
+        await recordActivity(tx, {
+          actor, entity: 'title', entityId: row.id, action: 'update', before, after,
+          summary: `Título "${after.name}" atualizado`,
+        });
+        return after;
       });
-      if (b.tags) await setTitleTags(tx, row.id, b.tags);
-      if (collectionIds) await setTitleCollections(tx, row.id, collectionIds);
-      const after = await titleOut(tx, (await getTitleRow(tx, row.id))!);
-      await recordActivity(tx, {
-        actor, entity: 'title', entityId: row.id, action: 'update', before, after,
-        summary: `Título "${after.name}" atualizado`,
-      });
-      return after;
-    });
+    };
+    // corrida no MariaDB (único da tag ou da palavra-chave, tag apagada por outra transação, deadlock): a transação voltou inteira, repete
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await write();
+      } catch (err) {
+        if (!(isUniqueViolation(err) || isForeignKeyViolation(err) || isWriteConflict(err))) throw err;
+        if (attempt >= 3) throw new AppError('CONFLICT', 'Outro pedido mexeu no mesmo item; tente de novo', 409);
+      }
+    }
   });
 
   typed.get(routes.listSeasons.path, {
