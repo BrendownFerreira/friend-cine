@@ -113,6 +113,30 @@ export function titleRoutes(app: FastifyInstance) {
     };
   });
 
+  typed.get(routes.getSimilar.path, {
+    schema: { params: routes.getSimilar.params, response: { 200: routes.getSimilar.response } },
+  }, async (req) => {
+    const src = await mustTitle(db, req.params.id);
+    const srcCols = new Set(src.collectionItems.map((c) => c.collection.id));
+    const srcTags = new Set(src.tags.map((t) => t.tag.name));
+    const srcGenres = new Set(src.genres.map((g) => g.name));
+    // shortcut: conta em memória sobre o catálogo inteiro, trocar por SQL agregado se passar de alguns milhares de títulos
+    const all = await db.title.findMany({ where: { id: { not: src.id } }, include: TITLE_INCLUDE });
+    const scored = all
+      .filter((r) => !r.collectionItems.some((c) => srcCols.has(c.collection.id)))
+      .map((r) => ({
+        r,
+        points: 2 * r.tags.filter((t) => srcTags.has(t.tag.name)).length + r.genres.filter((g) => srcGenres.has(g.name)).length,
+        dist: src.year == null || r.year == null ? Infinity : Math.abs(r.year - src.year),
+      }));
+    const hits = scored.filter((s) => s.points > 0)
+      .sort((a, b) => b.points - a.points || a.dist - b.dist || a.r.nameFold.localeCompare(b.r.nameFold) || a.r.id - b.r.id);
+    const picked = hits.length > 0 ? hits
+      : scored.filter((s) => s.r.kind === src.kind)
+        .sort((a, b) => b.r.createdAt.getTime() - a.r.createdAt.getTime() || b.r.id - a.r.id);
+    return { items: await Promise.all(picked.slice(0, 12).map((s) => toListItem(db, s.r))) };
+  });
+
   typed.get(routes.getTitle.path, {
     schema: { params: routes.getTitle.params, response: { 200: routes.getTitle.response } },
   }, async (req) => {
