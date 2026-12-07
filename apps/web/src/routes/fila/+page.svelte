@@ -111,22 +111,24 @@
     {#if !hasActive && recent.length === 0}
       <EmptyState icon="queue" title="A fila está vazia" text="Quando um arquivo for classificado ou uma versão for ativada no editor, as tarefas aparecem aqui." />
     {:else}
-      <div class="lanes">
-        {#each lanes as lane (lane.id)}
-          <ResourceLane id={lane.id} name={lane.name} jobs={$jobs.filter((j) => j.resource === lane.id && (j.state === 'queued' || j.state === 'running'))} oncancel={askCancel} />
-        {/each}
-      </div>
+      <div class="board">
+        <div class="lanes">
+          {#each lanes as lane (lane.id)}
+            <ResourceLane id={lane.id} name={lane.name} jobs={$jobs.filter((j) => j.resource === lane.id && (j.state === 'queued' || j.state === 'running'))} oncancel={askCancel} />
+          {/each}
+        </div>
 
-      <section class="recent" aria-labelledby="recentes">
-        <h2 id="recentes">Concluídos e falhos recentes</h2>
-        {#if recent.length}
-          <ul>
-            {#each recent as job (job.id)}<JobRow {job} onretry={retry} retrying={retrying.has(job.id)} />{/each}
-          </ul>
-        {:else}
-          <p class="none">Nada terminou ainda.</p>
-        {/if}
-      </section>
+        <section class="recent" aria-labelledby="recentes">
+          <h2 id="recentes">Concluídos e falhos recentes</h2>
+          {#if recent.length}
+            <ul>
+              {#each recent as job (job.id)}<JobRow {job} onretry={retry} retrying={retrying.has(job.id)} />{/each}
+            </ul>
+          {:else}
+            <p class="none">Nada terminou ainda.</p>
+          {/if}
+        </section>
+      </div>
     {/if}
   {/if}
 </div>
@@ -144,8 +146,16 @@
 
 <style>
   .wrap {
-    max-width: 1100px;
     padding-bottom: 96px;
+  }
+  /* tela larga: o que roda agora e o que já terminou lado a lado */
+  @media (min-width: 1400px) {
+    .board {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(380px, 34%);
+      gap: 48px;
+      align-items: start;
+    }
   }
   .lede {
     margin: 8px 0 32px;

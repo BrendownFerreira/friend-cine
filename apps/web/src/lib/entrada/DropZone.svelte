@@ -79,7 +79,8 @@
     margin-top: 4px;
     color: var(--muted);
   }
-  @media (min-width: 900px) {
+  /* deitada só quando o espaço em volta comporta; na coluna estreita da entrada fica em pé */
+  @container (min-width: 700px) {
     .zone {
       grid-template-columns: auto 1fr auto;
       justify-items: start;

@@ -175,30 +175,34 @@
   <h1>Entrada</h1>
   <p class="lede">Envie os vídeos e diga o que cada um é. Eles entram no catálogo depois de classificados.</p>
 
-  <DropZone onfiles={add} />
+  <div class="layout">
+    <div class="send">
+      <DropZone onfiles={add} />
 
-  {#if uploads.length}
-    <section class="block" aria-labelledby="envios">
-      <h2 id="envios">Envios</h2>
-      <UploadList items={uploads} onpause={pause} onresume={begin} oncancel={cancelUpload} ondismiss={dismiss} />
+      {#if uploads.length}
+        <section class="block" aria-labelledby="envios">
+          <h2 id="envios">Envios</h2>
+          <UploadList items={uploads} onpause={pause} onresume={begin} oncancel={cancelUpload} ondismiss={dismiss} />
+        </section>
+      {/if}
+    </div>
+
+    <section class="block pending" aria-labelledby="pendentes">
+      <h2 id="pendentes">Esperando classificação</h2>
+      {#if loading}
+        <div class="skeletons" aria-busy="true" aria-label="Carregando a entrada">
+          {#each [0, 1, 2] as i (i)}<Skeleton height="120px" />{/each}
+        </div>
+      {:else if loadError && rows.length === 0}
+        <ErrorState message={loadError} onretry={load} />
+      {:else if rows.length === 0}
+        <EmptyState icon="inbox" title="Nada esperando classificação." text="Arraste arquivos aqui." />
+      {:else}
+        {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
+        <IncomingList bind:rows {working} onconfirm={confirmSelected} ondiscard={() => (asking = true)} />
+      {/if}
     </section>
-  {/if}
-
-  <section class="block" aria-labelledby="pendentes">
-    <h2 id="pendentes">Esperando classificação</h2>
-    {#if loading}
-      <div class="skeletons" aria-busy="true" aria-label="Carregando a entrada">
-        {#each [0, 1, 2] as i (i)}<Skeleton height="120px" />{/each}
-      </div>
-    {:else if loadError && rows.length === 0}
-      <ErrorState message={loadError} onretry={load} />
-    {:else if rows.length === 0}
-      <EmptyState icon="inbox" title="Nada esperando classificação." text="Arraste arquivos aqui." />
-    {:else}
-      {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
-      <IncomingList bind:rows {working} onconfirm={confirmSelected} ondiscard={() => (asking = true)} />
-    {/if}
-  </section>
+  </div>
 </div>
 
 <p class="visually-hidden" role="status">{notice}</p>
@@ -215,8 +219,28 @@
 
 <style>
   .wrap {
-    max-width: 1100px;
     padding-bottom: 96px;
+  }
+  /* a área de soltar e a linha da entrada se arranjam pela largura da coluna, não da janela */
+  .send,
+  .pending {
+    container-type: inline-size;
+  }
+  /* tela larga: enviar fica à mão numa coluna fixa, e a lista a classificar ganha o resto */
+  @media (min-width: 1440px) {
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(320px, 400px) minmax(0, 1fr);
+      gap: 40px;
+      align-items: start;
+    }
+    .send {
+      position: sticky;
+      top: calc(var(--header-h) + 24px);
+    }
+    .pending {
+      margin-top: 0;
+    }
   }
   .lede {
     margin: 8px 0 28px;

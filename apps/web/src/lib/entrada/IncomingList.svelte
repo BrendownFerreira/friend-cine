@@ -72,7 +72,7 @@
     padding: 0;
     list-style: none;
   }
-  @media (min-width: 900px) {
+  @container (min-width: 760px) {
     .bar {
       grid-template-columns: auto 1fr auto;
       align-items: center;

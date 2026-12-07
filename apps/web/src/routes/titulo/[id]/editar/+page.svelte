@@ -6,6 +6,7 @@
   import Confirm from '../../../../lib/editor/Confirm.svelte';
   import MetadataForm from '../../../../lib/editor/MetadataForm.svelte';
   import PlayablePanel from '../../../../lib/editor/PlayablePanel.svelte';
+  import RemoveTitle from '../../../../lib/editor/RemoveTitle.svelte';
   import Section from '../../../../lib/editor/Section.svelte';
   import SeasonPicker from '../../../../lib/titulo/SeasonPicker.svelte';
   import Button from '../../../../lib/ui/Button.svelte';
@@ -85,6 +86,11 @@
   }
 
   const onsaved = (t: Title) => title && (title = { ...title, ...t });
+  // o título sumiu: nada a salvar, então a saída não pergunta
+  const removed = () => {
+    dirty = false;
+    void goto('/catalogo');
+  };
 
   // alterações não salvas: a saída pede confirmação (links internos aqui, aba fechada pelo aviso do navegador)
   let leaving = $state<URL | null>(null);
@@ -127,6 +133,7 @@
             <MetadataForm {title} bind:dirty {onsaved} />
           {/key}
         </Section>
+        <div class="danger"><RemoveTitle id={title.id} name={title.name} {episodic} ondone={removed} /></div>
       </div>
 
       <div class="col">
@@ -215,10 +222,20 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
     min-width: 0;
+    container: editor / inline-size;
   }
   .sk {
     display: grid;
     gap: 16px;
+  }
+  /* uma coluna só: a remoção desce para o fim da página, depois dos vídeos */
+  @media (max-width: 1099px) {
+    .col:first-child {
+      display: contents;
+    }
+    .danger {
+      order: 1;
+    }
   }
   .pick {
     display: grid;
@@ -263,10 +280,6 @@
     .cols {
       grid-template-columns: minmax(380px, 460px) minmax(0, 1fr);
       gap: 24px;
-    }
-    .wrap {
-      max-width: 1440px;
-      width: 100%;
     }
   }
 </style>

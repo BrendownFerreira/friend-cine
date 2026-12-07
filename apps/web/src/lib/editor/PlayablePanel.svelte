@@ -78,4 +78,15 @@
     display: grid;
     gap: 16px;
   }
+  /* coluna larga: Versões de um lado, faixas e arquivos do outro; a sobra de altura vai para a última linha */
+  @container editor (min-width: 1150px) {
+    .stack {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: auto auto 1fr;
+      align-items: start;
+    }
+    .stack > :global(:first-child) {
+      grid-row: span 3;
+    }
+  }
 </style>

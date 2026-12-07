@@ -317,7 +317,7 @@
     color: var(--muted);
     font-size: 0.9375rem;
   }
-  @media (min-width: 900px) {
+  @container (min-width: 760px) {
     .row {
       grid-template-columns: 44px minmax(220px, 1fr) minmax(0, 2fr);
       gap: 8px 20px;
