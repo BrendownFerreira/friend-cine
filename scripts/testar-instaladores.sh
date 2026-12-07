@@ -16,7 +16,7 @@ falso() { # pasta nome saida
 }
 
 # PATH mínimo: só as ferramentas básicas, para o Node e o FFmpeg reais não aparecerem
-for cmd in bash sh dirname sed grep tail id; do
+for cmd in bash sh dirname sed grep tail id find head; do
   falso base "$cmd" "exec \"$(command -v "$cmd")\" \"\$@\""
 done
 
@@ -89,13 +89,30 @@ s="$(rodar "$temp/apt-get:$temp/pronto" "$arv/iniciar.sh")"
 espera "$s" "Atualizando dependências (feche o Friend Cine se ele estiver aberto)"
 espera "$s" "[simulação] npm ci"
 
+mkdir -p "$arv/apps/web/src"
+: >"$arv/apps/web/src/app.ts"
+touch -t 202501010000 "$arv/apps/web/src/app.ts"
 touch -t 202502010000 "$arv/node_modules/.fcine-montado"
+# o que a montagem gera (dist, build) é mais novo que o selo e não conta como código novo
 s="$(rodar "$temp/apt-get:$temp/pronto" "$arv/iniciar.sh")"
 if grep -qF "Atualizando dependências" <<<"$s"; then
   echo "FALHOU: reinstalou com o lock mais velho que o selo" >&2
   exit 1
 fi
+if grep -qF "Montando o aplicativo" <<<"$s"; then
+  echo "FALHOU: remontou sem código novo" >&2
+  exit 1
+fi
 espera "$s" "[simulação] npm start"
+
+# Atualização só de código (git pull sem dependência nova): remonta sem reinstalar.
+touch -t 202503010000 "$arv/apps/web/src/app.ts"
+s="$(rodar "$temp/apt-get:$temp/pronto" "$arv/iniciar.sh")"
+espera "$s" "Montando o aplicativo (código novo)"
+if grep -qF "Atualizando dependências" <<<"$s"; then
+  echo "FALHOU: reinstalou numa atualização só de código" >&2
+  exit 1
+fi
 
 touch -t 202503010000 "$arv/package-lock.json"
 s="$(rodar "$temp/apt-get:$temp/pronto" "$arv/iniciar.sh")"

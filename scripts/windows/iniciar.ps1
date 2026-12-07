@@ -3,6 +3,19 @@ param([switch]$DryRun)
 
 . (Join-Path $PSScriptRoot 'comum.ps1')
 
+# Algum arquivo de código mais novo que $Desde? Pula o que a montagem gera e as dependências.
+function Test-CodigoNovo([string[]]$Pastas, [datetime]$Desde) {
+  foreach ($pasta in $Pastas) {
+    foreach ($item in Get-ChildItem -LiteralPath $pasta -Force -ErrorAction SilentlyContinue) {
+      if ($item.PSIsContainer) {
+        if (@('node_modules', 'dist', 'build', '.svelte-kit', 'generated') -notcontains $item.Name -and (Test-CodigoNovo @($item.FullName) $Desde)) { return $true }
+      }
+      elseif ($item.LastWriteTime -gt $Desde) { return $true }
+    }
+  }
+  return $false
+}
+
 try {
   Update-Path
   if (-not (Test-Node)) { throw 'Node.js 24 ou mais novo não encontrado. Rode o instalar.bat primeiro.' }
@@ -15,6 +28,7 @@ try {
   $saidas = 'packages\shared\dist\index.js', 'apps\web\build\index.html', 'apps\api\dist\index.js'
   # Atualização do app (git pull): se o package-lock.json é mais novo que o selo da última montagem (ou não há selo),
   # reinstala e remonta uma vez. O selo é do início/instalador, não do dist: o tsc não reescreve o que não mudou.
+  # Código mais novo que o selo (atualização sem dependência nova) só remonta.
   $selo = 'node_modules\.fcine-montado'
   $atualizar = (Test-Path -LiteralPath 'node_modules') -and (Test-Path -LiteralPath 'apps\api\dist\index.js') -and (Test-Path -LiteralPath 'package-lock.json') -and
     (-not (Test-Path -LiteralPath $selo) -or ((Get-Item -LiteralPath 'package-lock.json').LastWriteTime -gt (Get-Item -LiteralPath $selo).LastWriteTime))
@@ -28,6 +42,10 @@ try {
   }
   elseif ($saidas | Where-Object { -not (Test-Path -LiteralPath $_) }) {
     Invoke-Passo 'Montando o aplicativo (só na primeira vez)' npm @('run', 'build') -DryRun:$DryRun
+    $montou = $true
+  }
+  elseif (Test-CodigoNovo @('apps', 'packages') (Get-Item -LiteralPath $selo).LastWriteTime) {
+    Invoke-Passo 'Montando o aplicativo (código novo)' npm @('run', 'build') -DryRun:$DryRun
     $montou = $true
   }
   if ($montou -and -not $DryRun -and (Test-Path -LiteralPath 'node_modules')) {

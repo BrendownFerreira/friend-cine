@@ -29,7 +29,13 @@ fi
 
 # Atualização do app (git pull): se o package-lock.json é mais novo que o selo da última montagem (ou não há selo),
 # reinstala e remonta uma vez. O selo é do início/instalador, não do dist: o tsc não reescreve o que não mudou.
+# Código mais novo que o selo (atualização sem dependência nova) só remonta.
 selo=node_modules/.fcine-montado
+# algum arquivo de código mais novo que o selo? pula o que a montagem gera e as dependências
+codigo_novo() {
+  [ -f "$selo" ] && [ -n "$(find apps packages \( -name node_modules -o -name dist -o -name build -o -name .svelte-kit -o -name generated \) -prune \
+    -o -type f -newer "$selo" -print 2>/dev/null | head -n 1)" ]
+}
 if [ -d node_modules ] && [ -f apps/api/dist/index.js ] && [ -f package-lock.json ] && { [ ! -f "$selo" ] || [ package-lock.json -nt "$selo" ]; }; then
   echo "=== Atualizando dependências (feche o Friend Cine se ele estiver aberto) ==="
   if [ "$SIMULAR" = 1 ]; then
@@ -47,6 +53,14 @@ elif [ ! -f packages/shared/dist/index.js ] || [ ! -f apps/web/build/index.html 
   else
     npm run build
     [ -d node_modules ] && touch "$selo"
+  fi
+elif codigo_novo; then
+  echo "=== Montando o aplicativo (código novo) ==="
+  if [ "$SIMULAR" = 1 ]; then
+    echo "[simulação] npm run build"
+  else
+    npm run build
+    touch "$selo"
   fi
 fi
 
