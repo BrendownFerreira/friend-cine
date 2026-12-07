@@ -205,11 +205,15 @@ export class RoomRegistry {
     });
   }
 
-  /** Encerrar: com o dono na sala, só com a chave dele; sem o dono, qualquer um (a sala não fica presa). */
+  /**
+   * Encerrar: com a chave do dono, sempre. Sem ela, só sala aberta sem o dono dentro (a sala não fica presa);
+   * sala com senha nunca, senão quem não passou pela senha a encerraria.
+   */
   canClose(roomId: string, ownerKey?: string): boolean {
     const rec = this.rooms.get(roomId);
     if (!rec) return true;
-    return ![...rec.members.values()].some((m) => m.owner) || sameKey(ownerKey, rec.ownerKey);
+    if (sameKey(ownerKey, rec.ownerKey)) return true;
+    return rec.password === null && ![...rec.members.values()].some((m) => m.owner);
   }
 
   buffering(memberId: string): true | ActionError {

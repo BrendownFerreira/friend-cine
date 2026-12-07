@@ -503,6 +503,18 @@ describe('sala com senha', () => {
     expect(membro.seen('room:state')).toBe(0);
   });
 
+  it('sala com senha, dono fora: DELETE sem chave → 403 FORBIDDEN e a sala continua; com a chave → 200', async () => {
+    const headers = { [ACTOR_HEADER]: encodeActor('Beto') };
+    const { id, ownerKey } = await create();
+    expect((await attempt(await client(), id, '007')).welcome).toBeDefined();
+    const negado = await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${id}`, headers });
+    expect(negado.statusCode).toBe(403);
+    expect(negado.json().error.code).toBe('FORBIDDEN');
+    expect((await ctx.app.inject({ method: 'GET', url: `/api/v1/rooms/${id}`, headers })).statusCode).toBe(200);
+    const comChave = await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${id}`, headers, payload: { ownerKey } });
+    expect(comChave.statusCode).toBe(200);
+  });
+
   it('limite: 5 erros barram por 5 minutos, até com a senha certa', async () => {
     const { id } = await withOwner();
     const c = await client(ip(1));
