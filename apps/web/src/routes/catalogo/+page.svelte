@@ -19,17 +19,19 @@
   const filtered = $derived(key !== '');
 
   // shortcut: gêneros e anos saem dos 200 primeiros títulos (limite da API por página); paginar se o acervo passar disso.
-  let genres = $state<string[]>([]);
+  let genres = $state<{ id: number; name: string }[]>([]);
   let years = $state<number[]>([]);
-  let tags = $state<string[]>([]);
+  let tags = $state<{ id: number; name: string }[]>([]);
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'pt-BR');
   $effect(() => {
+    // tag sem título agora fica guardada; o filtro só oferece as que têm título
     apiCall('listTags', { query: {} }).then(
-      ({ items }) => (tags = items.map((t) => t.name).sort((a, b) => a.localeCompare(b, 'pt-BR'))),
+      ({ items }) => (tags = items.filter((t) => t.count > 0).sort(byName)),
       () => {},
     );
     apiCall('listTitles', { query: { sort: 'createdAt', pageSize: 200 } }).then(
       ({ items }) => {
-        genres = [...new Set(items.flatMap((t) => t.genres))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+        genres = [...new Map(items.flatMap((t) => t.genres).map((g) => [g.id, g])).values()].sort(byName);
         years = [...new Set(items.flatMap((t) => (t.year === null ? [] : [t.year])))].sort((a, b) => b - a);
       },
       () => {},
@@ -54,7 +56,7 @@
     const f = filters;
     try {
       const res = await apiCall('listTitles', {
-        query: { page: pageNo + 1, pageSize: PAGE_SIZE, sort: 'name', ...(f.kind !== 'all' && { kind: f.kind }), ...(f.genre && { genre: f.genre }), ...(f.tag && { tag: f.tag }),...(f.year !== null && { year: f.year }), ...(f.q && { q: f.q }) },
+        query: { page: pageNo + 1, pageSize: PAGE_SIZE, sort: 'name', ...(f.kind !== 'all' && { kind: f.kind }), ...(f.genre !== null && { genre: f.genre }), ...(f.tag !== null && { tag: f.tag }), ...(f.year !== null && { year: f.year }), ...(f.q && { q: f.q }) },
       });
       if (mine !== seq) return; // chegou depois de o filtro mudar
       pageNo++;

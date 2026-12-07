@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { CollectionDetail, EpisodeListItem, Season, TitleDetail, TitleListItem, Version } from '@friend-cine/shared';
+  import type { EpisodeListItem, Season, TitleDetail, TitleListItem, Version } from '@friend-cine/shared';
   import { untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../lib/api';
   import { DEFAULT_FILTERS, toQuery } from '../../../lib/catalogo/filters';
@@ -27,7 +27,7 @@
   let seasonId = $state(0);
   let attempt = $state(0);
   let similar = $state<TitleListItem[]>([]);
-  let colRails = $state<CollectionDetail[]>([]);
+  let colRails = $state<{ id: number; name: string; titles: TitleListItem[] }[]>([]);
 
   // um vídeo sem episódio (filme, anime em longa) tem a página de filme; o resto é lista por temporada
   const moviePlayable = $derived(title?.playables.find((p) => p.episodeId === null) ?? null);
@@ -53,7 +53,9 @@
   async function loadCollections(t: TitleDetail, mine: number) {
     colRails = [];
     const found = await Promise.all(t.collections.map((c) => apiCall('getCollection', { params: { id: c.id } }).catch(() => null)));
-    if (mine === seq) colRails = found.flatMap((c) => (c && c.titles.length >= 2 ? [c] : []));
+    // o trilho mostra só os títulos; as coleções filhas ficam para a página da coleção
+    const rails = found.flatMap((c) => (c ? [{ id: c.id, name: c.name, titles: c.items.flatMap((i) => (i.type === 'title' ? [i.title] : [])) }] : []));
+    if (mine === seq) colRails = rails.filter((c) => c.titles.length >= 2);
   }
   async function load(id: number | null) {
     const mine = ++seq;
@@ -67,7 +69,7 @@
       const movie = t.playables.find((p) => p.episodeId === null);
       const [p, s] = await Promise.all([
         movie ? apiCall('getPlayable', { params: { id: movie.id } }).catch(() => null) : null, // sem o detalhe, o estado do original basta
-        !movie && (t.kind === 'series' || t.kind === 'anime') ? apiCall('listSeasons', { params: { id }, query: { pageSize: 100 } }).then((r) => r.items) : [],
+        !movie && t.kind === 'series' ? apiCall('listSeasons', { params: { id }, query: { pageSize: 100 } }).then((r) => r.items) : [],
       ]);
       if (mine !== seq) return;
       title = t;
@@ -172,8 +174,8 @@
         </p>
         {#if title.genres.length || title.tags.length}
           <ul class="links" aria-label="Gêneros e etiquetas">
-            {#each title.genres as g, i (i)}<li><a href={`/catalogo${toQuery({ ...DEFAULT_FILTERS, genre: g })}`}>{g}</a></li>{/each}
-            {#each title.tags as t, i (i)}<li><a class="tag" href={`/catalogo${toQuery({ ...DEFAULT_FILTERS, tag: t })}`}>{t}</a></li>{/each}
+            {#each title.genres as g (g.id)}<li><a href={`/catalogo${toQuery({ ...DEFAULT_FILTERS, genre: g.id })}`}>{g.name}</a></li>{/each}
+            {#each title.tags as t (t.id)}<li><a class="tag" href={`/catalogo${toQuery({ ...DEFAULT_FILTERS, tag: t.id })}`}>{t.name}</a></li>{/each}
           </ul>
         {/if}
       </div>

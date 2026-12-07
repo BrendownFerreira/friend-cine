@@ -53,7 +53,6 @@
   const kindRails: { kind: TitleKind; title: string }[] = [
     { kind: 'movie', title: 'Filmes' },
     { kind: 'series', title: 'Séries' },
-    { kind: 'anime', title: 'Animes' },
     { kind: 'other', title: 'Outros vídeos' },
   ];
   const link = (f: Partial<typeof DEFAULT_FILTERS>) => `/catalogo${toQuery({ ...DEFAULT_FILTERS, ...f })}`;
@@ -66,14 +65,17 @@
       if (items.length >= RAIL_MIN) out.push({ id: `trilho-${k.kind}`, title: k.title, items: items.slice(0, RAIL_MAX), more: link({ kind: k.kind }) });
     }
     // os gêneros com mais títulos viram trilhos próprios
-    // sem protótipo: um gênero digitado como "constructor" ou "__proto__" não pode virar chave herdada
-    const byGenre: Record<string, TitleListItem[]> = Object.create(null);
-    for (const t of titles) for (const g of t.genres) (byGenre[g] ??= []).push(t);
-    Object.entries(byGenre)
-      .filter(([, list]) => list.length >= RAIL_MIN)
-      .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], 'pt-BR'))
+    const byGenre: { id: number; name: string; list: TitleListItem[] }[] = [];
+    for (const t of titles) for (const g of t.genres) {
+      let entry = byGenre.find((e) => e.id === g.id);
+      if (!entry) byGenre.push((entry = { id: g.id, name: g.name, list: [] }));
+      entry.list.push(t);
+    }
+    byGenre
+      .filter((e) => e.list.length >= RAIL_MIN)
+      .sort((a, b) => b.list.length - a.list.length || a.name.localeCompare(b.name, 'pt-BR'))
       .slice(0, 4)
-      .forEach(([g, list], i) => out.push({ id: `trilho-genero-${i}`, title: g, items: list.slice(0, RAIL_MAX), more: link({ genre: g }) }));
+      .forEach((e, i) => out.push({ id: `trilho-genero-${i}`, title: e.name, items: e.list.slice(0, RAIL_MAX), more: link({ genre: e.id }) }));
     return out;
   });
 </script>

@@ -2,13 +2,13 @@ import { describe, it, expect } from 'vitest';
 import {
   TitleSchema, VersionSchema, Slot, SourceSchema, TmdbKind, JobSchema, TitleDetailSchema, EpisodeListItemSchema,
   TitleListItemSchema, SubtitleTrackSchema, AudioTrackSchema, ActivitySchema, JobTargetType, ActivityEntity, ActivityAction,
-  SeasonSchema, EpisodeSchema, RoomSchema,
+  SeasonSchema, EpisodeSchema, RoomSchema, TitleKind, CollectionItemSchema, CollectionKind, CollectionRole,
 } from '../src/index.js';
 
 describe('entidades', () => {
   it('aceita um título de filme mínimo', () => {
     const t = TitleSchema.parse({ id: 1, kind: 'movie', name: 'Drácula', originalName: null, year: 2025,
-      overview: null, posterUrl: null, backdropUrl: null, genres: [], tags: [], collections: [], tmdbId: null, tmdbKind: null,
+      overview: null, posterUrl: null, backdropUrl: null, categories: [], genres: [], tags: [], collections: [], tmdbId: null, tmdbKind: null,
       runtime: null, createdAt: '2026-12-05T00:00:00.000Z', updatedAt: '2026-12-05T00:00:00.000Z' });
     expect(t.kind).toBe('movie');
   });
@@ -47,9 +47,10 @@ describe('revisão: entidades', () => {
   });
   it('detalhe do título lista os playables', () => {
     const t = { id: 1, kind: 'movie', name: 'X', originalName: null, year: null, overview: null, posterUrl: null,
-      backdropUrl: null, genres: [], tags: [], collections: [], tmdbId: null, tmdbKind: null, runtime: null, createdAt: now, updatedAt: now };
+      backdropUrl: null, categories: [], genres: [], tags: [], collections: [], tmdbId: null, tmdbKind: null, runtime: null, createdAt: now, updatedAt: now };
     const p = { id: 2, episodeId: null, originalSourceId: null, originalState: null, posterUrl: null, previewUrl: null };
-    expect(TitleDetailSchema.safeParse({ ...t, playables: [p] }).success).toBe(true);
+    expect(TitleDetailSchema.safeParse({ ...t, playables: [p], collectionPaths: [[{ id: 1, name: 'Marvel' }, { id: 2, name: 'Homem-Aranha' }]] }).success).toBe(true);
+    expect(TitleDetailSchema.safeParse({ ...t, playables: [p] }).success).toBe(false);
     expect(TitleDetailSchema.safeParse(t).success).toBe(false);
   });
   it('episódio da lista liga ao playable', () => {
@@ -65,7 +66,7 @@ describe('revisão: entidades', () => {
 
 describe('onda final: URLs, enums e lista', () => {
   const title = { id: 1, kind: 'movie', name: 'X', originalName: null, year: null, overview: null, posterUrl: '/images/1.jpg',
-    backdropUrl: null, genres: [], tags: [], collections: [], tmdbId: null, tmdbKind: null, runtime: null, createdAt: now, updatedAt: now };
+    backdropUrl: null, categories: [], genres: [], tags: [], collections: [], tmdbId: null, tmdbKind: null, runtime: null, createdAt: now, updatedAt: now };
 
   it('a API expõe URLs, nunca caminhos de disco', () => {
     expect('posterPath' in TitleSchema.shape).toBe(false);
@@ -101,7 +102,7 @@ describe('onda final: URLs, enums e lista', () => {
   });
   it('atividade tem entidade e ação em enum', () => {
     expect(ActivityEntity.options).toEqual(['title', 'season', 'episode', 'playable', 'source', 'version', 'audio_track',
-      'subtitle_track', 'job', 'incoming', 'room', 'collection']);
+      'subtitle_track', 'job', 'incoming', 'room', 'collection', 'category', 'genre', 'tag']);
     expect(ActivityAction.options).toEqual(['create', 'update', 'delete', 'classify', 'discard', 'upload', 'replace',
       'activate', 'deactivate', 'cancel', 'retry']);
     const a = { id: 1, at: now, actor: 'Ana', entity: 'title', entityId: 1, action: 'create', before: null, after: null,
@@ -109,5 +110,30 @@ describe('onda final: URLs, enums e lista', () => {
     expect(ActivitySchema.safeParse(a).success).toBe(true);
     expect(ActivitySchema.safeParse({ ...a, entity: 'filme' }).success).toBe(false);
     expect(ActivitySchema.safeParse({ ...a, action: 'explodir' }).success).toBe(false);
+  });
+});
+
+describe('organização do catálogo', () => {
+  const collection = { id: 2, name: 'Homem-Aranha', names: { 'pt-BR': 'Homem-Aranha' }, kind: 'franchise', tmdbCollectionId: null,
+    posterUrl: null, backdropUrl: null, count: 1, createdAt: now, updatedAt: now };
+
+  it('formato sem anime; tipo e papel da coleção em lista fixa', () => {
+    expect(TitleKind.safeParse('anime').success).toBe(false);
+    expect(TitleKind.options).toEqual(['movie', 'series', 'other']);
+    expect(CollectionKind.options).toEqual(['universe', 'franchise', 'saga', 'theme', 'studio']);
+    expect(CollectionRole.options).toEqual(['main', 'prequel', 'sequel', 'spinoff', 'special', 'crossover', 'related']);
+  });
+  it('item de coleção pode ser uma coleção filha, com papel e posição', () => {
+    expect(CollectionItemSchema.safeParse({ type: 'collection', role: 'spinoff', position: 0, collection }).success).toBe(true);
+    expect(CollectionItemSchema.safeParse({ type: 'collection', role: 'prelúdio', position: 0, collection }).success).toBe(false);
+    expect(CollectionItemSchema.safeParse({ type: 'title', role: 'main', position: 0, collection }).success).toBe(false);
+  });
+  it('título leva categorias, gêneros e tags com id', () => {
+    const t = { id: 1, kind: 'series', name: 'X', originalName: null, year: null, overview: null, posterUrl: null, backdropUrl: null,
+      categories: [{ id: 1, slug: 'anime', name: 'Anime' }], genres: [{ id: 3, name: 'Isekai', parentId: 2 }], tags: [{ id: 4, name: 'distopia' }],
+      collections: [{ id: 2, name: 'Homem-Aranha', kind: 'franchise', role: 'main', position: 0 }], tmdbId: null, tmdbKind: null, runtime: null,
+      createdAt: now, updatedAt: now };
+    expect(TitleSchema.safeParse(t).success).toBe(true);
+    expect(TitleSchema.safeParse({ ...t, genres: ['Drama'] }).success).toBe(false);
   });
 });

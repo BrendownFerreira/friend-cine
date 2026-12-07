@@ -1,10 +1,14 @@
 // Handlers do MSW: uma implementação por rota do contrato. As mutações alteram `fixtures` em memória.
-import { ACTOR_HEADER, MEDIA_PREFIX, decodeActor, routes, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
+import { ACTOR_HEADER, MEDIA_PREFIX, decodeActor, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
 import { delay, http, HttpResponse } from 'msw';
-import { buildPlayable, fixtures, stamp, titleDetail } from './fixtures';
+import {
+  buildPlayable, categoryRef, fixtures, genreRef, pick, stamp, syncTitles, tagRef, titleDetail, type CollectionItemRow, type MockCollection,
+} from './fixtures';
 import { mockRoomPasswords } from './room-passwords';
 
-type Collection = (typeof fixtures.collections)[number];
+type Collection = MockCollection;
+type Names = Record<string, string>;
+type Title = (typeof fixtures.titles)[number];
 
 class Fail extends Error {
   constructor(
@@ -41,30 +45,122 @@ const log = (c: Ctx, entity: string, entityId: number | null, action: string, su
 const playableOf = (id: number) => must(fixtures.playables.find((p) => p.playable.id === id), 'Vídeo não encontrado');
 const titleOf = (id: number) => must(fixtures.titles.find((t) => t.id === id), 'Título não encontrado');
 const collectionOf = (id: number) => must(fixtures.collections.find((c) => c.id === id), 'Coleção não encontrada');
-// títulos apagados não contam: deleteTitle não mexe nas coleções
-const liveIds = (c: Collection) => c.titleIds.filter((id) => fixtures.titles.some((t) => t.id === id));
-const toCollection = (c: Collection) => ({ ...c, titleIds: undefined, count: liveIds(c).length });
-const sameName = (name: string, except?: number) =>
-  fixtures.collections.some((c) => c.id !== except && c.name.toLocaleLowerCase('pt-BR') === name.trim().toLocaleLowerCase('pt-BR'));
-const noDuplicate = (name: string, except?: number) => {
-  if (sameName(name, except)) throw new Fail('CONFLICT', 'Já existe uma coleção com esse nome', 409);
+const categoryOf = (id: number) => must(fixtures.categories.find((c) => c.id === id), 'Categoria não encontrada');
+const genreOf = (id: number) => must(fixtures.genres.find((g) => g.id === id), 'Gênero não encontrado');
+const tagOf = (id: number) => must(fixtures.tags.find((t) => t.id === id), 'Tag não encontrada');
+
+// nomes dobrados como o `name_fold` da API: minúsculas e sem acento
+const fold = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').trim().toLowerCase();
+/** Nome repetido no mesmo idioma dentro do eixo: 409, como a API. */
+const noClash = (list: { id: number; names: Names }[], names: Names, message: string, except?: number) => {
+  const clash = list.some((x) => x.id !== except && Object.entries(names).some(([lang, n]) => x.names[lang] !== undefined && fold(x.names[lang]) === fold(n)));
+  if (clash) throw new Fail('CONFLICT', message, 409);
 };
-const countBy = (names: string[][], q?: string) => {
-  const counts = new Map<string, number>();
-  for (const n of names.flat()) counts.set(n, (counts.get(n) ?? 0) + 1);
-  return [...counts].filter(([n]) => !q || n.toLowerCase().includes(q.toLowerCase())).sort(([a], [b]) => a.localeCompare(b, 'pt-BR')).map(([name, count]) => ({ name, count }));
+/** Nome digitado na tela é pt-BR. */
+const byPtName = <T extends { names: Names }>(list: T[], name: string) => list.find((x) => x.names['pt-BR'] !== undefined && fold(x.names['pt-BR']) === fold(name));
+const matches = (names: Names, q?: string) => !q || Object.values(names).some((n) => fold(n).includes(fold(q)));
+const byName = <T extends { name: string }>(a: T, b: T) => a.name.localeCompare(b.name, 'pt-BR');
+const uniqueById = <T extends { id: number }>(list: T[]) => list.filter((x, i) => list.findIndex((y) => y.id === x.id) === i);
+
+const countOf = (key: 'categories' | 'genres' | 'tags', id: number) => fixtures.titles.filter((t) => t[key].some((r) => r.id === id)).length;
+const toCategory = (c: (typeof fixtures.categories)[number]) => ({ ...c, name: pick(c.names), count: countOf('categories', c.id) });
+const toGenre = (g: (typeof fixtures.genres)[number]) => ({ ...g, name: pick(g.names), count: countOf('genres', g.id) });
+const toTag = (t: (typeof fixtures.tags)[number]) => ({ ...t, name: pick(t.names), count: countOf('tags', t.id) });
+/** O gênero e todos os descendentes (filtrar pelo pai traz os filhos). */
+const genreTree = (id: number): Set<number> => new Set([id, ...fixtures.genres.filter((g) => g.parentId === id).flatMap((g) => [...genreTree(g.id)])]);
+
+const hasChild = (c: Collection, childId: number) => c.items.some((i) => 'collectionId' in i && i.collectionId === childId);
+/** A coleção e todas as descendentes. */
+const descendants = (id: number, acc = new Set<number>()) => {
+  if (acc.has(id)) return acc;
+  acc.add(id);
+  for (const i of fixtures.collections.find((c) => c.id === id)?.items ?? []) if ('collectionId' in i) descendants(i.collectionId, acc);
+  return acc;
+};
+// títulos apagados não contam: deleteTitle não mexe nas coleções
+const isLive = (titleId: number) => fixtures.titles.some((t) => t.id === titleId);
+/** Títulos da coleção e das descendentes, sem repetir. */
+const titlesUnder = (id: number) =>
+  new Set([...descendants(id)].flatMap((cid) => fixtures.collections.find((c) => c.id === cid)?.items.flatMap((i) => ('titleId' in i && isLive(i.titleId) ? [i.titleId] : [])) ?? []));
+const toCollection = (c: Collection) => ({ ...c, items: undefined, name: pick(c.names), count: titlesUnder(c.id).size });
+const newCollection = (data: Omit<Collection, 'id' | 'items' | 'createdAt' | 'updatedAt'>) => {
+  const at = now();
+  const col: Collection = { id: nextId(fixtures.collections), ...data, items: [], createdAt: at, updatedAt: at };
+  fixtures.collections.push(col);
+  return col;
 };
 const jobOf = (id: number) => must(fixtures.jobs.find((j) => j.id === id), 'Tarefa não encontrada');
 const versionOf = (id: number, slot: Slot) => must(playableOf(id).versions.find((v) => v.slot === slot), 'Versão não encontrada');
 
+type TagInput = { id: number } | { tmdbKeywordId: number; name: string } | { name: string };
+const pushTag = (names: Names, tmdbKeywordIds: number[]) => {
+  const tag = { id: nextId(fixtures.tags), names, tmdbKeywordIds };
+  fixtures.tags.push(tag);
+  return tag;
+};
+// palavra-chave do TMDB cai na tag ligada a ela; sem ligação, acha pelo nome `en` ou cria a tag com ele
+const tagFor = (x: TagInput) => {
+  if ('id' in x) return tagOf(x.id);
+  if ('tmdbKeywordId' in x) {
+    const found = fixtures.tags.find((t) => t.tmdbKeywordIds.includes(x.tmdbKeywordId)) ?? fixtures.tags.find((t) => t.names.en !== undefined && fold(t.names.en) === fold(x.name));
+    if (!found) return pushTag({ en: x.name }, [x.tmdbKeywordId]);
+    if (!found.tmdbKeywordIds.includes(x.tmdbKeywordId)) found.tmdbKeywordIds.push(x.tmdbKeywordId);
+    return found;
+  }
+  return byPtName(fixtures.tags, x.name) ?? pushTag({ 'pt-BR': x.name }, []);
+};
+const genreFor = (x: number | { name: string }) => {
+  if (typeof x === 'number') return genreOf(x);
+  const found = byPtName(fixtures.genres, x.name);
+  if (found) return found;
+  const genre = { id: nextId(fixtures.genres), slug: null, names: { 'pt-BR': x.name }, parentId: null, categoryId: null, tmdbGenreId: null };
+  fixtures.genres.push(genre);
+  return genre;
+};
+
+type CollectionInput = { id: number; role?: CollectionItemRow['role'] } | { tmdbId: number; name: string } | { name: string; kind?: Collection['kind'] };
+// `{ name }` cria a coleção com a imagem do título; nome pt-BR que já existe usa a existente
+const collectionFor = (t: Title, x: CollectionInput) => {
+  if ('id' in x) return { col: collectionOf(x.id), role: x.role };
+  if ('tmdbId' in x) {
+    // a API normaliza o nome do TMDB ("X: Coleção" vira "X"); o mock só tira o sufixo
+    const name = x.name.replace(/:?\s*Coleção$/i, '').trim();
+    const found = fixtures.collections.find((k) => k.tmdbCollectionId === x.tmdbId) ?? byPtName(fixtures.collections, name);
+    return { col: found ?? newCollection({ names: { 'pt-BR': name }, kind: 'franchise', tmdbCollectionId: x.tmdbId, posterUrl: null, backdropUrl: null }), role: undefined };
+  }
+  const found = byPtName(fixtures.collections, x.name);
+  return { col: found ?? newCollection({ names: { 'pt-BR': x.name }, kind: x.kind ?? 'franchise', tmdbCollectionId: null, posterUrl: t.posterUrl, backdropUrl: t.backdropUrl }), role: undefined };
+};
+const isTitleItem = (titleId: number) => (i: CollectionItemRow) => 'titleId' in i && i.titleId === titleId;
+
+/** Categorias, gêneros, tags e coleções do corpo do título: acha ou cria, como a API. Quem chama roda `syncTitles`. */
+function classify(t: Title, body: any) {
+  const cats = body.categories?.map((id: number) => categoryRef(categoryOf(id)));
+  const gens = body.genres?.map((x: number | { name: string }) => genreRef(genreFor(x)));
+  const tgs = body.tags?.map((x: TagInput) => tagRef(tagFor(x)));
+  if (cats) t.categories = uniqueById(cats);
+  if (gens) t.genres = uniqueById(gens);
+  if (tgs) t.tags = uniqueById(tgs);
+  if (!body.collections) return;
+  const chosen = (body.collections as CollectionInput[]).map((x) => collectionFor(t, x));
+  for (const k of fixtures.collections) if (!chosen.some((c) => c.col === k)) k.items = k.items.filter((i) => !isTitleItem(t.id)(i));
+  // quem já estava na coleção mantém a posição; o papel só muda quando vem no corpo
+  for (const { col, role } of chosen) {
+    const item = col.items.find(isTitleItem(t.id));
+    if (item && role) item.role = role;
+    if (!item) col.items.push({ titleId: t.id, role: role ?? 'main' });
+  }
+}
+
 function createTitle(body: any) {
-  const t = {
+  const t: Title = {
     id: nextId(fixtures.titles), kind: body.kind, name: body.name, originalName: body.originalName ?? null, year: body.year ?? null, overview: body.overview ?? null,
-    posterUrl: null, backdropUrl: null, genres: body.genres ?? [], tags: (body.tags ?? []).map((t: { name: string }) => t.name),
-    collections: [] as { id: number; name: string }[], tmdbId: body.tmdbId ?? null, tmdbKind: body.tmdbKind ?? null, runtime: body.runtime ?? null, ...stamp,
-    previewUrl: null,
+    posterUrl: null, backdropUrl: null, categories: [], genres: [], tags: [], collections: [],
+    tmdbId: body.tmdbId ?? null, tmdbKind: body.tmdbKind ?? null, runtime: body.runtime ?? null, ...stamp, previewUrl: null,
   };
   fixtures.titles.push(t);
+  classify(t, body);
+  syncTitles();
   fixtures.titleDetails.push(titleDetail(t.id));
   return t;
 }
@@ -87,8 +183,11 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite' }),
   listTitles: ({ query: q }) => {
     const text = q.q?.toLowerCase();
+    const genreIds = q.genre ? genreTree(q.genre) : null;
+    const inCollection = q.collection ? titlesUnder(q.collection) : null;
     const list = fixtures.titles
-      .filter((t) => (!q.kind || t.kind === q.kind) && (!q.genre || t.genres.includes(q.genre)) && (!q.tag || t.tags.includes(q.tag)) && (!q.collection || t.collections.some((c) => c.id === q.collection)) && (!q.year || t.year === q.year) && (!text || t.name.toLowerCase().includes(text)))
+      .filter((t) => (!q.kind || t.kind === q.kind) && (!q.category || t.categories.some((c) => c.slug === q.category)) && (!genreIds || t.genres.some((g) => genreIds.has(g.id)))
+        && (!q.tag || t.tags.some((x) => x.id === q.tag)) && (!inCollection || inCollection.has(t.id)) && (!q.year || t.year === q.year) && (!text || t.name.toLowerCase().includes(text)))
       .sort((a, b) => (q.sort === 'year' ? (b.year ?? 0) - (a.year ?? 0) : q.sort === 'createdAt' ? b.createdAt.localeCompare(a.createdAt) : a.name.localeCompare(b.name, 'pt-BR')));
     return page(list, q);
   },
@@ -97,28 +196,11 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   updateTitle: (c) => {
     const t = titleOf(c.params.id);
     const patch = { ...c.body }; // as imagens vêm do TMDB pela API; aqui só os campos de texto
-    delete patch.posterPath;
-    delete patch.backdropPath;
-    delete patch.collections;
-    if (patch.tags) patch.tags = patch.tags.map((x: { name: string }) => x.name);
+    for (const k of ['posterPath', 'backdropPath', 'categories', 'genres', 'tags', 'collections']) delete patch[k];
     const before = { ...t };
-    if (c.body.collections) {
-      const at = now();
-      const ids = (c.body.collections as ({ id: number } | { tmdbId: number; name: string })[]).map((x) => {
-        if ('id' in x) return collectionOf(x.id);
-        // a API normaliza o nome do TMDB ("X: Coleção" vira "X"); o mock só tira o sufixo
-        const name = x.name.replace(/:?\s*Coleção$/i, '').trim();
-        const found = fixtures.collections.find((k) => k.tmdbCollectionId === x.tmdbId) ?? fixtures.collections.find((k) => k.name === name);
-        if (found) return found;
-        const col: Collection = { id: nextId(fixtures.collections), name, tmdbCollectionId: x.tmdbId, posterUrl: null, backdropUrl: null, titleIds: [], createdAt: at, updatedAt: at };
-        fixtures.collections.push(col);
-        return col;
-      });
-      for (const k of fixtures.collections) k.titleIds = k.titleIds.filter((id) => id !== t.id);
-      for (const k of ids) k.titleIds.push(t.id);
-      patch.collections = ids.map(({ id, name }) => ({ id, name }));
-    }
+    classify(t, c.body);
     Object.assign(t, patch, { updatedAt: now() });
+    syncTitles();
     log(c, 'title', t.id, 'update', `Título "${t.name}" editado`, before, t);
     return t;
   },
@@ -150,72 +232,197 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
       { tmdbId: 9002, tmdbKind: q.kind ?? 'tv', name: `${q.q}: a série (SIMULADO)`, originalName: null, year: 2020, overview: null, posterPath: null },
     ],
   }),
-  tmdbDetails: ({ params }) => ({
-    tmdbId: params.id, tmdbKind: params.kind, name: 'Título do TMDB (SIMULADO)', originalName: null, year: 2023, overview: 'Detalhe simulado do TMDB.',
-    posterPath: '/simulado-1.jpg', genres: ['Drama'], runtime: 110, backdropPath: '/simulado-2.jpg',
-    collection: params.kind === 'movie' ? { tmdbId: 131635, name: 'Jogos Vorazes: Coleção', posterPath: '/simulado-3.jpg', backdropPath: null } : null,
-    keywords: [
-      { tmdbId: 4565, name: 'dystopia', tagName: 'Distopia' },
-      { tmdbId: 9748, name: 'revenge', tagName: 'Vingança' },
-      { tmdbId: 1234, name: 'survival game', tagName: null },
-    ],
-  }),
-  listGenres: ({ query }) => ({ items: countBy(fixtures.titles.map((t) => t.genres), query.q) }),
-  listTags: ({ query }) => ({ items: countBy(fixtures.titles.map((t) => t.tags), query.q) }),
+  tmdbDetails: ({ params }) => {
+    const genres = [{ tmdbId: 18, name: 'Drama' }, { tmdbId: 14, name: 'Fantasia' }];
+    const tv = params.kind === 'tv';
+    const keyword = (tmdbId: number, name: string) => {
+      const tag = fixtures.tags.find((t) => t.tmdbKeywordIds.includes(tmdbId));
+      return { tmdbId, name, tagId: tag?.id ?? null, tagName: tag ? pick(tag.names) : null };
+    };
+    return {
+      tmdbId: params.id, tmdbKind: params.kind, name: 'Título do TMDB (SIMULADO)', originalName: null, year: 2023, overview: 'Detalhe simulado do TMDB.',
+      posterPath: '/simulado-1.jpg', genres, originalLanguage: tv ? 'ja' : 'en', runtime: 110, backdropPath: '/simulado-2.jpg',
+      collection: params.kind === 'movie' ? { tmdbId: 131635, name: 'Jogos Vorazes: Coleção', posterPath: '/simulado-3.jpg', backdropPath: null } : null,
+      // simulado: a série vem como anime japonês, para a tela mostrar a categoria sugerida
+      suggested: {
+        categoryIds: tv ? fixtures.categories.filter((c) => c.slug === 'anime').map((c) => c.id) : [],
+        genreIds: fixtures.genres.filter((g) => genres.some((x) => x.tmdbId === g.tmdbGenreId)).map((g) => g.id),
+      },
+      keywords: [keyword(4565, 'dystopia'), keyword(9748, 'revenge'), keyword(1234, 'survival game')],
+    };
+  },
+  listCategories: () => ({ items: fixtures.categories.toSorted((a, b) => a.position - b.position).map(toCategory) }),
+  createCategory: (c) => {
+    const names: Names = c.body.names;
+    noClash(fixtures.categories, names, 'Já existe uma categoria com esse nome');
+    const base = fold(pick(names)).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'categoria';
+    let slug = base;
+    for (let n = 2; fixtures.categories.some((x) => x.slug === slug); n++) slug = `${base}-${n}`;
+    const cat = { id: nextId(fixtures.categories), slug, names, position: fixtures.categories.length };
+    fixtures.categories.push(cat);
+    log(c, 'category', cat.id, 'create', `Categoria "${pick(names)}" criada`, null, toCategory(cat));
+    return toCategory(cat);
+  },
+  updateCategory: (c) => {
+    const cat = categoryOf(c.params.id);
+    const before = toCategory(cat);
+    if (c.body.names) {
+      noClash(fixtures.categories, c.body.names, 'Já existe uma categoria com esse nome', cat.id);
+      cat.names = c.body.names;
+    }
+    if (c.body.position !== undefined) {
+      const order = fixtures.categories.toSorted((a, b) => a.position - b.position).filter((x) => x !== cat);
+      order.splice(c.body.position, 0, cat);
+      order.forEach((x, i) => (x.position = i));
+    }
+    syncTitles();
+    log(c, 'category', cat.id, 'update', `Categoria "${pick(cat.names)}" editada`, before, toCategory(cat));
+    return toCategory(cat);
+  },
+  deleteCategory: (c) => {
+    const cat = categoryOf(c.params.id);
+    const before = toCategory(cat);
+    removeWhere(fixtures.categories, (x) => x.id === cat.id);
+    for (const g of fixtures.genres) if (g.categoryId === cat.id) g.categoryId = null;
+    syncTitles();
+    log(c, 'category', cat.id, 'delete', `Categoria "${before.name}" apagada`, before, null);
+    return ok;
+  },
+  listGenres: ({ query }) => ({ items: fixtures.genres.filter((g) => matches(g.names, query.q)).map(toGenre).sort(byName) }),
+  createGenre: (c) => {
+    const { names, parentId, categoryId } = c.body as { names: Names; parentId?: number; categoryId?: number };
+    if (parentId !== undefined) genreOf(parentId);
+    if (categoryId !== undefined) categoryOf(categoryId);
+    noClash(fixtures.genres, names, 'Já existe um gênero com esse nome');
+    const genre = { id: nextId(fixtures.genres), slug: null, names, parentId: parentId ?? null, categoryId: categoryId ?? null, tmdbGenreId: null };
+    fixtures.genres.push(genre);
+    log(c, 'genre', genre.id, 'create', `Gênero "${pick(names)}" criado`, null, toGenre(genre));
+    return toGenre(genre);
+  },
+  updateGenre: (c) => {
+    const genre = genreOf(c.params.id);
+    const before = toGenre(genre);
+    const { names, parentId, categoryId } = c.body as { names?: Names; parentId?: number | null; categoryId?: number | null };
+    if (names) noClash(fixtures.genres, names, 'Já existe um gênero com esse nome', genre.id);
+    if (parentId) {
+      genreOf(parentId);
+      if (genreTree(genre.id).has(parentId)) throw new Fail('CONFLICT', 'Um gênero não pode ficar dentro dele mesmo nem de um filho', 409);
+    }
+    if (categoryId) categoryOf(categoryId);
+    Object.assign(genre, names && { names }, parentId !== undefined && { parentId }, categoryId !== undefined && { categoryId });
+    syncTitles();
+    log(c, 'genre', genre.id, 'update', `Gênero "${pick(genre.names)}" editado`, before, toGenre(genre));
+    return toGenre(genre);
+  },
+  deleteGenre: (c) => {
+    const genre = genreOf(c.params.id);
+    const before = toGenre(genre);
+    removeWhere(fixtures.genres, (x) => x.id === genre.id);
+    // os filhos vão para a raiz
+    for (const g of fixtures.genres) if (g.parentId === genre.id) g.parentId = null;
+    syncTitles();
+    log(c, 'genre', genre.id, 'delete', `Gênero "${before.name}" apagado`, before, null);
+    return ok;
+  },
+  listTags: ({ query }) => ({ items: fixtures.tags.filter((t) => matches(t.names, query.q)).map(toTag).sort(byName) }),
+  updateTag: (c) => {
+    const tag = tagOf(c.params.id);
+    const before = toTag(tag);
+    noClash(fixtures.tags, c.body.names, 'Já existe uma tag com esse nome', tag.id);
+    tag.names = c.body.names;
+    syncTitles();
+    log(c, 'tag', tag.id, 'update', `Tag "${pick(tag.names)}" editada`, before, toTag(tag));
+    return toTag(tag);
+  },
+  deleteTag: (c) => {
+    const tag = tagOf(c.params.id);
+    const before = toTag(tag);
+    removeWhere(fixtures.tags, (x) => x.id === tag.id);
+    syncTitles();
+    log(c, 'tag', tag.id, 'delete', `Tag "${before.name}" apagada`, before, null);
+    return ok;
+  },
   listCollections: ({ query: q }) =>
-    page(fixtures.collections.filter((c) => !q.q || c.name.toLowerCase().includes(q.q.toLowerCase())).map(toCollection), q),
+    page(
+      fixtures.collections
+        .filter((c) => matches(c.names, q.q) && (!q.kind || c.kind === q.kind) && (!q.root || !fixtures.collections.some((p) => hasChild(p, c.id))))
+        .map(toCollection),
+      q,
+    ),
   getCollection: ({ params }) => {
     const c = collectionOf(params.id);
-    return { ...toCollection(c), titles: liveIds(c).flatMap((id) => fixtures.titles.filter((t) => t.id === id)) };
+    const items = c.items.flatMap((i, position): CollectionItem[] =>
+      'titleId' in i
+        ? fixtures.titles.filter((t) => t.id === i.titleId).map((title) => ({ type: 'title', role: i.role, position, title }))
+        : fixtures.collections.filter((k) => k.id === i.collectionId).map((k) => ({ type: 'collection', role: i.role, position, collection: toCollection(k) })),
+    );
+    const parents = fixtures.collections.filter((p) => hasChild(p, c.id)).map((p) => ({ id: p.id, name: pick(p.names) }));
+    return { ...toCollection(c), parents, items };
   },
   createCollection: (c) => {
-    noDuplicate(c.body.name);
-    const at = now();
-    const col: Collection = {
-      id: nextId(fixtures.collections), name: c.body.name, tmdbCollectionId: c.body.tmdbCollectionId ?? null, posterUrl: null, backdropUrl: null,
-      titleIds: [], createdAt: at, updatedAt: at,
-    };
-    fixtures.collections.push(col);
-    log(c, 'collection', col.id, 'create', `Coleção "${col.name}" criada`, null, toCollection(col));
+    const names: Names = c.body.names;
+    noClash(fixtures.collections, names, 'Já existe uma coleção com esse nome');
+    // a imagem do TMDB (posterPath) a API baixa; o mock só copia a do título
+    const from = c.body.imageFromTitleId ? titleOf(c.body.imageFromTitleId) : null;
+    const col = newCollection({
+      names, kind: c.body.kind ?? 'franchise', tmdbCollectionId: c.body.tmdbCollectionId ?? null, posterUrl: from?.posterUrl ?? null, backdropUrl: from?.backdropUrl ?? null,
+    });
+    log(c, 'collection', col.id, 'create', `Coleção "${pick(names)}" criada`, null, toCollection(col));
     return toCollection(col);
   },
   updateCollection: (c) => {
     const col = collectionOf(c.params.id);
     const before = toCollection(col);
-    const order: number[] | undefined = c.body.order;
-    const live = liveIds(col);
-    if (order && (order.length !== live.length || !live.every((id) => order.includes(id)))) throw new Fail('VALIDATION', 'A ordem deve ter exatamente os títulos da coleção', 400);
-    if (c.body.name) {
-      noDuplicate(c.body.name, col.id);
-      col.name = c.body.name;
-    }
-    if (order) col.titleIds = [...order];
+    if (c.body.names) noClash(fixtures.collections, c.body.names, 'Já existe uma coleção com esse nome', col.id);
+    type ItemInput = ({ titleId: number } | { collectionId: number }) & { role?: CollectionItemRow['role'] };
+    // sem papel no corpo, o item que já estava mantém o dele
+    const items = (c.body.items as ItemInput[] | undefined)?.map((i): CollectionItemRow => {
+      const same = (x: CollectionItemRow) => ('titleId' in i ? 'titleId' in x && x.titleId === i.titleId : 'collectionId' in x && x.collectionId === i.collectionId);
+      const role = i.role ?? col.items.find(same)?.role ?? 'main';
+      if ('titleId' in i) {
+        titleOf(i.titleId);
+        return { titleId: i.titleId, role };
+      }
+      collectionOf(i.collectionId);
+      if (descendants(i.collectionId).has(col.id)) throw new Fail('CONFLICT', 'Uma coleção não pode ficar dentro dela mesma nem de uma filha', 409);
+      return { collectionId: i.collectionId, role };
+    });
+    const poster = c.body.posterFromTitleId ? titleOf(c.body.posterFromTitleId) : null;
+    const backdrop = c.body.backdropFromTitleId ? titleOf(c.body.backdropFromTitleId) : null;
+    if (c.body.names) col.names = c.body.names;
+    if (c.body.kind) col.kind = c.body.kind;
+    if (items) col.items = items;
+    if (poster) col.posterUrl = poster.posterUrl;
+    if (backdrop) col.backdropUrl = backdrop.backdropUrl;
     col.updatedAt = now();
-    for (const t of fixtures.titles) for (const x of t.collections) if (x.id === col.id) x.name = col.name;
-    log(c, 'collection', col.id, 'update', `Coleção "${col.name}" editada`, before, toCollection(col));
+    syncTitles();
+    log(c, 'collection', col.id, 'update', `Coleção "${pick(col.names)}" editada`, before, toCollection(col));
     return toCollection(col);
   },
+  // apaga só o grupo: as filhas ficam e, sem outro pai, viram raiz
   deleteCollection: (c) => {
     const col = collectionOf(c.params.id);
+    const before = toCollection(col);
     removeWhere(fixtures.collections, (x) => x.id === col.id);
-    for (const t of fixtures.titles) t.collections = t.collections.filter((x) => x.id !== col.id);
-    log(c, 'collection', col.id, 'delete', `Coleção "${col.name}" apagada`, toCollection(col), null);
+    for (const p of fixtures.collections) p.items = p.items.filter((i) => !('collectionId' in i && i.collectionId === col.id));
+    syncTitles();
+    log(c, 'collection', col.id, 'delete', `Coleção "${before.name}" apagada`, before, null);
     return ok;
   },
   // simulado: a primeira busca junta os títulos 1 e 3 numa coleção do TMDB; as seguintes não acham nada novo
   fillCollectionsFromTmdb: (c) => {
     const name = 'Coleção do TMDB (SIMULADO)';
-    if (fixtures.collections.some((x) => x.name === name)) return { added: 0, collections: [] };
-    const at = now();
-    const col: Collection = { id: nextId(fixtures.collections), name, tmdbCollectionId: 1, posterUrl: null, backdropUrl: null, titleIds: [1, 3], createdAt: at, updatedAt: at };
-    fixtures.collections.push(col);
-    for (const t of fixtures.titles) if (col.titleIds.includes(t.id)) t.collections.push({ id: col.id, name: col.name });
-    log(c, 'collection', col.id, 'create', `Coleção "${col.name}" criada pelo TMDB`, null, toCollection(col));
+    if (byPtName(fixtures.collections, name)) return { added: 0, collections: [] };
+    const col = newCollection({ names: { 'pt-BR': name }, kind: 'franchise', tmdbCollectionId: 1, posterUrl: null, backdropUrl: null });
+    col.items = [{ titleId: 1, role: 'main' }, { titleId: 3, role: 'main' }];
+    syncTitles();
+    log(c, 'collection', col.id, 'create', `Coleção "${name}" criada pelo TMDB`, null, toCollection(col));
     return { added: 2, collections: [{ id: col.id, name, added: 2 }] };
   },
   getSimilar: ({ params }) => {
     const t = titleOf(params.id);
-    return { items: fixtures.titles.filter((o) => o.id !== t.id && (o.tags.some((x) => t.tags.includes(x)) || o.genres.some((x) => t.genres.includes(x)))).slice(0, 12) };
+    const shares = (a: { id: number }[], b: { id: number }[]) => a.some((x) => b.some((y) => y.id === x.id));
+    return { items: fixtures.titles.filter((o) => o.id !== t.id && (shares(o.tags, t.tags) || shares(o.genres, t.genres) || shares(o.categories, t.categories))).slice(0, 12) };
   },
   listIncoming: ({ query }) => page(fixtures.incoming, query),
   classifyIncoming: (c) => {

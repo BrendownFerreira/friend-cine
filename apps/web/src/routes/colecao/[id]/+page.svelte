@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { CollectionDetail } from '@friend-cine/shared';
+  import type { CollectionDetail, CollectionItem } from '@friend-cine/shared';
   import { goto } from '$app/navigation';
   import { onMount, tick } from 'svelte';
   import { ApiClientError, apiCall } from '../../../lib/api';
@@ -24,6 +24,10 @@
 
   const message = (e: unknown) => (e instanceof ApiClientError ? e.message : 'Algo deu errado.');
   const count = (n: number) => `${n} ${n === 1 ? 'título' : 'títulos'}`;
+  // a tela de hoje lista e ordena só os títulos; as coleções filhas ficam no lugar delas entre os itens
+  const titles = $derived(col?.items.flatMap((i) => (i.type === 'title' ? [i.title] : [])) ?? []);
+  const toBody = (items: CollectionItem[]) =>
+    items.map((i) => (i.type === 'title' ? { titleId: i.title.id, role: i.role } : { collectionId: i.collection.id, role: i.role }));
 
   async function load() {
     if (data.id === null) {
@@ -55,7 +59,9 @@
     saving = true;
     nameError = '';
     try {
-      const c = await apiCall('updateCollection', { params: { id: col.id }, body: { name: name.trim() } });
+      // troca só o nome pt-BR; os outros idiomas ficam
+      const c = await apiCall('updateCollection', { params: { id: col.id }, body: { names: { ...col.names, 'pt-BR': name.trim() } } });
+      col.names = c.names;
       col.name = c.name;
       name = c.name;
       notice = 'Nome salvo.';
@@ -72,15 +78,17 @@
   async function move(index: number, by: -1 | 1) {
     const c = col;
     if (!c || busy) return;
-    const ids = c.titles.map((t) => t.id);
+    const ids = titles.map((t) => t.id);
     const id = ids[index] as number;
     ids.splice(index, 1);
     ids.splice(index + by, 0, id);
+    let k = 0;
+    const items = c.items.map((i) => (i.type === 'title' ? c.items.find((x) => x.type === 'title' && x.title.id === ids[k++])! : i));
     busy = true;
     actionError = '';
     try {
-      await apiCall('updateCollection', { params: { id: c.id }, body: { order: ids } });
-      c.titles = ids.map((i) => c.titles.find((t) => t.id === i)!);
+      await apiCall('updateCollection', { params: { id: c.id }, body: { items: toBody(items) } });
+      c.items = items;
       notice = `Posição ${index + by + 1} de ${ids.length}.`;
       busy = false; // os botões só voltam a aceitar foco com busy desligado
       const q = (d: number) => document.querySelector<HTMLElement>(`[data-move="${id}-${d}"]:not(:disabled)`);
@@ -95,16 +103,16 @@
   async function remove(id: number) {
     const c = col;
     if (!c || busy) return;
-    const at = c.titles.findIndex((x) => x.id === id);
-    const t = c.titles[at];
+    const at = titles.findIndex((x) => x.id === id);
+    const t = titles[at];
     if (!t) return;
-    const near = c.titles[at + 1] ?? c.titles[at - 1];
+    const near = titles[at + 1] ?? titles[at - 1];
     busy = true;
     actionError = '';
     try {
-      await apiCall('updateTitle', { params: { id }, body: { collections: t.collections.filter((x) => x.id !== c.id).map((x) => ({ id: x.id })) } });
-      c.titles = c.titles.filter((x) => x.id !== id);
-      c.count = c.titles.length;
+      await apiCall('updateTitle', { params: { id }, body: { collections: t.collections.filter((x) => x.id !== c.id).map((x) => ({ id: x.id, role: x.role })) } });
+      c.items = c.items.filter((x) => !(x.type === 'title' && x.title.id === id));
+      c.count = titles.length;
       notice = `${t.name} saiu da coleção.`;
       busy = false;
       await refocus(() => (near ? document.querySelector<HTMLElement>(`[data-remove="${near.id}"]`) : document.getElementById('titulo-colecao')));
@@ -157,25 +165,25 @@
           </div>
           {#if nameError}<p id="nome-erro" class="alert" role="alert">{nameError}</p>{/if}
         </form>
-        <p class="count">{count(col.titles.length)}</p>
+        <p class="count">{count(titles.length)}</p>
         <div class="danger"><Button variant="ghost" onclick={() => (asking = true)} disabled={busy}>Apagar coleção</Button></div>
       </div>
     </header>
 
     {#if actionError}<p class="alert" role="alert">{actionError}</p>{/if}
 
-    {#if col.titles.length === 0}
+    {#if titles.length === 0}
       <EmptyState icon="grid" title="Nenhum título nesta coleção." text="Adicione títulos pela tela de edição de cada um." />
     {:else}
       <ol class="list">
-        {#each col.titles as t, i (t.id)}
+        {#each titles as t, i (t.id)}
           <li class="item">
             <span class="pos" aria-hidden="true">{i + 1}</span>
             <span class="thumb">{#if t.posterUrl}<img src={t.posterUrl} alt="" loading="lazy" />{/if}</span>
             <a class="title" href={`/titulo/${t.id}`}>{t.name}{#if t.year}<span class="year">({t.year})</span>{/if}</a>
             <span class="acts">
               <Button variant="ghost" data-move="{t.id}--1" disabled={busy || i === 0} aria-label={`Subir ${t.name}`} onclick={() => move(i, -1)}>Subir</Button>
-              <Button variant="ghost" data-move="{t.id}-1" disabled={busy || i === col.titles.length - 1} aria-label={`Descer ${t.name}`} onclick={() => move(i, 1)}>Descer</Button>
+              <Button variant="ghost" data-move="{t.id}-1" disabled={busy || i === titles.length - 1} aria-label={`Descer ${t.name}`} onclick={() => move(i, 1)}>Descer</Button>
               <Button variant="ghost" data-remove={t.id} disabled={busy} aria-label={`Tirar ${t.name} da coleção`} onclick={() => remove(t.id)}>Tirar da coleção</Button>
             </span>
           </li>

@@ -47,7 +47,7 @@
     try {
       const t = await apiCall('getTitle', { params: { id } });
       const movie = t.playables.find((p) => p.episodeId === null);
-      const s = !movie && (t.kind === 'series' || t.kind === 'anime') ? (await apiCall('listSeasons', { params: { id }, query: { pageSize: 100 } })).items : [];
+      const s = !movie && t.kind === 'series' ? (await apiCall('listSeasons', { params: { id }, query: { pageSize: 100 } })).items : [];
       if (mine !== seq) return;
       title = t;
       seasons = [...s].sort((a, b) => a.number - b.number);
