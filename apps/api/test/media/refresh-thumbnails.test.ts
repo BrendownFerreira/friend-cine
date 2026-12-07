@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { ACTOR_HEADER, encodeActor } from '@friend-cine/shared';
 import { afterEach, expect, it } from 'vitest';
@@ -22,7 +22,7 @@ async function analyzed() {
   const ids = await seed(t.db, file);
   await t.media.sourceAdded(ids.sourceId);
   await drain(t.db, t.media.queue);
-  return { t, ...ids };
+  return { t, file, ...ids };
 }
 
 it('enfileira thumbnails e preview com PRIORITY.manual e grava atividade source/update', async () => {
@@ -45,6 +45,19 @@ it('de novo com os jobs na fila: 409', async () => {
   expect(again.statusCode).toBe(409);
   expect(again.json().error.message).toBe('Miniaturas e prévia já estão na fila');
   await drain(t.db, t.media.queue);
+}, TIMEOUT);
+
+it('render que falha não deixa pasta nem arquivo com carimbo', async () => {
+  const { t, file, sourceId, playableId } = await analyzed();
+  const dir = path.join(t.dir, 'data', 'media', String(playableId), String(sourceId));
+  const before = readdirSync(dir).sort();
+  rmSync(file); // o FFmpeg das miniaturas e da prévia falha sem a entrada
+  await new Promise((r) => setTimeout(r, 5));
+  expect((await refresh(t, sourceId)).statusCode).toBe(200);
+  await drain(t.db, t.media.queue);
+  const jobs = await t.db.job.findMany({ where: { kind: { in: ['thumbnails', 'preview'] }, targetId: sourceId }, orderBy: { id: 'desc' }, take: 2 });
+  expect(jobs.map((j) => j.state)).toEqual(['failed', 'failed']);
+  expect(readdirSync(dir).sort()).toEqual(before);
 }, TIMEOUT);
 
 it('fonte sem análise: 409', async () => {

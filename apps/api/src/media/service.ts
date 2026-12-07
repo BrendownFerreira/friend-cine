@@ -659,12 +659,14 @@ export class MediaService {
         const video = this.videoInfo(src);
         const duration = src.duration ?? 1;
         const rel = `${src.playableId}/${src.id}/thumbs-${stamp}`;
-        const dir = this.fresh(rel);
-        await runFfmpeg(planThumbs(this.input(src), dir, video), { signal: ctx.signal, onSpawn: ctx.setPid });
-        writeFileSync(path.join(dir, 'thumbs.vtt'), thumbsVtt(duration, video));
         const poster = `${src.playableId}/${src.id}/poster-${stamp}.jpg`;
-        await runFfmpeg(planPoster(this.input(src), this.abs(poster), video, duration), { signal: ctx.signal, onSpawn: ctx.setPid });
-        await this.db.source.updateMany({ where: { id: src.id }, data: { thumbsVttPath: `${rel}/thumbs.vtt`, posterPath: poster, updatedAt: now() } });
+        await this.discardOnError([rel, poster], async () => {
+          const dir = this.fresh(rel);
+          await runFfmpeg(planThumbs(this.input(src), dir, video), { signal: ctx.signal, onSpawn: ctx.setPid });
+          writeFileSync(path.join(dir, 'thumbs.vtt'), thumbsVtt(duration, video));
+          await runFfmpeg(planPoster(this.input(src), this.abs(poster), video, duration), { signal: ctx.signal, onSpawn: ctx.setPid });
+          await this.db.source.updateMany({ where: { id: src.id }, data: { thumbsVttPath: `${rel}/thumbs.vtt`, posterPath: poster, updatedAt: now() } });
+        });
         if (src.thumbsVttPath) this.removeOld(path.posix.dirname(src.thumbsVttPath), rel);
         if (src.posterPath) this.removeOld(src.posterPath, poster);
       },
@@ -680,9 +682,11 @@ export class MediaService {
         mkdirSync(path.dirname(this.abs(rel)), { recursive: true });
         const encoder = await this.encoderOrDetect();
         const duration = src.duration ?? 1;
-        await runFfmpeg(planPreview(this.input(src), this.abs(rel), this.videoInfo(src), duration, encoder),
-          this.runOpts(ctx, duration >= 16 ? 12 : Math.min(duration, 12)));
-        await this.db.source.updateMany({ where: { id: src.id }, data: { previewPath: rel, updatedAt: now() } });
+        await this.discardOnError([rel], async () => {
+          await runFfmpeg(planPreview(this.input(src), this.abs(rel), this.videoInfo(src), duration, encoder),
+            this.runOpts(ctx, duration >= 16 ? 12 : Math.min(duration, 12)));
+          await this.db.source.updateMany({ where: { id: src.id }, data: { previewPath: rel, updatedAt: now() } });
+        });
         if (src.previewPath) this.removeOld(src.previewPath, rel);
       },
     };
@@ -739,6 +743,16 @@ export class MediaService {
 
   private remove(rel: string): void {
     rmSync(this.abs(rel), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+
+  /** Render que falha ou é cancelado não deixa os caminhos com carimbo que criou; o erro segue para a fila. */
+  private async discardOnError(rels: string[], render: () => Promise<void>): Promise<void> {
+    try {
+      await render();
+    } catch (err) {
+      for (const rel of rels) this.removeOld(rel, '');
+      throw err;
+    }
   }
 
   /** Apaga a mídia do render anterior; falhar aqui não derruba o job (sobra lixo, não dado perdido). */
