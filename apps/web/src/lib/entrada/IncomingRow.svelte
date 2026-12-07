@@ -1,12 +1,15 @@
 <script lang="ts">
   import type { TitleKind } from '@friend-cine/shared';
   import { ApiClientError, apiCall } from '../api';
+  import { genreLabel, genreOptions } from '../catalogo/genre-tree';
   import Button from '../ui/Button.svelte';
+  import ChipInput from '../ui/ChipInput.svelte';
   import Spinner from '../ui/Spinner.svelte';
-  import { hasEpisode, type Row } from './incoming-view';
+  import { existingOf, hasEpisode, type Catalog, type ExistingTitle, type Row } from './incoming-view';
+  import { withSuggestion } from './suggest';
 
-  type Props = { row: Row; disabled: boolean };
-  let { row = $bindable(), disabled }: Props = $props();
+  type Props = { row: Row; catalog: Catalog | null; disabled: boolean };
+  let { row = $bindable(), catalog, disabled }: Props = $props();
 
   const uid = $props.id();
   const kinds: { value: TitleKind; label: string }[] = [
@@ -17,7 +20,7 @@
   const kindLabel = (k: TitleKind | null) => kinds.find((o) => o.value === k)?.label ?? '';
 
   let q = $state('');
-  let results = $state<{ id: number; name: string; year: number | null; kind: TitleKind }[]>([]);
+  let results = $state<(ExistingTitle & { year: number | null })[]>([]);
   let searched = $state(false);
   let searching = $state(false);
   let searchError = $state('');
@@ -30,7 +33,7 @@
     searchError = '';
     try {
       const page = await apiCall('listTitles', { query: { q: term, pageSize: 8 } });
-      results = page.items.map((t) => ({ id: t.id, name: t.name, year: t.year, kind: t.kind }));
+      results = page.items;
       searched = true;
     } catch (e) {
       searchError = e instanceof ApiClientError ? e.message : 'A busca falhou.';
@@ -46,10 +49,26 @@
     }
   }
   function choose(t: (typeof results)[number]) {
-    row.titleId = t.id;
-    row.titleKind = t.kind;
-    row.title = t.name;
+    Object.assign(row, existingOf(t), { title: t.name });
   }
+  // o TMDB sugere ao marcar "Usar dados do TMDB"; o que o dono já tirou ou pôs não some, só o que faltava entra
+  let suggesting = $state(false);
+  async function toggleTmdb() {
+    if (!row.useTmdb) return;
+    suggesting = true;
+    const { kind, categories, genres } = await withSuggestion($state.snapshot(row));
+    Object.assign(row, { kind, categories, genres });
+    suggesting = false;
+  }
+
+  // ChipInput trabalha com rótulos; a linha guarda ids
+  const catLabels = $derived(new Map((catalog?.categories ?? []).map((c) => [c.id, c.name])));
+  const genLabels = $derived(new Map((catalog?.genres ?? []).map((g) => [g.id, genreLabel(g, catalog!.genres)])));
+  const catOptions = $derived((catalog?.categories ?? []).map((c) => ({ label: c.name })));
+  const genOptions = $derived(catalog ? genreOptions(catalog.genres, row.categories).map((g) => ({ label: genLabels.get(g.id)! })) : []);
+  const idsOf = (labels: string[], names: Map<number, string>) => labels.flatMap((l) => [...names].find(([, n]) => n === l)?.[0] ?? []);
+  const labelsOf = (ids: number[], names: Map<number, string>) => ids.flatMap((id) => names.get(id) ?? []);
+  const readOnly = $derived({ cats: labelsOf(row.titleCategories, catLabels), gens: labelsOf(row.titleGenres, genLabels) });
   const chosenName = $derived(row.titleId === null ? '' : (results.find((r) => r.id === row.titleId)?.name ?? row.title));
 </script>
 
@@ -87,7 +106,7 @@
           <input id="{uid}-y" bind:value={row.year} inputmode="numeric" maxlength="4" autocomplete="off" />
         </div>
         <div class="field kind-f">
-          <span class="lbl" id="{uid}-k">Tipo</span>
+          <span class="lbl" id="{uid}-k">Formato</span>
           <div class="kinds" role="group" aria-labelledby="{uid}-k">
             {#each kinds as k (k.value)}
               <button type="button" aria-pressed={row.kind === k.value} onclick={() => (row.kind = k.value)}>{k.label}</button>
@@ -97,9 +116,23 @@
       </div>
       {#if row.tmdb}
         <label class="tmdb">
-          <input type="checkbox" bind:checked={row.useTmdb} />
+          <input type="checkbox" bind:checked={row.useTmdb} onchange={toggleTmdb} />
           <span>Usar dados do TMDB: {row.tmdb.name}{row.tmdb.year ? ` (${row.tmdb.year})` : ''}</span>
+          {#if suggesting}<Spinner size={16} />{/if}
         </label>
+      {/if}
+      {#if catalog}
+        <div class="field">
+          <ChipInput id="{uid}-cat" label="Categorias" bind:values={() => labelsOf(row.categories, catLabels), (v) => (row.categories = idsOf(v, catLabels))} suggestions={catOptions} allowCreate={false} describedby="{uid}-cg-h" />
+        </div>
+        <div class="field">
+          <ChipInput id="{uid}-gen" label="Gêneros" bind:values={() => labelsOf(row.genres, genLabels), (v) => (row.genres = idsOf(v, genLabels))} suggestions={genOptions} allowCreate={false} describedby="{uid}-cg-h" />
+        </div>
+        <p id="{uid}-cg-h" class="hint">
+          {row.useTmdb && row.tmdb ? 'Sugeridos pelo TMDB. Tire o que não serve antes de classificar.' : 'Opcionais. Dá para ajustar depois, em Editar.'}
+        </p>
+      {:else}
+        <p class="msg">Não foi possível carregar categorias e gêneros. O arquivo ainda pode ser classificado.</p>
       {/if}
     {:else}
       <div class="field">
@@ -110,7 +143,22 @@
         </div>
       </div>
       {#if searchError}<p class="msg bad" role="alert">{searchError}</p>{/if}
-      {#if row.titleId !== null}<p class="picked" role="status">Título escolhido: <strong>{chosenName}</strong></p>{/if}
+      {#if row.titleId !== null}
+        <div class="picked" role="status">
+          <p>Título escolhido: <strong>{chosenName}</strong></p>
+          <dl class="was">
+            <div><dt>Formato</dt><dd>{kindLabel(row.titleKind)}</dd></div>
+            <div>
+              <dt>Categorias</dt>
+              <dd>{#each readOnly.cats as c (c)}<span class="tag">{c}</span>{:else}<span class="none">Nenhuma</span>{/each}</dd>
+            </div>
+            <div>
+              <dt>Gêneros</dt>
+              <dd>{#each readOnly.gens as g (g)}<span class="tag">{g}</span>{:else}<span class="none">Nenhum</span>{/each}</dd>
+            </div>
+          </dl>
+        </div>
+      {/if}
       {#if searched && !searching}
         {#if results.length}
           <ul class="results" aria-label="Resultados da busca">
@@ -281,8 +329,55 @@
     color: var(--muted);
     font-size: 0.9375rem;
   }
+  .hint {
+    margin-top: -6px;
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  .fields :global(.chips > label) {
+    font-size: 0.9375rem;
+  }
   .picked {
+    display: grid;
+    gap: 10px;
+  }
+  .picked > p {
     color: var(--ok);
+  }
+  /* classificação do título existente: só leitura, por isso sem borda de controle */
+  .was {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 12px 14px;
+    border-radius: var(--radius);
+    background: var(--raised);
+  }
+  .was > div {
+    display: grid;
+    gap: 4px 12px;
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+    align-items: baseline;
+  }
+  .was dt {
+    color: var(--muted);
+    font-size: 0.9375rem;
+  }
+  .was dd {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0;
+  }
+  .tag {
+    padding: 2px 10px;
+    border: 1px solid var(--line);
+    border-radius: 99px;
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
+  .none {
+    color: var(--muted);
   }
   .results {
     display: grid;

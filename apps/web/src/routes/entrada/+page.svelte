@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Category, Genre } from '@friend-cine/shared';
   import { onMount, tick } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { ApiClientError, apiCall } from '../../lib/api';
@@ -7,12 +8,15 @@
   import DropZone from '../../lib/entrada/DropZone.svelte';
   import IncomingList from '../../lib/entrada/IncomingList.svelte';
   import { matchExisting, mergeRows, smoothSpeed, toClassify, validateRow, type Row, type UploadItem } from '../../lib/entrada/incoming-view';
+  import { withSuggestion } from '../../lib/entrada/suggest';
   import UploadList from '../../lib/entrada/UploadList.svelte';
   import EmptyState from '../../lib/ui/EmptyState.svelte';
   import ErrorState from '../../lib/ui/ErrorState.svelte';
   import Skeleton from '../../lib/ui/Skeleton.svelte';
 
   let rows = $state<Row[]>([]);
+  // só para escolher e mostrar nomes; se falhar, a linha segue classificável sem categorias e gêneros
+  let catalog = $state<{ categories: Category[]; genres: Genre[] } | null>(null);
   let loading = $state(true);
   let loadError = $state('');
   let working = $state(false);
@@ -30,16 +34,21 @@
       const page = await apiCall('listIncoming', { query: { pageSize: 200 } });
       const known = new Set(rows.map((r) => r.id));
       rows = mergeRows(rows, page.items);
-      // só as linhas novas procuram título igual; a busca que falha deixa a sugestão como está
+      // só as linhas novas procuram título igual e pedem a sugestão do TMDB; a busca que falha deixa a linha como está
       rows = await Promise.all(
         rows.map(async (r) => {
-          if (known.has(r.id) || !r.title.trim()) return r;
-          try {
-            const { items } = await apiCall('listTitles', { query: { q: r.title, pageSize: 8 } });
-            return matchExisting(r, items);
-          } catch {
-            return r;
+          if (known.has(r.id)) return r;
+          let row = r;
+          if (r.title.trim()) {
+            try {
+              const { items } = await apiCall('listTitles', { query: { q: r.title, pageSize: 8 } });
+              row = matchExisting(r, items);
+            } catch {
+              /* segue como título novo */
+            }
           }
+          // também as que já apontam para um título existente: se o dono trocar para "Título novo", a sugestão já está lá
+          return row.useTmdb ? withSuggestion(row) : row;
         }),
       );
       loadError = '';
@@ -49,7 +58,16 @@
       loading = false;
     }
   }
+  async function loadCatalog() {
+    try {
+      const [c, g] = await Promise.all([apiCall('listCategories', {}), apiCall('listGenres', { query: {} })]);
+      catalog = { categories: c.items, genres: g.items };
+    } catch {
+      catalog = null;
+    }
+  }
   onMount(() => {
+    void loadCatalog();
     void load();
     return () => handles.forEach((h) => h.stop?.cancel()); // o tus retoma depois; sair da tela só interrompe
   });
@@ -199,7 +217,7 @@
         <EmptyState icon="inbox" title="Nada esperando classificação." text="Arraste arquivos aqui." />
       {:else}
         {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
-        <IncomingList bind:rows {working} onconfirm={confirmSelected} ondiscard={() => (asking = true)} />
+        <IncomingList bind:rows {catalog} {working}onconfirm={confirmSelected} ondiscard={() => (asking = true)} />
       {/if}
     </section>
   </div>

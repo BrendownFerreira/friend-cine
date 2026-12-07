@@ -1,6 +1,9 @@
-import type { IncomingFileSchema, TitleKind, TmdbKind } from '@friend-cine/shared';
+import type { Category, Genre, IncomingFileSchema, TitleKind, TmdbKind } from '@friend-cine/shared';
 import type { z } from 'zod';
 import { formatBytes } from '../ui/format';
+
+/** Categorias e gêneros do catálogo, para escolher e para dar nome aos ids da linha. */
+export type Catalog = { categories: Category[]; genres: Genre[] };
 
 export type IncomingFile = z.infer<typeof IncomingFileSchema>;
 
@@ -9,8 +12,11 @@ export type Row = {
   id: number;
   filename: string;
   sizeLabel: string;
-  /** tipo sugerido, editável quando o título é novo */
+  /** formato sugerido, editável quando o título é novo */
   kind: TitleKind;
+  /** ids de Category e Genre do título novo; o TMDB sugere e o dono tira o que não serve */
+  categories: number[];
+  genres: number[];
   mode: 'new' | 'existing';
   title: string;
   year: string;
@@ -20,6 +26,9 @@ export type Row = {
   useTmdb: boolean;
   titleId: number | null;
   titleKind: TitleKind | null;
+  /** classificação do título existente escolhido, só para leitura */
+  titleCategories: number[];
+  titleGenres: number[];
   selected: boolean;
   status: 'idle' | 'busy' | 'error';
   message: string;
@@ -27,7 +36,7 @@ export type Row = {
 
 export type ClassifyBody = {
   titleId?: number;
-  newTitle?: { kind: TitleKind; name: string; year: number | null; tmdbId?: number; tmdbKind?: TmdbKind; posterPath?: string | null };
+  newTitle?: { kind: TitleKind; name: string; year: number | null; categories: number[]; genres: number[]; tmdbId?: number; tmdbKind?: TmdbKind; posterPath?: string | null };
   seasonNumber?: number | null;
   episodeNumber?: number | null;
 };
@@ -43,6 +52,8 @@ export function toRow(f: IncomingFile): Row {
     filename: baseName(f.filename),
     sizeLabel: formatBytes(f.size),
     kind: f.suggestedKind,
+    categories: [],
+    genres: [],
     mode: 'new',
     title: s.title,
     year: text(s.year),
@@ -52,6 +63,8 @@ export function toRow(f: IncomingFile): Row {
     useTmdb: s.tmdb !== null,
     titleId: null,
     titleKind: null,
+    titleCategories: [],
+    titleGenres: [],
     selected: false,
     status: 'idle',
     message: '',
@@ -61,9 +74,29 @@ export function toRow(f: IncomingFile): Row {
 const norm = (v: string) => v.replace(/\([^)]*\)/g, '').normalize('NFD').replace(/\p{M}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 /** Se algum título do acervo tem o mesmo nome da sugestão (sem acento, caixa nem observação entre parênteses, como o ano), a linha já vem apontando para ele. */
-export function matchExisting(row: Row, titles: { id: number; name: string; kind: TitleKind }[]): Row {
+export function matchExisting(row: Row, titles: ExistingTitle[]): Row {
   const hit = titles.find((t) => norm(t.name) === norm(row.title));
-  return hit ? { ...row, mode: 'existing', titleId: hit.id, titleKind: hit.kind, title: hit.name } : row;
+  return hit ? { ...row, mode: 'existing', ...existingOf(hit), title: hit.name } : row;
+}
+
+export type ExistingTitle = { id: number; name: string; kind: TitleKind; categories: { id: number }[]; genres: { id: number }[] };
+/** Os campos da linha que descrevem o título existente escolhido. */
+export const existingOf = (t: ExistingTitle) => ({
+  titleId: t.id,
+  titleKind: t.kind,
+  titleCategories: t.categories.map((c) => c.id),
+  titleGenres: t.genres.map((g) => g.id),
+});
+
+/** O que o TMDB sugere entra na linha: o formato dele e as categorias e gêneros que faltavam. O dono tira o que não serve antes de classificar. */
+export function applyTmdb(row: Row, d: { tmdbKind: TmdbKind; suggested: { categoryIds: number[]; genreIds: number[] } }): Row {
+  const add = (have: number[], more: number[]) => [...have, ...more.filter((id) => !have.includes(id))];
+  return {
+    ...row,
+    kind: d.tmdbKind === 'tv' ? 'series' : 'movie',
+    categories: add(row.categories, d.suggested.categoryIds),
+    genres: add(row.genres, d.suggested.genreIds),
+  };
 }
 
 /** Recarga depois de um envio: linhas conhecidas mantêm a edição, novas entram, as que sumiram saem. */
@@ -98,6 +131,8 @@ export function toClassify(r: Row): ClassifyBody {
             kind: r.kind,
             name: r.title.trim(),
             year: number(r.year),
+            categories: r.categories,
+            genres: r.genres,
             ...(r.useTmdb && r.tmdb ? { tmdbId: r.tmdb.tmdbId, tmdbKind: r.tmdb.tmdbKind, posterPath: r.tmdb.posterPath } : {}),
           },
         };
