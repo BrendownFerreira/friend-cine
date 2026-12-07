@@ -9,7 +9,7 @@ import { AppError } from '../errors.js';
 import { orConflict } from './conflict.js';
 import { returnSourceToIncoming } from './incoming-store.js';
 import type { Source } from '../generated/mysql/client.js';
-import { toPlayable, toTitle, TITLE_INCLUDE, type Tx } from './mappers.js';
+import { lockPlayable, toPlayable, toTitle, TITLE_INCLUDE, type Tx } from './mappers.js';
 import type { CatalogContext } from './plugin.js';
 import { resolveInside } from './paths.js';
 import { dropOrphanTags } from './tags.js';
@@ -150,10 +150,15 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
     const owner = await db.playable.findUnique({ where: { id: row.playableId }, select: { titleId: true } });
     if (!owner) throw notFound('Fonte');
     await hooks.beforeDeleteMedia?.({ playableIds: [], sourceIds: [row.id] });
+    let subFiles: string[] = [];
     await orConflict('Já existe um arquivo com esse caminho na entrada', () => db.$transaction(async (tx) => {
       // outro pedido pode ter apagado a fonte durante o gancho (o gatilho sources_before_delete desliga as versões dela);
       // trava o título antes (como os outros apagar) e confere o path para não apagar uma fonte nova
       if ((await tx.title.updateMany({ where: { id: owner.titleId }, data: { updatedAt: new Date() } })).count === 0) throw notFound('Fonte');
+      // o envio de legenda trava o playable: depois dele, a lista das enviadas não muda mais
+      await lockPlayable(tx, row.playableId);
+      subFiles = (await tx.subtitleTrack.findMany({ where: { sourceId: row.id, streamIndex: null, vttPath: { not: null } }, select: { vttPath: true } }))
+        .flatMap((s) => [s.vttPath!, s.vttPath!.replace(/.vtt$/, '.m3u8')]);
       if ((await tx.source.deleteMany({ where: { id: row.id, path: row.path } })).count === 0) throw notFound('Fonte');
       await giveBack(tx, req, row);
       await recordActivity(tx, {
@@ -161,7 +166,7 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
         summary: `Fonte ${row.slot} apagada (arquivo devolvido à entrada)`,
       });
     }));
-    await removeFiles(req, [`${row.playableId}/${row.id}`], [row], false);
+    await removeFiles(req, [`${row.playableId}/${row.id}`, ...subFiles], [row], false);
     return { ok: true as const };
   });
 }
