@@ -125,6 +125,19 @@
     armed = k.tmdbId; // depois do foco: o blur do campo desarma
   }
 
+  function addAllKeywords() {
+    const list = pendingKeywords.filter((k) => kwText(k).length <= GENRE_MAX);
+    // palavra-chave já escrita no campo por um clique entra pela lista; o texto sai para não virar tag repetida
+    if (tagInput && list.some((k) => sameChip(kwText(k), tagInput!.value))) {
+      tagInput.value = '';
+      tagInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    for (const k of list) tagIds.push({ name: kwText(k), id: k.tmdbId });
+    f.tags = [...f.tags, ...list.map(kwText)];
+    armed = null;
+    tagInput?.focus(); // o botão some junto com a lista
+  }
+
   async function fill(d: TmdbDetails) {
     f.name = d.name;
     f.originalName = d.originalName ?? '';
@@ -262,6 +275,9 @@
             <!-- mousedown sem tirar o foco do campo: trocar de palavra-chave não confirma a anterior -->
             <button type="button" onmousedown={(e) => e.preventDefault()} onclick={() => pickKeyword(k)}>{k.tagName ?? k.name}</button>
           {/each}
+          {#if pendingKeywords.length > 1}
+            <button type="button" class="kw-all" data-kw-all onmousedown={(e) => e.preventDefault()} onclick={addAllKeywords}>Adicionar todas</button>
+          {/if}
         </div>
       {/if}
     </div>
@@ -381,6 +397,10 @@
   .kw button:hover {
     color: var(--text);
     border-color: var(--muted);
+  }
+  .kw .kw-all {
+    border-style: solid;
+    color: var(--text);
   }
   .err {
     color: var(--bad);
