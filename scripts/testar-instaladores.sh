@@ -162,6 +162,7 @@ s="$(export FCINE_INIT=systemd; rodar "$temp/apt-get:$temp/pronto" scripts/frien
 espera "$s" "[simulação] sudo systemctl stop friend-cine"
 s="$(export FCINE_INIT=systemd; rodar "$temp/apt-get:$temp/pronto" scripts/friend-cine.sh update)"
 espera "$s" "[simulação] git pull --ff-only"
+espera "$s" "[simulação] node --disable-warning=ExperimentalWarning scripts/copiar-banco.mjs"
 espera "$s" "[simulação] npm ci"
 espera "$s" "[simulação] npm run build"
 espera "$s" "systemctl restart friend-cine"

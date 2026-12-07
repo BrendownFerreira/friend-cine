@@ -20,14 +20,14 @@
 - **Banco**: o esquema é `apps/api/prisma/schema.prisma` (escrito para MySQL). Depois de editá-lo, rode `npm run db:gerar` (deriva o
   esquema do SQLite) e crie a migração para **os dois** bancos. A do MySQL: `npm run db:migracao -- <nome>` escreve
   `prisma/mysql/migrations/<número>_<nome>/migration.sql` com `prisma migrate diff`; nenhum banco do app é alterado, só o
-  `DB_SHADOW_NAME` (rascunho, que o Prisma esvazia). A do SQLite: `prisma migrate diff --from-migrations prisma/sqlite/migrations
+  `DB_TEST_SHADOW_NAME` (rascunho, que o Prisma esvazia). A do SQLite: `prisma migrate diff --from-migrations prisma/sqlite/migrations
   --to-schema prisma/sqlite/schema.prisma --script --config prisma.sqlite.config.ts` (dentro de `apps/api`), salvo numa pasta nova com o
   mesmo nome. Não use `prisma migrate dev` contra o banco do `.env`: ele aplica as migrações pendentes nesse banco antes de criar a nova.
   Migração já publicada não se edita. As regras escritas à mão (colunas geradas, índices únicos parciais e collations binárias) o
   Prisma não conhece: o arquivo gerado do MySQL traz, mesmo quando você não mexeu nelas, linhas que as desfazem (`DROP` das
   colunas geradas e dos índices únicos parciais, `MODIFY ... JSON`, chaves estrangeiras apagadas e recriadas). Apague do
   `migration.sql` tudo que não é a sua mudança (sem mudança no esquema ele fica vazio) e confira que os CHECKs e gatilhos continuam.
-  `npm run test:mysql` roda a suíte da API no MariaDB (exige `DB_TEST_NAME`, `DB_TEST_HOST` e `DB_TEST_USER`: um MariaDB local, com `DB_TEST_PORT` (padrão 3306) e `DB_TEST_PASSWORD` opcionais, sem herdar nada das `DB_*`; recusa o servidor da produção). `db:ensaio`, `db:trazer` e `db:migracao` seguem a mesma regra, e o `DB_SHADOW_NAME` fica no servidor de teste.
+  `npm run test:mysql` roda a suíte da API no MariaDB (exige `DB_TEST_NAME`, `DB_TEST_HOST` e `DB_TEST_USER`: um MariaDB local, com `DB_TEST_PORT` (padrão 3306) e `DB_TEST_PASSWORD` opcionais, sem herdar nada das `DB_*`; recusa o servidor da produção). `db:ensaio`, `db:trazer` e `db:migracao` seguem a mesma regra, e o `DB_TEST_SHADOW_NAME` fica no servidor de teste.
 - **Commits**: mensagens no formato `tipo(escopo): descrição` (`feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `style`).
 
 ## Onde está o quê

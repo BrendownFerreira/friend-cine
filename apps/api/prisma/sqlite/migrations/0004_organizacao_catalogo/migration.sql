@@ -233,10 +233,11 @@ UPDATE incoming_files SET suggested_kind = 'series' WHERE suggested_kind = 'anim
 
 -- (4) Cada nome antigo de gênero → gênero(s) do catálogo (ordem: a de um nome duplo, "Action & Adventure" = Ação, Aventura)
 CREATE TABLE "_genero_antigo" ("name" TEXT NOT NULL, "genre_id" INTEGER NOT NULL, "ordem" INTEGER NOT NULL, "novo" INTEGER NOT NULL DEFAULT 0);
--- nome da semente: igual a um nome pt-BR ou en, ou com LOWER igual ao dobrado de um deles
+-- nome da semente: igual a um nome pt-BR ou en, igual sem caixa ("Ficção Científica"; o LOWER do SQLite só baixa ASCII),
+-- ou com LOWER igual ao dobrado de um deles
 INSERT INTO _genero_antigo (name, genre_id, ordem)
     SELECT DISTINCT v.name, gn.genre_id, 0 FROM (SELECT DISTINCT name FROM title_genres) v
-    JOIN genre_names gn ON gn.name = v.name OR gn.name_fold = LOWER(v.name)
+    JOIN genre_names gn ON gn.name = v.name OR LOWER(gn.name) = LOWER(v.name) OR gn.name_fold = LOWER(v.name)
     WHERE v.name NOT IN (SELECT name FROM _nome_antigo);
 INSERT INTO _genero_antigo (name, genre_id, ordem)
     SELECT name, genre_id, ordem FROM _nome_antigo WHERE genre_id IS NOT NULL AND name IN (SELECT name FROM title_genres);

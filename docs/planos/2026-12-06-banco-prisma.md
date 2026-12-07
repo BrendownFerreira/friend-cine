@@ -76,7 +76,7 @@ Teste nomeado (Task 1): `config: erro de configuração do MySQL não mostra a s
     escolhe cliente e adaptador por `config.DB_DRIVER` e conecta.
   - `migrar(config: Config): Promise<void>`: roda `prisma migrate deploy` com o config do driver, URL só no env do filho.
   - `Config` ganha `DB_DRIVER: 'mysql' | 'sqlite'` (padrão `sqlite`), `DB_HOST`, `DB_PORT` (padrão 3306), `DB_USER`,
-    `DB_PASSWORD`, `DB_NAME`, `DB_FILE` (padrão `DATA_DIR/fcine.db`), `DB_SHADOW_NAME`, `DB_TEST_NAME` (opcionais).
+    `DB_PASSWORD`, `DB_NAME`, `DB_FILE` (padrão `DATA_DIR/fcine.db`), `DB_TEST_SHADOW_NAME`, `DB_TEST_NAME` (opcionais).
   - Testes: `testDb(): Promise<Db>` (cópia do SQLite modelo migrado no setup global; com `TEST_DB_DRIVER=mysql`,
     o banco `DB_TEST_NAME` com as tabelas esvaziadas).
 

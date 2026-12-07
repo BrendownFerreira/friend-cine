@@ -150,6 +150,14 @@ describe(`migração 0004 (${MYSQL ? 'MySQL' : 'SQLite'})`, () => {
     expect(await banco.all('SELECT tag_id AS t, lang, name FROM tag_names')).toEqual([{ t: 1, lang: 'pt-BR', name: 'Dystopia' }]);
   });
 
+  it('nome antigo que só difere da semente na caixa cai no gênero da semente', async () => {
+    await gravarHoje([['Ficção Científica']]);
+    await banco.exec(sql('0004_organizacao_catalogo'));
+    expect(await generosDo(1)).toEqual([{ slug: 'ficcao-cientifica', name: 'Ficção científica' }]);
+    // filtro em JS: no MariaDB a colação de genre_names.name não distingue a caixa
+    expect((await banco.all<{ name: string }>('SELECT name FROM genre_names')).filter((r) => r.name === 'Ficção Científica')).toEqual([]);
+  });
+
   it('documentário antigo vira categoria', async () => {
     await gravarHoje([['Drama'], ['Documentário', 'Kids', 'TV Movie']]);
     await banco.exec(sql('0004_organizacao_catalogo'));

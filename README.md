@@ -65,6 +65,8 @@ scripts/friend-cine.sh executar             # or run in the terminal instead (Ct
 
 Once installed as a service: `scripts/friend-cine.sh start | stop | restart | status`, and `scripts/friend-cine.sh update` pulls the new version from GitHub, rebuilds and restarts it. Every command accepts `--dry-run`.
 
+Before reinstalling, `update` backs up the database to `DATA_DIR/backups/fcine-YYYYMMDD-HHMMSS.sql` (MariaDB/MySQL, with `mariadb-dump --single-transaction`, or `mysqldump` when `mariadb-dump` is missing; the password goes through the `MYSQL_PWD` environment variable, never on the command line or in the log) or `.db` (SQLite, a consistent copy of the open file). If the backup fails, the update stops before `npm ci`, the build and the restart; fix the cause and run `update` again. With MariaDB the machine needs the client tools (Alpine: `apk add mariadb-client`). Old backups are not deleted.
+
 The service type follows what the machine uses (systemd on Debian, Ubuntu, Fedora, Rocky and Arch; OpenRC on Alpine; launchd on macOS), and distros, package managers and Alpine specifics are in [docs/instalacao.md](docs/instalacao.md).
 
 The terminal prints the addresses, for example `http://localhost:4000` and `http://192.168.0.10:4000`. People on the same network open the second one. For friends outside your network, expose the port the way you prefer (reverse proxy, VPN or tunnel); Friend Cine only listens on one port and never touches your firewall or router. Rooms can have a numeric password. Wrong-password attempts are counted per address. Behind a Cloudflare tunnel, set `TRUST_CF_CONNECTING_IP=true` so each visitor counts separately (the `CF-Connecting-IP` header is then trusted from loopback or private addresses only); leave it off behind any other proxy, or visitors could forge the header.
@@ -93,7 +95,7 @@ The installer creates `.env` from `.env.example`:
 | `DB_USER`        | empty               | Database user (required with `mysql`)                                          |
 | `DB_PASSWORD`    | empty               | Database password; never printed in logs or errors                             |
 | `DB_NAME`        | empty               | Database name (required with `mysql`)                                          |
-| `DB_SHADOW_NAME` | empty               | Development only: scratch database for `npm run db:migracao`, on the test server |
+| `DB_TEST_SHADOW_NAME` | empty               | Development only: scratch database for `npm run db:migracao`, on the test server |
 | `DB_TEST_NAME`   | empty               | Development only: database used by `npm run test:mysql` (emptied by the tests) |
 | `DB_TEST_HOST`   | empty               | Development only: the local MariaDB of the tests; required by `test:mysql`, `db:ensaio`, `db:trazer` and `db:migracao`, which refuse the production server |
 | `DB_TEST_PORT`   | `3306`              | Development only: port of the test server (never taken from `DB_PORT`)         |
@@ -159,7 +161,7 @@ npm -w @friend-cine/web run mock:media   # once; generates test media (needs ffm
 npm -w @friend-cine/web run dev:mock
 ```
 
-With `DB_TEST_NAME` set, `npm run test:mysql` runs the API test suite against MariaDB. It needs a separate MariaDB for the tests: `DB_TEST_HOST`, `DB_TEST_USER` (and optionally `DB_TEST_PORT`, `DB_TEST_PASSWORD`), with `DB_TEST_NAME` and `DB_SHADOW_NAME` created on that server. Nothing is inherited from the `DB_*` keys, and `test:mysql`, `db:ensaio`, `db:trazer` and `db:migracao` refuse to run without `DB_TEST_HOST` or when it points at the production host and port. `npm run db:ensaio` reads the production database through `DB_*` in a READ ONLY session (the read-only guarantee and the separation of the two connections hold only with a separate test server) and clones it into `DB_TEST_NAME` on the test server; `npm run db:trazer` copies a test-server database into the local SQLite.
+With `DB_TEST_NAME` set, `npm run test:mysql` runs the API test suite against MariaDB. It needs a separate MariaDB for the tests: `DB_TEST_HOST`, `DB_TEST_USER` (and optionally `DB_TEST_PORT`, `DB_TEST_PASSWORD`), with `DB_TEST_NAME` and `DB_TEST_SHADOW_NAME` created on that server. Nothing is inherited from the `DB_*` keys, and `test:mysql`, `db:ensaio`, `db:trazer` and `db:migracao` refuse to run without `DB_TEST_HOST` or when it points at the production host and port. `npm run db:ensaio` reads the production database through `DB_*` in a READ ONLY session (the read-only guarantee and the separation of the two connections hold only with a separate test server) and clones it into `DB_TEST_NAME` on the test server; `npm run db:trazer` copies a test-server database into the local SQLite.
 
 The refusal of the production server compares the *text* of the host and port (case-insensitive): `localhost` and `127.0.0.1`, or an IP and a host name, count as different servers, so check by hand that `DB_TEST_HOST` is not the production machine under another name.
 

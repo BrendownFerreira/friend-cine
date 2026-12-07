@@ -29,6 +29,9 @@ if [ "$DEPOIS" = 0 ]; then
   if [ "$SIMULAR" = 0 ]; then exec sh scripts/unix/atualizar.sh --depois-do-pull; fi
 fi
 
+echo "=== Copiando o banco (DATA_DIR/backups) ==="
+rodar node --disable-warning=ExperimentalWarning scripts/copiar-banco.mjs \
+  || erro "A cópia do banco falhou (mensagem acima): o update parou antes de reinstalar, montar e reiniciar. Resolva e rode scripts/friend-cine.sh update de novo."
 echo "=== Atualizando dependências ==="
 rodar npm ci
 echo "=== Montando o aplicativo ==="

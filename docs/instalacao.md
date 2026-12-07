@@ -17,10 +17,10 @@ scripts/friend-cine.sh remover-servico
 | `instalar`        | Instala o que faltar (Node 24+, FFmpeg), cria o `.env`, roda `npm ci` e a montagem. Com `--servico`, registra o serviço também. |
 | `executar`        | Roda no terminal, sem serviço. Ctrl+C encerra.                                                                                  |
 | `start`/`stop`/`restart`/`status` | Controlam o serviço.                                                                                    |
-| `update`          | `git pull --ff-only`, `npm ci`, montagem e reinício do serviço (sem serviço, só avisa para reiniciar).                          |
+| `update`          | `git pull --ff-only`, cópia do banco em `DATA_DIR/backups/`, `npm ci`, montagem e reinício do serviço (sem serviço, só avisa para reiniciar). |
 | `remover-servico` | Tira o serviço do sistema. A pasta `data/` fica como está.                                                                      |
 
-Todos aceitam `--dry-run`: mostram o que fariam e não alteram nada. `update` só funciona numa pasta baixada com `git clone`; se o `git pull` não puder avançar (alterações locais), ele para sem mexer em nada.
+Todos aceitam `--dry-run`: mostram o que fariam e não alteram nada. `update` só funciona numa pasta baixada com `git clone`; se o `git pull` não puder avançar (alterações locais), ele para sem mexer em nada. A cópia do banco é `fcine-AAAAMMDD-HHMMSS.sql` no MariaDB/MySQL (`mariadb-dump --single-transaction`, ou `mysqldump`; a senha vai por `MYSQL_PWD`, nunca na linha de comando; no Alpine, `apk add mariadb-client`) e `.db` no SQLite; se ela falhar, o `update` para antes do `npm ci`. As cópias antigas não são apagadas.
 
 ## Distros e pacotes
 

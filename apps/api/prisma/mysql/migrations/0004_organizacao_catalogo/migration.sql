@@ -261,10 +261,11 @@ CREATE TABLE `_genero_antigo` (
     `ordem` INTEGER NOT NULL,
     `novo` INTEGER NOT NULL DEFAULT 0
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
--- nome da semente: igual a um nome pt-BR ou en, ou com LOWER igual ao dobrado de um deles
+-- nome da semente: igual a um nome pt-BR ou en, igual sem caixa ("Ficção Científica"), ou com LOWER igual ao dobrado de um deles
 INSERT INTO _genero_antigo (name, genre_id, ordem)
     SELECT DISTINCT v.name, gn.genre_id, 0 FROM (SELECT DISTINCT name FROM title_genres) v
-    JOIN genre_names gn ON gn.name COLLATE utf8mb4_nopad_bin = v.name OR gn.name_fold = LOWER(v.name)
+    JOIN genre_names gn ON gn.name COLLATE utf8mb4_nopad_bin = v.name OR LOWER(gn.name) COLLATE utf8mb4_nopad_bin = LOWER(v.name)
+        OR gn.name_fold = LOWER(v.name)
     WHERE v.name NOT IN (SELECT name FROM _nome_antigo);
 INSERT INTO _genero_antigo (name, genre_id, ordem)
     SELECT name, genre_id, ordem FROM _nome_antigo WHERE genre_id IS NOT NULL AND name IN (SELECT name FROM title_genres);
@@ -278,15 +279,17 @@ INSERT INTO genres (id, slug, parent_id, category_id, tmdb_genre_id, created_at,
 INSERT INTO genre_names (genre_id, lang, name, name_fold)
     SELECT genre_id, 'pt-BR', MIN(name), LOWER(MIN(name)) FROM _genero_antigo WHERE novo = 1 GROUP BY genre_id;
 
--- (5) title_genres refeita por genre_id, na ordem antiga, sem repetir o par
+-- (5) title_genres refeita por genre_id, na ordem antiga, sem repetir o par. O MariaDB grava cada comando na hora:
+-- o que pode falhar pelo nome de um índice vem antes do DELETE, e _title_genres_velho segue sendo a fonte dos dados
 CREATE TABLE `_title_genres_velho` AS SELECT title_id, position, name FROM title_genres;
-DELETE FROM title_genres;
 ALTER TABLE `title_genres`
     DROP INDEX `title_genres_name_idx`,
     DROP COLUMN `name`,
     ADD COLUMN `genre_id` INTEGER NOT NULL AFTER `title_id`,
-    ADD UNIQUE INDEX `title_genres_title_id_genre_id_key`(`title_id`, `genre_id`),
     ADD INDEX `title_genres_genre_id_idx`(`genre_id`);
+DELETE FROM title_genres;
+-- o único e a chave estrangeira só depois de esvaziar: as linhas antigas ficaram com genre_id 0
+ALTER TABLE `title_genres` ADD UNIQUE INDEX `title_genres_title_id_genre_id_key`(`title_id`, `genre_id`);
 ALTER TABLE `title_genres` ADD CONSTRAINT `title_genres_genre_id_fkey` FOREIGN KEY (`genre_id`) REFERENCES `genres`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
 INSERT INTO title_genres (title_id, genre_id, position)
     SELECT title_id, genre_id, ROW_NUMBER() OVER (PARTITION BY title_id ORDER BY MIN(chave)) - 1

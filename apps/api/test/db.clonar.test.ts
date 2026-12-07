@@ -88,15 +88,15 @@ describe('semDefiner', () => {
 });
 
 // duas conexões ao MariaDB de teste: as linhas passam pelo código, como passariam da produção para o servidor de teste (aqui os dois
-// bancos estão no mesmo servidor local; a leitura é só leitura, como no db:ensaio). Só com TEST_DB_DRIVER=mysql e DB_SHADOW_NAME (o
+// bancos estão no mesmo servidor local; a leitura é só leitura, como no db:ensaio). Só com TEST_DB_DRIVER=mysql e DB_TEST_SHADOW_NAME (o
 // destino, que o teste esvazia). O servidor é sempre o de DB_TEST_HOST: configTeste recusa o da produção.
 const mysql = process.env.TEST_DB_DRIVER === 'mysql' ? configTeste() : undefined;
 // o destino é esvaziado: nunca o banco de teste (mysql.DB_NAME) nem o da produção (DB_NAME do .env), sem caixa como em configTeste
-const roda = !!mysql?.DB_SHADOW_NAME && ![mysql.DB_NAME, process.env.DB_NAME].some((n) => n?.toLowerCase() === mysql.DB_SHADOW_NAME!.toLowerCase());
+const roda = !!mysql?.DB_TEST_SHADOW_NAME && ![mysql.DB_NAME, process.env.DB_NAME].some((n) => n?.toLowerCase() === mysql.DB_TEST_SHADOW_NAME!.toLowerCase());
 
 describe.runIf(roda)('clonarMysql com duas conexões', () => {
   const origem = mysql?.DB_NAME ?? '';
-  const destino = mysql?.DB_SHADOW_NAME ?? '';
+  const destino = mysql?.DB_TEST_SHADOW_NAME ?? '';
   const abrir = () =>
     mariadb.createConnection({
       host: mysql!.DB_HOST, port: mysql!.DB_PORT, user: mysql!.DB_USER, password: mysql!.DB_PASSWORD,

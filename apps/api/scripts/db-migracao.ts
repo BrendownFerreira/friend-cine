@@ -1,5 +1,5 @@
 // npm run db:migracao -- <nome>: escreve a próxima migração do MySQL com "prisma migrate diff" (migrações → esquema).
-// Nenhum banco do app é tocado: o Prisma só aplica as migrações no DB_SHADOW_NAME (rascunho, que ele esvazia), no servidor de teste
+// Nenhum banco do app é tocado: o Prisma só aplica as migrações no DB_TEST_SHADOW_NAME (rascunho, que ele esvazia), no servidor de teste
 // (DB_TEST_*, nunca o da produção), para comparar.
 // As URLs, com a senha, só existem no env do processo filho.
 import { execFile } from 'node:child_process';
@@ -27,14 +27,14 @@ try {
   // o dialeto MySQL é a fonte do esquema, qualquer que seja o DB_DRIVER de uso
   const config = loadConfig({ ...process.env, DB_DRIVER: 'mysql' });
   const servidor = servidorDeTeste(config); // recusa sem DB_TEST_HOST/USER e o servidor da produção
-  const sombra = config.DB_SHADOW_NAME;
+  const sombra = config.DB_TEST_SHADOW_NAME;
   if (!sombra)
     throw new Error(
-      'DB_SHADOW_NAME não está no .env: crie um banco vazio de rascunho e preencha a chave (ver README)',
+      'DB_TEST_SHADOW_NAME não está no .env: crie um banco vazio de rascunho e preencha a chave (ver README)',
     );
   // sem caixa: com lower_case_table_names=1 (padrão no Windows) FCINE e fcine são o mesmo banco
   if (sombra.toLowerCase() === config.DB_NAME?.toLowerCase())
-    throw new Error('DB_SHADOW_NAME não pode ser o banco de DB_NAME: o Prisma o esvazia');
+    throw new Error('DB_TEST_SHADOW_NAME não pode ser o banco de DB_NAME: o Prisma o esvazia');
   const existentes = readdirSync(new URL(`../${MIGRACOES}/`, import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory());
   const pasta = `${MIGRACOES}/${String(existentes.length + 1).padStart(4, '0')}_${nome}`;
   const cli = createRequire(import.meta.url).resolve('prisma/build/index.js');

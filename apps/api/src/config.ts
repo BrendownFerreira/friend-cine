@@ -18,7 +18,7 @@ const ConfigSchema = z.object({
   DB_NAME: z.string().optional(),
   /** SQLite; padrão DATA_DIR/fcine.db (o antigo friend-cine.db fica intocado para a cópia) */
   DB_FILE: z.string().optional(),
-  DB_SHADOW_NAME: z.string().optional(),
+  DB_TEST_SHADOW_NAME: z.string().optional(),
   DB_TEST_NAME: z.string().optional(),
   /** servidor do banco de teste (um MariaDB local): host e usuário são obrigatórios, a porta é 3306 e a senha pode faltar; nada vem da produção */
   DB_TEST_HOST: z.string().optional(),

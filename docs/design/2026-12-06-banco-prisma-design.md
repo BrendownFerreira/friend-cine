@@ -115,7 +115,7 @@ direta pode baixar para a 12 e ficar uma cópia só.
   contra cada banco a partir do esquema correspondente. A primeira migração cria o estado final de hoje
   (001 + 020 juntas, com a tabela de gêneros).
 - O usuário não cria bancos: `prisma migrate dev` usa um banco sombra criado à mão pelo dono, apontado por
-  `DB_SHADOW_NAME`; o `README` traz os comandos para criá-lo e dar acesso.
+  `DB_TEST_SHADOW_NAME`; o `README` traz os comandos para criá-lo e dar acesso.
 - Ao iniciar (`npm start` e `iniciar.bat`), roda `prisma migrate deploy` com o esquema do driver escolhido,
   antes de subir o servidor. As migrações `.sql` antigas e `db/migrate.ts` saem.
 - SQLite: o arquivo novo tem outro nome (`fcine.db`), para o antigo (`friend-cine.db`) não ser migrado por
