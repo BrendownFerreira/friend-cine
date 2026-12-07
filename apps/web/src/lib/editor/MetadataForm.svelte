@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { GENRE_MAX, type Title, type TitleKind } from '@friend-cine/shared';
+  import { CollectionRole, GENRE_MAX, TITLE_NAME_MAX, type Category, type Collection, type Genre, type Tag, type Title, type TitleKind } from '@friend-cine/shared';
   import { onMount, tick, untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../api';
+  import { genreLabel, genreOptions } from '../catalogo/genre-tree';
   import { sameChip } from '../ui/chips';
   import Button from '../ui/Button.svelte';
   import ChipInput from '../ui/ChipInput.svelte';
+  import { applySuggestion, keywordField, listsBody, listsFrom, pendingKeywords, reconcile, ROLE_LABELS, tagChoices, type CollectionField, type GenreField, type Lists, type TagField } from './classification';
   import TmdbSearch, { type TmdbDetails } from './TmdbSearch.svelte';
 
   type Props = { title: Title; dirty?: boolean; onsaved: (t: Title) => void };
@@ -13,15 +15,14 @@
   const kinds: { value: TitleKind; label: string }[] = [
     { value: 'movie', label: 'Filme' },
     { value: 'series', label: 'Série' },
-    { value: 'other', label: 'Outros' },
+    { value: 'other', label: 'Outro' },
   ];
-  type CollectionRef = { id: number; name: string } | { tmdbId: number; name: string; posterPath: string | null; backdropPath: string | null };
-  type Fields = { name: string; originalName: string; year: string; kind: TitleKind; overview: string; genres: string[]; tags: string[]; collections: CollectionRef[] };
+  type Fields = { name: string; originalName: string; year: string; kind: TitleKind; overview: string } & Lists;
   // dados que só o TMDB preenche; posterPath e backdropPath só vão no pedido quando a pessoa escolheu um resultado
   type Extra = { tmdbId: number | null; tmdbKind: Title['tmdbKind']; runtime: number | null; posterPath?: string | null; backdropPath?: string | null };
 
   const from = (t: Title): { f: Fields; extra: Extra } => ({
-    f: { name: t.name, originalName: t.originalName ?? '', year: t.year?.toString() ?? '', kind: t.kind, overview: t.overview ?? '', genres: t.genres.map((g) => g.name), tags: t.tags.map((x) => x.name), collections: t.collections.map(({ id, name }) => ({ id, name })) },
+    f: { name: t.name, originalName: t.originalName ?? '', year: t.year?.toString() ?? '', kind: t.kind, overview: t.overview ?? '', ...listsFrom(t) },
     extra: { tmdbId: t.tmdbId, tmdbKind: t.tmdbKind, runtime: t.runtime },
   });
   const initial = untrack(() => from(title));
@@ -42,47 +43,25 @@
   let nameInput: HTMLInputElement | undefined = $state();
   let root: HTMLElement | undefined = $state();
 
-  // sugestões: falha calada, o campo segue aceitando o que já existe nos dados do título
-  type Item = { id: number; name: string; count: number };
-  let genreAll = $state<Item[]>([]);
-  let tagAll = $state<Item[]>([]);
-  // as sugestões seguem só com o que está em uso, como antes de gêneros e tags terem lista própria
-  const genreOpts = $derived(genreAll.filter((i) => i.count > 0));
-  const tagOpts = $derived(tagAll.filter((i) => i.count > 0));
-  // nome já conhecido vai pelo id (a API acha pelo nome só em pt-BR, e a tag do TMDB tem o nome en)
-  const knownId = (known: { id: number; name: string }[], name: string) => known.find((x) => x.name === name)?.id ?? null;
-  let collectionOpts = $state<{ id: number; name: string; count: number }[]>([]);
+  // listas de apoio: falha calada, o campo segue aceitando o que já existe nos dados do título
+  let categoryAll = $state<Category[]>([]);
+  let genreAll = $state<Genre[]>([]);
+  let tagAll = $state<Tag[]>([]);
+  let collectionAll = $state<Collection[]>([]);
   let keywords = $state<TmdbDetails['keywords']>([]);
   let tmdbCollection = $state<TmdbDetails['collection']>(null);
   let tagInput: HTMLInputElement | undefined = $state();
-  // clicar na palavra-chave arma o id; a próxima tag adicionada leva o id e desarma (nome da tag -> id no TMDB, até salvar)
-  let armed: number | null = null;
-  const tagIds: { name: string; id: number }[] = [];
-  function onTagAdd(name: string) {
-    if (armed !== null) tagIds.push({ name, id: armed });
-    armed = null;
-  }
-  // campo vazio ou foco fora desarma; o texto pendente no blur já entrou pelo onadd antes deste ouvinte
-  $effect(() => {
-    const el = tagInput;
-    if (!el) return;
-    const disarm = () => {
-      if (!el.value.trim()) armed = null;
-    };
-    const blur = () => (armed = null);
-    el.addEventListener('input', disarm);
-    el.addEventListener('blur', blur);
-    return () => {
-      el.removeEventListener('input', disarm);
-      el.removeEventListener('blur', blur);
-    };
-  });
   let detailsSeq = 0; // o pedido de segundo plano não vale depois de um fill
 
-  onMount(() => {
+  const loadLists = () => {
+    void apiCall('listCategories', {}).then((r) => (categoryAll = r.items), () => {});
     void apiCall('listGenres', { query: {} }).then((r) => (genreAll = r.items), () => {});
     void apiCall('listTags', { query: {} }).then((r) => (tagAll = r.items), () => {});
-    void apiCall('listCollections', { query: { page: 1, pageSize: 200 } }).then((r) => (collectionOpts = r.items), () => {});
+    void apiCall('listCollections', { query: { page: 1, pageSize: 200 } }).then((r) => (collectionAll = r.items), () => {});
+  };
+
+  onMount(() => {
+    loadLists();
     if (title.tmdbId && title.tmdbKind) {
       const mine = detailsSeq;
       void apiCall('tmdbDetails', { params: { kind: title.tmdbKind, id: title.tmdbId } }).then(
@@ -96,61 +75,74 @@
     }
   });
 
+  // o campo de etiquetas trabalha com rótulos; o formulário guarda ids e formas de criação (classification.ts)
+  const catName = $derived(new Map([...title.categories, ...categoryAll].map((c) => [c.id, c.name])));
+  const genName = $derived(new Map<number, string>([...title.genres.map((g) => [g.id, g.name] as const), ...genreAll.map((g) => [g.id, genreLabel(g, genreAll)] as const)]));
+  const genText = (g: GenreField) => (typeof g === 'number' ? (genName.get(g) ?? `Gênero ${g}`) : g.name);
+  const idByName = (names: Map<number, string>, label: string) => [...names].find(([, n]) => n === label)?.[0];
+
+  const categoryValues = {
+    get: () => f.categories.map((id) => catName.get(id) ?? `Categoria ${id}`),
+    set: (v: string[]) => (f.categories = v.flatMap((l) => idByName(catName, l) ?? [])),
+  };
+  const genreValues = {
+    get: () => f.genres.map(genText),
+    set: (v: string[]) => (f.genres = reconcile<GenreField>(v, f.genres, genText, (l) => idByName(genName, l) ?? { name: l })),
+  };
+  const genreSuggestions = $derived(genreOptions(genreAll, f.categories).map((g) => ({ label: genName.get(g.id)! })));
+
+  const kwText = (k: TmdbDetails['keywords'][number]) => k.tagName ?? k.name;
+  const tagValues = {
+    get: () => f.tags.map((t) => t.name),
+    set: (v: string[]) =>
+      (f.tags = reconcile<TagField>(v, f.tags, (t) => t.name, (l) => {
+        const known = tagAll.find((t) => t.name === l);
+        if (known) return { id: known.id, name: known.name };
+        const kw = keywords.find((k) => sameChip(kwText(k), l));
+        return kw ? keywordField(kw) : { name: l };
+      })),
+  };
+  const tagSuggestions = $derived(tagChoices(tagAll, keywords).map((t) => ({ label: t.name, hint: t.count ? String(t.count) : undefined })));
+  // palavra-chave com mais de GENRE_MAX caracteres não cabe numa tag
+  const pending = $derived(pendingKeywords(keywords, f.tags).filter((k) => kwText(k).length <= GENRE_MAX));
+
+  async function addKeywords(list: typeof pending) {
+    f.tags = [...f.tags, ...list.map(keywordField)];
+    await tick();
+    // o botão clicado some: o foco vai para a próxima palavra-chave (a lista de sugestões do campo abriria por cima delas) ou, sem mais nenhuma, para o campo
+    const active = document.activeElement;
+    if (root?.contains(active) || active === document.body) (root?.querySelector<HTMLElement>('.kw button') ?? tagInput)?.focus({ preventScroll: true });
+  }
+
   // o TMDB nomeia "X: Coleção"; a API grava só "X"
   const plain = (n: string) => n.replace(/:?\s*Coleção$/i, '').trim().toLocaleLowerCase('pt-BR');
   const sameCollection = (a: string, b: string) => plain(a) === plain(b);
-  const toSuggestions = (list: Item[]) => list.map((i) => ({ label: i.name, hint: String(i.count) }));
   const collectionSuggestions = $derived([
-    ...collectionOpts.map((c) => ({ label: c.name, hint: String(c.count) })),
-    ...(tmdbCollection && !collectionOpts.some((c) => sameCollection(c.name, tmdbCollection!.name)) ? [{ label: tmdbCollection.name, hint: 'TMDB' }] : []),
+    ...collectionAll.map((c) => ({ label: c.name, hint: String(c.count) })),
+    ...(tmdbCollection && !collectionAll.some((c) => sameCollection(c.name, tmdbCollection!.name)) ? [{ label: tmdbCollection.name, hint: 'TMDB' }] : []),
   ]);
-  const setCollections = (names: string[]) => {
-    f.collections = names.flatMap((n) => {
-      const kept = f.collections.find((c) => c.name === n);
-      if (kept) return [kept];
-      const known = collectionOpts.find((c) => c.name === n);
-      if (known) return [{ id: known.id, name: known.name }];
-      const t = tmdbCollection;
-      return t && t.name === n ? [{ tmdbId: t.tmdbId, name: t.name, posterPath: t.posterPath, backdropPath: t.backdropPath }] : [];
-    });
+  const collectionValues = {
+    get: () => f.collections.map((c) => c.name),
+    set: (v: string[]) =>
+      (f.collections = reconcile<CollectionField>(v, f.collections, (c) => c.name, (l) => {
+        const known = collectionAll.find((c) => c.name === l);
+        if (known) return { id: known.id, name: known.name, role: 'main' };
+        const t = tmdbCollection;
+        if (t && t.name === l) return { tmdbId: t.tmdbId, name: t.name, posterPath: t.posterPath, backdropPath: t.backdropPath };
+        return { name: l, kind: 'franchise' }; // só nasce ao salvar
+      })),
   };
-  const kwText = (k: TmdbDetails['keywords'][number]) => k.tagName ?? k.name;
-  const pendingKeywords = $derived(
-    keywords.filter((k, i) => !f.tags.some((t) => sameChip(t, kwText(k))) && keywords.findIndex((o) => sameChip(kwText(o), kwText(k))) === i),
-  );
-
-  function pickKeyword(k: TmdbDetails['keywords'][number]) {
-    if (!tagInput) return;
-    // o campo é do ChipInput: escreve o texto e avisa por 'input' para o estado dele acompanhar
-    tagInput.value = k.tagName ?? k.name;
-    tagInput.dispatchEvent(new Event('input', { bubbles: true }));
-    tagInput.focus();
-    tagInput.select();
-    armed = k.tmdbId; // depois do foco: o blur do campo desarma
-  }
-
-  function addAllKeywords() {
-    const list = pendingKeywords.filter((k) => kwText(k).length <= GENRE_MAX);
-    // palavra-chave já escrita no campo por um clique entra pela lista; o texto sai para não virar tag repetida
-    if (tagInput && list.some((k) => sameChip(kwText(k), tagInput!.value))) {
-      tagInput.value = '';
-      tagInput.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-    for (const k of list) tagIds.push({ name: kwText(k), id: k.tmdbId });
-    f.tags = [...f.tags, ...list.map(kwText)];
-    armed = null;
-    tagInput?.focus(); // o botão some junto com a lista
-  }
 
   async function fill(d: TmdbDetails) {
     f.name = d.name;
     f.originalName = d.originalName ?? '';
     f.year = d.year?.toString() ?? '';
     f.overview = d.overview ?? '';
-    f.genres = d.genres.map((g) => g.name);
+    // categorias e gêneros vêm da tradução do servidor (suggested), não dos nomes crus do TMDB
+    const s = applySuggestion(f, d);
+    f.categories = s.categories;
+    f.genres = s.genres;
     detailsSeq++;
-    tagIds.length = 0; // os ids do filme anterior não valem mais
-    armed = null;
     keywords = d.keywords;
     tmdbCollection = d.collection;
     const c = d.collection;
@@ -182,7 +174,6 @@
     const snapshot = now();
     // lista só vai no pedido se mudou: editor aberto há tempo não regrava (nem recusa) o que outra pessoa mudou
     const base = (JSON.parse(saved) as { f: Fields }).f;
-    const changed = <K extends 'genres' | 'tags' | 'collections'>(k: K) => JSON.stringify(f[k]) !== JSON.stringify(base[k]);
     status = 'saving';
     error = '';
     try {
@@ -194,16 +185,7 @@
           originalName: f.originalName.trim() || null,
           year: f.year.trim() ? Number(f.year) : null,
           overview: f.overview.trim() || null,
-          ...(changed('genres') && { genres: f.genres.map((name) => knownId([...title.genres, ...genreAll], name) ?? { name }) }),
-          ...(changed('tags') && {
-            tags: f.tags.map((name) => {
-              const hit = tagIds.findLast((p) => sameChip(p.name, name));
-              if (hit) return { name, tmdbKeywordId: hit.id };
-              const id = knownId([...title.tags, ...tagAll], name);
-              return id === null ? { name } : { id };
-            }),
-          }),
-          ...(changed('collections') && { collections: f.collections.map((c) => ('id' in c ? { id: c.id } : c)) }),
+          ...listsBody(f, base),
           tmdbId: extra.tmdbId,
           tmdbKind: extra.tmdbKind,
           runtime: extra.runtime,
@@ -212,12 +194,12 @@
         },
       });
       saved = snapshot;
-      // a resposta traz os nomes e ids reais das coleções; só troca se nada mudou durante o pedido
+      // a resposta traz os ids reais do que nasceu ao salvar (gênero, tag, coleção); só troca se nada mudou durante o pedido
       if (now() === snapshot) {
-        f.collections = updated.collections.map(({ id, name }) => ({ id, name }));
+        Object.assign(f, listsFrom(updated));
         saved = now();
       }
-      void apiCall('listCollections', { query: { page: 1, pageSize: 200 } }).then((r) => (collectionOpts = r.items), () => {});
+      loadLists();
       filled = false;
       status = 'saved';
       onsaved(updated);
@@ -230,6 +212,17 @@
     if (document.activeElement === document.body) root?.querySelector<HTMLElement>('[data-save]')?.focus({ preventScroll: true });
   }
 </script>
+
+{#snippet collectionRole(label: string, i: number)}
+  {@const c = f.collections[i]}
+  {#if c && 'id' in c}
+    <select class="role" aria-label="Papel de {label} neste título" value={c.role} onchange={(e) => (c.role = CollectionRole.parse(e.currentTarget.value))}>
+      {#each CollectionRole.options as r (r)}<option value={r}>{ROLE_LABELS[r]}</option>{/each}
+    </select>
+  {:else}
+    <span class="new" title="Criada ao salvar">nova</span>
+  {/if}
+{/snippet}
 
 <div class="meta" bind:this={root}>
   <TmdbSearch initialQuery={title.name} kind={f.kind} onpick={fill} />
@@ -254,7 +247,7 @@
         {#if yearError}<p id="m-year-e" class="err" role="alert">{yearError}</p>{/if}
       </div>
       <div class="field">
-        <span class="lbl" id="m-kind">Tipo</span>
+        <span class="lbl" id="m-kind">Formato</span>
         <div class="kinds" role="group" aria-labelledby="m-kind">
           {#each kinds as k (k.value)}
             <button type="button" aria-pressed={f.kind === k.value} onclick={() => (f.kind = k.value)}>{k.label}</button>
@@ -268,28 +261,31 @@
       <textarea id="m-ov" bind:value={f.overview} rows="5"></textarea>
     </div>
     <div class="field">
-      <ChipInput id="m-gen" label="Gêneros" bind:values={f.genres} suggestions={toSuggestions(genreOpts)} max={GENRE_MAX} describedby="m-gen-h" />
-      <p id="m-gen-h" class="hint">Digite e tecle Enter para adicionar, como Drama ou Suspense.</p>
+      <ChipInput id="m-cat" label="Categorias" bind:values={categoryValues.get, categoryValues.set} suggestions={categoryAll.map((c) => ({ label: c.name }))} allowCreate={false} describedby="m-cat-h" />
+      <p id="m-cat-h" class="hint">Anime, Documentário e outras. Elas definem quais gêneros aparecem como sugestão.</p>
     </div>
     <div class="field">
-      <ChipInput id="m-tags" label="Tags" bind:values={f.tags} suggestions={toSuggestions(tagOpts)} max={GENRE_MAX} bind:inputEl={tagInput} onadd={onTagAdd} describedby="m-tags-h" />
+      <ChipInput id="m-gen" label="Gêneros" bind:values={genreValues.get, genreValues.set} suggestions={genreSuggestions} max={GENRE_MAX} describedby="m-gen-h" />
+      <p id="m-gen-h" class="hint">Escolha da lista, como Fantasia › Isekai. Um gênero que não existe é criado ao salvar.</p>
+    </div>
+    <div class="field">
+      <ChipInput id="m-tags" label="Tags" bind:values={tagValues.get, tagValues.set} suggestions={tagSuggestions} max={GENRE_MAX} bind:inputEl={tagInput} describedby="m-tags-h" />
       <p id="m-tags-h" class="hint">Palavras soltas para achar o título depois, como Distopia ou Viagem no tempo.</p>
-      {#if pendingKeywords.length}
+      {#if pending.length}
         <div class="kw" role="group" aria-label="Palavras-chave do TMDB">
           <span class="kw-l">Do TMDB</span>
-          {#each pendingKeywords as k (k.tmdbId)}
-            <!-- mousedown sem tirar o foco do campo: trocar de palavra-chave não confirma a anterior -->
-            <button type="button" onmousedown={(e) => e.preventDefault()} onclick={() => pickKeyword(k)}>{k.tagName ?? k.name}</button>
+          {#each pending as k (k.tmdbId)}
+            <button type="button" onclick={() => addKeywords([k])}>{kwText(k)}</button>
           {/each}
-          {#if pendingKeywords.length > 1}
-            <button type="button" class="kw-all" data-kw-all onmousedown={(e) => e.preventDefault()} onclick={addAllKeywords}>Adicionar todas</button>
+          {#if pending.length > 1}
+            <button type="button" class="kw-all" data-kw-all onclick={() => addKeywords(pending)}>Adicionar todas</button>
           {/if}
         </div>
       {/if}
     </div>
     <div class="field">
-      <ChipInput id="m-col" label="Coleções" bind:values={() => f.collections.map((c) => c.name), setCollections} suggestions={collectionSuggestions} allowCreate={false} describedby="m-col-h" />
-      <p id="m-col-h" class="hint">Escolha uma coleção da lista. Para criar uma nova, use a página Coleções.</p>
+      <ChipInput id="m-col" label="Coleções" bind:values={collectionValues.get, collectionValues.set} suggestions={collectionSuggestions} max={TITLE_NAME_MAX} describedby="m-col-h" extra={collectionRole} />
+      <p id="m-col-h" class="hint">Escolha da lista ou digite um nome: a coleção nova é criada ao salvar, como Franquia. O papel diz o que este título é nela.</p>
     </div>
 
     <div class="bar">
@@ -407,6 +403,33 @@
   .kw .kw-all {
     border-style: solid;
     color: var(--text);
+  }
+  /* papel da coleção dentro da etiqueta: sem borda, para ler como parte dela e não como outro campo */
+  .role {
+    min-height: 28px;
+    max-width: 9.5rem;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 99px;
+    background: var(--raised);
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--text-sm);
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .role:hover {
+    color: var(--text);
+  }
+  .role:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+  .new {
+    padding: 0 4px;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    font-weight: 500;
   }
   .err {
     color: var(--bad);
