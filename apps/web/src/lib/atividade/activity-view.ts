@@ -41,6 +41,14 @@ export function groupByDay(items: Activity[], now = new Date()): { label: string
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** Valor como texto: lista de objetos com nome (coleções) mostra os nomes, não [object Object]. */
+export function formatValue(v: unknown): string {
+  if (v === undefined || v === null) return 'nada';
+  if (typeof v === 'boolean') return v ? 'sim' : 'não';
+  if (Array.isArray(v)) return v.length ? v.map((x) => (isRecord(x) && typeof x.name === 'string' ? x.name : typeof x === 'object' ? JSON.stringify(x) : String(x))).join(', ') : 'nada';
+  return typeof v === 'object' ? JSON.stringify(v) : String(v);
+}
+
 /** Só os campos cujo valor mudou; valor que não é objeto vira o campo "valor". */
 export function changedFields(before: unknown, after: unknown): { field: string; before: unknown; after: unknown }[] {
   const b = isRecord(before) ? before : before == null ? {} : { valor: before };

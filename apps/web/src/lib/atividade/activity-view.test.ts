@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Activity } from '@friend-cine/shared';
-import { changedFields, dayLabel, groupByDay, sentence } from './activity-view';
+import { changedFields, dayLabel, formatValue, groupByDay, sentence } from './activity-view';
 
 describe('activity-view', () => {
   it('monta a frase em português a partir de entidade e ação', () => {
@@ -18,6 +18,14 @@ describe('activity-view', () => {
     expect(changedFields({ year: 2018, name: 'A' }, { year: 2019, name: 'A' })).toEqual([{ field: 'year', before: 2018, after: 2019 }]);
     expect(changedFields(null, { name: 'Sala' })).toEqual([{ field: 'name', before: undefined, after: 'Sala' }]);
     expect(changedFields({ a: 1 }, { a: 1 })).toEqual([]);
+  });
+  it('formata o valor: coleções pelo nome, lista de texto, vazio e booleano', () => {
+    expect(formatValue([{ id: 1, name: 'Saga A' }, { id: 2, name: 'Saga B' }])).toBe('Saga A, Saga B');
+    expect(formatValue(['Drama', 'Drama'])).toBe('Drama, Drama');
+    expect(formatValue([])).toBe('nada');
+    expect(formatValue(null)).toBe('nada');
+    expect(formatValue(true)).toBe('sim');
+    expect(formatValue(2019)).toBe('2019');
   });
   it('agrupa por dia do mais novo ao mais antigo, mesmo com a lista fora de ordem', () => {
     const at = (iso: string) => ({ at: iso }) as Activity;
