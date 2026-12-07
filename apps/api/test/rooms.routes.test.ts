@@ -8,8 +8,8 @@ afterEach(async () => {
   open = undefined;
 });
 const headers = { [ACTOR_HEADER]: encodeActor('Ana') };
-const create = (playableId: number, name = 'Sessão') =>
-  open!.app.inject({ method: 'POST', url: routes.createRoom.path, headers, payload: { playableId, name } });
+const create = (playableId: number, name = 'Sessão', password?: string) =>
+  open!.app.inject({ method: 'POST', url: routes.createRoom.path, headers, payload: { playableId, name, password } });
 
 describe('rotas de sala', () => {
   it('createRoom: playable inexistente → 404 NOT_FOUND', async () => {
@@ -60,6 +60,43 @@ describe('rotas de sala', () => {
       { actor: 'Ana', entity: 'room', entityId: null, action: 'create', summary: expect.stringContaining('Cine') },
       { actor: 'Ana', entity: 'room', entityId: null, action: 'delete', summary: expect.stringContaining(id) },
     ]);
+  });
+
+  it('createRoom com senha: hasPassword, e a senha nunca sai nas respostas', async () => {
+    open = await makeRoomsApp();
+    const r = await create(open.moviePlayable, 'Fechada', '481516');
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ hasPassword: true });
+    expect(r.json()).not.toHaveProperty('password');
+    const id = r.json().id;
+    for (const body of [r.body, (await open.app.inject(`/api/v1/rooms/${id}`)).body, (await open.app.inject('/api/v1/rooms')).body]) {
+      expect(body).not.toContain('481516');
+      expect(body).toContain('"hasPassword":true');
+    }
+  });
+
+  it('createRoom sem senha: hasPassword false', async () => {
+    open = await makeRoomsApp();
+    const r = await create(open.moviePlayable, 'Aberta');
+    expect(r.statusCode).toBe(200);
+    expect(r.json().hasPassword).toBe(false);
+  });
+
+  it('createRoom: senha fora do formato → 400 e nenhuma sala', async () => {
+    open = await makeRoomsApp();
+    for (const password of ['12a', '1234567', '', ' 12', '١٢٣']) {
+      expect((await create(open.moviePlayable, 'X', password)).statusCode, password).toBe(400);
+    }
+    expect(open.app.rooms.list()).toHaveLength(0);
+  });
+
+  it('a Atividade registra só que a sala tem senha', async () => {
+    open = await makeRoomsApp();
+    const { id } = (await create(open.moviePlayable, 'Fechada', '481516')).json();
+    const row = await open.db.activity.findFirstOrThrow({ orderBy: { id: 'desc' } });
+    expect(JSON.stringify(row)).not.toContain('481516');
+    expect((row.after as { hasPassword: boolean }).hasPassword).toBe(true);
+    expect(row.summary).toBe(`Sala "Fechada" criada com senha (${id})`);
   });
 
   it('app.close() limpa os timers do registro', async () => {

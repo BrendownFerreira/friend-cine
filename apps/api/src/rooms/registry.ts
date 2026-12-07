@@ -7,6 +7,8 @@ const CHAT_KEEP = 100;
 const CHAT_WELCOME = 20;
 const CHAT_LIMIT = 5;
 const CHAT_WINDOW_MS = 10_000;
+export const PASSWORD_MAX_FAILS = 5;
+export const PASSWORD_LOCK_MS = 5 * 60_000;
 
 /** Comparação em tempo constante; chave ausente nunca confere. */
 function sameKey(given: string | undefined, key: string): boolean {
@@ -59,6 +61,10 @@ interface RoomRec {
   ownerKey: string;
   /** escolha do dono: todos controlam (padrão) ou só ele */
   controlsOpen: boolean;
+  /** fora de `info` para o `view()` nunca levar a senha */
+  password: string | null;
+  /** erros de senha por endereço de origem; `until` > 0 é a espera em curso */
+  fails: Map<string, { count: number; until: number }>;
 }
 
 export interface Welcome {
@@ -67,6 +73,16 @@ export interface Welcome {
   history: ChatMessage[];
   state: RoomState;
 }
+
+export interface JoinOptions {
+  ownerKey?: string;
+  password?: string;
+  address: string;
+}
+
+export type JoinRefusal =
+  | { code: 'ROOM_NOT_FOUND' | 'PASSWORD_REQUIRED' | 'PASSWORD_WRONG' }
+  | { code: 'PASSWORD_LOCKED'; retryMs: number };
 
 export class RoomRegistry {
   private readonly rooms = new Map<string, RoomRec>();
@@ -85,7 +101,7 @@ export class RoomRegistry {
     this.sink = sink;
   }
 
-  create(info: RoomInfo): CreatedRoom {
+  create(info: RoomInfo, password?: string): CreatedRoom {
     const id = randomBytes(4).toString('hex');
     const now = this.now();
     const rec: RoomRec = {
@@ -98,6 +114,8 @@ export class RoomRegistry {
       grace: null,
       ownerKey: randomBytes(16).toString('hex'),
       controlsOpen: true,
+      password: password || null,
+      fails: new Map(),
     };
     this.rooms.set(id, rec);
     this.startGrace(id, rec);
@@ -117,9 +135,12 @@ export class RoomRegistry {
     return this.memberRoom.get(memberId);
   }
 
-  join(roomId: string, memberId: string, nickname: string, ownerKey?: string): Welcome | null {
+  join(roomId: string, memberId: string, nickname: string, opts: JoinOptions): Welcome | JoinRefusal {
     const rec = this.rooms.get(roomId);
-    if (!rec) return null;
+    if (!rec) return { code: 'ROOM_NOT_FOUND' };
+    const { ownerKey } = opts;
+    const refusal = sameKey(ownerKey, rec.ownerKey) ? null : this.checkPassword(rec, opts);
+    if (refusal) return refusal;
     // entrar de novo não zera o limite do chat
     const prevRoom = this.memberRoom.get(memberId);
     const chatAt = (prevRoom === undefined ? undefined : this.rooms.get(prevRoom)?.members.get(memberId)?.chatAt) ?? [];
@@ -272,6 +293,28 @@ export class RoomRegistry {
     this.memberRoom.clear();
   }
 
+  /** Confere a senha de quem não é dono; senha ausente não conta como erro. Sala aberta: null. */
+  private checkPassword(rec: RoomRec, { password, address }: JoinOptions): JoinRefusal | null {
+    if (rec.password === null) return null;
+    const now = this.now();
+    // shortcut: uma entrada por endereço até a sala fechar; limpar por idade se surgirem salas longas com muitos visitantes
+    const entry = rec.fails.get(address);
+    if (entry && entry.until > now) return { code: 'PASSWORD_LOCKED', retryMs: entry.until - now };
+    if (entry && entry.until) rec.fails.delete(address);
+    if (password === undefined) return { code: 'PASSWORD_REQUIRED' };
+    if (sameKey(password, rec.password)) {
+      rec.fails.delete(address);
+      return null;
+    }
+    const count = (rec.fails.get(address)?.count ?? 0) + 1;
+    if (count < PASSWORD_MAX_FAILS) {
+      rec.fails.set(address, { count, until: 0 });
+      return { code: 'PASSWORD_WRONG' };
+    }
+    rec.fails.set(address, { count: 0, until: now + PASSWORD_LOCK_MS });
+    return { code: 'PASSWORD_LOCKED', retryMs: PASSWORD_LOCK_MS };
+  }
+
   private allowed(rec: RoomRec, memberId: string): boolean {
     return canControl({ controlsOpen: rec.controlsOpen }, [...rec.members.values()], memberId);
   }
@@ -284,7 +327,7 @@ export class RoomRegistry {
 
   private view(rec: RoomRec): Room {
     const { info } = rec;
-    return { ...info, memberCount: rec.members.size };
+    return { ...info, memberCount: rec.members.size, hasPassword: rec.password !== null };
   }
 
   private members(rec: RoomRec): Member[] {

@@ -311,7 +311,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const season = ep && fixtures.seasons.find((s) => s.id === ep.seasonId);
     const room = {
       id: `sala-${Math.random().toString(36).slice(2, 8)}`, name: c.body.name, playableId: p.playable.id, titleName: p.title.name,
-      episodeLabel: ep && season ? `T${season.number}:E${ep.number}` : null, posterUrl: p.title.posterUrl, memberCount: 0, createdAt: now(),
+      episodeLabel: ep && season ? `T${season.number}:E${ep.number}` : null, posterUrl: p.title.posterUrl, memberCount: 0, createdAt: now(), hasPassword: false,
     };
     fixtures.rooms.unshift(room);
     log(c, 'room', null, 'create', `Sala "${room.name}" criada`, null, room);

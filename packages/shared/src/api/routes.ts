@@ -4,7 +4,7 @@ import {
   SourceBase, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema, sourceRoleRule,
 } from '../domain/entities.js';
 import { ActivityEntity, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
-import { CreatedRoomSchema, RoomSchema } from '../domain/room.js';
+import { CreatedRoomSchema, RoomPassword, RoomSchema } from '../domain/room.js';
 
 /** Cabeçalho com o apelido de quem faz a mudança (rotas que alteram estado). */
 export const ACTOR_HEADER = 'x-actor';
@@ -282,7 +282,7 @@ export const routes = {
   getRoom: { method: 'GET', path: `${V1}/rooms/:id`, params: z.object({ id: z.string().min(1) }), response: RoomSchema },
   createRoom: {
     method: 'POST', path: `${V1}/rooms`,
-    body: z.object({ playableId: z.number().int().positive(), name: z.string().trim().min(1).max(60) }),
+    body: z.object({ playableId: z.number().int().positive(), name: z.string().trim().min(1).max(60), password: RoomPassword.optional() }),
     response: CreatedRoomSchema,
   },
   /** com o dono na sala, só ele encerra (`ownerKey` no corpo, nunca na URL, que vai para o log); sem o dono, qualquer um */

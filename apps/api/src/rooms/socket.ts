@@ -2,13 +2,17 @@ import { RoomClientEvents } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Socket } from 'socket.io';
 import type { z } from 'zod';
+import { clientAddress } from './address.js';
 
 type ClientEvent = keyof typeof RoomClientEvents;
 type Payload<E extends ClientEvent> = z.infer<(typeof RoomClientEvents)[E]>;
-type ErrorCode = 'ROOM_NOT_FOUND' | 'INVALID' | 'RATE_LIMIT' | 'FORBIDDEN' | 'INTERNAL';
+type ErrorCode = 'ROOM_NOT_FOUND' | 'INVALID' | 'RATE_LIMIT' | 'FORBIDDEN' | 'INTERNAL' | 'PASSWORD_REQUIRED' | 'PASSWORD_WRONG' | 'PASSWORD_LOCKED';
 
 const MESSAGES: Record<ErrorCode, string> = {
   ROOM_NOT_FOUND: 'Sala não encontrada',
+  PASSWORD_REQUIRED: 'Esta sala tem senha',
+  PASSWORD_WRONG: 'Senha errada',
+  PASSWORD_LOCKED: 'Muitas tentativas erradas',
   INVALID: 'Pedido inválido',
   RATE_LIMIT: 'Muitas mensagens, aguarde um pouco',
   FORBIDDEN: 'Só o dono da sala controla o vídeo agora',
@@ -26,6 +30,7 @@ export function bindRoomSocket(app: FastifyInstance): void {
 
   ns.on('connection', (socket: Socket) => {
     const fail = (code: ErrorCode, message = MESSAGES[code]) => socket.emit('room:error', { code, message });
+    const address = clientAddress(socket.handshake.address, socket.handshake.headers);
 
     // valida pelo schema do shared; nada lança para fora do handler
     const on = <E extends ClientEvent>(event: E, handler: (data: Payload<E>) => void) =>
@@ -46,11 +51,14 @@ export function bindRoomSocket(app: FastifyInstance): void {
 
     on('time:ping', ({ sentAt }) => void socket.emit('time:pong', { sentAt, serverAt: rooms.now() }));
 
-    on('room:join', ({ roomId, nickname, ownerKey }) => {
+    on('room:join', ({ roomId, nickname, ownerKey, password }) => {
       const previous = rooms.roomOf(socket.id);
-      const welcome = rooms.join(roomId, socket.id, nickname, ownerKey);
-      // sala inexistente: continua na anterior, recebendo os eventos dela
-      if (!welcome) return void fail('ROOM_NOT_FOUND');
+      const welcome = rooms.join(roomId, socket.id, nickname, { ownerKey, password, address });
+      // recusa (sala inexistente ou senha): continua na anterior, recebendo os eventos dela
+      if ('code' in welcome) {
+        if (welcome.code !== 'PASSWORD_LOCKED') return void fail(welcome.code);
+        return void fail('PASSWORD_LOCKED', `Muitas tentativas erradas. Tente de novo em ${Math.max(1, Math.ceil(welcome.retryMs / 60_000))} min.`);
+      }
       if (previous && previous !== roomId) void socket.leave(previous);
       void socket.join(roomId);
       socket.emit('room:welcome', welcome);

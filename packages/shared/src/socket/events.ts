@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import { JobState, JobTargetType } from '../domain/enums.js';
-import { ChatMessageSchema, MemberSchema, RoomSchema, RoomStateSchema } from '../domain/room.js';
+import { ChatMessageSchema, MemberSchema, RoomPassword, RoomSchema, RoomStateSchema } from '../domain/room.js';
 
 const empty = z.object({});
 
 export const RoomClientEvents = {
-  'room:join': z.object({ roomId: z.string().min(1), nickname: z.string().trim().min(1).max(32), ownerKey: z.string().max(128).optional() }),
+  'room:join': z.object({ roomId: z.string().min(1), nickname: z.string().trim().min(1).max(32), ownerKey: z.string().max(128).optional(), password: RoomPassword.optional() }),
   'room:play': empty,
   'room:pause': empty,
   'room:seek': z.object({ position: z.number().nonnegative() }),
@@ -30,7 +30,7 @@ export const RoomServerEvents = {
   'room:chat': ChatMessageSchema,
   'room:closed': z.object({ reason: z.enum(['closed', 'video_deleted', 'empty']) }),
   'time:pong': z.object({ sentAt: z.number(), serverAt: z.number() }),
-  'room:error': z.object({ code: z.enum(['ROOM_NOT_FOUND', 'INVALID', 'RATE_LIMIT', 'FORBIDDEN', 'INTERNAL']), message: z.string() }),
+  'room:error': z.object({ code: z.enum(['ROOM_NOT_FOUND', 'INVALID', 'RATE_LIMIT', 'FORBIDDEN', 'INTERNAL', 'PASSWORD_REQUIRED', 'PASSWORD_WRONG', 'PASSWORD_LOCKED']), message: z.string() }),
 } as const;
 
 const jobLink = {
