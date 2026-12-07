@@ -135,6 +135,11 @@ const isTitleItem = (titleId: number) => (i: CollectionItemRow) => 'titleId' in 
 
 /** Categorias, gêneros, tags e coleções do corpo do título: acha ou cria, como a API. Quem chama roda `syncTitles`. */
 function classify(t: Title, body: any) {
+  // tudo que pode dar 404 é conferido antes de criar gênero, tag ou coleção: nada fica gravado pela metade
+  for (const id of body.categories ?? []) categoryOf(id);
+  for (const x of body.genres ?? []) if (typeof x === 'number') genreOf(x);
+  for (const x of (body.tags ?? []) as TagInput[]) if ('id' in x) tagOf(x.id);
+  for (const x of (body.collections ?? []) as CollectionInput[]) if ('id' in x) collectionOf(x.id);
   const cats = body.categories?.map((id: number) => categoryRef(categoryOf(id)));
   const gens = body.genres?.map((x: number | { name: string }) => genreRef(genreFor(x)));
   const tgs = body.tags?.map((x: TagInput) => tagRef(tagFor(x)));
@@ -158,8 +163,8 @@ function createTitle(body: any) {
     posterUrl: null, backdropUrl: null, categories: [], genres: [], tags: [], collections: [],
     tmdbId: body.tmdbId ?? null, tmdbKind: body.tmdbKind ?? null, runtime: body.runtime ?? null, ...stamp, previewUrl: null,
   };
+  classify(t, body); // antes do push: um 404 aqui não deixa o título na lista
   fixtures.titles.push(t);
-  classify(t, body);
   syncTitles();
   fixtures.titleDetails.push(titleDetail(t.id));
   return t;

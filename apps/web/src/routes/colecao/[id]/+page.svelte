@@ -7,6 +7,7 @@
   import Button from '../../../lib/ui/Button.svelte';
   import EmptyState from '../../../lib/ui/EmptyState.svelte';
   import ErrorState from '../../../lib/ui/ErrorState.svelte';
+  import { moveTitle } from '../../../lib/colecao/collection-view';
   import Skeleton from '../../../lib/ui/Skeleton.svelte';
 
   let { data }: { data: { id: number | null } } = $props();
@@ -78,18 +79,15 @@
   async function move(index: number, by: -1 | 1) {
     const c = col;
     if (!c || busy) return;
-    const ids = titles.map((t) => t.id);
-    const id = ids[index] as number;
-    ids.splice(index, 1);
-    ids.splice(index + by, 0, id);
-    let k = 0;
-    const items = c.items.map((i) => (i.type === 'title' ? c.items.find((x) => x.type === 'title' && x.title.id === ids[k++])! : i));
+    const id = titles[index]?.id;
+    if (id === undefined) return;
+    const items = moveTitle(c.items, index, by);
     busy = true;
     actionError = '';
     try {
       await apiCall('updateCollection', { params: { id: c.id }, body: { items: toBody(items) } });
       c.items = items;
-      notice = `Posição ${index + by + 1} de ${ids.length}.`;
+      notice = `Posição ${index + by + 1} de ${titles.length}.`;
       busy = false; // os botões só voltam a aceitar foco com busy desligado
       const q = (d: number) => document.querySelector<HTMLElement>(`[data-move="${id}-${d}"]:not(:disabled)`);
       await refocus(() => q(by) ?? q(-by)); // no topo ou no fim, a direção oposta é a reserva

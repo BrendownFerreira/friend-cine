@@ -64,9 +64,13 @@ export const GENRE_MAX = 100;
 
 const id = z.number().int().positive();
 
-/** Nomes por idioma na entrada (criar e renomear categoria, gênero, tag e coleção): ao menos um. */
-export const LabelNamesInput = z.record(LanguageCodeSchema, z.string().trim().min(1).max(TITLE_NAME_MAX))
-  .refine((n) => Object.keys(n).length > 0, 'Informe ao menos um nome');
+/** Nomes por idioma na entrada: ao menos um, cada um até `max`. */
+const labelNames = (max: number) =>
+  z.record(LanguageCodeSchema, z.string().trim().min(1).max(max)).refine((n) => Object.keys(n).length > 0, 'Informe ao menos um nome');
+/** Nomes de coleção (até TITLE_NAME_MAX). */
+export const LabelNamesInput = labelNames(TITLE_NAME_MAX);
+/** Nomes de categoria, gênero e tag (até GENRE_MAX, como `genres[{name}]` e `tags[{name}]` do título). */
+export const AxisNamesInput = labelNames(GENRE_MAX);
 
 const TitleInput = z.object({
   kind: TitleKind,
@@ -214,10 +218,10 @@ export const routes = {
     }),
   },
   listCategories: { method: 'GET', path: `${V1}/categories`, response: z.object({ items: z.array(CategorySchema) }) },
-  createCategory: { method: 'POST', path: `${V1}/categories`, body: z.object({ names: LabelNamesInput }), response: CategorySchema },
+  createCategory: { method: 'POST', path: `${V1}/categories`, body: z.object({ names: AxisNamesInput }), response: CategorySchema },
   updateCategory: {
     method: 'PATCH', path: `${V1}/categories/:id`, params: idParams,
-    body: z.object({ names: LabelNamesInput.optional(), position: z.number().int().nonnegative().optional() }), response: CategorySchema,
+    body: z.object({ names: AxisNamesInput.optional(), position: z.number().int().nonnegative().optional() }), response: CategorySchema,
   },
   /** tira a categoria dos títulos e solta os gêneros presos a ela */
   deleteCategory: { method: 'DELETE', path: `${V1}/categories/:id`, params: idParams, response: ok },
@@ -225,15 +229,15 @@ export const routes = {
   listGenres: { method: 'GET', path: `${V1}/genres`, query: z.object({ q: z.string().optional() }), response: z.object({ items: z.array(GenreSchema) }) },
   createGenre: {
     method: 'POST', path: `${V1}/genres`,
-    body: z.object({ names: LabelNamesInput, parentId: id.optional(), categoryId: id.optional() }), response: GenreSchema,
+    body: z.object({ names: AxisNamesInput, parentId: id.optional(), categoryId: id.optional() }), response: GenreSchema,
   },
   updateGenre: {
     method: 'PATCH', path: `${V1}/genres/:id`, params: idParams,
-    body: z.object({ names: LabelNamesInput.optional(), parentId: id.nullable().optional(), categoryId: id.nullable().optional() }), response: GenreSchema,
+    body: z.object({ names: AxisNamesInput.optional(), parentId: id.nullable().optional(), categoryId: id.nullable().optional() }), response: GenreSchema,
   },
   deleteGenre: { method: 'DELETE', path: `${V1}/genres/:id`, params: idParams, response: ok },
   listTags: { method: 'GET', path: `${V1}/tags`, query: z.object({ q: z.string().optional() }), response: z.object({ items: z.array(TagSchema) }) },
-  updateTag: { method: 'PATCH', path: `${V1}/tags/:id`, params: idParams, body: z.object({ names: LabelNamesInput }), response: TagSchema },
+  updateTag: { method: 'PATCH', path: `${V1}/tags/:id`, params: idParams, body: z.object({ names: AxisNamesInput }), response: TagSchema },
   deleteTag: { method: 'DELETE', path: `${V1}/tags/:id`, params: idParams, response: ok },
   listCollections: {
     method: 'GET', path: `${V1}/collections`,

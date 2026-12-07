@@ -142,6 +142,19 @@ describe('contratos', () => {
     expect(routes.listTitles.query.safeParse({ kind: 'anime' }).success).toBe(false);
     expect(routes.listCollections.query.parse({ kind: 'universe', root: '1' })).toMatchObject({ kind: 'universe', root: '1' });
   });
+  it('limite dos nomes: 100 em categoria, gênero e tag; 255 em coleção', () => {
+    const n101 = { names: { 'pt-BR': 'x'.repeat(101) } };
+    const n100 = { names: { 'pt-BR': 'x'.repeat(100) } };
+    expect(routes.createGenre.body.safeParse(n101).success).toBe(false);
+    expect(routes.createGenre.body.safeParse(n100).success).toBe(true);
+    expect(routes.createCategory.body.safeParse(n101).success).toBe(false);
+    expect(routes.updateCategory.body.safeParse(n101).success).toBe(false);
+    expect(routes.updateGenre.body.safeParse(n101).success).toBe(false);
+    expect(routes.updateTag.body.safeParse(n101).success).toBe(false);
+    expect(routes.createCollection.body.safeParse(n101).success).toBe(true);
+    expect(routes.updateCollection.body.safeParse(n101).success).toBe(true);
+    expect(routes.createCollection.body.safeParse({ names: { 'pt-BR': 'x'.repeat(256) } }).success).toBe(false);
+  });
   it('título: categorias, gêneros, tags e coleções nas formas aceitas', () => {
     const b = routes.updateTitle.body;
     expect(b.safeParse({ categories: [1], genres: [2, { name: 'Isekai' }] }).success).toBe(true);

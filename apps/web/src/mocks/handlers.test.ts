@@ -221,6 +221,17 @@ describe('handlers simulados', () => {
     expect(all.items.map((x) => x.id)).toContain(11);
   });
 
+  it('criar título com categoria inexistente dá 404 e não grava nada pela metade', async () => {
+    const genresBefore = (await ok('listGenres')).items.length;
+    const r = await call('createTitle', { body: { kind: 'movie', name: 'Pela metade', genres: [{ name: 'Gênero novo' }], categories: [999] } });
+    expect(r.status).toBe(404);
+    expect((await ok('listTitles', { query: { q: 'Pela metade' } })).items).toEqual([]);
+    expect((await ok('listGenres')).items.length).toBe(genresBefore);
+    const bad = await call('updateTitle', { params: { id: 1 }, body: { genres: [{ name: 'Outro novo' }], tags: [{ id: 999 }] } });
+    expect(bad.status).toBe(404);
+    expect((await ok('listGenres')).items.length).toBe(genresBefore);
+  });
+
   it('editar o título cria coleção pelo nome com a imagem do título', async () => {
     const t = (await ok('updateTitle', { params: { id: 6 }, body: { collections: [{ name: 'Plantão', kind: 'saga' }] } })) as never as { collections: { id: number; kind: string; role: string }[] };
     expect(t.collections).toMatchObject([{ kind: 'saga', role: 'main' }]);
