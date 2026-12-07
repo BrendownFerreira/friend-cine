@@ -33,6 +33,7 @@ const ok = async (name: Name, o?: Parameters<typeof call>[1]) => {
 describe('handlers simulados', () => {
   it('rotas de leitura respondem no formato do contrato', async () => {
     await ok('health');
+    await ok('metrics');
     await ok('listTitles');
     await ok('getTitle', { params: { id: 1 } });
     await ok('listSeasons', { params: { id: 3 } });

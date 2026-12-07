@@ -6,6 +6,7 @@
   import JobRow from '../../lib/fila/JobRow.svelte';
   import { createJobsStore, loadJobs } from '../../lib/fila/jobs-store';
   import ResourceLane from '../../lib/fila/ResourceLane.svelte';
+  import ServerMetrics from '../../lib/fila/ServerMetrics.svelte';
   import { jobsSocket } from '../../lib/socket-jobs';
   import Button from '../../lib/ui/Button.svelte';
   import EmptyState from '../../lib/ui/EmptyState.svelte';
@@ -131,6 +132,8 @@
       </div>
     {/if}
   {/if}
+
+  <ServerMetrics />
 </div>
 
 <dialog bind:this={dialog} aria-labelledby="cancel-title" data-nav-layer oncancel={(e) => (e.preventDefault(), closeDialog())}>

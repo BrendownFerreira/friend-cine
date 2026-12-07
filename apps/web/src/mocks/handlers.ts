@@ -189,6 +189,28 @@ function removePlayable(id: number, deleteOriginals: boolean, name: string) {
 
 const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite' }),
+  // números que variam um pouco a cada leitura, para a tela mostrar a atualização
+  metrics: () => {
+    const wobble = (base: number, spread: number) => base + (Math.random() - 0.5) * spread;
+    const GB = 1024 ** 3;
+    const count = (state: string) => fixtures.jobs.filter((j) => j.state === state).length;
+    return {
+      at: now(),
+      system: {
+        cpu: { usage: wobble(38, 20), cores: 12, model: 'AMD Ryzen 5 5600G with Radeon Graphics' },
+        memory: { total: 32 * GB, used: wobble(19.4, 1) * GB },
+        disk: { total: 3726 * GB, free: 412 * GB },
+        uptime: 9 * 86400 + 4 * 3600 + 17 * 60,
+        loadAvg: [wobble(2.1, 0.4), 1.84, 1.52],
+        platform: 'Linux 6.12.13-0-lts',
+      },
+      process: {
+        uptime: 2 * 86400 + 3 * 3600, rss: wobble(212, 8) * 1024 ** 2, heapUsed: wobble(88, 6) * 1024 ** 2, heapTotal: 120 * 1024 ** 2,
+        version: '3.0.0-simulado', node: 'v24.11.1', dbDriver: 'mysql', hwEncoder: 'h264_nvenc',
+        jobs: { queued: count('queued'), running: count('running') },
+      },
+    };
+  },
   listTitles: ({ query: q }) => {
     const text = q.q?.toLowerCase();
     const genreIds = q.genre ? genreTree(q.genre) : null;

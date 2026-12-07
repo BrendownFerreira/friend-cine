@@ -122,7 +122,9 @@ sequenceDiagram
 - Requisitos: pistas por recurso (GPU, CPU, E/S) com trabalhos em andamento, na fila, concluídos, falhos e cancelados; progresso, velocidade e tempo restante; cancelar e tentar de novo; atualização ao vivo pelo socket `/jobs`.
 - Estados: vazio por pista; erro de carga; reconexão sem perder a lista.
 - Critérios: evento do socket atualiza a linha sem recarregar.
-- Rotas da API: `listJobs`, `cancelJob`, `retryJob`; socket `/jobs`.
+- Métricas (embaixo, `lib/fila/ServerMetrics.svelte`): cards do servidor (processador com % e núcleos, memória, disco da pasta de dados, carga média, ligado há) e da API (ligada há, memória do processo com rss e heap, tarefas em andamento e esperando, banco e codificador, versão e Node). Consulta `metrics` a cada 5 s, só com a aba visível (ao voltar, lê na hora), e mostra "Atualizado às" com a hora da leitura. A barra fica verde até 75%, amarela até 90% e vermelha acima.
+- Estados das métricas: esqueleto; erro sem dados ("Tentando de novo a cada 5 segundos"); erro com dados mantém os últimos e troca o carimbo por "Sem resposta. Dados das …"; disco ou carga média ausentes mostram "—" com o porquê.
+- Rotas da API: `listJobs`, `cancelJob`, `retryJob`, `metrics`; socket `/jobs`.
 
 ## Atividade (`/atividade`)
 
