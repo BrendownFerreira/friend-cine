@@ -88,19 +88,23 @@
     if (fromLink) savePassword(id, fromLink, 'tab');
     // replaceState() está obsoleto no SvelteKit 3.5: esta é a forma que ele indica no lugar
     if (new URLSearchParams(location.hash.slice(1)).has('senha')) void goto(location.pathname + location.search, { state: page.state, shallow: true, replace: true });
-    password = passwordOf(id);
+    password = undefined;
     try {
       const r = await apiCall('getRoom', { params: { id } });
       const d = await loadPlayable(r.playableId);
       if (mine !== seq) return;
       room = r;
       detail = d;
+      if (!r.hasPassword) forgetPassword(id); // sala aberta: senha guardada veio de um #senha= forjado
+      password = passwordOf(id);
       if (r.hasPassword && !ownerKeyOf(id) && !passwordOf(id)) askPassword = '';
       status = 'ready';
     } catch (e) {
       if (mine !== seq) return;
-      if (e instanceof ApiClientError && e.code === 'NOT_FOUND') status = 'missing';
-      else {
+      if (e instanceof ApiClientError && e.code === 'NOT_FOUND') {
+        forgetPassword(id);
+        status = 'missing';
+      } else {
         errorText = e instanceof ApiClientError ? e.message : 'Algo deu errado';
         status = 'error';
       }
@@ -111,7 +115,7 @@
     if (!room) return;
     sync?.destroy();
     playerAdapter = adapter;
-    password = passwordOf(room.id);
+    password = room.hasPassword ? passwordOf(room.id) : undefined;
     sync = createRoomSync({ socket: connectSocket('/rooms'), roomId: room.id, nickname: $nickname, player: adapter, ownerKey: ownerKeyOf(room.id), password });
   }
   // cada store da sincronia vira estado local; ao sair da sala (ou trocar de sala) os ouvintes caem
@@ -133,13 +137,21 @@
   // a sala acabou: avisa em /salas
   $effect(() => {
     if (syncError?.code === 'ROOM_CLOSED') {
+      if (room) forgetPassword(room.id);
       const m = syncError.message.toLowerCase();
       void goto(`/salas?aviso=${m.includes('apagado') ? 'apagado' : m.includes('vazia') ? 'vazia' : 'encerrada'}`);
-    } else if (syncError?.code === 'ROOM_NOT_FOUND') status = 'missing';
-    else if (syncError && room && ['PASSWORD_REQUIRED', 'PASSWORD_WRONG', 'PASSWORD_LOCKED'].includes(syncError.code)) {
+    } else if (syncError?.code === 'ROOM_NOT_FOUND') {
+      if (room) forgetPassword(room.id);
+      status = 'missing';
+    } else if (syncError && room && ['PASSWORD_REQUIRED', 'PASSWORD_WRONG', 'PASSWORD_LOCKED'].includes(syncError.code)) {
       // a sincronia refaz o join com a mesma senha a cada reconexão: destruí-la evita gastar as tentativas em laço
-      forgetPassword(room.id);
-      password = undefined;
+      if (syncError.code === 'PASSWORD_LOCKED') {
+        // o bloqueio é do endereço e a senha pode estar certa: guarda e pré-preenche; o pedido só sai ao enviar
+        typed = passwordOf(room.id) ?? '';
+      } else {
+        forgetPassword(room.id);
+        password = undefined;
+      }
       askPassword = syncError.message;
       sync = null;
       syncError = null;
@@ -187,6 +199,7 @@
     try {
       const ownerKey = ownerKeyOf(room.id);
       await apiCall('closeRoom', { params: { id: room.id }, ...(ownerKey && { body: { ownerKey } }) });
+      forgetPassword(room.id);
       await goto('/salas?aviso=encerrada');
     } catch (e) {
       confirmError = e instanceof ApiClientError ? e.message : 'Não foi possível encerrar a sala.';
@@ -265,7 +278,7 @@
         owner={isOwner}
         controlsOpen={syncState?.controlsOpen ?? true}
         {locked}
-        canClose={isOwner || !ownerHere}
+        canClose={isOwner || (!ownerHere && !room.hasPassword)}
         oncontrols={(open) => sync?.setControls(open)}
         onleave={() => goto('/')}
         onclose={openConfirm}
