@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Collection } from '@friend-cine/shared';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { ApiClientError, apiCall } from '../../lib/api';
   import Button from '../../lib/ui/Button.svelte';
   import EmptyState from '../../lib/ui/EmptyState.svelte';
@@ -61,6 +61,8 @@
     } finally {
       filling = false;
     }
+    await tick();
+    if (document.activeElement === document.body) document.getElementById('buscar-tmdb')?.focus({ preventScroll: true });
   }
 </script>
 
@@ -79,7 +81,7 @@
       </div>
       {#if createError}<p id="nova-erro" class="alert" role="alert">{createError}</p>{/if}
     </form>
-    <Button icon="refresh" onclick={fill} disabled={filling}>{filling ? 'Buscando…' : 'Buscar coleções no TMDB'}</Button>
+    <Button id="buscar-tmdb" icon="refresh" onclick={fill} disabled={filling}>{filling ? 'Buscando…' : 'Buscar coleções no TMDB'}</Button>
   </div>
   <p class="status" role="status">{notice}</p>
 

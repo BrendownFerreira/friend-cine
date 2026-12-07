@@ -41,6 +41,14 @@
   }
   onMount(load);
 
+  // o botão focado pode ter ficado desabilitado ou sumido (o foco vai ao body): só então o foco é movido
+  async function refocus(pick: () => HTMLElement | null | undefined) {
+    await tick();
+    const a = document.activeElement;
+    if (a && a !== document.body && !a.closest('.list')) return;
+    pick()?.focus({ preventScroll: true });
+  }
+
   async function rename(e: SubmitEvent) {
     e.preventDefault();
     if (!col || saving || !name.trim() || name.trim() === col.name) return;
@@ -56,6 +64,8 @@
     } finally {
       saving = false;
     }
+    await tick();
+    document.getElementById('nome')?.focus({ preventScroll: true }); // o Salvar acabou de se desabilitar
   }
 
   // o foco fica no botão que acabou de mover, que agora está em outra linha
@@ -72,8 +82,9 @@
       await apiCall('updateCollection', { params: { id: c.id }, body: { order: ids } });
       c.titles = ids.map((i) => c.titles.find((t) => t.id === i)!);
       notice = `Posição ${index + by + 1} de ${ids.length}.`;
-      await tick();
-      document.querySelector<HTMLElement>(`[data-move="${id}-${by}"]:not(:disabled)`)?.focus();
+      busy = false; // os botões só voltam a aceitar foco com busy desligado
+      const q = (d: number) => document.querySelector<HTMLElement>(`[data-move="${id}-${d}"]:not(:disabled)`);
+      await refocus(() => q(by) ?? q(-by)); // no topo ou no fim, a direção oposta é a reserva
     } catch (err) {
       actionError = message(err);
     } finally {
@@ -84,8 +95,10 @@
   async function remove(id: number) {
     const c = col;
     if (!c || busy) return;
-    const t = c.titles.find((x) => x.id === id);
+    const at = c.titles.findIndex((x) => x.id === id);
+    const t = c.titles[at];
     if (!t) return;
+    const near = c.titles[at + 1] ?? c.titles[at - 1];
     busy = true;
     actionError = '';
     try {
@@ -93,8 +106,8 @@
       c.titles = c.titles.filter((x) => x.id !== id);
       c.count = c.titles.length;
       notice = `${t.name} saiu da coleção.`;
-      await tick();
-      document.getElementById('conteudo')?.focus({ preventScroll: true });
+      busy = false;
+      await refocus(() => (near ? document.querySelector<HTMLElement>(`[data-remove="${near.id}"]`) : document.getElementById('titulo-colecao')));
     } catch (err) {
       actionError = message(err);
     } finally {
@@ -135,7 +148,7 @@
         {#if col.posterUrl}<img src={col.posterUrl} alt="" />{:else}<span class="fallback" aria-hidden="true">{col.name}</span>{/if}
       </span>
       <div class="info">
-        <h1 class="visually-hidden">{col.name}</h1>
+        <h1 id="titulo-colecao" class="visually-hidden" tabindex="-1">{col.name}</h1>
         <form onsubmit={rename}>
           <label for="nome">Nome da coleção</label>
           <div class="row">
@@ -163,7 +176,7 @@
             <span class="acts">
               <Button variant="ghost" data-move="{t.id}--1" disabled={busy || i === 0} aria-label={`Subir ${t.name}`} onclick={() => move(i, -1)}>Subir</Button>
               <Button variant="ghost" data-move="{t.id}-1" disabled={busy || i === col.titles.length - 1} aria-label={`Descer ${t.name}`} onclick={() => move(i, 1)}>Descer</Button>
-              <Button variant="ghost" disabled={busy} aria-label={`Tirar ${t.name} da coleção`} onclick={() => remove(t.id)}>Tirar da coleção</Button>
+              <Button variant="ghost" data-remove={t.id} disabled={busy} aria-label={`Tirar ${t.name} da coleção`} onclick={() => remove(t.id)}>Tirar da coleção</Button>
             </span>
           </li>
         {/each}
