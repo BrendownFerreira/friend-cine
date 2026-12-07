@@ -1,7 +1,8 @@
 <script lang="ts">
-  import type { Title, TitleKind } from '@friend-cine/shared';
+  import { GENRE_MAX, type Title, type TitleKind } from '@friend-cine/shared';
   import { onMount, tick, untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../api';
+  import { sameChip } from '../ui/chips';
   import Button from '../ui/Button.svelte';
   import ChipInput from '../ui/ChipInput.svelte';
   import TmdbSearch, { type TmdbDetails } from './TmdbSearch.svelte';
@@ -51,15 +52,21 @@
   let tmdbCollection = $state<TmdbDetails['collection']>(null);
   let tagInput: HTMLInputElement | undefined = $state();
   // texto da palavra-chave escolhida -> id no TMDB, até salvar
-  const keywordIds: Record<string, number> = {};
+  const picked: { text: string; id: number }[] = [];
+  let detailsSeq = 0; // o pedido de segundo plano não vale depois de um fill
 
   onMount(() => {
     void apiCall('listGenres', { query: {} }).then((r) => (genreOpts = r.items), () => {});
     void apiCall('listTags', { query: {} }).then((r) => (tagOpts = r.items), () => {});
     void apiCall('listCollections', { query: { page: 1, pageSize: 200 } }).then((r) => (collectionOpts = r.items), () => {});
     if (title.tmdbId && title.tmdbKind) {
+      const mine = detailsSeq;
       void apiCall('tmdbDetails', { params: { kind: title.tmdbKind, id: title.tmdbId } }).then(
-        (d) => ((keywords = d.keywords), (tmdbCollection = d.collection)),
+        (d) => {
+          if (mine !== detailsSeq) return;
+          keywords = d.keywords;
+          tmdbCollection = d.collection;
+        },
         () => {},
       );
     }
@@ -83,11 +90,14 @@
       return t && t.name === n ? [{ tmdbId: t.tmdbId, name: t.name, posterPath: t.posterPath, backdropPath: t.backdropPath }] : [];
     });
   };
-  const pendingKeywords = $derived(keywords.filter((k) => !f.tags.includes(k.tagName ?? k.name)));
+  const kwText = (k: TmdbDetails['keywords'][number]) => k.tagName ?? k.name;
+  const pendingKeywords = $derived(
+    keywords.filter((k, i) => !f.tags.some((t) => sameChip(t, kwText(k))) && keywords.findIndex((o) => sameChip(kwText(o), kwText(k))) === i),
+  );
 
   function pickKeyword(k: TmdbDetails['keywords'][number]) {
     const text = k.tagName ?? k.name;
-    keywordIds[text] = k.tmdbId;
+    picked.push({ text, id: k.tmdbId });
     if (!tagInput) return;
     // o campo é do ChipInput: escreve o texto e avisa por 'input' para o estado dele acompanhar
     tagInput.value = text;
@@ -102,11 +112,12 @@
     f.year = d.year?.toString() ?? '';
     f.overview = d.overview ?? '';
     f.genres = [...d.genres];
+    detailsSeq++;
     keywords = d.keywords;
     tmdbCollection = d.collection;
     const c = d.collection;
     if (c && !f.collections.some((x) => sameCollection(x.name, c.name))) f.collections.push({ tmdbId: c.tmdbId, name: c.name, posterPath: c.posterPath, backdropPath: c.backdropPath });
-    extra ={ tmdbId: d.tmdbId, tmdbKind: d.tmdbKind, runtime: d.runtime, posterPath: d.posterPath, backdropPath: d.backdropPath };
+    extra = { tmdbId: d.tmdbId, tmdbKind: d.tmdbKind, runtime: d.runtime, posterPath: d.posterPath, backdropPath: d.backdropPath };
     filled = true;
     status = 'idle';
     await tick();
@@ -143,7 +154,7 @@
           year: f.year.trim() ? Number(f.year) : null,
           overview: f.overview.trim() || null,
           genres: f.genres,
-          tags: f.tags.map((name) => ({ name, ...(name in keywordIds && { tmdbKeywordId: keywordIds[name] }) })),
+          tags: f.tags.map((name) => ({ name, ...(picked.find((p) => sameChip(p.text, name)) && { tmdbKeywordId: picked.find((p) => sameChip(p.text, name))!.id }) })),
           collections: f.collections.map((c) => ('id' in c ? { id: c.id } : c)),
           tmdbId: extra.tmdbId,
           tmdbKind: extra.tmdbKind,
@@ -209,11 +220,11 @@
       <textarea id="m-ov" bind:value={f.overview} rows="5"></textarea>
     </div>
     <div class="field">
-      <ChipInput id="m-gen" label="Gêneros" bind:values={f.genres} suggestions={toSuggestions(genreOpts)} describedby="m-gen-h" />
+      <ChipInput id="m-gen" label="Gêneros" bind:values={f.genres} suggestions={toSuggestions(genreOpts)} max={GENRE_MAX} describedby="m-gen-h" />
       <p id="m-gen-h" class="hint">Digite e tecle Enter para adicionar, como Drama ou Suspense.</p>
     </div>
     <div class="field">
-      <ChipInput id="m-tags" label="Tags" bind:values={f.tags} suggestions={toSuggestions(tagOpts)} bind:inputEl={tagInput} describedby="m-tags-h" />
+      <ChipInput id="m-tags" label="Tags" bind:values={f.tags} suggestions={toSuggestions(tagOpts)} max={GENRE_MAX} bind:inputEl={tagInput} describedby="m-tags-h" />
       <p id="m-tags-h" class="hint">Palavras soltas para achar o título depois, como Distopia ou Viagem no tempo.</p>
       {#if pendingKeywords.length}
         <div class="kw" role="group" aria-label="Palavras-chave do TMDB">
