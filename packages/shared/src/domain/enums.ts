@@ -36,7 +36,7 @@ export type JobTargetType = z.infer<typeof JobTargetType>;
 
 /** Entidade registrada na atividade (coluna `activity.entity`). */
 export const ActivityEntity = z.enum([
-  'title', 'season', 'episode', 'playable', 'source', 'version', 'audio_track', 'subtitle_track', 'job', 'incoming', 'room',
+  'title', 'season', 'episode', 'playable', 'source', 'version', 'audio_track', 'subtitle_track', 'job', 'incoming', 'room', 'collection',
 ]);
 export type ActivityEntity = z.infer<typeof ActivityEntity>;
 

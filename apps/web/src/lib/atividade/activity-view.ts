@@ -4,9 +4,10 @@ import type { Activity, ActivityAction, ActivityEntity } from '@friend-cine/shar
 export const entityNames: Record<ActivityEntity, string> = {
   title: 'título', season: 'temporada', episode: 'episódio', playable: 'vídeo', source: 'arquivo de origem', version: 'versão',
   audio_track: 'faixa de áudio', subtitle_track: 'legenda', job: 'tarefa', incoming: 'arquivo da entrada', room: 'sala',
+  collection: 'coleção',
 };
 const article: Record<ActivityEntity, 'o' | 'a'> = {
-  title: 'o', season: 'a', episode: 'o', playable: 'o', source: 'o', version: 'a', audio_track: 'a', subtitle_track: 'a', job: 'a', incoming: 'o', room: 'a',
+  title: 'o', season: 'a', episode: 'o', playable: 'o', source: 'o', version: 'a', audio_track: 'a', subtitle_track: 'a', job: 'a', incoming: 'o', room: 'a', collection: 'a',
 };
 const verbs: Record<ActivityAction, string> = {
   create: 'criou', update: 'editou', delete: 'apagou', classify: 'classificou', discard: 'descartou', upload: 'enviou', replace: 'trocou',

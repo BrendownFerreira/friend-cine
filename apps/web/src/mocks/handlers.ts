@@ -3,6 +3,8 @@ import { ACTOR_HEADER, decodeActor, routes, type ErrorCode, type RouteDef, type 
 import { delay, http, HttpResponse } from 'msw';
 import { buildPlayable, fixtures, stamp, titleDetail } from './fixtures';
 
+type Collection = (typeof fixtures.collections)[number];
+
 class Fail extends Error {
   constructor(
     readonly code: ErrorCode,
@@ -37,13 +39,21 @@ const log = (c: Ctx, entity: string, entityId: number | null, action: string, su
 
 const playableOf = (id: number) => must(fixtures.playables.find((p) => p.playable.id === id), 'Vídeo não encontrado');
 const titleOf = (id: number) => must(fixtures.titles.find((t) => t.id === id), 'Título não encontrado');
+const collectionOf = (id: number) => must(fixtures.collections.find((c) => c.id === id), 'Coleção não encontrada');
+const toCollection = ({ titleIds, ...c }: Collection) => ({ ...c, count: titleIds.length });
+const countBy = (names: string[][], q?: string) => {
+  const counts = new Map<string, number>();
+  for (const n of names.flat()) counts.set(n, (counts.get(n) ?? 0) + 1);
+  return [...counts].filter(([n]) => !q || n.toLowerCase().includes(q.toLowerCase())).sort(([a], [b]) => a.localeCompare(b, 'pt-BR')).map(([name, count]) => ({ name, count }));
+};
 const jobOf = (id: number) => must(fixtures.jobs.find((j) => j.id === id), 'Tarefa não encontrada');
 const versionOf = (id: number, slot: Slot) => must(playableOf(id).versions.find((v) => v.slot === slot), 'Versão não encontrada');
 
 function createTitle(body: any) {
   const t = {
     id: nextId(fixtures.titles), kind: body.kind, name: body.name, originalName: body.originalName ?? null, year: body.year ?? null, overview: body.overview ?? null,
-    posterUrl: null, backdropUrl: null, genres: body.genres ?? [], tmdbId: body.tmdbId ?? null, tmdbKind: body.tmdbKind ?? null, runtime: body.runtime ?? null, ...stamp,
+    posterUrl: null, backdropUrl: null, genres: body.genres ?? [], tags: (body.tags ?? []).map((t: { name: string }) => t.name),
+    collections: [] as { id: number; name: string }[], tmdbId: body.tmdbId ?? null, tmdbKind: body.tmdbKind ?? null, runtime: body.runtime ?? null, ...stamp,
     previewUrl: null,
   };
   fixtures.titles.push(t);
@@ -69,7 +79,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   listTitles: ({ query: q }) => {
     const text = q.q?.toLowerCase();
     const list = fixtures.titles
-      .filter((t) => (!q.kind || t.kind === q.kind) && (!q.genre || t.genres.includes(q.genre)) && (!q.year || t.year === q.year) && (!text || t.name.toLowerCase().includes(text)))
+      .filter((t) => (!q.kind || t.kind === q.kind) && (!q.genre || t.genres.includes(q.genre)) && (!q.tag || t.tags.includes(q.tag)) && (!q.collection || t.collections.some((c) => c.id === q.collection)) && (!q.year || t.year === q.year) && (!text || t.name.toLowerCase().includes(text)))
       .sort((a, b) => (q.sort === 'year' ? (b.year ?? 0) - (a.year ?? 0) : q.sort === 'createdAt' ? b.createdAt.localeCompare(a.createdAt) : a.name.localeCompare(b.name, 'pt-BR')));
     return page(list, q);
   },
@@ -80,6 +90,8 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const patch = { ...c.body }; // as imagens vêm do TMDB pela API; aqui só os campos de texto
     delete patch.posterPath;
     delete patch.backdropPath;
+    delete patch.collections; // as coleções ficam para a tela de edição (Tarefa 8)
+    if (patch.tags) patch.tags = patch.tags.map((x: { name: string }) => x.name);
     const before = { ...t };
     Object.assign(t, patch, { updatedAt: now() });
     log(c, 'title', t.id, 'update', `Título "${t.name}" editado`, before, t);
@@ -115,8 +127,48 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   }),
   tmdbDetails: ({ params }) => ({
     tmdbId: params.id, tmdbKind: params.kind, name: 'Título do TMDB (SIMULADO)', originalName: null, year: 2023, overview: 'Detalhe simulado do TMDB.',
-    posterPath: '/simulado-1.jpg', genres: ['Drama'], runtime: 110, backdropPath: '/simulado-2.jpg',
+    posterPath: '/simulado-1.jpg', genres: ['Drama'], runtime: 110, backdropPath: '/simulado-2.jpg', collection: null, keywords: [],
   }),
+  listGenres: ({ query }) => ({ items: countBy(fixtures.titles.map((t) => t.genres), query.q) }),
+  listTags: ({ query }) => ({ items: countBy(fixtures.titles.map((t) => t.tags), query.q) }),
+  listCollections: ({ query: q }) =>
+    page(fixtures.collections.filter((c) => !q.q || c.name.toLowerCase().includes(q.q.toLowerCase())).map(toCollection), q),
+  getCollection: ({ params }) => {
+    const c = collectionOf(params.id);
+    return { ...toCollection(c), titles: c.titleIds.flatMap((id) => fixtures.titles.filter((t) => t.id === id)) };
+  },
+  createCollection: (c) => {
+    const at = now();
+    const col: Collection = {
+      id: nextId(fixtures.collections), name: c.body.name, tmdbCollectionId: c.body.tmdbCollectionId ?? null, posterUrl: null, backdropUrl: null,
+      titleIds: [], createdAt: at, updatedAt: at,
+    };
+    fixtures.collections.push(col);
+    log(c, 'collection', col.id, 'create', `Coleção "${col.name}" criada`, null, toCollection(col));
+    return toCollection(col);
+  },
+  updateCollection: (c) => {
+    const col = collectionOf(c.params.id);
+    const before = toCollection(col);
+    if (c.body.name) col.name = c.body.name;
+    if (c.body.order) col.titleIds = [...c.body.order.filter((id: number) => col.titleIds.includes(id)), ...col.titleIds.filter((id) => !c.body.order.includes(id))];
+    col.updatedAt = now();
+    for (const t of fixtures.titles) for (const x of t.collections) if (x.id === col.id) x.name = col.name;
+    log(c, 'collection', col.id, 'update', `Coleção "${col.name}" editada`, before, toCollection(col));
+    return toCollection(col);
+  },
+  deleteCollection: (c) => {
+    const col = collectionOf(c.params.id);
+    removeWhere(fixtures.collections, (x) => x.id === col.id);
+    for (const t of fixtures.titles) t.collections = t.collections.filter((x) => x.id !== col.id);
+    log(c, 'collection', col.id, 'delete', `Coleção "${col.name}" apagada`, toCollection(col), null);
+    return ok;
+  },
+  fillCollectionsFromTmdb: () => ({ added: 0, collections: [] }),
+  getSimilar: ({ params }) => {
+    const t = titleOf(params.id);
+    return { items: fixtures.titles.filter((o) => o.id !== t.id && (o.tags.some((x) => t.tags.includes(x)) || o.genres.some((x) => t.genres.includes(x)))).slice(0, 12) };
+  },
   listIncoming: ({ query }) => page(fixtures.incoming, query),
   classifyIncoming: (c) => {
     const f = must(fixtures.incoming.find((i) => i.id === c.params.id), 'Arquivo não encontrado');

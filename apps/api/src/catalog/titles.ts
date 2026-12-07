@@ -7,7 +7,7 @@ import { recordActivity } from '../activity.js';
 import { requireActor } from '../actor.js';
 import { AppError } from '../errors.js';
 import { orConflict } from './conflict.js';
-import { playableMediaUrls, toEpisode, toSeason, toTitle, WITH_GENRES, type Tx, type TitleRow } from './mappers.js';
+import { playableMediaUrls, toEpisode, toSeason, toTitle, TITLE_INCLUDE, type Tx, type TitleRow } from './mappers.js';
 
 const TMDB_PATH = /^\/([A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))$/;
 const OWN_URL = /^\/images\/(tmdb\/(?:w92|w154|w185|w342|w500|w780|w1280|original)\/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))$/;
@@ -56,7 +56,7 @@ export function titleRoutes(app: FastifyInstance) {
   const { db } = app;
   const typed = app.withTypeProvider<ZodTypeProvider>();
 
-  const getTitleRow = (tx: Tx, id: number) => tx.title.findUnique({ where: { id }, include: WITH_GENRES });
+  const getTitleRow = (tx: Tx, id: number) => tx.title.findUnique({ where: { id }, include: TITLE_INCLUDE });
   const mustTitle = async (tx: Tx, id: number) => {
     const row = await getTitleRow(tx, id);
     if (!row) throw new AppError('NOT_FOUND', 'Título não encontrado', 404);
@@ -94,7 +94,7 @@ export function titleRoutes(app: FastifyInstance) {
     } satisfies Record<typeof sort, Prisma.TitleOrderByWithRelationInput[]>;
     const [total, rows] = await Promise.all([
       db.title.count({ where }),
-      db.title.findMany({ where, orderBy: orderBy[sort], take: pageSize, skip: (page - 1) * pageSize, include: WITH_GENRES }),
+      db.title.findMany({ where, orderBy: orderBy[sort], take: pageSize, skip: (page - 1) * pageSize, include: TITLE_INCLUDE }),
     ]);
     return {
       items: await Promise.all(rows.map(async (row) => {

@@ -43,6 +43,16 @@ describe('handlers simulados', () => {
     await ok('listRooms');
     await ok('getRoom', { params: { id: 'sala-sexta' } });
     await ok('tmdbSearch', { query: { q: 'nave' } });
+    await ok('listGenres');
+    await ok('listTags');
+    await ok('listCollections');
+    await ok('getCollection', { params: { id: 1 } });
+    await ok('getSimilar', { params: { id: 1 } });
+  });
+
+  it('editar o título grava as tags como lista de nomes', async () => {
+    const t = await ok('updateTitle', { params: { id: 1 }, body: { tags: [{ name: 'Distopia' }] } });
+    expect(t.tags).toEqual(['Distopia']);
   });
 
   it('todo playable tem as cinco posições de versão', async () => {

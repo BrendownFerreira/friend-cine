@@ -7,7 +7,7 @@ import {
 import type { z } from 'zod';
 import { recordActivity } from '../activity.js';
 import { orConflict } from '../catalog/conflict.js';
-import { lockPlayable, NOT_CUSTOM, toPlayable, toTitle, WITH_GENRES, type Tx } from '../catalog/mappers.js';
+import { lockPlayable, NOT_CUSTOM, toPlayable, toTitle, TITLE_INCLUDE, type Tx } from '../catalog/mappers.js';
 import type { Config } from '../config.js';
 import type { Db } from '../db/index.js';
 import { AppError } from '../errors.js';
@@ -263,7 +263,7 @@ export class MediaService {
   // ───────────────────────────── leitura ─────────────────────────────
 
   async getPlayable(id: number): Promise<PlayableDetail> {
-    const p = await this.db.playable.findUnique({ where: { id }, include: { title: { include: WITH_GENRES } } });
+    const p = await this.db.playable.findUnique({ where: { id }, include: { title: { include: TITLE_INCLUDE } } });
     if (!p) throw new AppError('NOT_FOUND', 'Item não encontrado', 404);
     const sources = await this.db.source.findMany({ where: { playableId: id }, orderBy: { id: 'asc' } });
     const original = sources.find((s) => s.role === 'original');

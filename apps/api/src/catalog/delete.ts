@@ -9,7 +9,7 @@ import { AppError } from '../errors.js';
 import { orConflict } from './conflict.js';
 import { returnSourceToIncoming } from './incoming-store.js';
 import type { Source } from '../generated/mysql/client.js';
-import { toPlayable, toTitle, WITH_GENRES, type Tx } from './mappers.js';
+import { toPlayable, toTitle, TITLE_INCLUDE, type Tx } from './mappers.js';
 import type { CatalogContext } from './plugin.js';
 import { resolveInside } from './paths.js';
 
@@ -102,7 +102,7 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
     schema: { params: routes.deleteTitle.params, querystring: routes.deleteTitle.query, response: { 200: routes.deleteTitle.response } },
   }, async (req) => {
     const actor = requireActor(req);
-    const row = await db.title.findUnique({ where: { id: req.params.id }, include: WITH_GENRES });
+    const row = await db.title.findUnique({ where: { id: req.params.id }, include: TITLE_INCLUDE });
     if (!row) throw notFound('Título');
     const playablesNow = async (tx: Tx) => (await tx.title.findUnique({ where: { id: row.id }, select: { id: true } }))
       ? (await tx.playable.findMany({ where: { titleId: row.id }, orderBy: { id: 'asc' }, select: { id: true } })).map((p) => p.id)

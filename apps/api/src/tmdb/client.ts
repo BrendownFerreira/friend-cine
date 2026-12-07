@@ -116,6 +116,9 @@ export function createTmdbClient(opts: {
         // o TMDB manda 0 quando não sabe
         runtime: Number.isInteger(runtime) && (runtime as number) > 0 ? (runtime as number) : null,
         backdropPath: str(r.backdrop_path),
+        // fixos até a Tarefa 5, que lê coleção e palavras-chave do TMDB
+        collection: null,
+        keywords: [],
       };
     },
   };
