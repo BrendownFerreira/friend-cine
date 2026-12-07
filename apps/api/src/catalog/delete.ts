@@ -12,6 +12,7 @@ import type { Source } from '../generated/mysql/client.js';
 import { toPlayable, toTitle, TITLE_INCLUDE, type Tx } from './mappers.js';
 import type { CatalogContext } from './plugin.js';
 import { resolveInside } from './paths.js';
+import { dropOrphanTags } from './tags.js';
 
 /*
  * Ganchos para quem integra (ctx.hooks):
@@ -110,6 +111,7 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
     await deletePlayables(req, 'Título', playablesNow, req.query.deleteOriginals,
       (tx) => tx.title.updateMany({ where: { id: row.id }, data: { updatedAt: new Date() } }), async (tx) => {
       await tx.title.deleteMany({ where: { id: row.id } });
+      await dropOrphanTags(tx);
       await recordActivity(tx, {
         actor, entity: 'title', entityId: row.id, action: 'delete', before: toTitle(row), after: null,
         summary: `Título "${row.name}" apagado`,

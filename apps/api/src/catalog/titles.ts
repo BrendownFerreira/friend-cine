@@ -7,6 +7,7 @@ import { recordActivity } from '../activity.js';
 import { requireActor } from '../actor.js';
 import { AppError } from '../errors.js';
 import { orConflict } from './conflict.js';
+import { ensureTags, setTitleTags } from './tags.js';
 import { playableMediaUrls, toEpisode, toSeason, toTitle, TITLE_INCLUDE, type Tx, type TitleRow } from './mappers.js';
 
 const TMDB_PATH = /^\/([A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))$/;
@@ -75,9 +76,10 @@ export function titleRoutes(app: FastifyInstance) {
   typed.get(routes.listTitles.path, {
     schema: { querystring: routes.listTitles.query, response: { 200: routes.listTitles.response } },
   }, async (req) => {
-    const { page, pageSize, kind, genre, q, year, sort } = req.query;
+    const { page, pageSize, kind, genre, tag, q, year, sort } = req.query;
     const where: Prisma.TitleWhereInput = { kind, year };
     if (genre) where.genres = { some: { name: genre } };
+    if (tag) where.tags = { some: { tag: { nameFold: fold(tag) } } };
     if (q) {
       // o `contains` do Prisma não escapa % nem _ ; LIKE cru com ESCAPE '!' (vale nos dois bancos) sobre o texto sem acento nem caixa
       const like = `%${fold(q).replace(/[!%_]/g, '!$&')}%`;
@@ -147,6 +149,8 @@ export function titleRoutes(app: FastifyInstance) {
     // fora da transação: imagem inválida → 400 antes de abrir (e undefined = não mexe)
     const posterPath = b.posterPath === undefined ? undefined : imageRel(b.posterPath, 'w500');
     const backdropPath = b.backdropPath === undefined ? undefined : imageRel(b.backdropPath, 'w1280');
+    // tags novas nascem fora da transação (ver ensureTags)
+    if (b.tags) await ensureTags(db, b.tags);
     return db.$transaction(async (tx) => {
       const row = await mustTitle(tx, req.params.id);
       if (b.kind !== undefined && group(b.kind) !== group(row.kind)) {
@@ -167,6 +171,7 @@ export function titleRoutes(app: FastifyInstance) {
           },
         },
       });
+      if (b.tags) await setTitleTags(tx, row.id, b.tags);
       const after = await titleOut(tx, (await getTitleRow(tx, row.id))!);
       await recordActivity(tx, {
         actor, entity: 'title', entityId: row.id, action: 'update', before, after,
