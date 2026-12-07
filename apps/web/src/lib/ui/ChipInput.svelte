@@ -1,0 +1,205 @@
+<script lang="ts">
+  import { chipOptions, type Suggestion } from './chips';
+
+  type Props = {
+    id: string;
+    label: string;
+    values: string[];
+    suggestions: Suggestion[];
+    allowCreate?: boolean;
+    describedby?: string;
+    max?: number;
+    inputEl?: HTMLInputElement;
+  };
+  let { id, label, values = $bindable(), suggestions, allowCreate = true, describedby, max, inputEl = $bindable() }: Props = $props();
+
+  let text = $state('');
+  let open = $state(false);
+  let active = $state(0);
+
+  const options = $derived(chipOptions(text, values, suggestions, allowCreate));
+  const shown = $derived(open && options.length > 0);
+  const optId = (i: number) => `${id}-opt-${i}`;
+
+  function add(v: string) {
+    const t = v.trim();
+    if (!t) return;
+    if (max && t.length > max) return;
+    values = [...values, t];
+    text = '';
+    active = 0;
+  }
+  function remove(i: number) {
+    values = values.filter((_, j) => j !== i);
+    inputEl?.focus();
+  }
+  function onkeydown(e: KeyboardEvent) {
+    if (e.key === 'Enter') {
+      e.preventDefault(); // nunca envia o formulário
+      if (shown) add(options[active]?.label ?? text);
+      else add(text);
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!options.length) return;
+      if (!open) open = true;
+      else active = (active + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+    } else if (e.key === 'Escape') {
+      if (open) {
+        e.preventDefault();
+        e.stopPropagation();
+        open = false;
+      }
+    } else if (e.key === 'Backspace' && !text && values.length) {
+      values = values.slice(0, -1);
+    }
+  }
+</script>
+
+<div class="chips">
+  <label for={id}>{label}</label>
+  <div class="box">
+    {#each values as v, i (v)}
+      <span class="chip">
+        {v}
+        <button type="button" aria-label="Remover {v}" onclick={() => remove(i)}>
+          <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+        </button>
+      </span>
+    {/each}
+    <input
+      {id}
+      bind:this={inputEl}
+      bind:value={text}
+      role="combobox"
+      aria-expanded={shown}
+      aria-controls="{id}-list"
+      aria-autocomplete="list"
+      aria-activedescendant={shown ? optId(active) : undefined}
+      aria-describedby={describedby}
+      autocomplete="off"
+      maxlength={max}
+      oninput={() => {
+        open = true;
+        active = 0;
+      }}
+      onfocus={() => (open = true)}
+      onblur={() => (open = false)}
+      {onkeydown}
+    />
+  </div>
+  <ul id="{id}-list" role="listbox" aria-label={label} hidden={!shown}>
+    {#each options as o, i (o.label + o.create)}
+      <!-- mousedown evita o blur do campo antes do clique -->
+      <li id={optId(i)} role="option" aria-selected={i === active} class:on={i === active} onmousedown={(e) => { e.preventDefault(); add(o.label); }}>
+        {#if o.create}Criar “{o.label}”{:else}{o.label}{/if}
+        {#if o.hint}<span class="hint">{o.hint}</span>{/if}
+      </li>
+    {/each}
+  </ul>
+</div>
+
+<style>
+  .chips {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  label {
+    font-weight: 600;
+  }
+  .box {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-height: var(--tap);
+    padding: 5px 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--raised);
+  }
+  .box:focus-within {
+    border-color: var(--accent);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 32px;
+    padding: 0 4px 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 99px;
+    background: var(--surface);
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
+  .chip button {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 99px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .chip button:hover {
+    color: var(--bad);
+    background: var(--raised);
+  }
+  .chip button:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+  input {
+    flex: 1 1 8rem;
+    min-width: 8rem;
+    min-height: 34px;
+    padding: 0 6px;
+    border: 0;
+    background: transparent;
+    outline: none;
+  }
+  ul {
+    position: absolute;
+    z-index: 5;
+    top: 100%;
+    left: 0;
+    right: 0;
+    margin: 4px 0 0;
+    padding: 4px;
+    max-height: 16rem;
+    overflow-y: auto;
+    list-style: none;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--raised);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+  }
+  ul[hidden] {
+    display: none;
+  }
+  li {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    align-items: center;
+    min-height: 40px;
+    padding: 0 10px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  li.on {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .hint {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  li.on .hint {
+    color: var(--on-accent);
+  }
+</style>
