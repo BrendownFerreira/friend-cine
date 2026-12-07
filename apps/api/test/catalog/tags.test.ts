@@ -43,6 +43,29 @@ describe('tags dos títulos', () => {
     expect((await patchTags(c, titleId, [])).json().tags).toEqual([]);
     expect(await c.db.tag.count()).toBe(0);
   });
+  it('tag usada por outro título continua ao sair de um', async () => {
+    const c = await makeApp();
+    const a = await seedMovie(c.db, { name: 'A' });
+    const b = await seedMovie(c.db, { name: 'B' });
+    await patchTags(c, a.titleId, [{ name: 'Distopia' }]);
+    await patchTags(c, b.titleId, [{ name: 'Distopia' }]);
+    await patchTags(c, a.titleId, []);
+    expect(await c.db.tag.count()).toBe(1);
+    expect((await get(c, `${T}/${b.titleId}`)).tags).toEqual(['Distopia']);
+  });
+  it('404 em título inexistente não deixa tag órfã', async () => {
+    const c = await makeApp();
+    const res = await patchTags(c, 9999, [{ name: 'Nova' }]);
+    expect(res.statusCode).toBe(404);
+    expect(await c.db.tag.count()).toBe(0);
+  });
+  it('nomes repetidos na lista valem o primeiro', async () => {
+    const c = await makeApp();
+    const { titleId } = await seedMovie(c.db);
+    await patchTags(c, titleId, [{ name: 'Ficção' }, { name: 'FICCAO', tmdbKeywordId: 9 }]);
+    expect((await c.db.tag.findMany()).map((t) => t.name)).toEqual(['Ficção']);
+    expect(await c.db.tmdbKeywordName.count()).toBe(0);
+  });
   it('apagar título solta tags e coleções', async () => {
     const c = await makeApp();
     const { titleId } = await seedMovie(c.db);

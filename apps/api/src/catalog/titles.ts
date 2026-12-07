@@ -150,7 +150,10 @@ export function titleRoutes(app: FastifyInstance) {
     const posterPath = b.posterPath === undefined ? undefined : imageRel(b.posterPath, 'w500');
     const backdropPath = b.backdropPath === undefined ? undefined : imageRel(b.backdropPath, 'w1280');
     // tags novas nascem fora da transação (ver ensureTags)
-    if (b.tags) await ensureTags(db, b.tags);
+    if (b.tags) {
+      await mustTitle(db, req.params.id); // 404 antes de criar tag, para não deixar órfã
+      await ensureTags(db, b.tags);
+    }
     return db.$transaction(async (tx) => {
       const row = await mustTitle(tx, req.params.id);
       if (b.kind !== undefined && group(b.kind) !== group(row.kind)) {

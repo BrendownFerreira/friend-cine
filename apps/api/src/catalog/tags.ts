@@ -24,7 +24,11 @@ async function tagId(tx: Tx, name: string): Promise<number> {
 }
 
 /** Nomes repetidos na lista (pelo nome dobrado) contam uma vez; vale o primeiro. */
-const unique = (tags: TagInput[]) => [...new Map(tags.map((t) => [fold(t.name), t])).values()];
+const unique = (tags: TagInput[]) => {
+  const m = new Map<string, TagInput>();
+  for (const t of tags) if (!m.has(fold(t.name))) m.set(fold(t.name), t);
+  return [...m.values()];
+};
 
 /**
  * Cria as tags que faltam. Chame com o cliente fora da transação do título: lá cada comando é sua própria transação,
@@ -35,8 +39,10 @@ export async function ensureTags(db: Tx, tags: TagInput[]): Promise<void> {
   for (const t of unique(tags)) await tagId(db, t.name);
 }
 
-/** Apaga as tags que nenhum título usa. */
-export const dropOrphanTags = (tx: Tx) => tx.tag.deleteMany({ where: { titles: { none: {} } } });
+/** Apaga, entre as tags que a operação acabou de soltar, as que nenhum título usa (nunca varre a tabela toda). */
+export const dropOrphanTags = async (tx: Tx, ids: number[]) => {
+  if (ids.length) await tx.tag.deleteMany({ where: { id: { in: ids }, titles: { none: {} } } });
+};
 
 /** Troca as tags do título pela lista dada e lembra o nome aceito de cada palavra-chave do TMDB. */
 export async function setTitleTags(tx: Tx, titleId: number, tags: TagInput[]): Promise<void> {
@@ -50,9 +56,10 @@ export async function setTitleTags(tx: Tx, titleId: number, tags: TagInput[]): P
       });
     }
   }
+  const before = (await tx.titleTag.findMany({ where: { titleId }, select: { tagId: true } })).map((r) => r.tagId);
   await tx.titleTag.deleteMany({ where: { titleId } });
   if (ids.length) await tx.titleTag.createMany({ data: ids.map((tagId) => ({ titleId, tagId })) });
-  await dropOrphanTags(tx);
+  await dropOrphanTags(tx, before.filter((id) => !ids.includes(id)));
 }
 
 const LIMIT = 50;

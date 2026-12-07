@@ -110,8 +110,9 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
       : null;
     await deletePlayables(req, 'Título', playablesNow, req.query.deleteOriginals,
       (tx) => tx.title.updateMany({ where: { id: row.id }, data: { updatedAt: new Date() } }), async (tx) => {
+      const tagIds = (await tx.titleTag.findMany({ where: { titleId: row.id }, select: { tagId: true } })).map((r) => r.tagId);
       await tx.title.deleteMany({ where: { id: row.id } });
-      await dropOrphanTags(tx);
+      await dropOrphanTags(tx, tagIds);
       await recordActivity(tx, {
         actor, entity: 'title', entityId: row.id, action: 'delete', before: toTitle(row), after: null,
         summary: `Título "${row.name}" apagado`,
