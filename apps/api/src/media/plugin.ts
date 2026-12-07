@@ -58,6 +58,8 @@ export async function mediaPlugin(app: FastifyInstance, { media }: MediaPluginOp
     async (req) => media.getPlayable(req.params.id));
   r.post(d.activateVersion.path, { schema: { params: d.activateVersion.params, response: { 200: d.activateVersion.response } } },
     async (req) => media.activateVersion(req.params.id, req.params.slot, requireActor(req)));
+  r.post(d.refreshThumbnails.path, { schema: { params: d.refreshThumbnails.params, response: { 200: d.refreshThumbnails.response } } },
+    async (req) => media.refreshThumbnails(req.params.id, requireActor(req)));
   r.post(d.deactivateVersion.path, { schema: { params: d.deactivateVersion.params, response: { 200: d.deactivateVersion.response } } },
     async (req) => media.deactivateVersion(req.params.id, req.params.slot, requireActor(req)));
   r.patch(d.updateAudioTrack.path, {

@@ -38,9 +38,9 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
     const d = routes.getPlayable.response.parse(res.json());
     expect(d.sources[0]).toMatchObject({ videoCodec: 'h264', width: 854, height: 480, hdr: false, pixFmt: 'yuv420p' });
     expect(d.sources[0]!.masterUrl).toBe(`/api/v1/playables/${ids.playableId}/master.m3u8`);
-    expect(d.sources[0]!.thumbsUrl).toMatch(/^\/media\/.*\/thumbs\/thumbs\.vtt$/);
-    expect(d.sources[0]!.previewUrl).toMatch(/^\/media\/.*\/preview\.mp4$/);
-    expect(d.title.posterUrl).toMatch(/^\/media\/.*\/poster\.jpg$/); // sem TMDB cai no pôster de reserva
+    expect(d.sources[0]!.thumbsUrl).toMatch(/^\/media\/.*\/thumbs-\d+\/thumbs\.vtt$/);
+    expect(d.sources[0]!.previewUrl).toMatch(/^\/media\/.*\/preview-\d+\.mp4$/);
+    expect(d.title.posterUrl).toMatch(/^\/media\/.*\/poster-\d+\.jpg$/); // sem TMDB cai no pôster de reserva
     expect(d.versions.find((v) => v.slot === 'original')).toMatchObject({ state: 'ready', origin: 'passthrough', width: 854, height: 480 });
     expect(d.versions.find((v) => v.slot === 'original')!.codec).toMatch(/^avc1\.64/);
     expect(d.audioTracks.map((a) => [a.language, a.isOriginal, a.state, a.label])).toEqual([

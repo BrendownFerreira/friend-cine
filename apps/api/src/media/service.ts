@@ -201,6 +201,32 @@ export class MediaService {
     return this.toVersion(await this.version(playableId, slot));
   }
 
+  /** Põe de novo na fila as miniaturas e a prévia da fonte; os arquivos novos saem com nome novo (cache do navegador e da Cloudflare). */
+  async refreshThumbnails(sourceId: number, actor: string): Promise<Job[]> {
+    const src = await this.source(sourceId);
+    if (!src.width || !src.height) throw new AppError('CONFLICT', 'Este arquivo ainda não foi analisado', 409);
+    const encoder = await this.encoderOrDetect();
+    const rows = await orConflict('Esta fonte mudou; recarregue', () => this.db.$transaction(async (tx) => {
+      await lockPlayable(tx, src.playableId);
+      await this.source(sourceId, tx);
+      const active = await tx.job.findFirst({
+        where: { kind: { in: ['thumbnails', 'preview'] }, targetType: 'source', targetId: sourceId, state: { in: ACTIVE } }, select: { id: true },
+      });
+      if (active) throw new AppError('CONFLICT', 'Miniaturas e prévia já estão na fila', 409);
+      const base = { playableId: src.playableId, targetType: 'source', targetId: sourceId, priority: PRIORITY.manual } as const;
+      const out = [
+        await this.queue.enqueue({ ...base, kind: 'thumbnails', resource: 'cpu' }, tx),
+        await this.queue.enqueue({ ...base, kind: 'preview', resource: encoder === 'cpu' ? 'cpu' : 'gpu' }, tx),
+      ];
+      await recordActivity(tx, {
+        actor, entity: 'source', entityId: sourceId, action: 'update', before: null, after: null, summary: 'Pediu para refazer miniaturas e prévia',
+      });
+      return out;
+    }));
+    this.queue.enqueued(rows);
+    return Promise.all(rows.map((j) => this.toLabeledJob(j)));
+  }
+
   async deactivateVersion(playableId: number, slot: Slot, actor: string): Promise<Version> {
     if (slot === 'original') throw new AppError('VALIDATION', 'A versão original não pode ser desligada', 400);
     const v = await this.version(playableId, slot);
@@ -628,16 +654,19 @@ export class MediaService {
   private thumbnailsHandler(): JobHandler {
     return {
       run: async (job, ctx) => {
+        const stamp = Date.now(); // nome novo a cada execução: o navegador e a Cloudflare não servem a versão antiga
         const src = await this.source(job.target_id!);
         const video = this.videoInfo(src);
         const duration = src.duration ?? 1;
-        const rel = `${src.playableId}/${src.id}/thumbs`;
+        const rel = `${src.playableId}/${src.id}/thumbs-${stamp}`;
         const dir = this.fresh(rel);
         await runFfmpeg(planThumbs(this.input(src), dir, video), { signal: ctx.signal, onSpawn: ctx.setPid });
         writeFileSync(path.join(dir, 'thumbs.vtt'), thumbsVtt(duration, video));
-        const poster = `${src.playableId}/${src.id}/poster.jpg`;
+        const poster = `${src.playableId}/${src.id}/poster-${stamp}.jpg`;
         await runFfmpeg(planPoster(this.input(src), this.abs(poster), video, duration), { signal: ctx.signal, onSpawn: ctx.setPid });
         await this.db.source.updateMany({ where: { id: src.id }, data: { thumbsVttPath: `${rel}/thumbs.vtt`, posterPath: poster, updatedAt: now() } });
+        if (src.thumbsVttPath) this.removeOld(path.posix.dirname(src.thumbsVttPath), rel);
+        if (src.posterPath) this.removeOld(src.posterPath, poster);
       },
     };
   }
@@ -645,14 +674,16 @@ export class MediaService {
   private previewHandler(): JobHandler {
     return {
       run: async (job, ctx) => {
+        const stamp = Date.now();
         const src = await this.source(job.target_id!);
-        const rel = `${src.playableId}/${src.id}/preview.mp4`;
+        const rel = `${src.playableId}/${src.id}/preview-${stamp}.mp4`;
         mkdirSync(path.dirname(this.abs(rel)), { recursive: true });
         const encoder = await this.encoderOrDetect();
         const duration = src.duration ?? 1;
         await runFfmpeg(planPreview(this.input(src), this.abs(rel), this.videoInfo(src), duration, encoder),
           this.runOpts(ctx, duration >= 16 ? 12 : Math.min(duration, 12)));
         await this.db.source.updateMany({ where: { id: src.id }, data: { previewPath: rel, updatedAt: now() } });
+        if (src.previewPath) this.removeOld(src.previewPath, rel);
       },
     };
   }
@@ -708,6 +739,16 @@ export class MediaService {
 
   private remove(rel: string): void {
     rmSync(this.abs(rel), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+
+  /** Apaga a mídia do render anterior; falhar aqui não derruba o job (sobra lixo, não dado perdido). */
+  private removeOld(old: string, current: string): void {
+    if (old === current) return;
+    try {
+      this.remove(old);
+    } catch (err) {
+      this.opts.log?.error({ err, old }, 'não consegui apagar a mídia anterior');
+    }
   }
 
   /** Playable, alvo e fonte do job precisam existir: refazer um trabalho órfão estouraria um gatilho do banco (500). */
