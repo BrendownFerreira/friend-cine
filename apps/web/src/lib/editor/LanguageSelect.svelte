@@ -22,7 +22,7 @@
       error = '';
       return;
     }
-    if (el.value !== value) await onchange(el.value);
+    await onchange(el.value); // quem recebe decide se mudou (a fila pode ter outro valor pendente)
     el.value = value; // falha ou troca ignorada: o select mostra o idioma gravado
   }
   async function leave(refocus: boolean) {
@@ -39,7 +39,7 @@
     const r = LanguageCodeSchema.safeParse(text);
     if (!r.success) return void (error = 'Use um código como pt-BR, en ou es-419.');
     void leave(refocus);
-    if (r.data !== value) void onchange(r.data);
+    void onchange(r.data);
   }
   function focusOnMount(node: HTMLElement) {
     node.focus();
