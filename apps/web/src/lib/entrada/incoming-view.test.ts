@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fixtures } from '../../mocks/fixtures';
-import { matchExisting, mergeRows, toClassify, toRow, validateRow } from './incoming-view';
+import { applyTmdb, hasEpisode, matchExisting, mergeRows, toClassify, toRow, validateRow } from './incoming-view';
 
 const base = fixtures.incoming[0]!;
 const withName = (filename: string) => toRow({ ...base, filename });
@@ -36,10 +36,36 @@ describe('toClassify', () => {
     expect('titleId' in body).toBe(false);
   });
 
+  it('toClassify leva categorias e gêneros', () => {
+    const body = toClassify({ ...toRow(base), kind: 'series', categories: [1], genres: [2] });
+    expect(body.newTitle).toMatchObject({ kind: 'series', categories: [1], genres: [2] });
+  });
+
   it('filme não leva temporada nem episódio, e o TMDB sugerido vai junto', () => {
     const body = toClassify(toRow(fixtures.incoming[1]!));
     expect(body).toMatchObject({ newTitle: { kind: 'movie', tmdbId: 9001, tmdbKind: 'movie' } });
     expect('seasonNumber' in body).toBe(false);
+  });
+});
+
+describe('hasEpisode', () => {
+  it('filme não tem episódio, mesmo com categoria anime', () => {
+    expect(hasEpisode({ ...toRow(base), kind: 'movie', categories: [1] })).toBe(false);
+  });
+  it('só série tem episódio', () => {
+    expect(hasEpisode({ ...toRow(base), kind: 'series' })).toBe(true);
+    expect(hasEpisode({ ...toRow(base), kind: 'other' })).toBe(false);
+  });
+});
+
+describe('applyTmdb', () => {
+  const details = { tmdbKind: 'tv' as const, suggested: { categoryIds: [1], genreIds: [2, 3] } };
+  it('põe o formato do TMDB e as sugestões, sem repetir o que já está', () => {
+    const row = applyTmdb({ ...toRow(base), kind: 'other', categories: [1], genres: [3] }, details);
+    expect(row).toMatchObject({ kind: 'series', categories: [1], genres: [3, 2] });
+  });
+  it('filme do TMDB vira Filme', () => {
+    expect(applyTmdb(toRow(base), { ...details, tmdbKind: 'movie' }).kind).toBe('movie');
   });
 });
 
@@ -68,10 +94,10 @@ describe('mergeRows', () => {
 });
 
 describe('matchExisting', () => {
-  const titles = [{ id: 3, name: 'Noites de Cobre (SIMULADO)', kind: 'series' as const }];
+  const titles = [{ id: 3, name: 'Noites de Cobre (SIMULADO)', kind: 'series' as const, categories: [{ id: 7 }], genres: [{ id: 4 }, { id: 5 }] }];
   it('escolhe o título existente de mesmo nome, sem acento nem caixa', () => {
     const row = matchExisting({ ...toRow(base), title: 'noites de cóbre' }, titles);
-    expect(row).toMatchObject({ mode: 'existing', titleId: 3, titleKind: 'series' });
+    expect(row).toMatchObject({ mode: 'existing', titleId: 3, titleKind: 'series', titleCategories: [7], titleGenres: [4, 5] });
   });
   it('mantém título novo quando nada bate', () => {
     expect(matchExisting({ ...toRow(base), title: 'Outro' }, titles).mode).toBe('new');
