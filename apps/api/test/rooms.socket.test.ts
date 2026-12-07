@@ -21,14 +21,16 @@ let ctx: Awaited<ReturnType<typeof makeRoomsApp>>;
 let port: number;
 const clients: Client[] = [];
 
-beforeEach(async () => {
-  ctx = await makeRoomsApp();
+async function start(env: Record<string, string> = {}) {
+  ctx = await makeRoomsApp(env);
   await ctx.app.ready();
   attachSocket(ctx.app.server, ctx.app);
   bindRoomSocket(ctx.app);
   await ctx.app.listen({ port: 0, host: '127.0.0.1' });
   port = (ctx.app.server.address() as AddressInfo).port;
-});
+}
+// os clientes vêm de 127.0.0.1, então o cf-connecting-ip dos testes de senha vale
+beforeEach(() => start({ TRUST_CF_CONNECTING_IP: 'true' }));
 afterEach(async () => {
   for (const c of clients.splice(0)) c.socket.disconnect();
   await ctx.app.close();
@@ -524,6 +526,29 @@ describe('sala com senha', () => {
     expect((await attempt(b, id, '007')).welcome).toBeDefined();
     const a2 = await client(ip(1));
     expect(await attempt(a2, id, '007')).toEqual(locked(5));
+  });
+
+  it('com TRUST_CF_CONNECTING_IP desligado, CF-Connecting-IP diferentes contam como o mesmo endereço', async () => {
+    await ctx.app.close();
+    await start();
+    const { id } = await create();
+    const a = await client(ip(1));
+    for (let i = 0; i < 4; i++) expect(await attempt(a, id, '1')).toEqual(wrong);
+    const b = await client(ip(2));
+    expect(await attempt(b, id, '1')).toEqual(locked(5));
+    expect(await attempt(b, id, '007')).toEqual(locked(5));
+  });
+
+  it('o dono não mexe na conta de erros', async () => {
+    const { id, ownerKey } = await create();
+    const a = await client(ip(1));
+    for (let i = 0; i < 5; i++) await attempt(a, id, '1');
+    expect(await attempt(a, id, '007')).toEqual(locked(5));
+    const dono = await client(ip(1));
+    dono.socket.emit('room:join', { roomId: id, nickname: 'Ana', ownerKey });
+    expect((await dono.take('room:welcome')).members[0].owner).toBe(true);
+    const convidado = await client(ip(1));
+    expect(await attempt(convidado, id, '007')).toEqual(locked(5));
   });
 
   it('limite é por sala: erros numa sala não contam na outra', async () => {

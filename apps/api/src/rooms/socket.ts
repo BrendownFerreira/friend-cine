@@ -30,7 +30,7 @@ export function bindRoomSocket(app: FastifyInstance): void {
 
   ns.on('connection', (socket: Socket) => {
     const fail = (code: ErrorCode, message = MESSAGES[code]) => socket.emit('room:error', { code, message });
-    const address = clientAddress(socket.handshake.address, socket.handshake.headers);
+    const address = clientAddress(socket.handshake.address, socket.handshake.headers, app.config.TRUST_CF_CONNECTING_IP);
 
     // valida pelo schema do shared; nada lança para fora do handler
     const on = <E extends ClientEvent>(event: E, handler: (data: Payload<E>) => void) =>

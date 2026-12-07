@@ -67,7 +67,7 @@ Once installed as a service: `scripts/friend-cine.sh start | stop | restart | st
 
 The service type follows what the machine uses (systemd on Debian, Ubuntu, Fedora, Rocky and Arch; OpenRC on Alpine; launchd on macOS), and distros, package managers and Alpine specifics are in [docs/instalacao.md](docs/instalacao.md).
 
-The terminal prints the addresses, for example `http://localhost:4000` and `http://192.168.0.10:4000`. People on the same network open the second one. For friends outside your network, expose the port the way you prefer (reverse proxy, VPN or tunnel); Friend Cine only listens on one port and never touches your firewall or router. Rooms can have a numeric password. Behind a Cloudflare tunnel, wrong-password attempts are counted per visitor using the `CF-Connecting-IP` header (trusted only from loopback or private addresses); behind another proxy, all visitors count as one address.
+The terminal prints the addresses, for example `http://localhost:4000` and `http://192.168.0.10:4000`. People on the same network open the second one. For friends outside your network, expose the port the way you prefer (reverse proxy, VPN or tunnel); Friend Cine only listens on one port and never touches your firewall or router. Rooms can have a numeric password. Wrong-password attempts are counted per address. Behind a Cloudflare tunnel, set `TRUST_CF_CONNECTING_IP=true` so each visitor counts separately (the `CF-Connecting-IP` header is then trusted from loopback or private addresses only); leave it off behind any other proxy, or visitors could forge the header.
 
 Uploads through a proxy or tunnel go in 50 MB pieces, so they fit under request body limits such as Cloudflare's (100 MB per request on the free plan). If your proxy caps the body lower than that, raise its limit (in nginx, `client_max_body_size`) or upload from the local network.
 
@@ -99,6 +99,7 @@ The installer creates `.env` from `.env.example`:
 | `TMDB_API_KEY`   | empty               | TMDB API key (v3), alternative to the token                                    |
 | `HW_ENCODER`     | `auto`              | `auto`, `nvenc`, `qsv`, `amf`, `videotoolbox`, `vaapi` or `cpu`                |
 | `LOG_LEVEL`      | `info`              | Log verbosity                                                                  |
+| `TRUST_CF_CONNECTING_IP` | `false`     | `true` only behind a Cloudflare tunnel: count wrong room passwords per visitor |
 
 ### Using MariaDB or MySQL
 
