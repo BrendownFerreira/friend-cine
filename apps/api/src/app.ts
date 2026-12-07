@@ -9,6 +9,7 @@ import type { Server as SocketServer } from 'socket.io';
 import type { Db } from './db/index.js';
 import { errorHandler } from './errors.js';
 import { healthRoutes } from './routes/health.js';
+import { metricsRoutes } from './routes/metrics.js';
 
 // o prefixo inteiro ("/api", "/api/...", "/api?x"), nunca só o começo do texto ("/apiario" é rota do SPA)
 const isBackendPath = (url: string): boolean => {
@@ -65,5 +66,6 @@ export async function buildApp({ config, db, webDir, hwEncoder }: BuildAppOption
   });
 
   healthRoutes(app, config, hwEncoder);
+  metricsRoutes(app, config, hwEncoder);
   return app;
 }

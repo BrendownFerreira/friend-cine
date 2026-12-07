@@ -160,6 +160,30 @@ export const routes = {
       tmdbAvailable: z.boolean(), hwEncoder: z.string().nullable(), dbDriver: z.enum(['mysql', 'sqlite']),
     }),
   },
+  /** Métricas do servidor e do processo da API, para a tela da fila. Bytes em números inteiros; cpu.usage de 0 a 100. */
+  metrics: {
+    method: 'GET', path: `${V1}/metrics`,
+    response: z.object({
+      /** quando os números foram lidos (ISO) */
+      at: z.string(),
+      system: z.object({
+        /** uso desde a leitura anterior (na primeira, desde o boot) */
+        cpu: z.object({ usage: z.number(), cores: z.number().int(), model: z.string() }),
+        memory: z.object({ total: z.number(), used: z.number() }),
+        /** disco da pasta de dados; null se não deu para ler */
+        disk: z.object({ total: z.number(), free: z.number() }).nullable(),
+        uptime: z.number(),
+        /** 1, 5 e 15 min; null no Windows, que não tem carga média */
+        loadAvg: z.tuple([z.number(), z.number(), z.number()]).nullable(),
+        platform: z.string(),
+      }),
+      process: z.object({
+        uptime: z.number(), rss: z.number(), heapUsed: z.number(), heapTotal: z.number(),
+        version: z.string(), node: z.string(), dbDriver: z.enum(['mysql', 'sqlite']), hwEncoder: z.string().nullable(),
+        jobs: z.object({ queued: z.number().int(), running: z.number().int() }),
+      }),
+    }),
+  },
   listTitles: {
     method: 'GET', path: `${V1}/titles`,
     query: z.object({

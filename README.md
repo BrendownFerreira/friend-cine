@@ -171,6 +171,7 @@ More documentation (in Portuguese):
 - [Visual system](docs/design/2026-12-05-web-sistema-visual.md)
 - [Database with Prisma](docs/design/2026-12-06-banco-prisma-design.md)
 - [Catalog API](docs/features/api-catalogo.md)
+- [Server API (health and metrics)](docs/features/api-servidor.md)
 - [Media pipeline and job queue](docs/midia.md)
 - [Screens and player](docs/features/web-telas.md)
 - [Contributing](CONTRIBUTING.md)
