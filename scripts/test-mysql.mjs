@@ -1,4 +1,4 @@
-// npm run test:mysql: a suíte da API no MariaDB/MySQL de teste (DB_TEST_NAME, esvaziado pelos testes).
+// npm run test:mysql: a suíte da API no MariaDB/MySQL de teste (DB_TEST_NAME no servidor DB_TEST_HOST/PORT/USER/PASSWORD, esvaziado pelos testes).
 import { spawnSync } from 'node:child_process';
 import process from 'node:process';
 
@@ -9,7 +9,7 @@ try {
 }
 if (!process.env.DB_TEST_NAME) {
   process.stderr.write(
-    'test:mysql exige DB_TEST_NAME no .env: um banco de teste criado à mão (ver "Banco de dados" no README). Os testes o esvaziam.\n',
+    'test:mysql exige DB_TEST_NAME no .env: um banco de teste criado à mão, de preferência num MariaDB local (DB_TEST_HOST, DB_TEST_PORT, DB_TEST_USER, DB_TEST_PASSWORD; ver "Using MariaDB or MySQL" no README). Os testes o esvaziam.\n',
   );
   process.exit(1);
 }

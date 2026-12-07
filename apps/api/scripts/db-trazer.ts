@@ -1,6 +1,6 @@
-// npm run db:trazer [banco MySQL]: copia os dados do banco MySQL (padrão DB_TEST_NAME) para o SQLite local (DB_FILE), que é esvaziado.
+// npm run db:trazer [banco MySQL]: copia os dados de um banco do servidor de teste (DB_TEST_*; padrão DB_TEST_NAME) para o SQLite local (DB_FILE), que é esvaziado.
 import { fileURLToPath } from 'node:url';
-import { loadConfig } from '../src/config.js';
+import { loadConfig, servidorDeTeste } from '../src/config.js';
 import { trazerParaSqlite } from '../src/db/clonar.js';
 import { createDb, semSenha } from '../src/db/index.js';
 import { migrar } from '../src/db/migrar.js';
@@ -19,7 +19,7 @@ try {
   const sqlite = loadConfig({ ...process.env, DB_DRIVER: 'sqlite' });
   console.log(`Trazendo ${banco} para ${sqlite.DB_FILE} (o SQLite local é esvaziado)...`);
   await migrar(sqlite);
-  const origem = await createDb({ ...mysql, DB_NAME: banco });
+  const origem = await createDb({ ...mysql, ...servidorDeTeste(mysql), DB_NAME: banco });
   const destino = await createDb(sqlite);
   try {
     const c = await trazerParaSqlite(origem, destino);
@@ -29,6 +29,6 @@ try {
     await destino.$disconnect();
   }
 } catch (err) {
-  console.error(`Cópia não feita: ${semSenha((err as Error).message ?? String(err), process.env.DB_PASSWORD)}`);
+  console.error(`Cópia não feita: ${semSenha(semSenha((err as Error).message ?? String(err), process.env.DB_PASSWORD), process.env.DB_TEST_PASSWORD)}`);
   process.exitCode = 1;
 }

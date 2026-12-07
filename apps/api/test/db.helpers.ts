@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { SEMENTE_CATEGORIAS, SEMENTE_GENEROS } from '@friend-cine/shared';
 import { inject } from 'vitest';
 import { fold } from '../src/catalog/titles.js';
-import { loadConfig, type Config } from '../src/config.js';
+import { loadConfig, servidorDeTeste, type Config } from '../src/config.js';
 import { TABELAS_EM_ORDEM } from '../src/db/clonar.js';
 import { createDb, type Db } from '../src/db/index.js';
 
@@ -22,8 +22,9 @@ export const MIGRACOES = readdirSync(fileURLToPath(new URL('../prisma/sqlite/mig
 }).filter((d) => d.isDirectory());
 
 /**
- * Config do banco de teste. Com TEST_DB_DRIVER=mysql: o MySQL das chaves DB_* do .env da raiz, mas no banco
- * DB_TEST_NAME (nunca no DB_NAME). Sem TEST_DB_DRIVER: SQLite.
+ * Config do banco de teste. Com TEST_DB_DRIVER=mysql: o banco DB_TEST_NAME (nunca o DB_NAME) no servidor DB_TEST_HOST/PORT/USER/
+ * PASSWORD do .env da raiz; chave de teste que falta cai na DB_* (sem as quatro, é o servidor da produção, como antes das chaves
+ * novas). Sem TEST_DB_DRIVER: SQLite.
  */
 export function configTeste(dbFile?: string): Config {
   if (process.env.TEST_DB_DRIVER !== 'mysql') return loadConfig({ DB_DRIVER: 'sqlite', DB_FILE: dbFile });
@@ -37,7 +38,8 @@ export function configTeste(dbFile?: string): Config {
     throw new Error('TEST_DB_DRIVER=mysql exige DB_TEST_NAME no .env: um banco de teste criado à mão, que os testes esvaziam');
   // sem caixa: com lower_case_table_names=1 (padrão no Windows) FCINE e fcine são o mesmo banco
   if (env.DB_TEST_NAME.toLowerCase() === env.DB_NAME?.toLowerCase()) throw new Error('DB_TEST_NAME não pode ser o banco de DB_NAME: os testes o esvaziam');
-  return loadConfig({ ...env, DB_NAME: env.DB_TEST_NAME });
+  const base = loadConfig({ ...env, DB_NAME: env.DB_TEST_NAME });
+  return { ...base, ...servidorDeTeste(base) };
 }
 
 // filhos antes dos pais; sources antes de versions não importa, o gatilho só desliga versões

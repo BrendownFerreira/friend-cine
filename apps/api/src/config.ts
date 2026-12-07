@@ -20,6 +20,11 @@ const ConfigSchema = z.object({
   DB_FILE: z.string().optional(),
   DB_SHADOW_NAME: z.string().optional(),
   DB_TEST_NAME: z.string().optional(),
+  /** servidor do banco de teste (um MariaDB local); cada chave que falta cai na DB_* correspondente, o servidor de produção */
+  DB_TEST_HOST: z.string().optional(),
+  DB_TEST_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+  DB_TEST_USER: z.string().optional(),
+  DB_TEST_PASSWORD: z.string().optional(),
 });
 
 export type Config = Omit<z.infer<typeof ConfigSchema>, 'DATA_DIR' | 'DB_FILE'> & { DATA_DIR: string; DB_FILE: string };
@@ -36,6 +41,17 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const DATA_DIR = path.resolve(parsed.DATA_DIR);
   return { ...parsed, DATA_DIR, DB_FILE: path.resolve(parsed.DB_FILE ?? path.join(DATA_DIR, 'fcine.db')) };
 }
+
+/**
+ * Servidor onde ficam os bancos de teste (DB_TEST_NAME): as chaves DB_TEST_* e, onde faltam, as DB_* (compatível com quem
+ * só tem DB_TEST_NAME: o teste roda no mesmo servidor da produção, em outro banco).
+ */
+export const servidorDeTeste = (c: Config): Pick<Config, 'DB_HOST' | 'DB_PORT' | 'DB_USER' | 'DB_PASSWORD'> => ({
+  DB_HOST: c.DB_TEST_HOST ?? c.DB_HOST,
+  DB_PORT: c.DB_TEST_PORT ?? c.DB_PORT,
+  DB_USER: c.DB_TEST_USER ?? c.DB_USER,
+  DB_PASSWORD: c.DB_TEST_PASSWORD ?? c.DB_PASSWORD,
+});
 
 /** Credencial do TMDB: o token de leitura (v4) vale sobre a chave (v3). */
 export const tmdbCredential = (c: Pick<Config, 'TMDB_API_KEY' | 'TMDB_API_TOKEN'>): string | undefined =>

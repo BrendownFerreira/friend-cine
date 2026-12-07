@@ -27,7 +27,7 @@
   Prisma não conhece: o arquivo gerado do MySQL traz, mesmo quando você não mexeu nelas, linhas que as desfazem (`DROP` das
   colunas geradas e dos índices únicos parciais, `MODIFY ... JSON`, chaves estrangeiras apagadas e recriadas). Apague do
   `migration.sql` tudo que não é a sua mudança (sem mudança no esquema ele fica vazio) e confira que os CHECKs e gatilhos continuam.
-  `npm run test:mysql` roda a suíte da API no MariaDB (exige `DB_TEST_NAME`).
+  `npm run test:mysql` roda a suíte da API no MariaDB (exige `DB_TEST_NAME`; o servidor é o das chaves `DB_TEST_HOST`, `DB_TEST_PORT`, `DB_TEST_USER` e `DB_TEST_PASSWORD`, um MariaDB local, e cada uma que faltar cai na `DB_*` correspondente).
 - **Commits**: mensagens no formato `tipo(escopo): descrição` (`feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `style`).
 
 ## Onde está o quê

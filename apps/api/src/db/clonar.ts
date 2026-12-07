@@ -19,44 +19,76 @@ const q = (nome: string) => '`' + nome.replace(/`/g, '``') + '`';
 const LOTE = 500;
 const JSON_NULAVEL = new Set(['probe', 'payload', 'before', 'after']);
 
+/** Leitura da origem sem conversão de tipo: datas e JSON como texto, linhas como vetor, para o INSERT do destino devolver o mesmo valor. */
+const LEITURA = { rowsAsArray: true, dateStrings: true, autoJsonMap: false } as const;
+/** Gatilho vindo de outro servidor: o DEFINER de lá pode não existir aqui. */
+const SEM_DEFINER = /\bDEFINER\s*=\s*(`[^`]*`|[^\s@]+)@(`[^`]*`|\S+)\s*/i;
+
 /**
- * Copia `origem` para `destino` no mesmo servidor MariaDB: estrutura exata (SHOW CREATE TABLE/TRIGGER), dados e
- * _prisma_migrations. Só lê a origem; tudo o que escreve vai para `destino`. Devolve as linhas copiadas por tabela.
+ * Copia o banco `origem` (lido por `leitura`) para `destino` (escrito por `escrita`): estrutura exata
+ * (SHOW CREATE TABLE/TRIGGER), dados e _prisma_migrations. Só lê a origem: toda escrita (USE, DROP, CREATE, INSERT, SET) vai
+ * pela `escrita`. Sem `escrita` (ou com a mesma conexão) é um servidor só e os dados vão por INSERT ... SELECT; com duas
+ * conexões, que podem ser de servidores diferentes, as linhas descem da origem em fluxo e sobem em lotes.
+ * Devolve as linhas copiadas por tabela.
  */
-export async function clonarMysql(conn: Connection, origem: string, destino: string): Promise<Record<string, number>> {
+export async function clonarMysql(
+  leitura: Connection,
+  origem: string,
+  destino: string,
+  escrita: Connection = leitura,
+): Promise<Record<string, number>> {
   // sem caixa: com lower_case_table_names=1 (padrão no Windows) FCINE e fcine são o mesmo banco
   if (origem.toLowerCase() === destino.toLowerCase()) throw new Error('o banco de destino não pode ser o de origem: o clone o esvazia');
-  const tabelasDe = async (banco: string) =>
-    ((await conn.query(`SHOW FULL TABLES FROM ${q(banco)} WHERE Table_type = 'BASE TABLE'`)) as Record<string, string>[]).map((r) => Object.values(r)[0]!);
-  const doOrigem = await tabelasDe(origem);
-  const gatilhos = (await conn.query(`SHOW TRIGGERS FROM ${q(origem)}`)) as { Trigger: string }[];
+  const mesmoServidor = escrita === leitura;
+  const tabelasDe = async (c: Connection, banco: string) =>
+    ((await c.query(`SHOW FULL TABLES FROM ${q(banco)} WHERE Table_type = 'BASE TABLE'`)) as Record<string, string>[]).map((r) => Object.values(r)[0]!);
+  const doOrigem = await tabelasDe(leitura, origem);
+  const gatilhos = (await leitura.query(`SHOW TRIGGERS FROM ${q(origem)}`)) as { Trigger: string }[];
 
-  await conn.query('SET FOREIGN_KEY_CHECKS = 0');
+  await escrita.query('SET FOREIGN_KEY_CHECKS = 0');
   try {
-    await conn.query(`USE ${q(destino)}`); // o DDL do SHOW CREATE TABLE não traz banco: cai no destino
-    for (const t of await tabelasDe(destino)) await conn.query(`DROP TABLE IF EXISTS ${q(destino)}.${q(t)}`); // os gatilhos caem junto
+    await escrita.query(`USE ${q(destino)}`); // o DDL do SHOW CREATE TABLE não traz banco: cai no destino
+    for (const t of await tabelasDe(escrita, destino)) await escrita.query(`DROP TABLE IF EXISTS ${q(destino)}.${q(t)}`); // os gatilhos caem junto
     for (const t of doOrigem) {
-      const [r] = (await conn.query(`SHOW CREATE TABLE ${q(origem)}.${q(t)}`)) as Record<string, string>[];
-      await conn.query(r!['Create Table']!);
+      const [r] = (await leitura.query(`SHOW CREATE TABLE ${q(origem)}.${q(t)}`)) as Record<string, string>[];
+      await escrita.query(r!['Create Table']!);
     }
     const copiadas: Record<string, number> = {};
     for (const t of doOrigem) {
-      const colunas = (await conn.query(
+      const colunas = (await leitura.query(
         "SELECT column_name AS nome FROM information_schema.columns WHERE table_schema = ? AND table_name = ? AND extra NOT LIKE '%GENERATED%' ORDER BY ordinal_position",
         [origem, t],
       )) as { nome: string }[];
       const lista = colunas.map((c) => q(c.nome)).join(', ');
-      const res = (await conn.query(`INSERT INTO ${q(destino)}.${q(t)} (${lista}) SELECT ${lista} FROM ${q(origem)}.${q(t)}`)) as { affectedRows: number | bigint };
-      copiadas[t] = Number(res.affectedRows);
+      if (mesmoServidor) {
+        const res = (await escrita.query(`INSERT INTO ${q(destino)}.${q(t)} (${lista}) SELECT ${lista} FROM ${q(origem)}.${q(t)}`)) as { affectedRows: number | bigint };
+        copiadas[t] = Number(res.affectedRows);
+        continue;
+      }
+      const insert = `INSERT INTO ${q(destino)}.${q(t)} (${lista}) VALUES (${colunas.map(() => '?').join(', ')})`;
+      let lote: unknown[][] = [];
+      let n = 0;
+      const subir = async () => {
+        if (lote.length) await escrita.batch(insert, lote);
+        n += lote.length;
+        lote = [];
+      };
+      for await (const linha of leitura.queryStream({ sql: `SELECT ${lista} FROM ${q(origem)}.${q(t)}`, ...LEITURA })) {
+        lote.push(linha as unknown[]);
+        if (lote.length >= LOTE) await subir();
+      }
+      await subir();
+      copiadas[t] = n;
     }
     // gatilhos depois dos dados: a carga não passa pelas regras deles (a origem já as cumpre)
     for (const g of gatilhos) {
-      const [r] = (await conn.query(`SHOW CREATE TRIGGER ${q(origem)}.${q(g.Trigger)}`)) as Record<string, string>[];
-      await conn.query(r!['SQL Original Statement']!);
+      const [r] = (await leitura.query(`SHOW CREATE TRIGGER ${q(origem)}.${q(g.Trigger)}`)) as Record<string, string>[];
+      const ddl = r!['SQL Original Statement']!;
+      await escrita.query(mesmoServidor ? ddl : ddl.replace(SEM_DEFINER, ''));
     }
     return copiadas;
   } finally {
-    await conn.query('SET FOREIGN_KEY_CHECKS = 1');
+    await escrita.query('SET FOREIGN_KEY_CHECKS = 1');
   }
 }
 

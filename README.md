@@ -95,6 +95,10 @@ The installer creates `.env` from `.env.example`:
 | `DB_NAME`        | empty               | Database name (required with `mysql`)                                          |
 | `DB_SHADOW_NAME` | empty               | Development only: scratch database for `npm run db:migracao`                   |
 | `DB_TEST_NAME`   | empty               | Development only: database used by `npm run test:mysql` (emptied by the tests) |
+| `DB_TEST_HOST`   | `DB_HOST`           | Development only: server of the test database (a local MariaDB); empty falls back to `DB_HOST` |
+| `DB_TEST_PORT`   | `DB_PORT`           | Development only: port of the test server                                      |
+| `DB_TEST_USER`   | `DB_USER`           | Development only: user of the test server                                      |
+| `DB_TEST_PASSWORD` | `DB_PASSWORD`     | Development only: password of the test server; never printed in logs or errors |
 | `TMDB_API_TOKEN` | empty               | TMDB read access token (v4) for posters and synopses; preferred over the key   |
 | `TMDB_API_KEY`   | empty               | TMDB API key (v3), alternative to the token                                    |
 | `HW_ENCODER`     | `auto`              | `auto`, `nvenc`, `qsv`, `amf`, `videotoolbox`, `vaapi` or `cpu`                |
@@ -149,7 +153,7 @@ npm -w @friend-cine/web run mock:media   # once; generates test media (needs ffm
 npm -w @friend-cine/web run dev:mock
 ```
 
-With `DB_TEST_NAME` set, `npm run test:mysql` runs the API test suite against MariaDB.
+With `DB_TEST_NAME` set, `npm run test:mysql` runs the API test suite against MariaDB. Point `DB_TEST_HOST`, `DB_TEST_PORT`, `DB_TEST_USER` and `DB_TEST_PASSWORD` at a local MariaDB with the test database (and `DB_SHADOW_NAME`) created, so the tests never touch the production server; without them the tests use the `DB_*` server, as before. `npm run db:ensaio` reads the production database through `DB_*` (read only) and clones it into `DB_TEST_NAME` on the test server; `npm run db:trazer` copies a test-server database into the local SQLite.
 
 More documentation (in Portuguese):
 
