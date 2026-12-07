@@ -221,6 +221,18 @@ describe('handlers simulados', () => {
     expect(all.items.map((x) => x.id)).toContain(11);
   });
 
+  it('coleções aninhadas: pôr o avô dentro da neta fecha ciclo e dá 409 com a mensagem', async () => {
+    const make = async (name: string) => ((await ok('createCollection', { body: { names: { 'pt-BR': name } } })) as never as { id: number }).id;
+    const [avo, mae, neta] = [await make('Avô ciclo'), await make('Mãe ciclo'), await make('Neta ciclo')];
+    await ok('updateCollection', { params: { id: avo }, body: { items: [{ collectionId: mae }] } });
+    await ok('updateCollection', { params: { id: mae }, body: { items: [{ collectionId: neta }] } });
+    const r = await call('updateCollection', { params: { id: neta }, body: { items: [{ titleId: 1 }, { collectionId: avo, role: 'related' }] } });
+    expect(r.status).toBe(409);
+    expect((r.data as { error: { message: string } }).error.message).toMatch(/dentro dela mesma/);
+    // a recusa não grava nada pela metade: o título 1 não entrou na neta
+    expect(((await ok('getCollection', { params: { id: neta } })) as never as { items: unknown[] }).items).toEqual([]);
+  });
+
   it('criar título com categoria inexistente dá 404 e não grava nada pela metade', async () => {
     const genresBefore = (await ok('listGenres')).items.length;
     const r = await call('createTitle', { body: { kind: 'movie', name: 'Pela metade', genres: [{ name: 'Gênero novo' }], categories: [999] } });

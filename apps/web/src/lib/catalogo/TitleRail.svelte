@@ -3,8 +3,8 @@
   import Icon from '../ui/Icon.svelte';
   import PosterCard from './PosterCard.svelte';
 
-  // `base` troca o destino dos cartazes (a CollectionRail usa `/colecao`)
-  type Props = { id: string; title: string; items: (Pick<TitleListItem, 'id' | 'name' | 'posterUrl'> & { previewUrl?: string | null; note?: string | null; current?: boolean })[]; more?: string; base?: string };
+  // `base` troca o destino dos cartazes (a CollectionRail usa `/colecao`); `href` no item vale sobre ele (trilho com títulos e coleções)
+  type Props = { id: string; title: string; items: (Pick<TitleListItem, 'id' | 'name' | 'posterUrl'> & { previewUrl?: string | null; note?: string | null; current?: boolean; href?: string })[]; more?: string; base?: string };
   let { id, title, items, more, base = '/titulo' }: Props = $props();
 
   let track: HTMLUListElement | undefined = $state();
@@ -31,8 +31,8 @@
   </header>
   <div class="frame">
     <ul class="track page-x" bind:this={track} onscroll={update}>
-      {#each items as t (t.id)}
-        <li><PosterCard href={`${base}/${t.id}`} name={t.name} posterUrl={t.posterUrl} previewUrl={t.previewUrl} note={t.note} current={t.current} /></li>
+      {#each items as t (t.href ?? t.id)}
+        <li><PosterCard href={t.href ?? `${base}/${t.id}`} name={t.name} posterUrl={t.posterUrl} previewUrl={t.previewUrl} note={t.note} current={t.current} /></li>
       {/each}
     </ul>
     <!-- setas só para mouse: teclado e controle remoto andam pelos cartões -->
