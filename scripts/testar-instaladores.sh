@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Confere sintaxe e simula instalar.sh / iniciar.sh em Linux e macOS com comandos falsos.
+# Confere sintaxe e simula instalar.sh / iniciar.sh em Linux (apt, dnf, pacman, apk/Alpine) e macOS com comandos falsos.
+# Os scripts são POSIX sh; se houver busybox, a sintaxe também é conferida com o ash dele (o shell do Alpine).
 # Não instala nada. Roda também no Git Bash do Windows.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-for f in instalar.sh iniciar.sh scripts/unix/comum.sh; do bash -n "$f"; done
+for f in instalar.sh iniciar.sh scripts/unix/comum.sh; do
+  sh -n "$f"
+  if command -v busybox >/dev/null 2>&1; then busybox sh -n "$f"; fi
+done
 
 temp="$(mktemp -d)"
 trap 'rm -rf "$temp"' EXIT
@@ -20,10 +24,11 @@ for cmd in bash sh dirname sed grep tail id; do
   falso base "$cmd" "exec \"$(command -v "$cmd")\" \"\$@\""
 done
 
-for g in apt-get dnf pacman; do
+for g in apk apt-get dnf pacman; do
   falso "$g" "$g" 'exit 1'
   falso "$g" uname 'if [ "$1" = -m ]; then echo x86_64; else echo Linux; fi'
 done
+falso doas doas 'exit 0'
 falso mac uname 'echo Darwin'
 falso mac brew 'exit 1'
 falso pronto node 'echo v24.1.0'
@@ -33,7 +38,7 @@ falso pronto ffmpeg 'echo "ffmpeg version falso"; echo " V..... libx264"; echo "
 falso velho node 'echo v18.19.0'
 
 rodar() { # caminhos script
-  PATH="$1:$temp/base" HOME="$temp/home" "$temp/base/bash" "$2" --dry-run 2>&1
+  PATH="$1:$temp/base" HOME="$temp/home" "$temp/base/sh" "$2" --dry-run 2>&1
 }
 
 espera() { # saida texto
@@ -55,6 +60,23 @@ espera "$s" "dnf install -y ffmpeg-free"
 
 s="$(rodar "$temp/pacman" instalar.sh)"
 espera "$s" "pacman -Syu --needed --noconfirm ffmpeg"
+
+s="$(rodar "$temp/apk:$temp/velho" instalar.sh)"
+espera "$s" "[simulação] sudo apk add --no-cache openssl nodejs npm ffmpeg"
+if grep -qF "nodejs.org" <<<"$s"; then
+  echo "FALHOU: baixou o Node glibc no Alpine (musl)" >&2
+  exit 1
+fi
+
+s="$(rodar "$temp/apk:$temp/doas:$temp/pronto" instalar.sh)"
+espera "$s" "Node.js v24.1.0: ok"
+if grep -qF "apk add" <<<"$s"; then
+  echo "FALHOU: tentou instalar o que já existe" >&2
+  exit 1
+fi
+
+s="$(rodar "$temp/apk:$temp/doas:$temp/velho" instalar.sh)"
+espera "$s" "[simulação] doas apk add --no-cache openssl nodejs npm ffmpeg"
 
 s="$(rodar "$temp/mac" instalar.sh)"
 espera "$s" "[simulação] brew install node@24 ffmpeg"

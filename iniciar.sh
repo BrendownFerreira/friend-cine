@@ -1,11 +1,11 @@
-#!/usr/bin/env bash
-# Inicia o Friend Cine no Linux e no macOS. Ctrl+C encerra.
-# Uso: ./iniciar.sh [--dry-run]
-set -euo pipefail
+#!/bin/sh
+# Inicia o Friend Cine no Linux (incluindo Alpine) e no macOS. Ctrl+C encerra.
+# POSIX sh: não precisa de bash. Uso: ./iniciar.sh [--dry-run]
+set -eu
 
-cd "$(dirname "${BASH_SOURCE[0]}")"
+cd "$(dirname "$0")"
 # shellcheck source=scripts/unix/comum.sh
-source scripts/unix/comum.sh
+. scripts/unix/comum.sh
 
 SIMULAR=0
 for arg in "$@"; do
@@ -65,6 +65,7 @@ else
   echo "Se outro aparelho não abrir, libere a porta $porta no firewall, por exemplo:"
   echo "  sudo ufw allow $porta/tcp"
   echo "  sudo firewall-cmd --add-port=$porta/tcp --permanent && sudo firewall-cmd --reload"
+  echo "(No Alpine não há firewall ativo por padrão; se você ativou um, como o nftables, libere a porta nele.)"
 fi
 echo "Para encerrar: Ctrl+C."
 echo
