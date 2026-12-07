@@ -1,11 +1,37 @@
 import { z } from 'zod';
 import {
-  ActivityAction, ActivityEntity, JobKind, JobTargetType, JobResource, JobState, Slot, SourceRole, TitleKind, TmdbKind, TrackState, VersionOrigin, VersionState,
+  ActivityAction, ActivityEntity, CollectionKind, CollectionRole, JobKind, JobTargetType, JobResource, JobState, Slot, SourceRole, TitleKind, TmdbKind, TrackState,
+  VersionOrigin, VersionState,
 } from './enums.js';
 
 const id = z.number().int().positive();
 const iso = z.string().datetime();
 const timestamps = { createdAt: iso, updatedAt: iso };
+const count = z.number().int().nonnegative();
+
+/** Um nome por idioma, ex.: `{ 'pt-BR': 'Ação', en: 'Action' }`. O `name` ao lado é o já resolvido para a tela. */
+export const LabelNamesSchema = z.record(z.string(), z.string());
+export type LabelNames = z.infer<typeof LabelNamesSchema>;
+
+export const CategoryRefSchema = z.object({ id, slug: z.string(), name: z.string() });
+export type CategoryRef = z.infer<typeof CategoryRefSchema>;
+export const GenreRefSchema = z.object({ id, name: z.string(), parentId: id.nullable() });
+export type GenreRef = z.infer<typeof GenreRefSchema>;
+export const TagRefSchema = z.object({ id, name: z.string() });
+export type TagRef = z.infer<typeof TagRefSchema>;
+/** Coleção em que o título está direto, com o papel e a posição dele nela. */
+export const TitleCollectionRefSchema = z.object({ id, name: z.string(), kind: CollectionKind, role: CollectionRole, position: z.number().int() });
+export type TitleCollectionRef = z.infer<typeof TitleCollectionRefSchema>;
+
+export const CategorySchema = z.object({ id, slug: z.string(), name: z.string(), names: LabelNamesSchema, position: z.number().int(), count });
+export type Category = z.infer<typeof CategorySchema>;
+export const GenreSchema = z.object({
+  id, slug: z.string().nullable(), name: z.string(), names: LabelNamesSchema, parentId: id.nullable(), categoryId: id.nullable(),
+  tmdbGenreId: z.number().int().nullable(), count,
+});
+export type Genre = z.infer<typeof GenreSchema>;
+export const TagSchema = z.object({ id, name: z.string(), names: LabelNamesSchema, tmdbKeywordIds: z.array(z.number().int()), count });
+export type Tag = z.infer<typeof TagSchema>;
 
 export const TitleSchema = z.object({
   id,
@@ -17,9 +43,10 @@ export const TitleSchema = z.object({
   /** URL sob /images (ou /media, no pôster de reserva), nunca caminho de disco; sem TMDB cai no pôster de reserva */
   posterUrl: z.string().nullable(),
   backdropUrl: z.string().nullable(),
-  genres: z.array(z.string()),
-  tags: z.array(z.string()),
-  collections: z.array(z.object({ id, name: z.string() })),
+  categories: z.array(CategoryRefSchema),
+  genres: z.array(GenreRefSchema),
+  tags: z.array(TagRefSchema),
+  collections: z.array(TitleCollectionRefSchema),
   tmdbId: z.number().int().nullable(),
   tmdbKind: TmdbKind.nullable(),
   runtime: z.number().int().nullable(),
@@ -43,25 +70,36 @@ export const TitleDetailSchema = TitleSchema.extend({
       previewUrl: z.string().nullable(),
     }),
   ),
+  /** caminhos da raiz até cada coleção direta, para a trilha "Marvel › Homem-Aranha" */
+  collectionPaths: z.array(z.array(z.object({ id, name: z.string() }))),
 });
 export type TitleDetail = z.infer<typeof TitleDetailSchema>;
-
-export const NameCountSchema = z.object({ name: z.string(), count: z.number().int().nonnegative() });
-export type NameCount = z.infer<typeof NameCountSchema>;
 
 export const CollectionSchema = z.object({
   id,
   name: z.string(),
+  names: LabelNamesSchema,
+  kind: CollectionKind,
   tmdbCollectionId: z.number().int().nullable(),
   posterUrl: z.string().nullable(),
   backdropUrl: z.string().nullable(),
-  count: z.number().int().nonnegative(),
+  count,
   ...timestamps,
 });
 export type Collection = z.infer<typeof CollectionSchema>;
 
-/** Coleção com os títulos em ordem de posição. */
-export const CollectionDetailSchema = CollectionSchema.extend({ titles: z.array(TitleListItemSchema) });
+/** Item da coleção: um título ou uma coleção filha, cada um com papel e posição. */
+export const CollectionItemSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('title'), role: CollectionRole, position: z.number().int(), title: TitleListItemSchema }),
+  z.object({ type: z.literal('collection'), role: CollectionRole, position: z.number().int(), collection: CollectionSchema }),
+]);
+export type CollectionItem = z.infer<typeof CollectionItemSchema>;
+
+/** Coleção com os pais e os itens em ordem de posição. */
+export const CollectionDetailSchema = CollectionSchema.extend({
+  parents: z.array(z.object({ id, name: z.string() })),
+  items: z.array(CollectionItemSchema),
+});
 export type CollectionDetail = z.infer<typeof CollectionDetailSchema>;
 
 export const SeasonSchema = z.object({

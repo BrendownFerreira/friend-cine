@@ -19,7 +19,7 @@ describe('contratos', () => {
     expect(routes.getTitle.path).toBe('/api/v1/titles/:id');
     expect(routes.activateVersion.method).toBe('POST');
     expect(routes.activateVersion.path).toBe('/api/v1/playables/:id/versions/:slot/activate');
-    expect(Object.keys(routes)).toHaveLength(41);
+    expect(Object.keys(routes)).toHaveLength(50);
     expect(routes.getRoom.path).toBe('/api/v1/rooms/:id');
     expect(routes.deletePlayable.method).toBe('DELETE');
     expect(routes.deleteSource.path).toBe('/api/v1/sources/:id');
@@ -125,10 +125,33 @@ describe('contratos', () => {
   });
   it('listTitles responde com previewUrl', () => {
     const t = { id: 1, kind: 'movie', name: 'X', originalName: null, year: null, overview: null, posterUrl: null, backdropUrl: null,
-      genres: [], tags: [], collections: [], tmdbId: null, tmdbKind: null, runtime: null, createdAt: '2026-12-05T00:00:00.000Z', updatedAt: '2026-12-05T00:00:00.000Z' };
+      categories: [], genres: [], tags: [], collections: [], tmdbId: null, tmdbKind: null, runtime: null, createdAt: '2026-12-05T00:00:00.000Z', updatedAt: '2026-12-05T00:00:00.000Z' };
     expect(routes.listTitles.response.safeParse({ items: [{ ...t, previewUrl: null }], total: 1 }).success).toBe(true);
     expect(routes.listTitles.response.safeParse({ items: [t], total: 1 }).success).toBe(false);
     expect(TitleListItemSchema.shape.previewUrl).toBeDefined();
+  });
+  it('eixos: rotas novas, nomes por idioma e filtros por id', () => {
+    expect(routes.listCategories.path).toBe('/api/v1/categories');
+    expect(routes.updateGenre.method).toBe('PATCH');
+    expect(routes.deleteTag.path).toBe('/api/v1/tags/:id');
+    expect(routes.createCategory.body.safeParse({ names: { 'pt-BR': 'Anime', en: 'Anime' } }).success).toBe(true);
+    expect(routes.createCategory.body.safeParse({ names: {} }).success).toBe(false);
+    expect(routes.createCategory.body.safeParse({ names: { pt_BR: 'Anime' } }).success).toBe(false);
+    expect(routes.updateGenre.body.safeParse({ parentId: null, categoryId: 1 }).success).toBe(true);
+    expect(routes.listTitles.query.parse({ category: 'anime', genre: '3', tag: '4' })).toMatchObject({ category: 'anime', genre: 3, tag: 4 });
+    expect(routes.listTitles.query.safeParse({ kind: 'anime' }).success).toBe(false);
+    expect(routes.listCollections.query.parse({ kind: 'universe', root: '1' })).toMatchObject({ kind: 'universe', root: '1' });
+  });
+  it('título: categorias, gêneros, tags e coleções nas formas aceitas', () => {
+    const b = routes.updateTitle.body;
+    expect(b.safeParse({ categories: [1], genres: [2, { name: 'Isekai' }] }).success).toBe(true);
+    expect(b.safeParse({ tags: [{ id: 1 }, { name: 'distopia' }, { tmdbKeywordId: 4565, name: 'dystopia' }] }).success).toBe(true);
+    expect(b.safeParse({ collections: [{ id: 1, role: 'prequel' }, { name: 'Cyberpunk', kind: 'franchise' }] }).success).toBe(true);
+    expect(b.safeParse({ collections: [{ id: 1, role: 'prelúdio' }] }).success).toBe(false);
+    expect(b.safeParse({ genres: ['Drama'] }).success).toBe(false);
+    const u = routes.updateCollection.body;
+    expect(u.safeParse({ items: [{ titleId: 1 }, { collectionId: 2, role: 'spinoff' }] }).success).toBe(true);
+    expect(u.safeParse({ items: [{ role: 'main' }] }).success).toBe(false);
   });
   it('fonte do playable traz masterUrl, thumbsUrl e previewUrl', () => {
     const now = '2026-12-05T00:00:00.000Z';

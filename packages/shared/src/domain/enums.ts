@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
-export const TitleKind = z.enum(['movie', 'series', 'anime', 'other']);
+/** Formato do título: só `series` tem temporadas e episódios. Anime é categoria, não formato. */
+export const TitleKind = z.enum(['movie', 'series', 'other']);
 export type TitleKind = z.infer<typeof TitleKind>;
 
 export const Slot = z.enum(['original', '2160p', '1080p', '720p', '360p']);
@@ -34,9 +35,18 @@ export type TmdbKind = z.infer<typeof TmdbKind>;
 export const JobTargetType = z.enum(['source', 'version', 'audio_track', 'subtitle_track']);
 export type JobTargetType = z.infer<typeof JobTargetType>;
 
+/** Tipo da coleção (decide o visual da página). */
+export const CollectionKind = z.enum(['universe', 'franchise', 'saga', 'theme', 'studio']);
+export type CollectionKind = z.infer<typeof CollectionKind>;
+
+/** Papel de um item (título ou coleção filha) dentro da coleção. */
+export const CollectionRole = z.enum(['main', 'prequel', 'sequel', 'spinoff', 'special', 'crossover', 'related']);
+export type CollectionRole = z.infer<typeof CollectionRole>;
+
 /** Entidade registrada na atividade (coluna `activity.entity`). */
 export const ActivityEntity = z.enum([
   'title', 'season', 'episode', 'playable', 'source', 'version', 'audio_track', 'subtitle_track', 'job', 'incoming', 'room', 'collection',
+  'category', 'genre', 'tag',
 ]);
 export type ActivityEntity = z.infer<typeof ActivityEntity>;
 

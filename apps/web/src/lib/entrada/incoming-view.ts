@@ -74,7 +74,7 @@ export function mergeRows(prev: Row[], items: IncomingFile[]): Row[] {
 
 /** Tipo que vale para a linha: o do título escolhido ou o do novo. */
 export const effectiveKind = (r: Row): TitleKind => (r.mode === 'existing' ? (r.titleKind ?? r.kind) : r.kind);
-export const hasEpisode = (r: Row) => effectiveKind(r) === 'series' || effectiveKind(r) === 'anime';
+export const hasEpisode = (r: Row) => effectiveKind(r) === 'series';
 
 const number = (v: string) => (v.trim() === '' ? null : /^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN);
 

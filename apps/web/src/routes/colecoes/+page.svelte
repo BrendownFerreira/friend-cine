@@ -37,7 +37,7 @@
     creating = true;
     createError = '';
     try {
-      const c = await apiCall('createCollection', { body: { name: name.trim() } });
+      const c = await apiCall('createCollection', { body: { names: { 'pt-BR': name.trim() } } });
       name = '';
       notice = `Coleção "${c.name}" criada.`;
       await load();

@@ -13,7 +13,6 @@
   const kinds: { value: TitleKind; label: string }[] = [
     { value: 'movie', label: 'Filme' },
     { value: 'series', label: 'Série' },
-    { value: 'anime', label: 'Anime' },
     { value: 'other', label: 'Outros' },
   ];
   type CollectionRef = { id: number; name: string } | { tmdbId: number; name: string; posterPath: string | null; backdropPath: string | null };
@@ -22,7 +21,7 @@
   type Extra = { tmdbId: number | null; tmdbKind: Title['tmdbKind']; runtime: number | null; posterPath?: string | null; backdropPath?: string | null };
 
   const from = (t: Title): { f: Fields; extra: Extra } => ({
-    f: { name: t.name, originalName: t.originalName ?? '', year: t.year?.toString() ?? '', kind: t.kind, overview: t.overview ?? '', genres: [...t.genres], tags: [...t.tags], collections: t.collections.map(({ id, name }) => ({ id, name })) },
+    f: { name: t.name, originalName: t.originalName ?? '', year: t.year?.toString() ?? '', kind: t.kind, overview: t.overview ?? '', genres: t.genres.map((g) => g.name), tags: t.tags.map((x) => x.name), collections: t.collections.map(({ id, name }) => ({ id, name })) },
     extra: { tmdbId: t.tmdbId, tmdbKind: t.tmdbKind, runtime: t.runtime },
   });
   const initial = untrack(() => from(title));
@@ -44,9 +43,14 @@
   let root: HTMLElement | undefined = $state();
 
   // sugestões: falha calada, o campo segue aceitando o que já existe nos dados do título
-  type Item = { name: string; count: number };
-  let genreOpts = $state<Item[]>([]);
-  let tagOpts = $state<Item[]>([]);
+  type Item = { id: number; name: string; count: number };
+  let genreAll = $state<Item[]>([]);
+  let tagAll = $state<Item[]>([]);
+  // as sugestões seguem só com o que está em uso, como antes de gêneros e tags terem lista própria
+  const genreOpts = $derived(genreAll.filter((i) => i.count > 0));
+  const tagOpts = $derived(tagAll.filter((i) => i.count > 0));
+  // nome já conhecido vai pelo id (a API acha pelo nome só em pt-BR, e a tag do TMDB tem o nome en)
+  const knownId = (known: { id: number; name: string }[], name: string) => known.find((x) => x.name === name)?.id ?? null;
   let collectionOpts = $state<{ id: number; name: string; count: number }[]>([]);
   let keywords = $state<TmdbDetails['keywords']>([]);
   let tmdbCollection = $state<TmdbDetails['collection']>(null);
@@ -76,8 +80,8 @@
   let detailsSeq = 0; // o pedido de segundo plano não vale depois de um fill
 
   onMount(() => {
-    void apiCall('listGenres', { query: {} }).then((r) => (genreOpts = r.items), () => {});
-    void apiCall('listTags', { query: {} }).then((r) => (tagOpts = r.items), () => {});
+    void apiCall('listGenres', { query: {} }).then((r) => (genreAll = r.items), () => {});
+    void apiCall('listTags', { query: {} }).then((r) => (tagAll = r.items), () => {});
     void apiCall('listCollections', { query: { page: 1, pageSize: 200 } }).then((r) => (collectionOpts = r.items), () => {});
     if (title.tmdbId && title.tmdbKind) {
       const mine = detailsSeq;
@@ -143,7 +147,7 @@
     f.originalName = d.originalName ?? '';
     f.year = d.year?.toString() ?? '';
     f.overview = d.overview ?? '';
-    f.genres = [...d.genres];
+    f.genres = d.genres.map((g) => g.name);
     detailsSeq++;
     tagIds.length = 0; // os ids do filme anterior não valem mais
     armed = null;
@@ -190,11 +194,13 @@
           originalName: f.originalName.trim() || null,
           year: f.year.trim() ? Number(f.year) : null,
           overview: f.overview.trim() || null,
-          ...(changed('genres') && { genres: f.genres }),
+          ...(changed('genres') && { genres: f.genres.map((name) => knownId([...title.genres, ...genreAll], name) ?? { name }) }),
           ...(changed('tags') && {
             tags: f.tags.map((name) => {
               const hit = tagIds.findLast((p) => sameChip(p.name, name));
-              return hit ? { name, tmdbKeywordId: hit.id } : { name };
+              if (hit) return { name, tmdbKeywordId: hit.id };
+              const id = knownId([...title.tags, ...tagAll], name);
+              return id === null ? { name } : { id };
             }),
           }),
           ...(changed('collections') && { collections: f.collections.map((c) => ('id' in c ? { id: c.id } : c)) }),

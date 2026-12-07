@@ -5,16 +5,19 @@
   import type { Filters } from './filters';
   import Select from './Select.svelte';
 
-  type Props = { filters: Filters; genres: string[]; tags: string[]; years: number[]; onchange: (f: Filters) => void };
+  type Named = { id: number; name: string };
+  type Props = { filters: Filters; genres: Named[]; tags: Named[]; years: number[]; onchange: (f: Filters) => void };
   let { filters, genres, tags, years, onchange }: Props = $props();
 
   const kinds: { value: TitleKind | 'all'; label: string }[] = [
     { value: 'all', label: 'Tudo' },
     { value: 'movie', label: 'Filmes' },
     { value: 'series', label: 'Séries' },
-    { value: 'anime', label: 'Animes' },
     { value: 'other', label: 'Outros' },
   ];
+  // a lista mostra o nome e o filtro guarda o id
+  const nameOf = (list: Named[], id: number | null) => list.find((x) => x.id === id)?.name ?? '';
+  const idOf = (list: Named[], name: string) => list.find((x) => x.name === name)?.id ?? null;
 
   // a busca espera 250 ms parados; o campo só segue a URL quando a mudança veio de fora (ex.: "Limpar filtros")
   // svelte-ignore state_referenced_locally
@@ -49,8 +52,8 @@
     {/each}
   </div>
   <div class="fields">
-    <Select label="Gênero" value={filters.genre} allLabel="Todos os gêneros" options={genres} onchange={(v) => onchange({ ...filters, genre: v })} />
-    <Select label="Etiqueta" value={filters.tag} allLabel="Todas as etiquetas" options={tags} onchange={(v) => onchange({ ...filters, tag: v })} />
+    <Select label="Gênero" value={nameOf(genres, filters.genre)} allLabel="Todos os gêneros" options={genres.map((x) => x.name)} onchange={(v) => onchange({ ...filters, genre: idOf(genres, v) })} />
+    <Select label="Etiqueta" value={nameOf(tags, filters.tag)} allLabel="Todas as etiquetas" options={tags.map((x) => x.name)} onchange={(v) => onchange({ ...filters, tag: idOf(tags, v) })} />
     <Select label="Ano" value={filters.year === null ? '' : String(filters.year)} allLabel="Todos os anos" options={years.map(String)} onchange={(v) => onchange({ ...filters, year: v ? Number(v) : null })} />
     <label class="field search">
       <span class="visually-hidden">Buscar título</span>

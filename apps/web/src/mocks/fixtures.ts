@@ -2,7 +2,7 @@
 import {
   ActivitySchema, AudioTrackSchema, CollectionSchema, EpisodeListItemSchema, IMAGES_PREFIX, IncomingFileSchema, JobSchema, MEDIA_PREFIX, PlayableDetailSchema,
   RoomSchema, SeasonSchema, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema,
-  type Activity, type EpisodeListItem, type Job, type Room, type Season, type Slot, type TitleKind, type VersionState,
+  type Activity, type CollectionRole, type EpisodeListItem, type Job, type Room, type Season, type Slot, type TitleKind, type VersionState,
 } from '@friend-cine/shared';
 import type { z } from 'zod';
 
@@ -16,21 +16,45 @@ const PREVIEW = `${DEMO}/preview.mp4`;
 const nn = (n: number) => String(((n - 1) % 12) + 1).padStart(2, '0');
 const ago = (hours: number) => new Date(Date.parse('2026-12-05T12:00:00Z') - hours * 3_600_000).toISOString();
 
-type Spec = { id: number; kind: TitleKind; name: string; year: number; genres: string[]; tags: string[]; runtime: number | null; overview: string; art: boolean };
-const specs: Spec[] = [
-  { id: 1, tags: ['Família', 'Memória'], kind: 'movie', name: 'Rua das Acácias', year: 2019, genres: ['Drama'], runtime: 112, art: true, overview: 'Uma família disputa o sobrado da avó no último verão antes da demolição do quarteirão.' },
-  { id: 2, tags: ['Espaço', 'Inteligência artificial'], kind: 'movie', name: 'Nave Mãe', year: 2023, genres: ['Ficção científica', 'Aventura'], runtime: 128, art: true, overview: 'A tripulação de uma nave de carga descobre que a inteligência de bordo guarda um segredo sobre a rota.' },
-  { id: 3, tags: ['Crime organizado'], kind: 'series', name: 'Noites de Cobre', year: 2021, genres: ['Crime', 'Drama'], runtime: 48, art: true, overview: 'Numa cidade portuária, uma perita da polícia cruza com o homem que apagou o próprio passado.' },
-  { id: 4, tags: ['Isolamento'], kind: 'movie', name: 'Ilha Vazia', year: 2017, genres: ['Suspense'], runtime: 98, art: true, overview: 'Cinco amigos chegam a uma ilha sem sinal e percebem que a balsa de volta não existe.' },
-  { id: 5, tags: ['Viagem', 'Jornada'], kind: 'anime', name: 'Kaze no Tabi', year: 2022, genres: ['Aventura', 'Fantasia'], runtime: 24, art: true, overview: 'Uma jovem cartógrafa segue o vento por seis reinos para refazer o mapa que o pai deixou incompleto.' },
-  { id: 6, tags: ['Humor policial'], kind: 'series', name: 'Delegacia 7', year: 2018, genres: ['Comédia'], runtime: 30, art: true, overview: 'O plantão noturno da menor delegacia da cidade, contado com muito café e pouquíssimo crime.' },
-  { id: 7, tags: ['Memória', 'Isolamento'], kind: 'movie', name: 'O Último Farol', year: 2020, genres: ['Drama', 'Mistério'], runtime: 105, art: true, overview: 'O faroleiro aposentado volta ao posto quando a luz se acende sozinha numa noite de tempestade.' },
-  { id: 8, tags: ['Verão'], kind: 'movie', name: 'Sombras de Verão', year: 2015, genres: ['Romance'], runtime: 94, art: false, overview: 'Dois estranhos dividem uma casa de praia por engano e combinam de não contar a ninguém.' },
-  { id: 9, tags: ['Viagem'], kind: 'other', name: 'Rios Perdidos', year: 2024, genres: ['Documentário'], runtime: 72, art: true, overview: 'Uma expedição segue o curso de rios que desapareceram dos mapas e reaparecem na memória de quem vive perto.' },
-  { id: 10, tags: ['Verão'], kind: 'movie', name: 'Café com Trovões', year: 2012, genres: ['Comédia', 'Romance'], runtime: 101, art: true, overview: 'Uma confeiteira e um meteorologista disputam o mesmo ponto de esquina e a mesma chuva.' },
-  { id: 11, tags: ['Espaço'], kind: 'anime', name: 'Hoshi no Kakera', year: 2019, genres: ['Ficção científica'], runtime: 88, art: true, overview: 'Fragmentos de uma estrela caem sobre um vilarejo e cada um concede um desejo pequeno e perigoso.' },
-  { id: 12, tags: [], kind: 'movie', name: 'Sem Arquivo', year: 2025, genres: ['Drama'], runtime: null, art: true, overview: 'Título cadastrado sem nenhum vídeo ainda, para testar o estado vazio.' },
+// categorias, gêneros e tags simulados: lista pequena, sem a semente da API
+type Names = Record<string, string>;
+/** Nome para a tela: pt-BR, depois en, depois o primeiro que existir (a regra do `pickName` da API). */
+export const pick = (names: Names) => names['pt-BR'] ?? names.en ?? Object.values(names)[0] ?? '';
+export const categories: { id: number; slug: string; names: Names; position: number }[] = [
+  { id: 1, slug: 'anime', names: { 'pt-BR': 'Anime', en: 'Anime' }, position: 0 },
+  { id: 2, slug: 'documentario', names: { 'pt-BR': 'Documentário', en: 'Documentary' }, position: 1 },
 ];
+const g = (id: number, pt: string, en: string, extra: { parentId?: number; categoryId?: number; tmdbGenreId?: number } = {}) => ({
+  id, slug: null as string | null, names: { 'pt-BR': pt, en } as Names, parentId: extra.parentId ?? null, categoryId: extra.categoryId ?? null, tmdbGenreId: extra.tmdbGenreId ?? null,
+});
+export const genres = [
+  g(1, 'Drama', 'Drama', { tmdbGenreId: 18 }), g(2, 'Ficção científica', 'Science Fiction', { tmdbGenreId: 878 }), g(3, 'Aventura', 'Adventure', { tmdbGenreId: 12 }),
+  g(4, 'Crime', 'Crime', { tmdbGenreId: 80 }), g(5, 'Suspense', 'Thriller', { tmdbGenreId: 53 }), g(6, 'Fantasia', 'Fantasy', { tmdbGenreId: 14 }),
+  g(7, 'Comédia', 'Comedy', { tmdbGenreId: 35 }), g(8, 'Mistério', 'Mystery', { tmdbGenreId: 9648 }), g(9, 'Romance', 'Romance', { tmdbGenreId: 10749 }),
+  g(10, 'Isekai', 'Isekai', { parentId: 6, categoryId: 1 }), g(11, 'Natureza', 'Nature', { categoryId: 2 }),
+];
+// tags sem título também ficam: guardam o nome e as palavras-chave do TMDB que o dono acertou
+export const tags: { id: number; names: Names; tmdbKeywordIds: number[] }[] = [
+  { id: 1, names: { 'pt-BR': 'Distopia', en: 'dystopia' }, tmdbKeywordIds: [4565] },
+  { id: 2, names: { 'pt-BR': 'Vingança', en: 'revenge' }, tmdbKeywordIds: [9748] },
+];
+
+type Spec = { id: number; kind: TitleKind; categories: string[]; name: string; year: number; genres: string[]; tags: string[]; runtime: number | null; overview: string; art: boolean };
+const specs: Spec[] = [
+  { id: 1, tags: ['Família', 'Memória'], kind: 'movie', categories: [], name: 'Rua das Acácias', year: 2019, genres: ['Drama'], runtime: 112, art: true, overview: 'Uma família disputa o sobrado da avó no último verão antes da demolição do quarteirão.' },
+  { id: 2, tags: ['Espaço', 'Inteligência artificial'], kind: 'movie', categories: [], name: 'Nave Mãe', year: 2023, genres: ['Ficção científica', 'Aventura'], runtime: 128, art: true, overview: 'A tripulação de uma nave de carga descobre que a inteligência de bordo guarda um segredo sobre a rota.' },
+  { id: 3, tags: ['Crime organizado'], kind: 'series', categories: [], name: 'Noites de Cobre', year: 2021, genres: ['Crime', 'Drama'], runtime: 48, art: true, overview: 'Numa cidade portuária, uma perita da polícia cruza com o homem que apagou o próprio passado.' },
+  { id: 4, tags: ['Isolamento'], kind: 'movie', categories: [], name: 'Ilha Vazia', year: 2017, genres: ['Suspense'], runtime: 98, art: true, overview: 'Cinco amigos chegam a uma ilha sem sinal e percebem que a balsa de volta não existe.' },
+  { id: 5, tags: ['Viagem', 'Jornada'], kind: 'series', categories: ['anime'], name: 'Kaze no Tabi', year: 2022, genres: ['Aventura', 'Fantasia'], runtime: 24, art: true, overview: 'Uma jovem cartógrafa segue o vento por seis reinos para refazer o mapa que o pai deixou incompleto.' },
+  { id: 6, tags: ['Humor policial'], kind: 'series', categories: [], name: 'Delegacia 7', year: 2018, genres: ['Comédia'], runtime: 30, art: true, overview: 'O plantão noturno da menor delegacia da cidade, contado com muito café e pouquíssimo crime.' },
+  { id: 7, tags: ['Memória', 'Isolamento'], kind: 'movie', categories: [], name: 'O Último Farol', year: 2020, genres: ['Drama', 'Mistério'], runtime: 105, art: true, overview: 'O faroleiro aposentado volta ao posto quando a luz se acende sozinha numa noite de tempestade.' },
+  { id: 8, tags: ['Verão'], kind: 'movie', categories: [], name: 'Sombras de Verão', year: 2015, genres: ['Romance'], runtime: 94, art: false, overview: 'Dois estranhos dividem uma casa de praia por engano e combinam de não contar a ninguém.' },
+  { id: 9, tags: ['Viagem'], kind: 'other', categories: ['documentario'], name: 'Rios Perdidos', year: 2024, genres: ['Natureza'], runtime: 72, art: true, overview: 'Uma expedição segue o curso de rios que desapareceram dos mapas e reaparecem na memória de quem vive perto.' },
+  { id: 10, tags: ['Verão'], kind: 'movie', categories: [], name: 'Café com Trovões', year: 2012, genres: ['Comédia', 'Romance'], runtime: 101, art: true, overview: 'Uma confeiteira e um meteorologista disputam o mesmo ponto de esquina e a mesma chuva.' },
+  { id: 11, tags: ['Espaço'], kind: 'movie', categories: ['anime'], name: 'Hoshi no Kakera', year: 2019, genres: ['Ficção científica'], runtime: 88, art: true, overview: 'Fragmentos de uma estrela caem sobre um vilarejo e cada um concede um desejo pequeno e perigoso.' },
+  { id: 12, tags: [], kind: 'movie', categories: [], name: 'Sem Arquivo', year: 2025, genres: ['Drama'], runtime: null, art: true, overview: 'Título cadastrado sem nenhum vídeo ainda, para testar o estado vazio.' },
+];
+for (const name of new Set(specs.flatMap((s) => s.tags))) tags.push({ id: tags.length + 1, names: { 'pt-BR': name }, tmdbKeywordIds: [] });
 
 // temporadas e episódios: [titleId, número da temporada, estados dos episódios; null = sem arquivo]
 const seasonSpecs: [number, number, (VersionState | null)[]][] = [
@@ -42,18 +66,32 @@ const seasonSpecs: [number, number, (VersionState | null)[]][] = [
 // filmes com arquivo: [titleId, estado da versão original]
 const movieStates: [number, VersionState][] = [[1, 'ready'], [2, 'ready'], [4, 'ready'], [7, 'processing'], [8, 'ready'], [9, 'ready'], [10, 'ready'], [11, 'ready']];
 
-// coleções simuladas: `titleIds` na ordem de exibição
-export const collections: (Omit<z.infer<typeof CollectionSchema>, 'count'> & { titleIds: number[] })[] = [
+// coleções simuladas: `items` na ordem de exibição; cada item é um título ou uma coleção filha
+export type CollectionItemRow = ({ titleId: number } | { collectionId: number }) & { role: CollectionRole };
+export type MockCollection = Omit<z.infer<typeof CollectionSchema>, 'name' | 'count'> & { items: CollectionItemRow[] };
+export const collections: MockCollection[] = [
   {
-    id: 1, name: 'Saga das Estrelas (SIMULADO)', tmdbCollectionId: null, posterUrl: `${IMAGES_PREFIX}/poster-02.jpg`, backdropUrl: `${IMAGES_PREFIX}/backdrop-02.jpg`,
-    titleIds: [2, 11], createdAt: ago(300), updatedAt: ago(20),
+    id: 1, names: { 'pt-BR': 'Saga das Estrelas (SIMULADO)' }, kind: 'saga', tmdbCollectionId: null, posterUrl: `${IMAGES_PREFIX}/poster-02.jpg`, backdropUrl: `${IMAGES_PREFIX}/backdrop-02.jpg`,
+    items: [{ titleId: 2, role: 'main' }, { titleId: 11, role: 'spinoff' }], createdAt: ago(300), updatedAt: ago(20),
   },
 ];
 
+export const categoryRef = (c: (typeof categories)[number]) => ({ id: c.id, slug: c.slug, name: pick(c.names) });
+export const genreRef = (x: (typeof genres)[number]) => ({ id: x.id, name: pick(x.names), parentId: x.parentId });
+export const tagRef = (x: (typeof tags)[number]) => ({ id: x.id, name: pick(x.names) });
+/** Coleções em que o título está direto, com papel e posição. */
+export const collectionRefs = (titleId: number) =>
+  collections.flatMap((c) => {
+    const position = c.items.findIndex((i) => 'titleId' in i && i.titleId === titleId);
+    return position < 0 ? [] : [{ id: c.id, name: pick(c.names), kind: c.kind, role: c.items[position]!.role, position }];
+  });
+const byName = <T extends { names: Names }>(list: T[], name: string) => list.find((x) => pick(x.names) === name)!;
+
 const titleBase = (s: Spec) => ({
-  id: s.id, kind: s.kind, name: `${s.name} (SIMULADO)`, originalName: s.kind === 'anime' ? s.name : null, year: s.year, overview: s.overview,
+  id: s.id, kind: s.kind, name: `${s.name} (SIMULADO)`, originalName: s.categories.includes('anime') ? s.name : null, year: s.year, overview: s.overview,
   posterUrl: s.art ? `${IMAGES_PREFIX}/poster-${nn(s.id)}.jpg` : null, backdropUrl: s.art ? `${IMAGES_PREFIX}/backdrop-${nn(s.id)}.jpg` : null,
-  genres: s.genres, tags: s.tags, collections: collections.filter((c) => c.titleIds.includes(s.id)).map(({ id, name }) => ({ id, name })),
+  categories: s.categories.map((slug) => categoryRef(categories.find((c) => c.slug === slug)!)),
+  genres: s.genres.map((n) => genreRef(byName(genres, n))), tags: s.tags.map((n) => tagRef(byName(tags, n))), collections: collectionRefs(s.id),
   tmdbId: null, tmdbKind: null, runtime: s.runtime, createdAt: ago(900 - s.id * 40), updatedAt: ago(100 - s.id),
 });
 
@@ -84,6 +122,25 @@ const pidOf = (titleId: number, season = 0, ep = 0) => playableSpecs.find((p) =>
 const titles = specs.map((s) =>
   TitleListItemSchema.parse({ ...titleBase(s), previewUrl: playableSpecs.some((p) => p.titleId === s.id && p.state === 'ready') ? PREVIEW : null }),
 );
+
+/** Refaz as referências guardadas nos títulos depois de renomear ou apagar um eixo, ou de mexer nas coleções. */
+export function syncTitles() {
+  for (const t of titles) {
+    t.categories = t.categories.flatMap((r) => categories.filter((c) => c.id === r.id).map(categoryRef));
+    t.genres = t.genres.flatMap((r) => genres.filter((x) => x.id === r.id).map(genreRef));
+    t.tags = t.tags.flatMap((r) => tags.filter((x) => x.id === r.id).map(tagRef));
+    t.collections = collectionRefs(t.id);
+  }
+}
+
+/** Caminhos da raiz até a coleção; com vários pais, um caminho por pai. O servidor não deixa ciclo. */
+export const collectionPaths = (id: number): { id: number; name: string }[][] => {
+  const c = collections.find((x) => x.id === id);
+  if (!c) return [];
+  const me = { id, name: pick(c.names) };
+  const parents = collections.filter((p) => p.items.some((i) => 'collectionId' in i && i.collectionId === id));
+  return parents.length ? parents.flatMap((p) => collectionPaths(p.id).map((path) => [...path, me])) : [[me]];
+};
 
 // uma linha por posição, como no contrato; 2160p só ligada no filme em 2160p (id 2)
 const slotStates = (state: VersionState, id: number): [Slot, VersionState][] =>
@@ -141,6 +198,7 @@ export const titleDetail = (titleId: number) =>
           originalState: p.versions.find((v) => v.slot === 'original')?.state ?? null, posterUrl: null, previewUrl: original?.previewUrl ?? null,
         };
       }),
+    collectionPaths: collectionRefs(titleId).flatMap((r) => collectionPaths(r.id)),
   });
 
 // o alvo segue o tipo da tarefa: faixa de áudio, legenda, fonte (análise, miniaturas, prévia) ou versão
@@ -174,7 +232,7 @@ const incoming: IncomingFile[] = [
   { id: 1, filename: 'Noites.de.Cobre.S02E03.1080p.WEB-DL.mkv', size: 2_100_000_000, suggestedKind: 'series', suggestion: { title: 'Noites de Cobre', year: 2021, season: 2, episode: 3, tmdb: null } },
   { id: 2, filename: 'Nave Mae (2023) 2160p HDR.mkv', size: 14_800_000_000, suggestedKind: 'movie', suggestion: { title: 'Nave Mãe', year: 2023, season: null, episode: null, tmdb: { tmdbId: 9001, tmdbKind: 'movie', name: 'Nave Mãe (SIMULADO)', originalName: 'Mother Ship', year: 2023, overview: 'Resultado simulado do TMDB.', posterPath: '/simulado.jpg' } } },
   { id: 3, filename: 'video-final-v2.mp4', size: 734_003_200, suggestedKind: 'movie', suggestion: { title: 'video final v2', year: null, season: null, episode: null, tmdb: null } },
-  { id: 4, filename: '[Grupo] Kaze no Tabi - 04 [720p].mkv', size: 410_000_000, suggestedKind: 'anime', suggestion: { title: 'Kaze no Tabi', year: null, season: 1, episode: 4, tmdb: null } },
+  { id: 4, filename: '[Grupo] Kaze no Tabi - 04 [720p].mkv', size: 410_000_000, suggestedKind: 'series', suggestion: { title: 'Kaze no Tabi', year: null, season: 1, episode: 4, tmdb: null } },
 ].map((f, i) => IncomingFileSchema.parse({ ...f, createdAt: ago(5 + i * 7) }));
 
 const activity: Activity[] = [
@@ -195,6 +253,9 @@ const rooms: Room[] = [
 
 export const fixtures = {
   titles,
+  categories,
+  genres,
+  tags,
   collections,
   titleDetails: specs.map((s) => titleDetail(s.id)),
   seasons,

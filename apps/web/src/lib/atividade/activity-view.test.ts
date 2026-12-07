@@ -7,6 +7,9 @@ describe('activity-view', () => {
     expect(sentence({ actor: 'Ana', entity: 'incoming', action: 'discard' })).toBe('Ana descartou o arquivo da entrada');
     expect(sentence({ actor: 'Dono', entity: 'version', action: 'activate' })).toBe('Dono ativou a versão');
     expect(sentence({ actor: 'Ana', entity: 'collection', action: 'create' })).toBe('Ana criou a coleção');
+    expect(sentence({ actor: 'Ana', entity: 'category', action: 'create' })).toBe('Ana criou a categoria');
+    expect(sentence({ actor: 'Dono', entity: 'genre', action: 'update' })).toBe('Dono editou o gênero');
+    expect(sentence({ actor: 'Beto', entity: 'tag', action: 'delete' })).toBe('Beto apagou a tag');
   });
   it('rotula Hoje, Ontem e datas antigas', () => {
     const now = new Date(2026, 11, 5, 12);

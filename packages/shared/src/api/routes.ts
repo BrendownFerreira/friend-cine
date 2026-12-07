@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import {
-  ActivitySchema, AudioTrackSchema, CollectionDetailSchema, CollectionSchema, EpisodeListItemSchema, EpisodeSchema, JobSchema, NameCountSchema, PlayableSchema, SeasonSchema,
-  SourceBase, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema, sourceRoleRule,
+  ActivitySchema, AudioTrackSchema, CategorySchema, CollectionDetailSchema, CollectionSchema, EpisodeListItemSchema, EpisodeSchema, GenreSchema, JobSchema,
+  PlayableSchema, SeasonSchema, SourceBase, SubtitleTrackSchema, TagSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema, sourceRoleRule,
 } from '../domain/entities.js';
-import { ActivityEntity, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
+import { ActivityEntity, CollectionKind, CollectionRole, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
 import { CreatedRoomSchema, RoomPassword, RoomSchema } from '../domain/room.js';
 import { LanguageCodeSchema } from '../rules/language.js';
 
@@ -62,6 +62,12 @@ const deleteQuery = z.object({ deleteOriginals: bool.default(false) });
 export const TITLE_NAME_MAX = 255;
 export const GENRE_MAX = 100;
 
+const id = z.number().int().positive();
+
+/** Nomes por idioma na entrada (criar e renomear categoria, gênero, tag e coleção): ao menos um. */
+export const LabelNamesInput = z.record(LanguageCodeSchema, z.string().trim().min(1).max(TITLE_NAME_MAX))
+  .refine((n) => Object.keys(n).length > 0, 'Informe ao menos um nome');
+
 const TitleInput = z.object({
   kind: TitleKind,
   name: z.string().trim().min(1).max(TITLE_NAME_MAX),
@@ -71,14 +77,23 @@ const TitleInput = z.object({
   // entrada: caminho da imagem escolhida (ex.: do TMDB); a API baixa, guarda relativo e expõe `posterUrl`
   posterPath: z.string().nullable().optional(),
   backdropPath: z.string().nullable().optional(),
-  genres: z.array(z.string().max(GENRE_MAX)).optional(),
-  tags: z.array(z.object({ name: z.string().trim().min(1).max(GENRE_MAX), tmdbKeywordId: z.number().int().positive().optional() })).optional(),
+  categories: z.array(id).optional(),
+  // nome novo cria o gênero em pt-BR
+  genres: z.array(z.union([id, z.object({ name: z.string().trim().min(1).max(GENRE_MAX) })])).optional(),
+  // com tmdbKeywordId, acha ou cria a tag e grava o nome `en`
+  tags: z.array(z.union([
+    z.object({ id }),
+    z.object({ tmdbKeywordId: z.number().int().positive(), name: z.string().trim().min(1).max(GENRE_MAX) }),
+    z.object({ name: z.string().trim().min(1).max(GENRE_MAX) }),
+  ])).optional(),
+  // `{ name }` cria a coleção ao salvar, com a imagem do título; se o nome pt-BR já existe, usa a existente
   collections: z.array(z.union([
-    z.object({ id: z.number().int().positive() }),
+    z.object({ id, role: CollectionRole.optional() }),
     z.object({
       tmdbId: z.number().int().positive(), name: z.string().trim().min(1).max(TITLE_NAME_MAX),
       posterPath: z.string().nullable(), backdropPath: z.string().nullable(),
     }),
+    z.object({ name: z.string().trim().min(1).max(TITLE_NAME_MAX), kind: CollectionKind.optional() }),
   ])).optional(),
   tmdbId: z.number().int().nullable().optional(),
   tmdbKind: TmdbKind.nullable().optional(),
@@ -100,7 +115,7 @@ export const IncomingFileSchema = z.object({
   id: z.number().int().positive(),
   filename: z.string(),
   size: z.number().int().nonnegative(),
-  /** série/anime quando o nome traz episódio */
+  /** série quando o nome traz episódio */
   suggestedKind: TitleKind,
   suggestion: z.object({
     title: z.string(),
@@ -146,8 +161,12 @@ export const routes = {
     query: z.object({
       ...pagination,
       kind: TitleKind.optional(),
-      genre: z.string().optional(),
-      tag: z.string().optional(),
+      /** slug da categoria */
+      category: z.string().optional(),
+      /** id do gênero; traz também os títulos dos gêneros filhos */
+      genre: z.coerce.number().int().positive().optional(),
+      tag: z.coerce.number().int().positive().optional(),
+      /** traz também os títulos das coleções descendentes */
       collection: z.coerce.number().int().positive().optional(),
       q: z.string().optional(),
       year: z.coerce.number().int().optional(),
@@ -184,17 +203,46 @@ export const routes = {
     method: 'GET', path: `${V1}/tmdb/:kind/:id`,
     params: z.object({ kind: TmdbKind, id: z.coerce.number().int().positive() }),
     response: TmdbResultSchema.extend({
-      genres: z.array(z.string()), runtime: z.number().int().nullable(), backdropPath: z.string().nullable(),
+      genres: z.array(z.object({ tmdbId: z.number().int(), name: z.string() })), originalLanguage: z.string().nullable(),
+      runtime: z.number().int().nullable(), backdropPath: z.string().nullable(),
       collection: z.object({
         tmdbId: z.number().int(), name: z.string(), posterPath: z.string().nullable(), backdropPath: z.string().nullable(),
       }).nullable(),
-      keywords: z.array(z.object({ tmdbId: z.number().int(), name: z.string(), tagName: z.string().nullable() })),
+      /** sugestão já traduzida para o catálogo; o dono confirma na tela */
+      suggested: z.object({ categoryIds: z.array(id), genreIds: z.array(id) }),
+      keywords: z.array(z.object({ tmdbId: z.number().int(), name: z.string(), tagId: id.nullable(), tagName: z.string().nullable() })),
     }),
   },
-  listGenres: { method: 'GET', path: `${V1}/genres`, query: z.object({ q: z.string().optional() }), response: z.object({ items: z.array(NameCountSchema) }) },
-  listTags: { method: 'GET', path: `${V1}/tags`, query: z.object({ q: z.string().optional() }), response: z.object({ items: z.array(NameCountSchema) }) },
+  listCategories: { method: 'GET', path: `${V1}/categories`, response: z.object({ items: z.array(CategorySchema) }) },
+  createCategory: { method: 'POST', path: `${V1}/categories`, body: z.object({ names: LabelNamesInput }), response: CategorySchema },
+  updateCategory: {
+    method: 'PATCH', path: `${V1}/categories/:id`, params: idParams,
+    body: z.object({ names: LabelNamesInput.optional(), position: z.number().int().nonnegative().optional() }), response: CategorySchema,
+  },
+  /** tira a categoria dos títulos e solta os gêneros presos a ela */
+  deleteCategory: { method: 'DELETE', path: `${V1}/categories/:id`, params: idParams, response: ok },
+  /** árvore achatada: todos os gêneros, com `parentId` */
+  listGenres: { method: 'GET', path: `${V1}/genres`, query: z.object({ q: z.string().optional() }), response: z.object({ items: z.array(GenreSchema) }) },
+  createGenre: {
+    method: 'POST', path: `${V1}/genres`,
+    body: z.object({ names: LabelNamesInput, parentId: id.optional(), categoryId: id.optional() }), response: GenreSchema,
+  },
+  updateGenre: {
+    method: 'PATCH', path: `${V1}/genres/:id`, params: idParams,
+    body: z.object({ names: LabelNamesInput.optional(), parentId: id.nullable().optional(), categoryId: id.nullable().optional() }), response: GenreSchema,
+  },
+  deleteGenre: { method: 'DELETE', path: `${V1}/genres/:id`, params: idParams, response: ok },
+  listTags: { method: 'GET', path: `${V1}/tags`, query: z.object({ q: z.string().optional() }), response: z.object({ items: z.array(TagSchema) }) },
+  updateTag: { method: 'PATCH', path: `${V1}/tags/:id`, params: idParams, body: z.object({ names: LabelNamesInput }), response: TagSchema },
+  deleteTag: { method: 'DELETE', path: `${V1}/tags/:id`, params: idParams, response: ok },
   listCollections: {
-    method: 'GET', path: `${V1}/collections`, query: z.object({ ...pagination, q: z.string().optional() }), response: paginated(CollectionSchema),
+    method: 'GET', path: `${V1}/collections`,
+    query: z.object({
+      ...pagination, q: z.string().optional(), kind: CollectionKind.optional(),
+      /** só as que não estão dentro de nenhuma */
+      root: z.literal('1').optional(),
+    }),
+    response: paginated(CollectionSchema),
   },
   fillCollectionsFromTmdb: {
     method: 'POST', path: `${V1}/collections/tmdb-fill`,
@@ -207,14 +255,23 @@ export const routes = {
   createCollection: {
     method: 'POST', path: `${V1}/collections`,
     body: z.object({
-      name: z.string().trim().min(1).max(TITLE_NAME_MAX), tmdbCollectionId: z.number().int().positive().optional(),
+      names: LabelNamesInput, kind: CollectionKind.optional(), tmdbCollectionId: z.number().int().positive().optional(),
       posterPath: z.string().nullable().optional(), backdropPath: z.string().nullable().optional(),
+      /** sem imagem do TMDB, copia o pôster e o fundo deste título */
+      imageFromTitleId: id.optional(),
     }),
     response: CollectionSchema,
   },
+  /** `items` substitui os itens, na ordem; pôr uma coleção que contém esta (ou ela mesma) é ciclo: 409 */
   updateCollection: {
     method: 'PATCH', path: `${V1}/collections/:id`, params: idParams,
-    body: z.object({ name: z.string().trim().min(1).max(TITLE_NAME_MAX).optional(), order: z.array(z.number().int().positive()).optional() }),
+    body: z.object({
+      names: LabelNamesInput.optional(),
+      kind: CollectionKind.optional(),
+      items: z.array(z.union([z.object({ titleId: id }), z.object({ collectionId: id })]).and(z.object({ role: CollectionRole.optional() }))).optional(),
+      posterFromTitleId: id.optional(),
+      backdropFromTitleId: id.optional(),
+    }),
     response: CollectionSchema,
   },
   deleteCollection: { method: 'DELETE', path: `${V1}/collections/:id`, params: idParams, response: ok },

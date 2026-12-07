@@ -12,7 +12,6 @@
   const kinds: { value: TitleKind; label: string }[] = [
     { value: 'movie', label: 'Filme' },
     { value: 'series', label: 'Série' },
-    { value: 'anime', label: 'Anime' },
     { value: 'other', label: 'Outro' },
   ];
   const kindLabel = (k: TitleKind | null) => kinds.find((o) => o.value === k)?.label ?? '';

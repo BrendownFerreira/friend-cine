@@ -44,22 +44,67 @@ describe('handlers simulados', () => {
     await ok('listRooms');
     await ok('getRoom', { params: { id: 'sala-sexta' } });
     await ok('tmdbSearch', { query: { q: 'nave' } });
+    await ok('listCategories');
     await ok('listGenres');
     await ok('listTags');
     await ok('listCollections');
+    await ok('listCollections', { query: { root: '1', kind: 'franchise' } });
     await ok('getCollection', { params: { id: 1 } });
     await ok('getSimilar', { params: { id: 1 } });
   });
 
-  it('editar o título grava as tags como lista de nomes', async () => {
-    const t = await ok('updateTitle', { params: { id: 1 }, body: { tags: [{ name: 'Distopia' }] } });
-    expect(t.tags).toEqual(['Distopia']);
+  it('editar o título grava as tags com id, achando a existente pelo nome', async () => {
+    const t = (await ok('updateTitle', { params: { id: 1 }, body: { tags: [{ name: 'Distopia' }, { name: 'memória' }] } })) as never as { tags: { id: number; name: string }[] };
+    expect(t.tags.map((x) => x.name)).toEqual(['Distopia', 'Memória']);
+    const again = (await ok('updateTitle', { params: { id: 4 }, body: { tags: [{ id: t.tags[0]!.id }] } })) as never as typeof t;
+    expect(again.tags).toEqual([t.tags[0]]);
+  });
+
+  it('editar o título com a categoria anime devolve a categoria com slug', async () => {
+    const cats = await ok('listCategories');
+    const anime = cats.items.find((c) => c.slug === 'anime') as { id: number };
+    const t = (await ok('updateTitle', { params: { id: 2 }, body: { categories: [anime.id] } })) as never as { categories: { slug: string }[] };
+    expect(t.categories[0]!.slug).toBe('anime');
+    const kaze = (await ok('getTitle', { params: { id: 5 } })) as never as { kind: string; categories: { slug: string }[] };
+    expect(kaze.kind).toBe('series');
+    expect(kaze.categories.map((c) => c.slug)).toEqual(['anime']);
+  });
+
+  it('gêneros: nome novo cria, filtro pelo pai traz os filhos', async () => {
+    const genres = (await ok('listGenres')).items as { id: number; name: string; parentId: number | null; categoryId: number | null }[];
+    const fantasia = genres.find((g) => g.name === 'Fantasia')!;
+    const isekai = genres.find((g) => g.name === 'Isekai')!;
+    expect(isekai.parentId).toBe(fantasia.id);
+    expect(isekai.categoryId).not.toBeNull();
+    const t = (await ok('updateTitle', { params: { id: 11 }, body: { genres: [isekai.id, { name: 'Mecha' }] } })) as never as { genres: { name: string }[] };
+    expect(t.genres.map((g) => g.name)).toEqual(['Isekai', 'Mecha']);
+    const byParent = await ok('listTitles', { query: { genre: fantasia.id } });
+    expect(byParent.items.map((x) => x.id)).toContain(11);
+  });
+
+  it('categorias, gêneros e tags: criar, renomear, nome repetido e apagar', async () => {
+    const cat = await ok('createCategory', { body: { names: { 'pt-BR': 'Infantil', en: 'Kids' } } });
+    expect(cat).toMatchObject({ slug: 'infantil', name: 'Infantil', count: 0 });
+    expect((await call('createCategory', { body: { names: { 'pt-BR': 'infantil' } } })).status).toBe(409);
+    expect(await ok('updateCategory', { params: { id: cat.id as number }, body: { position: 0 } })).toMatchObject({ position: 0 });
+    const g = await ok('createGenre', { body: { names: { 'pt-BR': 'Desenho' }, categoryId: cat.id } });
+    expect(await ok('updateGenre', { params: { id: g.id as number }, body: { categoryId: null } })).toMatchObject({ categoryId: null });
+    await ok('deleteCategory', { params: { id: cat.id as number } });
+    await ok('deleteGenre', { params: { id: g.id as number } });
+    const tags = (await ok('listTags')).items as { id: number; name: string }[];
+    const tag = tags.find((x) => x.name === 'Verão')!;
+    expect(await ok('updateTag', { params: { id: tag.id }, body: { names: { 'pt-BR': 'Verão', en: 'Summer' } } })).toMatchObject({ names: { en: 'Summer' } });
+    await ok('deleteTag', { params: { id: tag.id } });
+    expect((await ok('getTitle', { params: { id: 8 } })).tags).toEqual([]);
+    const acts = await ok('listActivity', { query: { entity: 'tag' } });
+    expect(acts.items.map((a) => a.action)).toEqual(['delete', 'update']);
   });
 
   it('detalhes do TMDB trazem coleção e palavras-chave, e editar aplica as coleções', async () => {
     const d = await ok('tmdbDetails', { params: { kind: 'movie', id: 9001 } });
     expect(d.collection).toMatchObject({ tmdbId: 131635 });
     expect((d.keywords as { tagName: string | null }[]).length).toBeGreaterThan(1);
+    expect(d.suggested).toMatchObject({ categoryIds: expect.any(Array), genreIds: expect.any(Array) });
     const body = { collections: [{ tmdbId: 131635, name: 'Jogos Vorazes', posterPath: null, backdropPath: null }] };
     const t = (await ok('updateTitle', { params: { id: 3 }, body })) as never as { collections: { id: number; name: string }[] };
     expect(t.collections.map((c) => c.name)).toEqual(['Jogos Vorazes']);
@@ -143,16 +188,44 @@ describe('handlers simulados', () => {
   });
 
   it('coleções: criar, reordenar, nome repetido e apagar', async () => {
-    const c = (await ok('createCollection', { body: { name: 'Trilogia teste' } })) as never as { id: number };
-    expect((await call('createCollection', { body: { name: 'trilogia TESTE' } })).status).toBe(409);
-    const base = (await ok('getCollection', { params: { id: 1 } })) as never as { titles: { id: number }[] };
-    const order = base.titles.map((t) => t.id).reverse();
-    await ok('updateCollection', { params: { id: 1 }, body: { order } });
-    const after = (await ok('getCollection', { params: { id: 1 } })) as never as { titles: { id: number }[] };
-    expect(after.titles.map((t) => t.id)).toEqual(order);
-    expect((await call('updateCollection', { params: { id: 1 }, body: { order: [999] } })).status).toBe(400);
+    const c = (await ok('createCollection', { body: { names: { 'pt-BR': 'Trilogia teste' } } })) as never as { id: number; kind: string };
+    expect(c.kind).toBe('franchise');
+    expect((await call('createCollection', { body: { names: { 'pt-BR': 'trilogia TESTE' } } })).status).toBe(409);
+    type Detail = { items: { type: string; role: string; title?: { id: number } }[] };
+    const base = (await ok('getCollection', { params: { id: 1 } })) as never as Detail;
+    const items = base.items.map((i) => ({ titleId: i.title!.id, role: 'sequel' })).reverse();
+    await ok('updateCollection', { params: { id: 1 }, body: { items } });
+    const after = (await ok('getCollection', { params: { id: 1 } })) as never as Detail;
+    expect(after.items.map((i) => i.title!.id)).toEqual(items.map((i) => i.titleId));
+    expect(after.items.every((i) => i.role === 'sequel')).toBe(true);
+    expect((await call('updateCollection', { params: { id: 1 }, body: { items: [{ titleId: 999 }] } })).status).toBe(404);
     await ok('deleteCollection', { params: { id: c.id } });
     expect((await call('getCollection', { params: { id: c.id } })).status).toBe(404);
+  });
+
+  it('coleções aninhadas: filha com papel, pais, raízes, ciclo recusado e trilha no título', async () => {
+    const universo = (await ok('createCollection', { body: { names: { 'pt-BR': 'Universo teste' }, kind: 'universe' } })) as never as { id: number };
+    await ok('updateCollection', { params: { id: universo.id }, body: { items: [{ collectionId: 1, role: 'spinoff' }] } });
+    const d = (await ok('getCollection', { params: { id: universo.id } })) as never as { items: { type: string; role: string; collection?: { id: number } }[] };
+    expect(d.items).toMatchObject([{ type: 'collection', role: 'spinoff', collection: { id: 1 } }]);
+    const filha = (await ok('getCollection', { params: { id: 1 } })) as never as { parents: { id: number }[] };
+    expect(filha.parents.map((p) => p.id)).toEqual([universo.id]);
+    const roots = (await ok('listCollections', { query: { root: '1' } })).items.map((c) => c.id);
+    expect(roots).toContain(universo.id);
+    expect(roots).not.toContain(1);
+    expect((await call('updateCollection', { params: { id: 1 }, body: { items: [{ collectionId: universo.id }] } })).status).toBe(409);
+    expect((await call('updateCollection', { params: { id: 1 }, body: { items: [{ collectionId: 1 }] } })).status).toBe(409);
+    const t = (await ok('getTitle', { params: { id: 11 } })) as never as { collectionPaths: { id: number }[][] };
+    expect(t.collectionPaths.map((p) => p.map((x) => x.id))).toEqual([[universo.id, 1]]);
+    const all = await ok('listTitles', { query: { collection: universo.id } });
+    expect(all.items.map((x) => x.id)).toContain(11);
+  });
+
+  it('editar o título cria coleção pelo nome com a imagem do título', async () => {
+    const t = (await ok('updateTitle', { params: { id: 6 }, body: { collections: [{ name: 'Plantão', kind: 'saga' }] } })) as never as { collections: { id: number; kind: string; role: string }[] };
+    expect(t.collections).toMatchObject([{ kind: 'saga', role: 'main' }]);
+    const c = (await ok('getCollection', { params: { id: t.collections[0]!.id } })) as never as { posterUrl: string | null };
+    expect(c.posterUrl).toContain('poster-06');
   });
 
   it('buscar coleções no TMDB traz títulos na primeira vez e nada na segunda', async () => {
