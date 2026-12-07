@@ -71,7 +71,7 @@ function fakePlayer() {
 }
 type FakePlayer = ReturnType<typeof fakePlayer>;
 
-const room = { id: 'r1', name: 'Sala', playableId: 1, titleName: 'Filme', episodeLabel: null, posterUrl: null, memberCount: 1, createdAt: '2026-12-05T00:00:00.000Z' };
+const room = { id: 'r1', name: 'Sala', playableId: 1, titleName: 'Filme', episodeLabel: null, posterUrl: null, memberCount: 1, createdAt: '2026-12-05T00:00:00.000Z', hasPassword: false };
 const state = (over: Partial<RoomState>): RoomState => ({ playing: false, position: 0, at: 0, rate: 1, waitingFor: [], controlsOpen: true, ...over });
 const members: Member[] = [
   { id: 'other', nickname: 'Bia', buffering: false, owner: false },
@@ -107,6 +107,14 @@ describe('createRoomSync', () => {
     expect(get(sync.state).offsetMs).toBeCloseTo(SKEW, 5);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(sentEvents(socket, 'time:ping')).toHaveLength(10);
+    sync.destroy();
+  });
+
+  it('room:join leva a senha quando há', async () => {
+    socket = fakeSocket();
+    player = fakePlayer();
+    const sync = createRoomSync({ socket: socket as unknown as Socket, roomId: 'r1', nickname: 'Ana', player, password: '007' });
+    expect(socket.emit).toHaveBeenCalledWith('room:join', { roomId: 'r1', nickname: 'Ana', password: '007' });
     sync.destroy();
   });
 

@@ -2,6 +2,7 @@
 import { ACTOR_HEADER, MEDIA_PREFIX, decodeActor, routes, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
 import { delay, http, HttpResponse } from 'msw';
 import { buildPlayable, fixtures, stamp, titleDetail } from './fixtures';
+import { mockRoomPasswords } from './room-passwords';
 
 type Collection = (typeof fixtures.collections)[number];
 
@@ -70,6 +71,7 @@ function createTitle(body: any) {
 
 function removePlayable(id: number, deleteOriginals: boolean, name: string) {
   removeWhere(fixtures.playables, (p) => p.playable.id === id);
+  for (const r of fixtures.rooms) if (r.playableId === id) mockRoomPasswords.delete(r.id);
   fixtures.rooms = fixtures.rooms.filter((r) => r.playableId !== id);
   const ep = fixtures.episodes.find((e) => e.playableId === id);
   if (ep) Object.assign(ep, { playableId: null, state: null, previewUrl: null });
@@ -295,14 +297,14 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
       format: 'webvtt', forced: false, enabled: true, isDefault: false, supported: true, vttUrl: `${MEDIA_PREFIX}/demo/subs/pt.vtt`, state: 'ready', createdAt: at, updatedAt: at,
     } as unknown as (typeof p.subtitleTracks)[number];
     p.subtitleTracks.push(t);
-    log(c, 'source', c.params.id, 'add-subtitle', `Legenda enviada em "${p.title.name}": ${c.body.filename}`);
+    log(c, 'subtitle_track', t.id, 'upload', `Legenda enviada em "${p.title.name}": ${c.body.filename}`);
     return t;
   },
   deleteSubtitleTrack: (c) => {
     const p = must(fixtures.playables.find((x) => x.subtitleTracks.some((s) => s.id === c.params.id)), 'Legenda não encontrada');
     if (p.subtitleTracks.find((s) => s.id === c.params.id)?.streamIndex !== null) throw new Fail('CONFLICT', 'Só legenda enviada pode ser apagada', 409);
     p.subtitleTracks = p.subtitleTracks.filter((s) => s.id !== c.params.id);
-    log(c, 'subtitle', c.params.id, 'delete', `Legenda enviada de "${p.title.name}" apagada`);
+    log(c, 'subtitle_track', c.params.id, 'delete', `Legenda enviada de "${p.title.name}" apagada`);
     return ok;
   },
   refreshThumbnails: (c) => {
@@ -315,7 +317,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const made: (typeof fixtures.jobs)[number][] = [];
     for (const j of [mk('thumbnails', 'miniaturas'), mk('preview', 'prévia')]) { fixtures.jobs.push(j); made.push(j); }
     p.activeJobs.push(...made);
-    log(c, 'source', c.params.id, 'refresh-thumbnails', `Miniaturas de "${p.title.name}" refeitas`);
+    log(c, 'source', c.params.id, 'update', `Pediu para refazer miniaturas e prévia de "${p.title.name}"`);
     return made;
   },
   listJobs: ({ query: q }) => page(fixtures.jobs.filter((j) => (!q.state || j.state === q.state) && (!q.kind || j.kind === q.kind) && (!q.playableId || j.playableId === q.playableId)), q),
@@ -343,8 +345,9 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const season = ep && fixtures.seasons.find((s) => s.id === ep.seasonId);
     const room = {
       id: `sala-${Math.random().toString(36).slice(2, 8)}`, name: c.body.name, playableId: p.playable.id, titleName: p.title.name,
-      episodeLabel: ep && season ? `T${season.number}:E${ep.number}` : null, posterUrl: p.title.posterUrl, memberCount: 0, createdAt: now(),
+      episodeLabel: ep && season ? `T${season.number}:E${ep.number}` : null, posterUrl: p.title.posterUrl, memberCount: 0, createdAt: now(), hasPassword: !!c.body.password,
     };
+    if (c.body.password) mockRoomPasswords.set(room.id, c.body.password);
     fixtures.rooms.unshift(room);
     log(c, 'room', null, 'create', `Sala "${room.name}" criada`, null, room);
     return { ...room, ownerKey: `dono-simulado-${room.id}` };
@@ -352,6 +355,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   closeRoom: (c) => {
     const r = must(fixtures.rooms.find((x) => x.id === c.params.id), 'Sala não encontrada');
     fixtures.rooms = fixtures.rooms.filter((x) => x.id !== r.id);
+    mockRoomPasswords.delete(r.id);
     log(c, 'room', null, 'delete', `Sala "${r.name}" fechada`, r, null);
     return ok;
   },

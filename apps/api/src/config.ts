@@ -8,6 +8,8 @@ const ConfigSchema = z.object({
   TMDB_API_TOKEN: z.string().min(1).optional(),
   HW_ENCODER: z.enum(['auto', 'nvenc', 'qsv', 'amf', 'videotoolbox', 'vaapi', 'cpu']).default('auto'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  /** atrás do túnel da Cloudflare: conta os erros de senha pelo CF-Connecting-IP (só de par loopback/privado) */
+  TRUST_CF_CONNECTING_IP: z.enum(['true', '1', 'false', '0']).default('false').transform((v) => v === 'true' || v === '1'),
   DB_DRIVER: z.enum(['mysql', 'sqlite']).default('sqlite'),
   DB_HOST: z.string().optional(),
   DB_PORT: z.coerce.number().int().min(1).max(65535).default(3306),

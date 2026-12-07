@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { canControl, decideCorrection, type ChatMessage, type Member, type Room } from '@friend-cine/shared';
+  import { canControl, decideCorrection, RoomPassword, type ChatMessage, type Member, type Room } from '@friend-cine/shared';
   import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import { tick, untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../lib/api';
   import { nickname } from '../../../lib/nickname';
@@ -8,7 +9,8 @@
   import Chat from '../../../lib/sala/Chat.svelte';
   import MembersPanel from '../../../lib/sala/MembersPanel.svelte';
   import RoomHeader from '../../../lib/sala/RoomHeader.svelte';
-  import { ownerKeyOf } from '../../../lib/sala/owner';
+  import { forgetPassword, ownerKeyOf, passwordOf, savePassword } from '../../../lib/sala/owner';
+  import { readPasswordFragment } from '../../../lib/sala/password';
   import { createRoomSync, type PlayerAdapter, type RoomSync, type SyncState } from '../../../lib/sala/sync';
   import { connectSocket } from '../../../lib/socket';
   import { pickRoomSource } from '../../../lib/titulo/playable-state';
@@ -34,6 +36,10 @@
   let syncState = $state<SyncState | null>(null);
   let playerAdapter: PlayerAdapter | undefined;
   let syncError = $state<{ code: string; message: string } | null>(null);
+  // pedido de senha no lugar da sala: texto do aviso, '' pede sem aviso, null não pede
+  let askPassword = $state<string | null>(null);
+  let typed = $state('');
+  let password = $state<string>(); // a senha que vai para a janela de compartilhar
 
   let tab = $state<'pessoas' | 'chat'>('chat');
   let panelOpen = $state(false); // só vale na TV
@@ -75,17 +81,30 @@
     syncState = null;
     playerAdapter = undefined;
     syncError = null;
+    askPassword = null;
+    typed = '';
+    // convite com #senha=: a senha fica nesta aba e o fragmento sai da barra (válido ou não)
+    const fromLink = readPasswordFragment(location.hash);
+    if (fromLink) savePassword(id, fromLink, 'tab');
+    // replaceState() está obsoleto no SvelteKit 3.5: esta é a forma que ele indica no lugar
+    if (new URLSearchParams(location.hash.slice(1)).has('senha')) void goto(location.pathname + location.search, { state: page.state, shallow: true, replace: true });
+    password = undefined;
     try {
       const r = await apiCall('getRoom', { params: { id } });
       const d = await loadPlayable(r.playableId);
       if (mine !== seq) return;
       room = r;
       detail = d;
+      if (!r.hasPassword) forgetPassword(id); // sala aberta: senha guardada veio de um #senha= forjado
+      password = passwordOf(id);
+      if (r.hasPassword && !ownerKeyOf(id) && !passwordOf(id)) askPassword = '';
       status = 'ready';
     } catch (e) {
       if (mine !== seq) return;
-      if (e instanceof ApiClientError && e.code === 'NOT_FOUND') status = 'missing';
-      else {
+      if (e instanceof ApiClientError && e.code === 'NOT_FOUND') {
+        forgetPassword(id);
+        status = 'missing';
+      } else {
         errorText = e instanceof ApiClientError ? e.message : 'Algo deu errado';
         status = 'error';
       }
@@ -96,7 +115,8 @@
     if (!room) return;
     sync?.destroy();
     playerAdapter = adapter;
-    sync = createRoomSync({ socket: connectSocket('/rooms'), roomId: room.id, nickname: $nickname, player: adapter, ownerKey: ownerKeyOf(room.id) });
+    password = room.hasPassword ? passwordOf(room.id) : undefined;
+    sync = createRoomSync({ socket: connectSocket('/rooms'), roomId: room.id, nickname: $nickname, player: adapter, ownerKey: ownerKeyOf(room.id), password });
   }
   // cada store da sincronia vira estado local; ao sair da sala (ou trocar de sala) os ouvintes caem
   $effect(() => {
@@ -117,10 +137,48 @@
   // a sala acabou: avisa em /salas
   $effect(() => {
     if (syncError?.code === 'ROOM_CLOSED') {
+      if (room) forgetPassword(room.id);
       const m = syncError.message.toLowerCase();
       void goto(`/salas?aviso=${m.includes('apagado') ? 'apagado' : m.includes('vazia') ? 'vazia' : 'encerrada'}`);
-    } else if (syncError?.code === 'ROOM_NOT_FOUND') status = 'missing';
+    } else if (syncError?.code === 'ROOM_NOT_FOUND') {
+      if (room) forgetPassword(room.id);
+      status = 'missing';
+    } else if (syncError && room && ['PASSWORD_REQUIRED', 'PASSWORD_WRONG', 'PASSWORD_LOCKED'].includes(syncError.code)) {
+      // a sincronia refaz o join com a mesma senha a cada reconexão: destruí-la evita gastar as tentativas em laço
+      if (syncError.code === 'PASSWORD_LOCKED') {
+        // o bloqueio é do endereço e a senha pode estar certa: guarda e pré-preenche; o pedido só sai ao enviar
+        typed = passwordOf(room.id) ?? '';
+      } else {
+        forgetPassword(room.id);
+        password = undefined;
+      }
+      askPassword = syncError.message;
+      sync = null;
+      syncError = null;
+    }
   });
+
+  // o autofocus não vale quando o pedido aparece depois do getRoom (o afterNavigate do layout leva o foco a #conteudo)
+  let passInput = $state<HTMLInputElement>();
+  $effect(() => {
+    if (askPassword === null || !passInput) return;
+    void tick().then(() => {
+      if (!document.querySelector('dialog[open]')) passInput?.focus();
+    });
+  });
+
+  function submitPassword(e: SubmitEvent) {
+    e.preventDefault();
+    if (!room) return;
+    if (!RoomPassword.safeParse(typed).success) {
+      askPassword = 'A senha tem só números, de 1 a 6.';
+      passInput?.focus(); // o mesmo aviso repetido não reroda o efeito de foco
+      return;
+    }
+    savePassword(room.id, typed, 'tab');
+    typed = '';
+    askPassword = null; // o player monta e o onready entra com a senha
+  }
 
   async function openConfirm() {
     opener = document.activeElement as HTMLElement | null;
@@ -141,6 +199,7 @@
     try {
       const ownerKey = ownerKeyOf(room.id);
       await apiCall('closeRoom', { params: { id: room.id }, ...(ownerKey && { body: { ownerKey } }) });
+      forgetPassword(room.id);
       await goto('/salas?aviso=encerrada');
     } catch (e) {
       confirmError = e instanceof ApiClientError ? e.message : 'Não foi possível encerrar a sala.';
@@ -176,6 +235,21 @@
   </section>
 {:else if status === 'error'}
   <section class="page-top page-x"><ErrorState message={errorText} onretry={() => attempt++} /></section>
+{:else if room && askPassword !== null}
+  <section class="page-top page-x">
+    <form class="ask" onsubmit={submitPassword} novalidate>
+      <h1>Esta sala tem senha</h1>
+      <p class="what">{room.name}</p>
+      <label for="sala-pass">Senha</label>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input id="sala-pass" bind:this={passInput} bind:value={typed} inputmode="numeric" maxlength="6" autocomplete="off" autofocus aria-invalid={askPassword ? 'true' : undefined} aria-describedby={askPassword ? 'sala-pass-error' : undefined} />
+      {#if askPassword}<p id="sala-pass-error" class="bad" role="alert">{askPassword}</p>{/if}
+      <div class="actions">
+        <Button variant="ghost" href="/salas">Ver salas abertas</Button>
+        <Button type="submit" variant="primary">Entrar</Button>
+      </div>
+    </form>
+  </section>
 {:else if room && detail}
   <section class="sala page-x" class:open={panelOpen}>
     <div class="main">
@@ -196,13 +270,15 @@
         </EmptyState>
       {/if}
       <RoomHeader
+        roomId={room.id}
+        {password}
         name={room.name}
         {subtitle}
         sync={syncLevel}
         owner={isOwner}
         controlsOpen={syncState?.controlsOpen ?? true}
         {locked}
-        canClose={isOwner || !ownerHere}
+        canClose={isOwner || (!ownerHere && !room.hasPassword)}
         oncontrols={(open) => sync?.setControls(open)}
         onleave={() => goto('/')}
         onclose={openConfirm}
@@ -350,6 +426,48 @@
   }
   .bad {
     color: var(--bad);
+  }
+  /* pedido de senha: mesmo cartão do diálogo "Assistir junto" */
+  .ask {
+    display: grid;
+    gap: 8px;
+    width: min(440px, 100%);
+    margin: 0 auto;
+    padding: 28px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+  }
+  .ask h1 {
+    font-size: var(--text-2xl);
+    font-weight: 800;
+  }
+  .ask .what {
+    margin-bottom: 12px;
+    color: var(--muted);
+  }
+  .ask label {
+    font-weight: 600;
+  }
+  .ask input {
+    min-height: var(--tap);
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--raised);
+  }
+  .ask input:focus-visible {
+    outline-offset: 0;
+    border-color: var(--accent);
+  }
+  .ask input[aria-invalid='true'] {
+    border-color: var(--bad);
+  }
+  .ask .bad {
+    font-size: var(--text-sm);
+  }
+  .ask .actions {
+    margin-top: 16px;
   }
   .actions {
     display: flex;

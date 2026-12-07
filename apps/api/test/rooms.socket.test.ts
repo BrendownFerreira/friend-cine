@@ -5,6 +5,7 @@ import { io as connect, type Socket } from 'socket.io-client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { attachSocket } from '../src/socket.js';
 import { bindRoomSocket } from '../src/rooms/index.js';
+import { PASSWORD_LOCK_MS } from '../src/rooms/registry.js';
 import { makeRoomsApp } from './rooms.helpers.js';
 
 interface Client {
@@ -20,21 +21,23 @@ let ctx: Awaited<ReturnType<typeof makeRoomsApp>>;
 let port: number;
 const clients: Client[] = [];
 
-beforeEach(async () => {
-  ctx = await makeRoomsApp();
+async function start(env: Record<string, string> = {}) {
+  ctx = await makeRoomsApp(env);
   await ctx.app.ready();
   attachSocket(ctx.app.server, ctx.app);
   bindRoomSocket(ctx.app);
   await ctx.app.listen({ port: 0, host: '127.0.0.1' });
   port = (ctx.app.server.address() as AddressInfo).port;
-});
+}
+// os clientes vêm de 127.0.0.1, então o cf-connecting-ip dos testes de senha vale
+beforeEach(() => start({ TRUST_CF_CONNECTING_IP: 'true' }));
 afterEach(async () => {
   for (const c of clients.splice(0)) c.socket.disconnect();
   await ctx.app.close();
 });
 
-async function client(): Promise<Client> {
-  const socket = connect(`http://127.0.0.1:${port}/rooms`, { transports: ['websocket'], reconnection: false });
+async function client(extraHeaders?: Record<string, string>): Promise<Client> {
+  const socket = connect(`http://127.0.0.1:${port}/rooms`, { transports: ['websocket'], reconnection: false, extraHeaders });
   const log: [string, any][] = [];
   const waiters: (() => void)[] = [];
   socket.onAny((e, p) => {
@@ -438,6 +441,152 @@ describe('dono da sala', () => {
     const outra = await create();
     await enter(outra.id, 'Beto');
     expect((await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${outra.id}`, headers })).statusCode).toBe(200);
+  });
+});
+
+describe('sala com senha', () => {
+  const create = async (password = '007') =>
+    (await ctx.app.inject({
+      method: 'POST', url: '/api/v1/rooms', headers: { [ACTOR_HEADER]: encodeActor('Ana') },
+      payload: { playableId: ctx.moviePlayable, name: 'Fechada', password },
+    })).json() as { id: string; ownerKey: string };
+  const ip = (n: number) => ({ 'cf-connecting-ip': `203.0.113.${n}` });
+  const locked = (min: number) => ({ error: { code: 'PASSWORD_LOCKED', message: `Muitas tentativas erradas. Tente de novo em ${min} min.` } });
+  const wrong = { error: { code: 'PASSWORD_WRONG', message: 'Senha errada' } };
+
+  /** Tenta entrar e devolve o que veio: o welcome ou o erro. */
+  async function attempt(c: Client, roomId: string, password?: string): Promise<{ welcome?: any; error?: any }> {
+    c.socket.emit('room:join', { roomId, nickname: 'Visita', ...(password !== undefined && { password }) });
+    await c.sync();
+    return c.seen('room:welcome') ? { welcome: await c.take('room:welcome') } : { error: await c.take('room:error') };
+  }
+  /** Com o dono dentro, a sala não fecha por estar vazia quando o relógio anda. */
+  async function withOwner(password = '007') {
+    const room = await create(password);
+    const dono = await client();
+    dono.socket.emit('room:join', { roomId: room.id, nickname: 'Ana', ownerKey: room.ownerKey });
+    await dono.take('room:welcome');
+    return room;
+  }
+
+  it('sala com senha: ausente, errada e certa; welcome e erros não trazem a senha', async () => {
+    const { id } = await create();
+    const c = await client();
+    expect(await attempt(c, id)).toEqual({ error: { code: 'PASSWORD_REQUIRED', message: 'Esta sala tem senha' } });
+    expect(await attempt(c, id, '7')).toEqual(wrong);
+    const { welcome } = await attempt(c, id, '007');
+    expect(welcome.room.hasPassword).toBe(true);
+    expect(JSON.stringify(welcome)).not.toContain('"007"');
+    expect(JSON.stringify(welcome)).not.toContain('password');
+  });
+
+  it('dono entra sem senha', async () => {
+    const { id, ownerKey } = await create();
+    const c = await client();
+    c.socket.emit('room:join', { roomId: id, nickname: 'Ana', ownerKey });
+    expect((await c.take('room:welcome')).members[0].owner).toBe(true);
+  });
+
+  it('quem não entrou não age na sala com senha', async () => {
+    const { id } = await create();
+    const membro = await client();
+    expect((await attempt(membro, id, '007')).welcome).toBeDefined();
+    membro.clear();
+    const intruso = await client();
+    expect((await attempt(intruso, id)).error.code).toBe('PASSWORD_REQUIRED');
+    intruso.socket.emit('room:chat', { text: 'oi' });
+    expect((await intruso.take('room:error')).code).toBe('INVALID');
+    intruso.socket.emit('room:play');
+    expect((await intruso.take('room:error')).code).toBe('INVALID');
+    await membro.sync();
+    expect(membro.seen('room:chat')).toBe(0);
+    expect(membro.seen('room:state')).toBe(0);
+  });
+
+  it('sala com senha, dono fora: DELETE sem chave → 403 FORBIDDEN e a sala continua; com a chave → 200', async () => {
+    const headers = { [ACTOR_HEADER]: encodeActor('Beto') };
+    const { id, ownerKey } = await create();
+    expect((await attempt(await client(), id, '007')).welcome).toBeDefined();
+    const negado = await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${id}`, headers });
+    expect(negado.statusCode).toBe(403);
+    expect(negado.json().error.code).toBe('FORBIDDEN');
+    expect((await ctx.app.inject({ method: 'GET', url: `/api/v1/rooms/${id}`, headers })).statusCode).toBe(200);
+    const comChave = await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${id}`, headers, payload: { ownerKey } });
+    expect(comChave.statusCode).toBe(200);
+  });
+
+  it('limite: 5 erros barram por 5 minutos, até com a senha certa', async () => {
+    const { id } = await withOwner();
+    const c = await client(ip(1));
+    for (let i = 0; i < 4; i++) expect(await attempt(c, id, '1')).toEqual(wrong);
+    expect(await attempt(c, id, '1')).toEqual(locked(5));
+    expect(await attempt(c, id, '007')).toEqual(locked(5));
+    ctx.clock.advance(PASSWORD_LOCK_MS - 60_000);
+    expect(await attempt(c, id, '007')).toEqual(locked(1));
+    ctx.clock.advance(59_999);
+    expect(await attempt(c, id, '007')).toEqual(locked(1));
+    ctx.clock.advance(1);
+    expect((await attempt(c, id, '007')).welcome).toBeDefined();
+  });
+
+  it('limite é por endereço: outro CF-Connecting-IP entra durante a espera', async () => {
+    const { id } = await withOwner();
+    const a = await client(ip(1));
+    for (let i = 0; i < 5; i++) await attempt(a, id, '1');
+    expect(await attempt(a, id, '007')).toEqual(locked(5));
+    const b = await client(ip(2));
+    expect((await attempt(b, id, '007')).welcome).toBeDefined();
+    const a2 = await client(ip(1));
+    expect(await attempt(a2, id, '007')).toEqual(locked(5));
+  });
+
+  it('com TRUST_CF_CONNECTING_IP desligado, CF-Connecting-IP diferentes contam como o mesmo endereço', async () => {
+    await ctx.app.close();
+    await start();
+    const { id } = await create();
+    const a = await client(ip(1));
+    for (let i = 0; i < 4; i++) expect(await attempt(a, id, '1')).toEqual(wrong);
+    const b = await client(ip(2));
+    expect(await attempt(b, id, '1')).toEqual(locked(5));
+    expect(await attempt(b, id, '007')).toEqual(locked(5));
+  });
+
+  it('o dono não mexe na conta de erros', async () => {
+    const { id, ownerKey } = await create();
+    const a = await client(ip(1));
+    for (let i = 0; i < 5; i++) await attempt(a, id, '1');
+    expect(await attempt(a, id, '007')).toEqual(locked(5));
+    const dono = await client(ip(1));
+    dono.socket.emit('room:join', { roomId: id, nickname: 'Ana', ownerKey });
+    expect((await dono.take('room:welcome')).members[0].owner).toBe(true);
+    const convidado = await client(ip(1));
+    expect(await attempt(convidado, id, '007')).toEqual(locked(5));
+  });
+
+  it('limite é por sala: erros numa sala não contam na outra', async () => {
+    const x = await create();
+    const y = await create();
+    const c = await client(ip(1));
+    for (let i = 0; i < 5; i++) await attempt(c, x.id, '1');
+    expect(await attempt(c, x.id, '007')).toEqual(locked(5));
+    expect((await attempt(c, y.id, '007')).welcome).toBeDefined();
+  });
+
+  it('senha ausente não conta como erro', async () => {
+    const { id } = await create();
+    const c = await client(ip(1));
+    for (let i = 0; i < 10; i++) expect((await attempt(c, id)).error.code).toBe('PASSWORD_REQUIRED');
+    expect((await attempt(c, id, '007')).welcome).toBeDefined();
+  });
+
+  it('acerto zera a conta do endereço', async () => {
+    const { id } = await withOwner();
+    const c1 = await client(ip(1));
+    for (let i = 0; i < 4; i++) expect(await attempt(c1, id, '1')).toEqual(wrong);
+    expect((await attempt(c1, id, '007')).welcome).toBeDefined();
+    c1.socket.disconnect();
+    const c2 = await client(ip(1));
+    for (let i = 0; i < 4; i++) expect(await attempt(c2, id, '1')).toEqual(wrong);
   });
 });
 

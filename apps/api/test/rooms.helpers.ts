@@ -44,10 +44,10 @@ export interface RoomsApp {
   episodePlayable: number;
 }
 
-export async function makeRoomsApp(): Promise<RoomsApp> {
+export async function makeRoomsApp(env: Record<string, string> = {}): Promise<RoomsApp> {
   const clock = fakeClock();
   const db: Db = await testDb();
-  const app = await buildApp({ config: loadConfig({ DATA_DIR: 'x', LOG_LEVEL: 'silent' }), db });
+  const app = await buildApp({ config: loadConfig({ DATA_DIR: 'x', LOG_LEVEL: 'silent', ...env }), db });
   app.addHook('onClose', async () => {
     await db.$disconnect();
   });

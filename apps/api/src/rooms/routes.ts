@@ -44,12 +44,12 @@ export function roomsPlugin(app: FastifyInstance, registry = new RoomRegistry())
         titleName: p.title.name,
         episodeLabel: p.episode ? `T${p.episode.season.number}:E${p.episode.number}` : null,
         posterUrl: p.title.posterPath ? `${IMAGES_PREFIX}/${p.title.posterPath}` : null,
-      });
+      }, req.body.password);
       // a chave de dono vai só na resposta: a Atividade é lida por todos
       const publicRoom = RoomSchema.parse(room); // tira o ownerKey
       await recordActivity(app.db, {
         actor, entity: 'room', entityId: null, action: 'create', before: null, after: publicRoom,
-        summary: `Sala "${room.name}" criada (${room.id})`,
+        summary: `Sala "${room.name}" criada${room.hasPassword ? ' com senha' : ''} (${room.id})`,
       });
       return room;
     });

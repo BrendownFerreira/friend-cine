@@ -98,7 +98,7 @@ describe('contratos', () => {
     expect(RoomClientEvents['room:controls'].safeParse({}).success).toBe(false);
     expect(RoomClientEvents['room:join'].safeParse({ roomId: 'r1', nickname: 'a', ownerKey: 'k' }).success).toBe(true);
     const room = { id: 'r1', name: 'Sala', playableId: 1, titleName: 'X', episodeLabel: 'T1:E3', posterUrl: null,
-      memberCount: 1, createdAt: '2026-12-05T00:00:00.000Z' };
+      memberCount: 1, createdAt: '2026-12-05T00:00:00.000Z', hasPassword: false };
     const member = { id: 'm1', nickname: 'Ana', buffering: false, owner: true };
     const msg = { id: 'c1', memberId: 'm1', nickname: 'Ana', text: 'oi', at: 5 };
     expect(RoomServerEvents['room:welcome'].safeParse({ room, members: [member], history: [msg], state }).success).toBe(true);

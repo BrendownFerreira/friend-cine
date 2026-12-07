@@ -3,6 +3,7 @@ import { routes } from '@friend-cine/shared';
 import { setupServer } from 'msw/node';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { handlers } from './handlers';
+import { mockRoomPasswords } from './room-passwords';
 
 const server = setupServer(...handlers);
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
@@ -107,8 +108,26 @@ describe('handlers simulados', () => {
     await ok('deactivateVersion', { params: { id: 1, slot: '2160p' } });
   });
 
+  it('createRoom com senha no simulado', async () => {
+    const room = await ok('createRoom', { body: { name: 'Trancada', playableId: 1, password: '55' } });
+    expect(room.hasPassword).toBe(true);
+    expect(room).not.toHaveProperty('password');
+    const id = room.id as string;
+    expect(mockRoomPasswords.get(id)).toBe('55');
+    const listed = await ok('listRooms');
+    expect(JSON.stringify(listed)).not.toContain('"password"');
+    expect(JSON.stringify(await ok('listActivity'))).not.toContain('"password"');
+    await ok('closeRoom', { params: { id } });
+    expect(mockRoomPasswords.has(id)).toBe(false);
+    const open = await ok('createRoom', { body: { name: 'Aberta', playableId: 1 } });
+    expect(open.hasPassword).toBe(false);
+    expect(mockRoomPasswords.has(open.id as string)).toBe(false);
+  });
+
   it('apagar o vídeo 1 tira o playable do detalhe do título', async () => {
+    const locked = await ok('createRoom', { body: { name: 'Some junto', playableId: 1, password: '9' } });
     await ok('deletePlayable', { params: { id: 1 }, query: { deleteOriginals: false } });
+    expect(mockRoomPasswords.has(locked.id as string)).toBe(false); // a senha sai junto com a sala
     expect((await call('getPlayable', { params: { id: 1 } })).status).toBe(404);
     const t = (await ok('getTitle', { params: { id: 1 } })) as never as { playables: { id: number }[] };
     expect(t.playables.find((p) => p.id === 1)).toBeUndefined();

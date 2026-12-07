@@ -187,8 +187,10 @@ const activity: Activity[] = [
 ].map((a, i) => ActivitySchema.parse({ ...a, at: ago(i * 9 + 1), createdAt: ago(i * 9 + 1), updatedAt: ago(i * 9 + 1) }));
 
 const rooms: Room[] = [
-  { id: 'sala-sexta', name: 'Sessão de sexta', playableId: pidOf(1), titleName: 'Rua das Acácias (SIMULADO)', episodeLabel: null, posterUrl: `${IMAGES_PREFIX}/poster-01.jpg`, memberCount: 3 },
-  { id: 'sala-serie', name: 'Maratona de cobre', playableId: pidOf(3, 1, 2), titleName: 'Noites de Cobre (SIMULADO)', episodeLabel: 'T1:E2', posterUrl: `${IMAGES_PREFIX}/poster-03.jpg`, memberCount: 1 },
+  { id: 'sala-sexta', name: 'Sessão de sexta', playableId: pidOf(1), titleName: 'Rua das Acácias (SIMULADO)', episodeLabel: null, posterUrl: `${IMAGES_PREFIX}/poster-01.jpg`, memberCount: 3, hasPassword: false },
+  { id: 'sala-serie', name: 'Maratona de cobre', playableId: pidOf(3, 1, 2), titleName: 'Noites de Cobre (SIMULADO)', episodeLabel: 'T1:E2', posterUrl: `${IMAGES_PREFIX}/poster-03.jpg`, memberCount: 1, hasPassword: false },
+  // senha em mocks/room-passwords.ts
+  { id: 'sala-trancada', name: 'Só convidados', playableId: pidOf(1), titleName: 'Rua das Acácias (SIMULADO)', episodeLabel: null, posterUrl: `${IMAGES_PREFIX}/poster-01.jpg`, memberCount: 2, hasPassword: true },
 ].map((r, i) => RoomSchema.parse({ ...r, createdAt: ago(2 + i) }));
 
 export const fixtures = {

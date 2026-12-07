@@ -4,7 +4,7 @@ import {
   SourceBase, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema, sourceRoleRule,
 } from '../domain/entities.js';
 import { ActivityEntity, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
-import { CreatedRoomSchema, RoomSchema } from '../domain/room.js';
+import { CreatedRoomSchema, RoomPassword, RoomSchema } from '../domain/room.js';
 import { LanguageCodeSchema } from '../rules/language.js';
 
 /** Tamanho máximo de uma legenda enviada (.srt/.vtt). */
@@ -298,10 +298,10 @@ export const routes = {
   getRoom: { method: 'GET', path: `${V1}/rooms/:id`, params: z.object({ id: z.string().min(1) }), response: RoomSchema },
   createRoom: {
     method: 'POST', path: `${V1}/rooms`,
-    body: z.object({ playableId: z.number().int().positive(), name: z.string().trim().min(1).max(60) }),
+    body: z.object({ playableId: z.number().int().positive(), name: z.string().trim().min(1).max(60), password: RoomPassword.optional() }),
     response: CreatedRoomSchema,
   },
-  /** com o dono na sala, só ele encerra (`ownerKey` no corpo, nunca na URL, que vai para o log); sem o dono, qualquer um */
+  /** com o dono na sala, só ele encerra (`ownerKey` no corpo, nunca na URL, que vai para o log); sem o dono, qualquer um, salvo em sala com senha (aí só com a chave) */
   closeRoom: {
     method: 'DELETE', path: `${V1}/rooms/:id`, params: z.object({ id: z.string().min(1) }),
     body: z.object({ ownerKey: z.string().max(128).optional() }).nullish(), response: ok,

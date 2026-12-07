@@ -60,7 +60,7 @@
               {#if r.posterUrl && !broken.includes(r.id)}<img src={r.posterUrl} alt="" loading="lazy" draggable="false" onerror={() => (broken = [...broken, r.id])} />{:else}<Icon name="play" size={24} />{/if}
             </span>
             <span class="info">
-              <span class="name">{r.name}</span>
+              <span class="name">{#if r.hasPassword}<Icon name="lock" size={16} />{/if}{r.name}{#if r.hasPassword}<span class="visually-hidden">, com senha</span>{/if}</span>
               <span class="what" title={what}>{what}</span>
               <span class="who"><span class="live" aria-hidden="true"></span>{people(r.memberCount)}</span>
             </span>
@@ -155,6 +155,12 @@
     font-size: var(--text-lg);
     font-weight: 700;
     letter-spacing: -0.02em;
+  }
+  /* o cadeado vem antes do nome para não sumir na reticência de um nome longo */
+  .name :global(svg) {
+    margin-right: 6px;
+    vertical-align: -2px;
+    color: var(--muted);
   }
   .live {
     flex: none;
