@@ -1,7 +1,7 @@
 <script lang="ts" generics="T extends { id: number; language: string; label: string | null; enabled: boolean; isDefault: boolean }">
   import { ApiClientError } from '../api';
   import LanguageSelect from './LanguageSelect.svelte';
-  import { languageName, languagePatch } from './tracks';
+  import { languageName, languagePatch, latestOnly } from './tracks';
 
   // Uma faixa (áudio ou legenda): rótulo editável, ligar e padrão (e forçada nas legendas). `save` chama a API e devolve a faixa.
   type Props = {
@@ -30,9 +30,10 @@
     busy = true;
     error = '';
     saved = false;
+    const sent = draft;
     try {
       onupdate(await save(patch));
-      if ('label' in patch) draft = null; // um rascunho digitado durante outro PATCH não se perde
+      if ('label' in patch && draft === sent) draft = null; // o que o dono digitou durante o voo não se perde
       saved = true;
       clearTimeout(timer);
       timer = setTimeout(() => (saved = false), 2500);
@@ -42,6 +43,10 @@
       busy = false;
     }
   }
+  // troca rápida de idioma: um PATCH por vez, e só a última escolha vai depois
+  const changeLanguage = latestOnly(async (code: string) => {
+    if (code !== track.language) await run(languagePatch({ label: draft ?? track.label }, code));
+  });
   function commitLabel() {
     if (draft === null) return;
     const next = draft.trim() || null;
@@ -63,7 +68,7 @@
   {:else}
     <div class="lang-field">
       <label for="{uid}-g" class="visually-hidden">Idioma da faixa</label>
-      <LanguageSelect id="{uid}-g" value={track.language} onchange={(code) => run(languagePatch({ label: draft ?? track.label }, code))} />
+      <LanguageSelect id="{uid}-g" value={track.language} onchange={changeLanguage} />
     </div>
     <div class="label">
       <label for="{uid}-l" class="visually-hidden">Rótulo da faixa em {languageName(track.language)}</label>

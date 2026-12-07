@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyTrackUpdate, languagePatch, languageName } from './tracks';
+import { applyTrackUpdate, languagePatch, languageName, latestOnly } from './tracks';
 
 const t = (id: number, sourceId: number, isDefault: boolean) => ({ id, sourceId, isDefault });
 
@@ -34,5 +34,25 @@ describe('languagePatch', () => {
   });
   it('sem rótulo, leva o nome do idioma', () => {
     expect(languagePatch({ label: null }, 'es-419')).toEqual({ language: 'es-419', label: 'Espanhol (América Latina)' });
+  });
+});
+
+describe('latestOnly', () => {
+  it('duas chamadas seguidas: envia a primeira e depois só a última', async () => {
+    const sent: string[] = [];
+    let release!: () => void;
+    const send = latestOnly(async (v: string) => {
+      sent.push(v);
+      if (v === 'a') await new Promise<void>((r) => (release = r));
+    });
+    const p1 = send('a');
+    const p2 = send('b');
+    const p3 = send('c');
+    expect(sent).toEqual(['a']);
+    release();
+    await Promise.all([p1, p2, p3]);
+    expect(sent).toEqual(['a', 'c']);
+    await send('d');
+    expect(sent).toEqual(['a', 'c', 'd']);
   });
 });

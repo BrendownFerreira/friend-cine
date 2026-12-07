@@ -18,3 +18,26 @@ export function languageName(code: string): string {
     return code;
   }
 }
+
+/** Um envio por vez: escolhas feitas durante o voo viram uma só pendente (a última), enviada quando o envio termina. A promessa resolve ao fim de toda a fila. */
+export function latestOnly<T>(send: (value: T) => Promise<void>): (value: T) => Promise<void> {
+  let loop: Promise<void> | null = null;
+  let pending: { value: T } | null = null;
+  return (value) => {
+    if (loop) {
+      pending = { value };
+      return loop;
+    }
+    loop = (async () => {
+      try {
+        for (let next: { value: T } | null = { value }; next; next = pending) {
+          pending = null;
+          await send(next.value);
+        }
+      } finally {
+        loop = null;
+      }
+    })();
+    return loop;
+  };
+}
