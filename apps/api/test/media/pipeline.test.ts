@@ -45,7 +45,7 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
     expect(d.versions.find((v) => v.slot === 'original')!.codec).toMatch(/^avc1\.64/);
     expect(d.audioTracks.map((a) => [a.language, a.isOriginal, a.state, a.label])).toEqual([
       ['eng', false, 'ready', 'Inglês'],
-      ['pt-BR', true, 'ready', 'Português "dublado" nova linha'],
+      ['por', true, 'ready', 'Português "dublado" nova linha'],
     ]);
     expect(d.subtitleTracks).toMatchObject([{ language: 'por', forced: true, supported: true, state: 'ready' }]);
     expect(d.subtitleTracks[0]!.vttUrl).toMatch(/^\/media\/.*\.vtt$/);
@@ -62,7 +62,7 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
     expect(res.headers['access-control-allow-origin']).toBe('*');
     const m = res.body;
     expect(m.match(/TYPE=AUDIO/g)).toHaveLength(2);
-    expect(m).toContain('NAME="Português dublado nova linha",LANGUAGE="pt-BR",DEFAULT=YES'); // o original é o padrão
+    expect(m).toContain('NAME="Português dublado nova linha",LANGUAGE="por",DEFAULT=YES'); // o original é o padrão
     expect(m.match(/TYPE=SUBTITLES/g)).toHaveLength(1);
     expect(m.match(/#EXT-X-STREAM-INF/g)).toHaveLength(1);
     expect(m).toContain('RESOLUTION=854x480');
