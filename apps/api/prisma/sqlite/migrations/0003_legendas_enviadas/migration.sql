@@ -21,6 +21,8 @@ CREATE TABLE "new_subtitle_tracks" (
     CONSTRAINT "subtitle_tracks_state_ck" CHECK (state IN ('queued','processing','ready','failed','unsupported'))
 );
 INSERT INTO "new_subtitle_tracks" ("id", "source_id", "stream_index", "language", "label", "format", "forced", "enabled", "is_default", "supported", "vtt_path", "state", "created_at", "updated_at") SELECT "id", "source_id", "stream_index", "language", "label", "format", "forced", "enabled", "is_default", "supported", "vtt_path", "state", "created_at", "updated_at" FROM "subtitle_tracks";
+-- o INSERT acima baixa a sequência para max(id): devolve a antiga, para o id de uma faixa apagada não ser reusado
+UPDATE "sqlite_sequence" SET "seq" = COALESCE((SELECT "seq" FROM "sqlite_sequence" WHERE "name" = 'subtitle_tracks'), "seq") WHERE "name" = 'new_subtitle_tracks';
 DROP TABLE "subtitle_tracks";
 ALTER TABLE "new_subtitle_tracks" RENAME TO "subtitle_tracks";
 CREATE INDEX "subtitle_tracks_source" ON "subtitle_tracks"("source_id");
