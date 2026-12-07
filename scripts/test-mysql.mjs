@@ -1,4 +1,4 @@
-// npm run test:mysql: a suíte da API no MariaDB/MySQL de teste (DB_TEST_NAME no servidor DB_TEST_HOST/PORT/USER/PASSWORD, esvaziado pelos testes).
+// npm run test:mysql: a suíte da API no MariaDB/MySQL de teste (DB_TEST_NAME no servidor local DB_TEST_*, esvaziado pelos testes).
 import { spawnSync } from 'node:child_process';
 import process from 'node:process';
 
@@ -7,9 +7,13 @@ try {
 } catch {
   /* sem .env: vale o ambiente */
 }
-if (!process.env.DB_TEST_NAME) {
+// só confere a presença das chaves; o servidor da produção (host e porta iguais aos de DB_HOST/DB_PORT) é recusado pelo configTeste
+// no setup global da suíte, antes de qualquer teste, salvo DB_TEST_PERMITE_SERVIDOR_DA_PRODUCAO=1
+const faltam = ['DB_TEST_NAME', 'DB_TEST_HOST', 'DB_TEST_USER'].filter((k) => !process.env[k]);
+if (faltam.length) {
   process.stderr.write(
-    'test:mysql exige DB_TEST_NAME no .env: um banco de teste criado à mão, de preferência num MariaDB local (DB_TEST_HOST, DB_TEST_PORT, DB_TEST_USER, DB_TEST_PASSWORD; ver "Using MariaDB or MySQL" no README). Os testes o esvaziam.\n',
+    `test:mysql exige ${faltam.join(', ')} no .env: um banco de teste criado à mão num MariaDB local (DB_TEST_HOST, DB_TEST_PORT, DB_TEST_USER, DB_TEST_PASSWORD, ` +
+      'DB_TEST_NAME; ver "Using MariaDB or MySQL" no README). Nunca o servidor da produção: os testes esvaziam o banco de teste.' + '\n',
   );
   process.exit(1);
 }

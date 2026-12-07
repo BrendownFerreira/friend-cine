@@ -10,6 +10,9 @@ export type Db = PrismaClient;
 export const semSenha = (texto: string, senha: string | undefined): string =>
   senha ? texto.split(senha).join('***').split(encodeURIComponent(senha)).join('***') : texto;
 
+/** O mesmo para várias senhas (a de produção e a do servidor de teste). */
+export const semSenhas = (texto: string, ...senhas: (string | undefined)[]): string => senhas.reduce<string>((t, senha) => semSenha(t, senha), texto);
+
 /** Abre o banco do `DB_DRIVER` e confere a conexão. */
 export async function createDb(config: Config): Promise<Db> {
   if (config.DB_DRIVER === 'mysql') {

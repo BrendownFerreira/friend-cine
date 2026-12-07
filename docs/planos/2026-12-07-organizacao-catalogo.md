@@ -93,7 +93,9 @@ export async function trazerParaSqlite(origem: Db, destino: Db): Promise<Record<
   (`SHOW TRIGGERS` + `SHOW CREATE TRIGGER`), e copia com `INSERT INTO destino.t (colunas) SELECT
   colunas FROM origem.t`, só as colunas não geradas (`information_schema.columns`, `extra` sem
   `GENERATED`). Recusa se `destino` for igual a `origem` (sem caixa), como `configTeste` faz.
-- `db:ensaio` (com o `.env`): clona `DB_NAME` em `DB_TEST_NAME`, roda `migrar()` com
+- `db:ensaio` (com o `.env`): lê `DB_NAME` na produção (`DB_*`, sessão READ ONLY) e clona em `DB_TEST_NAME` no servidor de teste
+  (`DB_TEST_HOST`/`USER`/`PORT`/`PASSWORD`, um MariaDB local; recusa sem `DB_TEST_HOST` e o servidor da produção, e nada de `DB_*`
+  vale nele; `db:trazer` e `db:migracao` seguem a mesma regra), roda `migrar()` com
   `DB_NAME=DB_TEST_NAME` (aplica as migrações novas), `ajustarNomesDobrados` (Tarefa 2; até ela
   existir, pule a linha) e imprime a contagem de cada tabela antes e depois.
 - `db:trazer [banco MySQL]` (padrão `DB_TEST_NAME`): migra e esvazia o SQLite de `DB_FILE` e copia

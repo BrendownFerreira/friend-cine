@@ -2,9 +2,9 @@ import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import mariadb, { type Connection } from 'mariadb';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
-import { clonarMysql, trazerParaSqlite } from '../src/db/clonar.js';
+import { clonarMysql, semDefiner, trazerParaSqlite } from '../src/db/clonar.js';
 import { createDb, type Db } from '../src/db/index.js';
 import { migrar } from '../src/db/migrar.js';
 import { configTeste, novoBancoTeste } from './db.helpers.js';
@@ -77,10 +77,21 @@ describe('clonarMysql', () => {
   });
 });
 
-// duas conexões ao servidor de teste: as linhas passam pelo código, como passariam da produção para o servidor local.
-// Só com TEST_DB_DRIVER=mysql, DB_TEST_HOST (nunca escreve no servidor da produção) e DB_SHADOW_NAME (o destino, que o teste esvazia).
+describe('semDefiner', () => {
+  it('tira o DEFINER do cabeçalho do gatilho, quotado ou não, e deixa o resto igual', () => {
+    const corpo = 'TRIGGER `t` BEFORE INSERT ON `versions` FOR EACH ROW SET NEW.x = 1 /* DEFINER=`outro`@`h` fica */';
+    for (const definer of ['`u`@`h`', 'u@h', "'u'@'%'", '`a b`@`10.0.0.%`', 'CURRENT_USER', 'CURRENT_USER()', 'u@h.exemplo'])
+      expect(semDefiner(`CREATE DEFINER=${definer} ${corpo}`), definer).toBe(`CREATE ${corpo}`);
+    expect(semDefiner(`CREATE DEFINER = \`u\`@\`h\` ${corpo}`)).toBe(`CREATE ${corpo}`);
+    expect(semDefiner(`CREATE ${corpo}`)).toBe(`CREATE ${corpo}`);
+  });
+});
+
+// duas conexões ao MariaDB de teste: as linhas passam pelo código, como passariam da produção para o servidor de teste (aqui os dois
+// bancos estão no mesmo servidor local; a leitura é só leitura, como no db:ensaio). Só com TEST_DB_DRIVER=mysql e DB_SHADOW_NAME (o
+// destino, que o teste esvazia). O servidor é sempre o de DB_TEST_HOST: configTeste recusa o da produção.
 const mysql = process.env.TEST_DB_DRIVER === 'mysql' ? configTeste() : undefined;
-const roda = !!mysql?.DB_TEST_HOST && !!mysql.DB_SHADOW_NAME && mysql.DB_SHADOW_NAME.toLowerCase() !== mysql.DB_NAME?.toLowerCase();
+const roda = !!mysql?.DB_SHADOW_NAME && mysql.DB_SHADOW_NAME.toLowerCase() !== mysql.DB_NAME?.toLowerCase();
 
 describe.runIf(roda)('clonarMysql com duas conexões', () => {
   const origem = mysql?.DB_NAME ?? '';
@@ -88,18 +99,40 @@ describe.runIf(roda)('clonarMysql com duas conexões', () => {
   const abrir = () =>
     mariadb.createConnection({
       host: mysql!.DB_HOST, port: mysql!.DB_PORT, user: mysql!.DB_USER, password: mysql!.DB_PASSWORD,
-      multipleStatements: true, bigIntAsNumber: true,
+      multipleStatements: true, bigIntAsNumber: true, logParam: false,
     });
   const ler = (c: Connection, sql: string) => c.query({ sql, dateStrings: true, autoJsonMap: false }) as Promise<Record<string, unknown>[]>;
   let leitura: Connection;
   let escrita: Connection;
-  beforeAll(async () => {
+  beforeEach(async () => {
     [leitura, escrita] = await Promise.all([abrir(), abrir()]);
+    await leitura.query('SET SESSION TRANSACTION READ ONLY'); // como a conexão da produção no db:ensaio: escrever por ela falha
   });
-  afterAll(async () => {
+  afterEach(async () => {
     const tabelas = (await escrita.query('SELECT table_name AS t FROM information_schema.tables WHERE table_schema = ?', [destino])) as { t: string }[];
     if (tabelas.length) await escrita.query(`SET FOREIGN_KEY_CHECKS = 0; DROP TABLE ${tabelas.map((r) => `\`${destino}\`.\`${r.t}\``).join(', ')}; SET FOREIGN_KEY_CHECKS = 1`);
-    await Promise.all([leitura.end(), escrita.end()]);
+    leitura.destroy(); // sem end(): uma leitura travada por um fluxo aberto nunca responderia ao QUIT
+    await escrita.end();
+  });
+
+  /** títulos que alternam NULL e valor nas colunas opcionais, no mesmo lote */
+  const semear = async (n: number) => {
+    const { db } = await novoBancoTeste();
+    try {
+      await db.title.createMany({
+        data: Array.from({ length: n }, (_, i) => ({
+          kind: 'movie', name: `Filme ${i}`, nameFold: `filme ${i}`, year: i % 3 ? 1990 + (i % 30) : null, originalName: i % 2 ? `Original ${i} ç` : null,
+          originalNameFold: i % 2 ? `original ${i} c` : null, ...agora(),
+        })),
+      });
+    } finally {
+      await db.$disconnect();
+    }
+  };
+
+  it('a conexão de leitura do teste é só leitura (@@tx_read_only = 1) e recusa escrever', async () => {
+    expect(Number((await ler(leitura, 'SELECT @@tx_read_only AS ro'))[0]!.ro)).toBe(1);
+    await expect(leitura.query(`CREATE TABLE \`${destino}\`.\`nao_deve_existir\` (id INT)`)).rejects.toThrow();
   });
 
   it('copia estrutura, linhas (data e JSON iguais), gatilhos e migrações para o outro banco', async () => {
@@ -129,4 +162,34 @@ describe.runIf(roda)('clonarMysql com duas conexões', () => {
     }
     expect(JSON.parse(String((await ler(leitura, `SELECT \`before\` FROM \`${destino}\`.activity`))[0]!.before))).toEqual({ a: 1, nome: 'ç' });
   });
+
+  it('passa de um lote para o seguinte sem perder linha, com NULL e valor misturados (1100 linhas: lotes de 500, 500 e 100)', async () => {
+    await semear(1100);
+    const copiadas = await clonarMysql(leitura, origem, destino, escrita);
+    expect(copiadas.titles).toBe(1100);
+    const [a, b] = await Promise.all([ler(leitura, `SELECT * FROM \`${origem}\`.titles ORDER BY id`), ler(leitura, `SELECT * FROM \`${destino}\`.titles ORDER BY id`)]);
+    expect(b).toHaveLength(1100);
+    expect(b).toEqual(a);
+    expect(b.filter((t) => t.year === null).length).toBeGreaterThan(300); // os NULL de verdade passaram, não viraram 0 nem ''
+  });
+
+  it('se um lote falha no meio do fluxo, rejeita com o erro original e solta a conexão de leitura', async () => {
+    await semear(1100);
+    let lotes = 0;
+    const lotesQueFalham = new Proxy(escrita, {
+      get: (alvo, nome) => {
+        if (nome === 'batch')
+          return async (...args: Parameters<Connection['batch']>) => {
+            if (/\.`titles` \(/.test(String((args[0] as { sql?: string }).sql ?? args[0])) && ++lotes === 2) throw new Error('lote recusado de propósito');
+            return alvo.batch(...args);
+          };
+        const v = Reflect.get(alvo, nome) as unknown;
+        return typeof v === 'function' ? v.bind(alvo) : v;
+      },
+    });
+    await expect(clonarMysql(leitura, origem, destino, lotesQueFalham)).rejects.toThrow('lote recusado de propósito');
+    // com o fluxo aberto, a conexão ficaria presa no SELECT da produção e esta consulta nunca voltaria
+    const livre = await Promise.race([ler(leitura, 'SELECT 1 AS n'), new Promise((r) => setTimeout(() => r('presa'), 5000))]);
+    expect(livre).not.toBe('presa');
+  }, 20000);
 });

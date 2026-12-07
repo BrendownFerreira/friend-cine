@@ -20,11 +20,13 @@ const ConfigSchema = z.object({
   DB_FILE: z.string().optional(),
   DB_SHADOW_NAME: z.string().optional(),
   DB_TEST_NAME: z.string().optional(),
-  /** servidor do banco de teste (um MariaDB local); cada chave que falta cai na DB_* correspondente, o servidor de produção */
+  /** servidor do banco de teste (um MariaDB local): host e usuário são obrigatórios, a porta é 3306 e a senha pode faltar; nada vem da produção */
   DB_TEST_HOST: z.string().optional(),
   DB_TEST_PORT: z.coerce.number().int().min(1).max(65535).optional(),
   DB_TEST_USER: z.string().optional(),
   DB_TEST_PASSWORD: z.string().optional(),
+  /** perigoso: deixa o servidor de teste ser o da produção (outro banco, mas o mesmo servidor); os testes esvaziam o banco de teste */
+  DB_TEST_PERMITE_SERVIDOR_DA_PRODUCAO: z.enum(['true', '1', 'false', '0']).default('false').transform((v) => v === 'true' || v === '1'),
 });
 
 export type Config = Omit<z.infer<typeof ConfigSchema>, 'DATA_DIR' | 'DB_FILE'> & { DATA_DIR: string; DB_FILE: string };
@@ -43,15 +45,21 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 }
 
 /**
- * Servidor onde ficam os bancos de teste (DB_TEST_NAME): as chaves DB_TEST_* e, onde faltam, as DB_* (compatível com quem
- * só tem DB_TEST_NAME: o teste roda no mesmo servidor da produção, em outro banco).
+ * Servidor dos bancos de teste (DB_TEST_NAME): só as chaves DB_TEST_*, nunca as credenciais da produção. Exige DB_TEST_HOST e
+ * DB_TEST_USER (porta padrão 3306; senha pode faltar) e recusa o host:porta da produção, salvo DB_TEST_PERMITE_SERVIDOR_DA_PRODUCAO=1.
+ * As mensagens citam só nomes de chave, nunca valores.
  */
-export const servidorDeTeste = (c: Config): Pick<Config, 'DB_HOST' | 'DB_PORT' | 'DB_USER' | 'DB_PASSWORD'> => ({
-  DB_HOST: c.DB_TEST_HOST ?? c.DB_HOST,
-  DB_PORT: c.DB_TEST_PORT ?? c.DB_PORT,
-  DB_USER: c.DB_TEST_USER ?? c.DB_USER,
-  DB_PASSWORD: c.DB_TEST_PASSWORD ?? c.DB_PASSWORD,
-});
+export function servidorDeTeste(c: Config): { DB_HOST: string; DB_PORT: number; DB_USER: string; DB_PASSWORD: string | undefined } {
+  if (!c.DB_TEST_HOST) throw new Error('Banco de teste: falta DB_TEST_HOST no .env (o MariaDB local dos testes; nunca o servidor da produção)');
+  if (!c.DB_TEST_USER) throw new Error('Banco de teste: DB_TEST_HOST exige DB_TEST_USER no .env (as credenciais da produção não valem no servidor de teste)');
+  const DB_PORT = c.DB_TEST_PORT ?? 3306;
+  if (!c.DB_TEST_PERMITE_SERVIDOR_DA_PRODUCAO && c.DB_TEST_HOST.toLowerCase() === c.DB_HOST?.toLowerCase() && DB_PORT === c.DB_PORT)
+    throw new Error(
+      'Banco de teste: DB_TEST_HOST e DB_TEST_PORT apontam para o servidor da produção (DB_HOST e DB_PORT); use um MariaDB local ' +
+        '(ou, por sua conta e risco, DB_TEST_PERMITE_SERVIDOR_DA_PRODUCAO=1)',
+    );
+  return { DB_HOST: c.DB_TEST_HOST, DB_PORT, DB_USER: c.DB_TEST_USER, DB_PASSWORD: c.DB_TEST_PASSWORD };
+}
 
 /** Credencial do TMDB: o token de leitura (v4) vale sobre a chave (v3). */
 export const tmdbCredential = (c: Pick<Config, 'TMDB_API_KEY' | 'TMDB_API_TOKEN'>): string | undefined =>

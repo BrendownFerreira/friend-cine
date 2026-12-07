@@ -93,12 +93,13 @@ The installer creates `.env` from `.env.example`:
 | `DB_USER`        | empty               | Database user (required with `mysql`)                                          |
 | `DB_PASSWORD`    | empty               | Database password; never printed in logs or errors                             |
 | `DB_NAME`        | empty               | Database name (required with `mysql`)                                          |
-| `DB_SHADOW_NAME` | empty               | Development only: scratch database for `npm run db:migracao`                   |
+| `DB_SHADOW_NAME` | empty               | Development only: scratch database for `npm run db:migracao`, on the test server |
 | `DB_TEST_NAME`   | empty               | Development only: database used by `npm run test:mysql` (emptied by the tests) |
-| `DB_TEST_HOST`   | `DB_HOST`           | Development only: server of the test database (a local MariaDB); empty falls back to `DB_HOST` |
-| `DB_TEST_PORT`   | `DB_PORT`           | Development only: port of the test server                                      |
-| `DB_TEST_USER`   | `DB_USER`           | Development only: user of the test server                                      |
-| `DB_TEST_PASSWORD` | `DB_PASSWORD`     | Development only: password of the test server; never printed in logs or errors |
+| `DB_TEST_HOST`   | empty               | Development only: the local MariaDB of the tests; required by `test:mysql`, `db:ensaio`, `db:trazer` and `db:migracao`, which refuse the production server |
+| `DB_TEST_PORT`   | `3306`              | Development only: port of the test server (never taken from `DB_PORT`)         |
+| `DB_TEST_USER`   | empty               | Development only: user of the test server; required with `DB_TEST_HOST` (never taken from `DB_USER`) |
+| `DB_TEST_PASSWORD` | empty             | Development only: password of the test server (may be empty; never taken from `DB_PASSWORD`; never printed) |
+| `DB_TEST_PERMITE_SERVIDOR_DA_PRODUCAO` | `false` | Dangerous, development only: `1` lets the test server be the production host and port (the tests empty the test database) |
 | `TMDB_API_TOKEN` | empty               | TMDB read access token (v4) for posters and synopses; preferred over the key   |
 | `TMDB_API_KEY`   | empty               | TMDB API key (v3), alternative to the token                                    |
 | `HW_ENCODER`     | `auto`              | `auto`, `nvenc`, `qsv`, `amf`, `videotoolbox`, `vaapi` or `cpu`                |
@@ -113,11 +114,16 @@ SQLite needs no setup. For MariaDB, create the database and user, then set `DB_D
 CREATE DATABASE IF NOT EXISTS fcine CHARACTER SET utf8mb4;
 CREATE USER 'fcine'@'%' IDENTIFIED BY 'change-this-password';
 GRANT ALL ON fcine.* TO 'fcine'@'%';
--- development only: scratch database for "npm run db:migracao" and test database for "npm run test:mysql"
-CREATE DATABASE IF NOT EXISTS fcine_shadow CHARACTER SET utf8mb4;
-CREATE DATABASE IF NOT EXISTS fcine_test CHARACTER SET utf8mb4;
-GRANT ALL ON fcine_shadow.* TO 'fcine'@'%';
-GRANT ALL ON fcine_test.* TO 'fcine'@'%';
+```
+
+Development only: run the next block on the separate **test** MariaDB (a local one, never the production server) and put its host and user in `DB_TEST_*`:
+
+```sql
+CREATE USER 'fcine_test'@'%' IDENTIFIED BY 'change-this-password';
+CREATE DATABASE IF NOT EXISTS fcine_shadow CHARACTER SET utf8mb4; -- scratch database for "npm run db:migracao"
+CREATE DATABASE IF NOT EXISTS fcine_test CHARACTER SET utf8mb4;   -- test database for "npm run test:mysql"
+GRANT ALL ON fcine_shadow.* TO 'fcine_test'@'%';
+GRANT ALL ON fcine_test.* TO 'fcine_test'@'%';
 ```
 
 - **Migrations run automatically** on startup (it takes a few seconds; the app prints "Preparando o banco de dados"). If they fail with error 1419 (`CREATE TRIGGER` with binary logging on and no SUPER privilege), set `log_bin_trust_function_creators=1` on the server.
@@ -153,7 +159,7 @@ npm -w @friend-cine/web run mock:media   # once; generates test media (needs ffm
 npm -w @friend-cine/web run dev:mock
 ```
 
-With `DB_TEST_NAME` set, `npm run test:mysql` runs the API test suite against MariaDB. Point `DB_TEST_HOST`, `DB_TEST_PORT`, `DB_TEST_USER` and `DB_TEST_PASSWORD` at a local MariaDB with the test database (and `DB_SHADOW_NAME`) created, so the tests never touch the production server; without them the tests use the `DB_*` server, as before. `npm run db:ensaio` reads the production database through `DB_*` (read only) and clones it into `DB_TEST_NAME` on the test server; `npm run db:trazer` copies a test-server database into the local SQLite.
+With `DB_TEST_NAME` set, `npm run test:mysql` runs the API test suite against MariaDB. It needs a separate MariaDB for the tests: `DB_TEST_HOST`, `DB_TEST_USER` (and optionally `DB_TEST_PORT`, `DB_TEST_PASSWORD`), with `DB_TEST_NAME` and `DB_SHADOW_NAME` created on that server. Nothing is inherited from the `DB_*` keys, and `test:mysql`, `db:ensaio`, `db:trazer` and `db:migracao` refuse to run without `DB_TEST_HOST` or when it points at the production host and port. `npm run db:ensaio` reads the production database through `DB_*` in a READ ONLY session (the read-only guarantee and the separation of the two connections hold only with a separate test server) and clones it into `DB_TEST_NAME` on the test server; `npm run db:trazer` copies a test-server database into the local SQLite.
 
 More documentation (in Portuguese):
 

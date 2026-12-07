@@ -23,8 +23,8 @@ export const MIGRACOES = readdirSync(fileURLToPath(new URL('../prisma/sqlite/mig
 
 /**
  * Config do banco de teste. Com TEST_DB_DRIVER=mysql: o banco DB_TEST_NAME (nunca o DB_NAME) no servidor DB_TEST_HOST/PORT/USER/
- * PASSWORD do .env da raiz; chave de teste que falta cai na DB_* (sem as quatro, é o servidor da produção, como antes das chaves
- * novas). Sem TEST_DB_DRIVER: SQLite.
+ * PASSWORD do .env da raiz, sem herdar nada da produção (ver servidorDeTeste, que recusa a falta de DB_TEST_HOST/USER e o servidor
+ * da produção). Sem TEST_DB_DRIVER: SQLite.
  */
 export function configTeste(dbFile?: string): Config {
   if (process.env.TEST_DB_DRIVER !== 'mysql') return loadConfig({ DB_DRIVER: 'sqlite', DB_FILE: dbFile });

@@ -1,3 +1,4 @@
+import type { Readable } from 'node:stream';
 import type { Connection } from 'mariadb';
 import { Prisma } from '../generated/mysql/client.js';
 import type { Db } from './index.js';
@@ -21,8 +22,10 @@ const JSON_NULAVEL = new Set(['probe', 'payload', 'before', 'after']);
 
 /** Leitura da origem sem conversão de tipo: datas e JSON como texto, linhas como vetor, para o INSERT do destino devolver o mesmo valor. */
 const LEITURA = { rowsAsArray: true, dateStrings: true, autoJsonMap: false } as const;
-/** Gatilho vindo de outro servidor: o DEFINER de lá pode não existir aqui. */
-const SEM_DEFINER = /\bDEFINER\s*=\s*(`[^`]*`|[^\s@]+)@(`[^`]*`|\S+)\s*/i;
+const IDENT = /(?:`[^`]*`|'[^']*'|"[^"]*"|[^\s@`'"]+)/.source;
+const SEM_DEFINER = new RegExp(String.raw`^(CREATE)\s+DEFINER\s*=\s*(?:${IDENT}@${IDENT}|CURRENT_USER(?:\(\))?)\s+`, 'i');
+/** Gatilho vindo de outro servidor: o DEFINER de lá (`u`@`h`, u@h ou CURRENT_USER) pode não existir aqui; só o cabeçalho é mexido. */
+export const semDefiner = (ddl: string): string => ddl.replace(SEM_DEFINER, '$1 ');
 
 /**
  * Copia o banco `origem` (lido por `leitura`) para `destino` (escrito por `escrita`): estrutura exata
@@ -73,9 +76,17 @@ export async function clonarMysql(
         n += lote.length;
         lote = [];
       };
-      for await (const linha of leitura.queryStream({ sql: `SELECT ${lista} FROM ${q(origem)}.${q(t)}`, ...LEITURA })) {
-        lote.push(linha as unknown[]);
-        if (lote.length >= LOTE) await subir();
+      const fluxo = leitura.queryStream({ sql: `SELECT ${lista} FROM ${q(origem)}.${q(t)}`, ...LEITURA }) as Readable & { close(): void };
+      try {
+        for await (const linha of fluxo) {
+          lote.push(linha as unknown[]);
+          if (lote.length >= LOTE) await subir();
+        }
+      } catch (err) {
+        // sair do laço só destrói o Readable; o conector segue mandando linhas e pausa o socket: close() descarta o resto da consulta
+        // e solta a conexão de leitura (a da produção) em vez de deixá-la presa num SELECT aberto
+        fluxo.close();
+        throw err;
       }
       await subir();
       copiadas[t] = n;
@@ -84,7 +95,7 @@ export async function clonarMysql(
     for (const g of gatilhos) {
       const [r] = (await leitura.query(`SHOW CREATE TRIGGER ${q(origem)}.${q(g.Trigger)}`)) as Record<string, string>[];
       const ddl = r!['SQL Original Statement']!;
-      await escrita.query(mesmoServidor ? ddl : ddl.replace(SEM_DEFINER, ''));
+      await escrita.query(mesmoServidor ? ddl : semDefiner(ddl));
     }
     return copiadas;
   } finally {
