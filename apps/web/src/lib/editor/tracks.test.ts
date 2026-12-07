@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyTrackUpdate, languagePatch, languageName, latestOnly } from './tracks';
+import { applyTrackUpdate, languageChanger, languageName, latestOnly } from './tracks';
 
 const t = (id: number, sourceId: number, isDefault: boolean) => ({ id, sourceId, isDefault });
 
@@ -21,19 +21,74 @@ describe('languageName', () => {
   });
 });
 
-describe('languagePatch', () => {
-  it('rascunho de rótulo não salvo conta como rótulo escrito', () => {
-    expect(languagePatch({ label: 'Rascunho' }, 'en')).toEqual({ language: 'en' });
+describe('languageChanger', () => {
+  // faixa e servidor simulados: o primeiro PATCH fica em voo até `release`, e cada PATCH atualiza a faixa
+  function setup(track: { language: string; label: string | null }, draft: string | null = null) {
+    const patches: { language: string; label?: string }[] = [];
+    let release: () => void = () => {};
+    const change = languageChanger(
+      () => ({ language: track.language, label: draft ?? track.label }),
+      async (patch) => {
+        patches.push(patch);
+        if (patches.length === 1) await new Promise<void>((r) => (release = r));
+        Object.assign(track, patch);
+      },
+    );
+    return { patches, change, release: () => release() };
+  }
+
+  it('rajada pt-BR → pt-PT → en numa faixa sem rótulo termina com o rótulo do último idioma', async () => {
+    const track = { language: 'und', label: null as string | null };
+    const { patches, change, release } = setup(track);
+    const all = [change('pt-BR'), change('pt-PT'), change('en')];
+    release();
+    await Promise.all(all);
+    expect(patches).toEqual([
+      { language: 'pt-BR', label: 'Português (Brasil)' },
+      { language: 'en', label: 'Inglês' },
+    ]);
+    expect(track).toEqual({ language: 'en', label: 'Inglês' });
   });
-  it('und vira Indefinido', () => {
+  it('rajada numa faixa com rótulo não toca o rótulo', async () => {
+    const track = { language: 'por', label: 'COMPLETA PT-BR' as string | null };
+    const { patches, change, release } = setup(track);
+    const all = [change('pt-BR'), change('pt-PT'), change('en')];
+    release();
+    await Promise.all(all);
+    expect(patches).toEqual([{ language: 'pt-BR' }, { language: 'en' }]);
+    expect(track.label).toBe('COMPLETA PT-BR');
+  });
+  it('rótulo igual ao nome do idioma, vindo de antes da rajada, continua intocado', async () => {
+    const track = { language: 'pt-BR', label: 'Português (Brasil)' as string | null };
+    const { patches, change, release } = setup(track);
+    const p = change('en');
+    release();
+    await p;
+    expect(patches).toEqual([{ language: 'en' }]);
+  });
+  it('rascunho de rótulo não salvo conta como rótulo escrito', async () => {
+    const { patches, change, release } = setup({ language: 'und', label: null }, 'Rascunho');
+    const p = change('en');
+    release();
+    await p;
+    expect(patches).toEqual([{ language: 'en' }]);
+  });
+  it('a rajada seguinte decide de novo: o rótulo automático gravado já conta como rótulo', async () => {
+    const track = { language: 'und', label: null as string | null };
+    const { patches, change, release } = setup(track);
+    const p = change('es-419');
+    release();
+    await p;
+    await change('en');
+    expect(patches).toEqual([{ language: 'es-419', label: 'Espanhol (América Latina)' }, { language: 'en' }]);
+  });
+  it('und vira Indefinido', async () => {
     expect(languageName('und')).toBe('Indefinido');
-    expect(languagePatch({ label: null }, 'und')).toEqual({ language: 'und', label: 'Indefinido' });
-  });
-  it('rótulo escrito nunca é tocado', () => {
-    expect(languagePatch({ label: 'COMPLETA PT-BR' }, 'pt-BR')).toEqual({ language: 'pt-BR' });
-  });
-  it('sem rótulo, leva o nome do idioma', () => {
-    expect(languagePatch({ label: null }, 'es-419')).toEqual({ language: 'es-419', label: 'Espanhol (América Latina)' });
+    const { patches, change, release } = setup({ language: 'en', label: null });
+    const p = change('und');
+    release();
+    await p;
+    expect(patches).toEqual([{ language: 'und', label: 'Indefinido' }]);
   });
 });
 

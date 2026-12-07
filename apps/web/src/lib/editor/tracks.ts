@@ -3,9 +3,30 @@ export function applyTrackUpdate<T extends { id: number; sourceId: number; isDef
   return list.map((t) => (t.id === updated.id ? updated : updated.isDefault && t.sourceId === updated.sourceId ? { ...t, isDefault: false } : t));
 }
 
-/** Patch ao trocar o idioma: faixa sem rótulo passa a usar o nome do idioma; rótulo do dono nunca é tocado. */
-export function languagePatch(track: { label: string | null }, language: string): { language: string; label?: string } {
-  return track.label === null ? { language, label: languageName(language) } : { language };
+/**
+ * Troca de idioma em rajada (setas num select fechado): um PATCH por vez e só a última escolha vai depois.
+ * A decisão "rótulo vazio?" é tomada no começo da rajada: faixa sem rótulo e sem rascunho leva o nome do idioma
+ * em cada PATCH (o rótulo final é o do último idioma); rótulo do dono, ou rascunho, nunca é tocado.
+ */
+export function languageChanger(
+  current: () => { language: string; label: string | null },
+  send: (patch: { language: string; label?: string }) => Promise<void>,
+): (code: string) => Promise<void> {
+  let fill = false;
+  let burst: Promise<void> | null = null;
+  const queue = latestOnly(async (code: string) => {
+    if (code !== current().language) await send(fill ? { language: code, label: languageName(code) } : { language: code });
+  });
+  return (code) => {
+    if (!burst) fill = current().label === null;
+    const p = queue(code);
+    if (p !== burst) {
+      burst = p;
+      const end = () => void (burst === p && (burst = null));
+      p.then(end, end);
+    }
+    return p;
+  };
 }
 
 /** "pt-BR" vira "Português (Brasil)"; código desconhecido volta como veio. */

@@ -58,7 +58,7 @@ Desenho: `docs/design/2026-12-07-faixas-idioma-legendas-design.md`.
 
 - **Legenda enviada** = linha de `subtitle_tracks` com `stream_index` nulo (migração `0003_legendas_enviadas`). Os arquivos ficam em `media/<playable>/legendas/<nome>.vtt` e `.m3u8`, fora da pasta da fonte, para a troca do original não os levar. O probe não a apaga, e a troca do original a recria na fonte nova.
 - **Idioma, servidor**: o probe grava `pob` e `pt-BR` como `pt-BR` e `pt`/`por` como `por`. O PATCH guarda o código como veio (só a região é canonizada: `pt-br` vira `pt-BR`; `pt` continua `pt`). Faixas antigas não são migradas.
-- **Idioma, tela**: ao trocar o idioma, a tela preenche o rótulo só se ele estiver vazio (`languagePatch`); o servidor não toca no rótulo.
+- **Idioma, tela**: ao trocar o idioma, a tela preenche o rótulo só se ele estiver vazio (`languageChanger`). Numa rajada de trocas (setas no seletor), a decisão "vazio?" vale a do começo da rajada, e o rótulo final é o nome do último idioma; o servidor não toca no rótulo.
 - **Regra de reserva da legenda (`buildMaster`, `hls.ts`)**: a legenda marcada como Padrão sempre vence. Sem nenhuma marcada, o servidor escolhe o `DEFAULT=YES` pelo idioma do áudio inicial (o Padrão, senão a original, senão a primeira):
   - áudio não português: a legenda portuguesa completa (preferindo `pt-BR`, depois `pt`/`por`, depois `pt-PT`); sem completa, a forçada portuguesa;
   - áudio português, `und` ou sem faixa de áudio: só a forçada portuguesa, se houver; nenhuma completa.

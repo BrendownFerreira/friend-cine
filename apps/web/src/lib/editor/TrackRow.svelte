@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte';
   import { ApiClientError } from '../api';
   import LanguageSelect from './LanguageSelect.svelte';
-  import { languageName, languagePatch, latestOnly } from './tracks';
+  import { languageChanger, languageName } from './tracks';
 
   // Uma faixa (áudio ou legenda): rótulo editável, ligar e padrão (e forçada nas legendas). `save` chama a API e devolve a faixa.
   type Props = {
@@ -45,10 +45,8 @@
       busy = false;
     }
   }
-  // troca rápida de idioma: um PATCH por vez, e só a última escolha vai depois
-  const changeLanguage = latestOnly(async (code: string) => {
-    if (code !== track.language) await run(languagePatch({ label: draft ?? track.label }, code));
-  });
+  // troca rápida de idioma: um PATCH por vez, só a última escolha vai depois, e "rótulo vazio?" vale o do começo da rajada
+  const changeLanguage = languageChanger(() => ({ language: track.language, label: draft ?? track.label }), run);
   function commitLabel() {
     if (draft === null) return;
     const next = draft.trim() || null;
