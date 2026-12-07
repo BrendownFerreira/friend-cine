@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { collectionName } from '../../src/catalog/collections.js';
 import { closeApps, makeApp, seedMovie } from './helpers.js';
 
@@ -194,6 +194,64 @@ describe('coleções', () => {
     const { id } = (await post(c, { name: 'Saga' })).json();
     const row = await c.db.activity.findFirst({ where: { entity: 'collection', entityId: id } });
     expect(row?.action).toBe('create');
+  });
+
+  describe('preenchimento em lote pelo TMDB', () => {
+    const FILL = `${C}/tmdb-fill`;
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    // filmes 11 e 12 são da coleção; o dublê pode falhar a partir do id dado
+    const tmdbDouble = (failFrom?: number) =>
+      vi.fn(async (u: URL) => {
+        const id = Number(new URL(String(u)).pathname.split('/').pop());
+        if (failFrom !== undefined && id >= failFrom) return json({}, 500);
+        return json({ id, title: `F${id}`, belongs_to_collection: { id: 131635, name: 'Jogos Vorazes: Coleção', poster_path: '/c.jpg', backdrop_path: null } });
+      });
+    const setup = async (f = tmdbDouble()) => {
+      const c = await makeApp({ fetch: f as never, tmdbIntervalMs: 0 }, { TMDB_API_TOKEN: 'k3y' });
+      const ids: number[] = [];
+      for (const [i, year] of [2012, 2013].entries()) {
+        const { titleId } = await seedMovie(c.db, { name: `JV${i + 1}`, year });
+        await c.db.title.update({ where: { id: titleId }, data: { tmdbKind: 'movie', tmdbId: 11 + i } });
+        ids.push(titleId);
+      }
+      return { c, ids };
+    };
+    const fill = (c: Ctx) => c.app.inject({ method: 'POST', url: FILL, headers: c.actorHeaders });
+
+    it('lote põe filmes na coleção do TMDB', async () => {
+      const { c } = await setup();
+      const res = await fill(c);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ added: 2, collections: [{ name: 'Jogos Vorazes', added: 2 }] });
+      expect(await c.db.collectionItem.count()).toBe(2);
+      expect((await c.db.activity.findFirst({ where: { entity: 'collection', action: 'update' } }))?.summary).toContain('2 títulos');
+    });
+
+    it('lote pula recusa', async () => {
+      const { c, ids } = await setup();
+      const { id } = (await post(c, { name: 'Jogos Vorazes', tmdbCollectionId: 131635 })).json();
+      for (const titleId of ids) await c.db.collectionRefusal.create({ data: { collectionId: id, titleId } });
+      expect((await fill(c)).json().added).toBe(0);
+      expect(await c.db.collectionItem.count()).toBe(0);
+    });
+
+    it('lote não duplica quem já está', async () => {
+      const { c } = await setup();
+      await fill(c);
+      expect((await fill(c)).json()).toMatchObject({ added: 0, collections: [] });
+    });
+
+    it('lote para no TMDB fora', async () => {
+      const { c } = await setup(tmdbDouble(12));
+      const res = await fill(c);
+      expect(res.statusCode).toBe(503);
+      expect(await c.db.collectionItem.count()).toBe(1);
+    });
+
+    it('sem apelido não preenche', async () => {
+      const { c } = await setup();
+      expect((await c.app.inject({ method: 'POST', url: FILL })).statusCode).toBe(400);
+    });
   });
 
   it('sem apelido não cria', async () => {

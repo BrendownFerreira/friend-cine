@@ -33,6 +33,32 @@ const make = async (fetchImpl: typeof fetch, apiKey?: string) => {
 const urlOf = (f: ReturnType<typeof vi.fn>, i = 0) => new URL(String(f.mock.calls[i]![0]));
 
 describe('tmdb', () => {
+  const colecao = { id: 131635, name: 'Jogos Vorazes: Coleção', poster_path: '/c.jpg', backdrop_path: null };
+
+  it('detalhe do filme traz coleção e palavras-chave', async () => {
+    const f = vi.fn(async () => json({ ...movie, belongs_to_collection: colecao, keywords: { keywords: [{ id: 4565, name: 'dystopia' }, null, { name: 'sem id' }] } }));
+    const { app } = await make(f as never, 'k3y');
+    const d = (await app.inject('/api/v1/tmdb/movie/1')).json();
+    expect(d.collection).toEqual({ tmdbId: 131635, name: 'Jogos Vorazes: Coleção', posterPath: '/c.jpg', backdropPath: null });
+    expect(d.keywords).toEqual([{ tmdbId: 4565, name: 'dystopia', tagName: null }]);
+    expect(urlOf(f).searchParams.get('append_to_response')).toBe('keywords');
+  });
+
+  it('série lê keywords.results e não tem coleção', async () => {
+    const f = vi.fn(async () => json({ ...show, keywords: { results: [{ id: 7, name: 'time travel' }] } }));
+    const { app } = await make(f as never, 'k3y');
+    const d = (await app.inject('/api/v1/tmdb/tv/2')).json();
+    expect(d.collection).toBeNull();
+    expect(d.keywords).toEqual([{ tmdbId: 7, name: 'time travel', tagName: null }]);
+  });
+
+  it('palavra-chave com tradução lembrada', async () => {
+    const f = vi.fn(async () => json({ ...movie, keywords: { keywords: [{ id: 4565, name: 'dystopia' }] } }));
+    const { app } = await make(f as never, 'k3y');
+    await openDb!.tmdbKeywordName.create({ data: { tmdbKeywordId: 4565, name: 'Distopia' } });
+    expect((await app.inject('/api/v1/tmdb/movie/1')).json().keywords[0].tagName).toBe('Distopia');
+  });
+
   it('descarta item fora do contrato, corpo nulo vira lista vazia e runtime 0 vira null', async () => {
     const f = vi.fn(async (u: URL) =>
       String(u).includes('/search/') ? json({ results: [null, { ...movie, id: undefined }, { ...movie, id: 1.5 }, movie] })

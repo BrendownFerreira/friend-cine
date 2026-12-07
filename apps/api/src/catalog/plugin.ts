@@ -35,6 +35,8 @@ export interface CatalogOptions {
   fetch?: typeof fetch;
   /** intervalo da varredura de DATA_DIR/importar; 0 desliga (padrão 10 s) */
   scanIntervalMs?: number;
+  /** pausa entre pedidos do preenchimento de coleções ao TMDB (padrão 300 ms) */
+  tmdbIntervalMs?: number;
 }
 
 /** O que os registradores de rota do catálogo recebem. */
@@ -54,7 +56,7 @@ export const catalogPlugin: FastifyPluginAsync<CatalogOptions> = async (app, opt
   };
   titleRoutes(app);
   tagRoutes(app);
-  collectionRoutes(app);
+  collectionRoutes(app, { tmdb: ctx.tmdb, intervalMs: opts.tmdbIntervalMs });
   deleteRoutes(app, ctx);
   activityRoutes(app);
   tmdbRoutes(app, ctx.tmdb);

@@ -6,6 +6,7 @@ import { requireActor } from '../actor.js';
 import { AppError } from '../errors.js';
 import { TITLE_NAME_MAX } from '@friend-cine/shared';
 import { isUniqueViolation, orConflict } from './conflict.js';
+import type { TmdbClient } from '../tmdb/client.js';
 import { toCollection, TITLE_INCLUDE, type Tx } from './mappers.js';
 import { fold, imageRel, toListItem } from './titles.js';
 
@@ -112,7 +113,7 @@ export async function setTitleCollections(tx: Tx, titleId: number, collectionIds
   for (const id of want.filter((id) => !has.has(id))) await addToCollection(tx, id, titleId);
 }
 
-export function collectionRoutes(app: FastifyInstance) {
+export function collectionRoutes(app: FastifyInstance, opts: { tmdb: TmdbClient; intervalMs?: number }) {
   const { db } = app;
   const typed = app.withTypeProvider<ZodTypeProvider>();
 
@@ -142,6 +143,48 @@ export function collectionRoutes(app: FastifyInstance) {
       }),
     ]);
     return { items: rows.map(({ _count, ...r }) => toCollection(r, _count.items)), total };
+  });
+
+  typed.post(routes.fillCollectionsFromTmdb.path, {
+    schema: { response: { 200: routes.fillCollectionsFromTmdb.response } },
+  }, async (req) => {
+    const actor = requireActor(req);
+    const wait = opts.intervalMs ?? 300;
+    const perCollection = new Map<number, { id: number; name: string; added: number }>();
+    let added = 0;
+    const titles = await db.title.findMany({
+      where: { tmdbKind: 'movie', tmdbId: { not: null } }, orderBy: { id: 'asc' }, select: { id: true, year: true, tmdbId: true },
+    });
+    const record = () => added === 0 ? Promise.resolve() : recordActivity(db, {
+      actor, entity: 'collection', entityId: null, action: 'update', before: null, after: { added },
+      summary: `Preenchimento de coleções pelo TMDB: ${added} títulos`,
+    });
+    try {
+      for (const [i, t] of titles.entries()) {
+        // shortcut: espera também em acerto de cache do cliente; trocar por um sinal do cliente se a lista pesar
+        if (i > 0 && wait > 0) await new Promise((r) => setTimeout(r, wait));
+        let details;
+        try {
+          details = await opts.tmdb.details('movie', t.tmdbId!);
+        } catch (err) {
+          if (err instanceof AppError && err.status === 404) continue; // sumiu do TMDB: segue para o próximo
+          throw err;
+        }
+        if (!details.collection) continue;
+        const { id } = await findOrCreateTmdbCollection(db, details.collection, t.year);
+        if (await db.collectionRefusal.findUnique({ where: { collectionId_titleId: { collectionId: id, titleId: t.id } }, select: { id: true } })) continue;
+        if (!(await db.$transaction((tx) => addToCollection(tx, id, t.id)))) continue;
+        added++;
+        const entry = perCollection.get(id) ?? { id, name: (await db.collection.findUnique({ where: { id }, select: { name: true } }))!.name, added: 0 };
+        entry.added++;
+        perCollection.set(id, entry);
+      }
+    } catch (err) {
+      await record(); // o que já entrou fica gravado, então fica registrado também
+      throw err;
+    }
+    await record();
+    return { added, collections: [...perCollection.values()] };
   });
 
   typed.get(routes.getCollection.path, {
