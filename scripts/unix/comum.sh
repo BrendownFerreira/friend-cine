@@ -1,5 +1,5 @@
 # shellcheck shell=sh
-# Funções usadas por instalar.sh e iniciar.sh (carregado com ".").
+# Funções usadas por instalar.sh, executar.sh, servico.sh e atualizar.sh (carregado com ".").
 # POSIX sh puro: roda no ash do Alpine (busybox), no dash, no bash e no zsh.
 
 NODE_LOCAL="$HOME/.local/share/friend-cine/node"
@@ -59,3 +59,33 @@ gerenciador() {
 }
 
 ffmpeg_ok() { tem ffmpeg && tem ffprobe; }
+
+# Com --dry-run (SIMULAR=1) só mostra o que faria
+rodar() {
+  if [ "$SIMULAR" = 1 ]; then
+    echo "[simulação] $*"
+  else
+    "$@"
+  fi
+}
+
+confirmar() {
+  if [ "$SIMULAR" = 1 ]; then return 0; fi
+  printf '%s [s/N] ' "$1"
+  resposta=''
+  read -r resposta || true
+  case "$resposta" in [sS] | [sS][iI][mM]) return 0 ;; *) return 1 ;; esac
+}
+
+# Sem ser root usa sudo ou, onde não há sudo (Alpine), doas
+como_root() {
+  if [ "$(id -u)" = 0 ]; then
+    rodar "$@"
+  elif tem sudo || { [ "$SIMULAR" = 1 ] && ! tem doas; }; then
+    rodar sudo "$@"
+  elif tem doas; then
+    rodar doas "$@"
+  else
+    erro "Preciso de administrador para alterar o sistema e não achei sudo nem doas. Rode como root ou execute: $*"
+  fi
+}

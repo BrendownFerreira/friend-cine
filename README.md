@@ -52,20 +52,20 @@ There is no login: each person just types a nickname.
 
 ## Quick start
 
-You need **Node.js 24+** and **FFmpeg**. The installers ask before installing anything that is missing.
+You need **Node.js 24+** and **FFmpeg**. The installer asks before installing anything that is missing.
 
-**Windows:** double-click `instalar.bat`, then `iniciar.bat`.
+**Windows:** double-click `scripts\windows\instalar.bat`, then `scripts\windows\iniciar.bat`. (Running it as a Windows service is on the backlog.)
 
-**Linux and macOS:**
+**Linux and macOS:** one entry point, `scripts/friend-cine.sh`, plain POSIX `sh` (no bash needed):
 
-```bash
-./instalar.sh
-./iniciar.sh
+```sh
+scripts/friend-cine.sh instalar --servico   # Node, FFmpeg, dependencies, build, and a background service
+scripts/friend-cine.sh executar             # or run in the terminal instead (Ctrl+C stops)
 ```
 
-The scripts are plain POSIX `sh` (no bash needed). Tested package managers: `apt-get` (Debian, Ubuntu), `dnf` (Fedora), `pacman` (Arch), `apk` (Alpine) and Homebrew on macOS. On other distros, install Node.js 24+ and FFmpeg yourself and run the script again.
+Once installed as a service: `scripts/friend-cine.sh start | stop | restart | status`, and `scripts/friend-cine.sh update` pulls the new version from GitHub, rebuilds and restarts it. Every command accepts `--dry-run`.
 
-**Alpine Linux** needs version **3.23 or newer** (or edge): older releases ship Node.js 22, and the official Node.js builds on nodejs.org are glibc-only, so they do not run on Alpine's musl. `./instalar.sh` installs `nodejs npm ffmpeg openssl` with `apk add` (using `doas` or `sudo` if you are not root) and then runs `npm ci`. `better-sqlite3` ships prebuilt musl binaries for x64 and arm64; on any other CPU, run `apk add python3 make g++` before `./instalar.sh` so npm can compile it. NVIDIA hardware encoding (NVENC) does not work on Alpine; Intel and AMD need `intel-media-driver` or `mesa-va-gallium`, otherwise conversion uses the CPU.
+The service type follows what the machine uses (systemd on Debian, Ubuntu, Fedora, Rocky and Arch; OpenRC on Alpine; launchd on macOS), and distros, package managers and Alpine specifics are in [docs/instalacao.md](docs/instalacao.md).
 
 The terminal prints the addresses, for example `http://localhost:4000` and `http://192.168.0.10:4000`. People on the same network open the second one. For friends outside your network, expose the port the way you prefer (reverse proxy, VPN or tunnel); Friend Cine only listens on one port and never touches your firewall or router.
 

@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+# Modelo do OpenRC (Alpine, Gentoo...). Os @...@ são trocados por scripts/unix/servico.sh.
+name="Friend Cine"
+description="Servidor do Friend Cine"
+command="@NODE@"
+command_args="--env-file-if-exists=.env apps/api/dist/index.js"
+command_user="@USUARIO@"
+directory="@DIR@"
+command_background=true
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="/var/log/${RC_SVCNAME}.log"
+error_log="/var/log/${RC_SVCNAME}.log"
+
+depend() {
+	need net
+}

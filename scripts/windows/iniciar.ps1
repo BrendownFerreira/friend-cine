@@ -18,11 +18,11 @@ function Test-CodigoNovo([string[]]$Pastas, [datetime]$Desde) {
 
 try {
   Update-Path
-  if (-not (Test-Node)) { throw 'Node.js 24 ou mais novo não encontrado. Rode o instalar.bat primeiro.' }
-  if (-not (Test-FFmpeg)) { Write-Warning 'FFmpeg não encontrado: a conversão de vídeos não vai funcionar. Rode o instalar.bat.' }
+  if (-not (Test-Node)) { throw 'Node.js 24 ou mais novo não encontrado. Rode scripts\windows\instalar.bat primeiro.' }
+  if (-not (Test-FFmpeg)) { Write-Warning 'FFmpeg não encontrado: a conversão de vídeos não vai funcionar. Rode scripts\windows\instalar.bat.' }
   if (-not (Test-Path -LiteralPath 'node_modules')) {
-    if ($DryRun) { Write-Host '[simulação] dependências ausentes: o início real pediria o instalar.bat' }
-    else { throw 'Dependências não instaladas. Rode o instalar.bat primeiro.' }
+    if ($DryRun) { Write-Host '[simulação] dependências ausentes: o início real pediria scripts\windows\instalar.bat' }
+    else { throw 'Dependências não instaladas. Rode scripts\windows\instalar.bat primeiro.' }
   }
 
   $saidas = 'packages\shared\dist\index.js', 'apps\web\build\index.html', 'apps\api\dist\index.js'

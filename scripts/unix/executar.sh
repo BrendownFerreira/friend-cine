@@ -1,9 +1,10 @@
 #!/bin/sh
 # Inicia o Friend Cine no Linux (incluindo Alpine) e no macOS. Ctrl+C encerra.
-# POSIX sh: não precisa de bash. Uso: ./iniciar.sh [--dry-run]
+# POSIX sh: não precisa de bash. Uso: scripts/friend-cine.sh executar [--dry-run]
+# Para rodar em segundo plano, como serviço: scripts/friend-cine.sh instalar --servico
 set -eu
 
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/../.."
 # shellcheck source=scripts/unix/comum.sh
 . scripts/unix/comum.sh
 
@@ -17,13 +18,13 @@ done
 
 exigir_sistema
 carregar_path
-node_ok || erro "Node.js 24 ou mais novo não encontrado. Rode ./instalar.sh primeiro."
-ffmpeg_ok || aviso "FFmpeg não encontrado: a conversão de vídeos não vai funcionar. Rode ./instalar.sh"
+node_ok || erro "Node.js 24 ou mais novo não encontrado. Rode scripts/friend-cine.sh instalar primeiro."
+ffmpeg_ok || aviso "FFmpeg não encontrado: a conversão de vídeos não vai funcionar. Rode scripts/friend-cine.sh instalar"
 if [ ! -d node_modules ]; then
   if [ "$SIMULAR" = 1 ]; then
-    echo "[simulação] dependências ausentes: o início real pediria o ./instalar.sh"
+    echo "[simulação] dependências ausentes: o início real pediria o scripts/friend-cine.sh instalar"
   else
-    erro "Dependências não instaladas. Rode ./instalar.sh primeiro."
+    erro "Dependências não instaladas. Rode scripts/friend-cine.sh instalar primeiro."
   fi
 fi
 
@@ -42,7 +43,7 @@ if [ -d node_modules ] && [ -f apps/api/dist/index.js ] && [ -f package-lock.jso
     echo "[simulação] npm ci"
     echo "[simulação] npm run build"
   else
-    npm ci || erro "Falhou: atualizar dependências. Se o Friend Cine estava aberto, feche-o (a outra janela do iniciar.sh ou o npm start) e inicie de novo."
+    npm ci || erro "Falhou: atualizar dependências. Se o Friend Cine estava aberto, feche-o (a outra janela do executar, o serviço ou o npm start) e inicie de novo."
     npm run build
     touch "$selo"
   fi

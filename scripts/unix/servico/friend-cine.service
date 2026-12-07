@@ -1,0 +1,16 @@
+# Modelo do systemd (Debian, Ubuntu, Fedora, Rocky, Arch...). Os @...@ são trocados por scripts/unix/servico.sh.
+[Unit]
+Description=Friend Cine
+After=network.target
+
+[Service]
+Type=simple
+User=@USUARIO@
+WorkingDirectory=@DIR@
+ExecStart="@NODE@" --env-file-if-exists=.env apps/api/dist/index.js
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

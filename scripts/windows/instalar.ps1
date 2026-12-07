@@ -80,7 +80,7 @@ try {
 
   Write-Host ''
   if ($DryRun) { Write-Host 'Simulação concluída.' -ForegroundColor Green }
-  else { Write-Host 'Pronto! Agora use o iniciar.bat.' -ForegroundColor Green }
+  else { Write-Host 'Pronto! Agora use o scripts\windows\iniciar.bat.' -ForegroundColor Green }
 }
 catch {
   Write-Host ''

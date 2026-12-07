@@ -1,48 +1,21 @@
 #!/bin/sh
 # Instala o Friend Cine no Linux (incluindo Alpine) e no macOS. Pode ser rodado de novo sem problema.
-# POSIX sh: não precisa de bash. Uso: ./instalar.sh [--dry-run]
+# POSIX sh: não precisa de bash. Uso: scripts/friend-cine.sh instalar [--servico] [--dry-run]
 set -eu
 
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/../.."
 # shellcheck source=scripts/unix/comum.sh
 . scripts/unix/comum.sh
 
 SIMULAR=0
+SERVICO=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) SIMULAR=1 ;;
-    *) erro "Opção desconhecida: $arg (use --dry-run)" ;;
+    --servico) SERVICO=1 ;;
+    *) erro "Opção desconhecida: $arg (use --servico ou --dry-run)" ;;
   esac
 done
-
-rodar() {
-  if [ "$SIMULAR" = 1 ]; then
-    echo "[simulação] $*"
-  else
-    "$@"
-  fi
-}
-
-confirmar() {
-  if [ "$SIMULAR" = 1 ]; then return 0; fi
-  printf '%s [s/N] ' "$1"
-  resposta=''
-  read -r resposta || true
-  case "$resposta" in [sS] | [sS][iI][mM]) return 0 ;; *) return 1 ;; esac
-}
-
-# Sem ser root usa sudo ou, onde não há sudo (Alpine), doas
-como_root() {
-  if [ "$(id -u)" = 0 ]; then
-    rodar "$@"
-  elif tem sudo || { [ "$SIMULAR" = 1 ] && ! tem doas; }; then
-    rodar sudo "$@"
-  elif tem doas; then
-    rodar doas "$@"
-  else
-    erro "Preciso de administrador para instalar pacotes e não achei sudo nem doas. Rode como root ou instale: $*"
-  fi
-}
 
 # Alpine usa musl: o Node oficial (nodejs.org) é para glibc e não roda lá, então o Node vem do apk
 node_do_apk() { [ "$SISTEMA" = Linux ] && [ "$(gerenciador)" = apk ]; }
@@ -233,9 +206,19 @@ if [ "$SIMULAR" = 0 ]; then touch node_modules/.fcine-montado; fi
 
 relatar_ffmpeg
 
+if [ "$SERVICO" = 1 ]; then
+  echo
+  echo "=== Serviço ==="
+  # shellcheck source=scripts/unix/servico.sh
+  . scripts/unix/servico.sh
+  instalar_servico
+fi
+
 echo
 if [ "$SIMULAR" = 1 ]; then
   echo "Simulação concluída."
+elif [ "$SERVICO" = 1 ]; then
+  echo "Pronto! O Friend Cine roda como serviço: scripts/friend-cine.sh start | stop | restart | status | update"
 else
-  echo "Pronto! Agora use ./iniciar.sh"
+  echo "Pronto! Agora use scripts/friend-cine.sh executar (ou, para rodar como serviço, scripts/friend-cine.sh instalar --servico)"
 fi
