@@ -88,6 +88,14 @@ primeiro item é forjável, e o `CF-Connecting-IP` o Cloudflare sobrescreve. Cli
 o cabeçalho; aceito (a rede local é de confiança, e só afeta a conta de erros). Atrás de outro proxy sem esse
 cabeçalho, todos contam como um endereço: dito no README.
 
+**Emenda (2026-12-07, na execução da Tarefa 1, commit 56ed332).** A revisão mostrou que um nginx/Caddy local
+conecta pelo loopback e repassa o `CF-Connecting-IP` forjado pelo visitante, e o limite nunca dispararia. A
+decisão acima passou a valer só com `TRUST_CF_CONNECTING_IP=true` no `.env` (padrão `false`; no `.env.example`
+e no README): `clientAddress(peer, headers, trustCf)`. O valor também precisa passar por `net.isIP`, e a chave da
+conta de erros junta IPv6 pelo prefixo /64 (IPv4 mapeado vira IPv4), para a troca de endereço dentro de um /64
+não renovar as tentativas. Os blocos de teste da Tarefa 1 abaixo mostram a assinatura antiga; os testes do
+repositório são a versão em vigor.
+
 ---
 
 ### Tarefa 1: Contrato e API
