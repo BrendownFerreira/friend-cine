@@ -1,7 +1,10 @@
 <script lang="ts">
-  import type { Collection } from '@friend-cine/shared';
+  import { CollectionKind, TITLE_NAME_MAX, type Collection } from '@friend-cine/shared';
+  import { goto } from '$app/navigation';
   import { onMount, tick } from 'svelte';
   import { ApiClientError, apiCall } from '../../lib/api';
+  import KindPicker from '../../lib/colecao/KindPicker.svelte';
+  import { KIND_LABELS } from '../../lib/colecao/items';
   import Button from '../../lib/ui/Button.svelte';
   import EmptyState from '../../lib/ui/EmptyState.svelte';
   import ErrorState from '../../lib/ui/ErrorState.svelte';
@@ -11,6 +14,7 @@
   let loading = $state(true);
   let loadError = $state('');
   let name = $state('');
+  let kind = $state<CollectionKind>('franchise');
   let creating = $state(false);
   let createError = $state('');
   let filling = $state(false);
@@ -18,10 +22,12 @@
 
   const message = (e: unknown) => (e instanceof ApiClientError ? e.message : 'Algo deu errado.');
   const count = (n: number) => `${n} ${n === 1 ? 'título' : 'títulos'}`;
+  // só as raízes: as coleções de dentro aparecem na página da coleção que as contém
+  const groups = $derived(CollectionKind.options.map((k) => ({ kind: k, items: items.filter((c) => c.kind === k) })).filter((g) => g.items.length));
 
   async function load() {
     try {
-      items = (await apiCall('listCollections', { query: { pageSize: 200 } })).items;
+      items = (await apiCall('listCollections', { query: { pageSize: 200, root: '1' } })).items;
       loadError = '';
     } catch (e) {
       loadError = message(e);
@@ -31,20 +37,20 @@
   }
   onMount(load);
 
+  // a coleção nasce vazia: o próximo passo é pôr títulos nela, na página dela
   async function create(e: SubmitEvent) {
     e.preventDefault();
     if (creating || !name.trim()) return;
     creating = true;
     createError = '';
     try {
-      const c = await apiCall('createCollection', { body: { names: { 'pt-BR': name.trim() } } });
-      name = '';
-      notice = `Coleção "${c.name}" criada.`;
-      await load();
+      const c = await apiCall('createCollection', { body: { names: { 'pt-BR': name.trim() }, kind } });
+      await goto(`/colecao/${c.id}`);
     } catch (err) {
       createError = message(err);
-    } finally {
       creating = false;
+      await tick();
+      document.getElementById('nova')?.focus({ preventScroll: true }); // o Criar ficou desabilitado durante o pedido
     }
   }
 
@@ -70,16 +76,19 @@
 
 <div class="page-top page-x wrap">
   <h1>Coleções</h1>
-  <p class="lede">Agrupe títulos que andam juntos, como sagas e trilogias, e escolha a ordem em que aparecem.</p>
+  <p class="lede">Organize universos, franquias e sagas. Uma coleção junta títulos e também outras coleções, na ordem que você escolher.</p>
 
   <div class="tools">
     <form class="new" onsubmit={create}>
-      <label for="nova">Nova coleção</label>
-      <div class="row">
-        <input id="nova" bind:value={name} maxlength="200" autocomplete="off" aria-describedby={createError ? 'nova-erro' : undefined} aria-invalid={createError ? 'true' : undefined} />
-        <Button type="submit" variant="primary" loading={creating} disabled={!name.trim()}>Criar</Button>
+      <div class="field">
+        <label for="nova">Nova coleção</label>
+        <div class="row">
+          <input id="nova" bind:value={name} maxlength={TITLE_NAME_MAX} autocomplete="off" placeholder="Ex.: Marvel" aria-describedby={createError ? 'nova-erro' : undefined} aria-invalid={createError ? 'true' : undefined} />
+          <Button type="submit" variant="primary" loading={creating} disabled={!name.trim()}>Criar</Button>
+        </div>
+        {#if createError}<p id="nova-erro" class="alert" role="alert">{createError}</p>{/if}
       </div>
-      {#if createError}<p id="nova-erro" class="alert" role="alert">{createError}</p>{/if}
+      <KindPicker id="nova-tipo" label="Tipo" value={kind} disabled={creating} onchange={(k) => (kind = k)} />
     </form>
     <Button id="buscar-tmdb" icon="refresh" onclick={fill} disabled={filling}>{filling ? 'Buscando…' : 'Buscar coleções no TMDB'}</Button>
   </div>
@@ -95,19 +104,24 @@
     <EmptyState icon="grid" title="Nenhuma coleção ainda." text="Crie uma acima ou busque no TMDB as coleções dos títulos do catálogo." />
   {:else}
     {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
-    <ul class="grid">
-      {#each items as c (c.id)}
-        <li>
-          <a class="card" href={`/colecao/${c.id}`}>
-            <span class="poster">
-              {#if c.posterUrl}<img src={c.posterUrl} alt="" loading="lazy" draggable="false" />{:else}<span class="fallback" aria-hidden="true">{c.name}</span>{/if}
-            </span>
-            <span class="name">{c.name}</span>
-            <span class="count">{count(c.count)}</span>
-          </a>
-        </li>
-      {/each}
-    </ul>
+    {#each groups as g (g.kind)}
+      <section class="group" aria-labelledby="grupo-{g.kind}">
+        <h2 id="grupo-{g.kind}">{KIND_LABELS[g.kind].many}</h2>
+        <ul class="grid">
+          {#each g.items as c (c.id)}
+            <li>
+              <a class="card" href={`/colecao/${c.id}`}>
+                <span class="poster">
+                  {#if c.posterUrl}<img src={c.posterUrl} alt="" loading="lazy" draggable="false" />{:else}<span class="fallback" aria-hidden="true">{c.name}</span>{/if}
+                </span>
+                <span class="name">{c.name}</span>
+                <span class="count">{count(c.count)}</span>
+              </a>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/each}
   {/if}
 </div>
 
@@ -116,6 +130,7 @@
     padding-bottom: 96px;
   }
   .lede {
+    max-width: 62ch;
     margin: 8px 0 28px;
     color: var(--muted);
   }
@@ -127,8 +142,10 @@
     gap: 16px 32px;
   }
   .new {
+    display: grid;
+    gap: 14px;
     flex: 1 1 320px;
-    max-width: 480px;
+    max-width: 560px;
   }
   .new label {
     display: block;
@@ -152,6 +169,9 @@
     color: var(--text);
     font: inherit;
   }
+  input::placeholder {
+    color: var(--muted);
+  }
   input[aria-invalid='true'] {
     border-color: var(--bad);
   }
@@ -163,6 +183,14 @@
     min-height: 1.5em;
     margin: 12px 0 20px;
     color: var(--muted);
+  }
+  .group + .group {
+    margin-top: 48px;
+  }
+  h2 {
+    margin-bottom: 14px;
+    font-size: var(--text-lg);
+    letter-spacing: -0.015em;
   }
   .grid {
     display: grid;
