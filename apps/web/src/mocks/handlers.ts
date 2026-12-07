@@ -71,6 +71,7 @@ function createTitle(body: any) {
 
 function removePlayable(id: number, deleteOriginals: boolean, name: string) {
   removeWhere(fixtures.playables, (p) => p.playable.id === id);
+  for (const r of fixtures.rooms) if (r.playableId === id) mockRoomPasswords.delete(r.id);
   fixtures.rooms = fixtures.rooms.filter((r) => r.playableId !== id);
   const ep = fixtures.episodes.find((e) => e.playableId === id);
   if (ep) Object.assign(ep, { playableId: null, state: null, previewUrl: null });

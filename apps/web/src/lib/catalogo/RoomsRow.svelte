@@ -33,7 +33,7 @@
               {/if}
             </span>
             <span class="info">
-              <span class="room-name">{r.name}</span>
+              <span class="room-name">{#if r.hasPassword}<Icon name="lock" size={16} />{/if}{r.name}{#if r.hasPassword}<span class="visually-hidden">, com senha</span>{/if}</span>
               <span class="what" title={r.titleName}>{r.titleName}{#if r.episodeLabel}, {r.episodeLabel}{/if}</span>
               <span class="who"><span class="live" aria-hidden="true"></span>{people(r.memberCount)}</span>
             </span>
@@ -160,6 +160,12 @@
     font-weight: 700;
     letter-spacing: -0.015em;
     line-height: 1.25;
+  }
+  /* o cadeado vem antes do nome para não sumir na reticência de um nome longo */
+  .room-name :global(svg) {
+    margin-right: 6px;
+    vertical-align: -2px;
+    color: var(--muted);
   }
   .what {
     color: var(--muted);

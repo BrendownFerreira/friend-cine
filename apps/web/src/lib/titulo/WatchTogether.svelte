@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { saveOwnerKey } from '../sala/owner';
+  import { RoomPassword } from '@friend-cine/shared';
+  import { saveOwnerKey, savePassword } from '../sala/owner';
   import { goto } from '$app/navigation';
   import { tick } from 'svelte';
   import { ApiClientError, apiCall } from '../api';
@@ -13,6 +14,8 @@
   let dialog: HTMLDialogElement | undefined = $state();
   let name = $state('');
   let error = $state('');
+  let password = $state('');
+  let passError = $state('');
   let busy = $state(false);
 
   $effect(() => {
@@ -20,6 +23,8 @@
     if (target && !dialog.open) {
       name = `Sala de ${$nickname}`.slice(0, 60);
       error = '';
+      password = '';
+      passError = '';
       busy = false;
       dialog.showModal();
     } else if (!target && dialog.open) dialog.close();
@@ -45,14 +50,17 @@
     if (!target || busy) return;
     const trimmed = name.trim();
     if (!trimmed) return void (error = 'Dê um nome à sala.');
+    if (password && !RoomPassword.safeParse(password).success) return void (passError = 'A senha tem só números, de 1 a 6.');
+    passError = '';
     busy = true;
     error = '';
     const mine = ++run;
     let id: string;
     try {
-      const created = await apiCall('createRoom', { body: { playableId: target.playableId, name: trimmed } });
+      const created = await apiCall('createRoom', { body: { playableId: target.playableId, name: trimmed, ...(password && { password }) } });
       id = created.id;
       saveOwnerKey(id, created.ownerKey); // quem cria é o dono: a chave fica neste navegador
+      if (password) savePassword(id, password, 'browser'); // para a janela de compartilhar mandar o link com a senha
     } catch (err) {
       error = err instanceof ApiClientError ? err.message : 'Não foi possível criar a sala.';
       busy = false;
@@ -74,6 +82,10 @@
     <!-- svelte-ignore a11y_autofocus -->
     <input id="wt-name" bind:value={name} maxlength="60" autocomplete="off" autofocus aria-invalid={error ? 'true' : undefined} aria-describedby={error ? 'wt-error' : undefined} />
     {#if error}<p id="wt-error" class="error" role="alert">{error}</p>{/if}
+    <label for="wt-pass">Senha (opcional)</label>
+    <input id="wt-pass" bind:value={password} inputmode="numeric" maxlength="6" autocomplete="off" aria-invalid={passError ? 'true' : undefined} aria-describedby={passError ? 'wt-pass-hint wt-pass-error' : 'wt-pass-hint'} />
+    <p id="wt-pass-hint" class="hint">Só números, até 6. Vazia, a sala fica aberta.</p>
+    {#if passError}<p id="wt-pass-error" class="error" role="alert">{passError}</p>{/if}
     <div class="actions">
       <Button type="button" variant="ghost" onclick={close}>Cancelar</Button>
       <Button type="submit" variant="primary" icon="play" loading={busy}>Criar sala</Button>
@@ -123,6 +135,13 @@
   }
   input[aria-invalid='true'] {
     border-color: var(--bad);
+  }
+  label:not(:first-of-type) {
+    margin-top: 8px;
+  }
+  .hint {
+    color: var(--muted);
+    font-size: var(--text-sm);
   }
   .error {
     color: var(--bad);

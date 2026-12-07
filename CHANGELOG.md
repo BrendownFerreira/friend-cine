@@ -6,6 +6,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ### Adicionado
 
+- Sala com senha opcional (só números, até 6): a senha é conferida ao entrar, com limite de 5 erros por endereço e 5 minutos de espera; o dono entra sem digitar; a janela "Compartilhar" manda o link com ou sem a senha (no fragmento `#senha=`, que não chega ao servidor); salas com senha aparecem com cadeado.
 - Os scripts do Linux e do macOS saíram da raiz e ficam em `scripts/`: o ponto de entrada é `scripts/friend-cine.sh` (`instalar [--servico]`, `executar`, `start`, `stop`, `restart`, `status`, `update`, `remover-servico`), em POSIX `sh` (sem bash). `instalar --servico` registra o serviço pelo sistema da máquina (systemd, OpenRC no Alpine ou launchd no macOS), com modelos em `scripts/unix/servico/`, rodando como o usuário que chamou, na pasta do projeto. `update` faz `git pull --ff-only`, `npm ci`, a montagem e reinicia o serviço.
 - Alpine Linux (3.23+): instala `nodejs npm ffmpeg openssl` com `apk add`, usando `doas` quando não há `sudo`. `scripts/testar-instaladores.sh` simula Alpine, o serviço e o `update`, e confere a sintaxe também no ash do busybox.
 

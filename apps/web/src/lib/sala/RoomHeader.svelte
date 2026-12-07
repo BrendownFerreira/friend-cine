@@ -1,7 +1,11 @@
 <script lang="ts">
   import Button from '../ui/Button.svelte';
+  import ShareDialog from './ShareDialog.svelte';
 
   type Props = {
+    roomId: string;
+    /** senha guardada neste navegador: a janela de compartilhar oferece mandá-la no link */
+    password?: string;
     name: string;
     subtitle: string;
     sync?: 'ok' | 'adjusting' | null;
@@ -17,20 +21,9 @@
     onleave: () => void;
     onclose: () => void;
   };
-  let { name, subtitle, sync = null, owner = false, controlsOpen = true, locked = false, canClose = true, oncontrols, onleave, onclose }: Props = $props();
+  let { roomId, password, name, subtitle, sync = null, owner = false, controlsOpen = true, locked = false, canClose = true, oncontrols, onleave, onclose }: Props = $props();
 
-  let copied = $state('');
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(location.href);
-      copied = 'Link copiado';
-    } catch {
-      copied = 'Não foi possível copiar o link';
-    }
-    clearTimeout(timer);
-    timer = setTimeout(() => (copied = ''), 2500);
-  }
+  let sharing = $state(false);
 </script>
 
 <header class="room-head">
@@ -48,11 +41,11 @@
     {:else if locked}
       <span class="lock">Só o dono controla o vídeo</span>
     {/if}
-    <Button onclick={copy}>Copiar link</Button>
+    <Button onclick={() => (sharing = true)}>Compartilhar</Button>
     <Button variant="ghost" onclick={onleave}>Sair</Button>
     {#if canClose}<Button variant="ghost" onclick={onclose}>Encerrar sala</Button>{/if}
   </div>
-  <p class="toast" role="status">{copied}</p>
+  <ShareDialog open={sharing} {roomId} {name} {password} onclose={() => (sharing = false)} />
 </header>
 
 <style>
@@ -157,21 +150,5 @@
     border-radius: 16px;
     color: var(--muted);
     font-size: var(--text-sm);
-  }
-  .toast {
-    position: absolute;
-    right: 0;
-    top: 100%;
-    z-index: 2;
-    margin: 0;
-    padding: 6px 12px;
-    border-radius: var(--radius);
-    background: var(--raised);
-    border: 1px solid var(--line);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
-    font-size: var(--text-sm);
-  }
-  .toast:empty {
-    display: none;
   }
 </style>

@@ -112,7 +112,9 @@ describe('handlers simulados', () => {
   });
 
   it('apagar o vídeo 1 tira o playable do detalhe do título', async () => {
+    const locked = await ok('createRoom', { body: { name: 'Some junto', playableId: 1, password: '9' } });
     await ok('deletePlayable', { params: { id: 1 }, query: { deleteOriginals: false } });
+    expect(mockRoomPasswords.has(locked.id as string)).toBe(false); // a senha sai junto com a sala
     expect((await call('getPlayable', { params: { id: 1 } })).status).toBe(404);
     const t = (await ok('getTitle', { params: { id: 1 } })) as never as { playables: { id: number }[] };
     expect(t.playables.find((p) => p.id === 1)).toBeUndefined();
