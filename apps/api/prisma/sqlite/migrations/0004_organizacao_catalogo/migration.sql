@@ -274,16 +274,20 @@ INSERT INTO tag_names (tag_id, lang, name, name_fold)
     SELECT t.id, CASE WHEN EXISTS (SELECT 1 FROM tmdb_keyword_names k WHERE k.name = t.name) THEN 'en' ELSE 'pt-BR' END, t.name, t.name_fold FROM tags t;
 INSERT INTO tag_tmdb_keywords (tmdb_keyword_id, tag_id)
     SELECT k.tmdb_keyword_id, t.id FROM tmdb_keyword_names k JOIN tags t ON t.name = k.name;
+-- grafia diferente: o tags.ts antigo achava a tag pelo dobrado, então a palavra-chave é da tag de mesmo name_fold
+-- (shortcut: LOWER não tira acento; palavra-chave acentuada cuja tag só casa pelo fold() vira tag nova)
+INSERT INTO tag_tmdb_keywords (tmdb_keyword_id, tag_id)
+    SELECT k.tmdb_keyword_id, t.id FROM tmdb_keyword_names k JOIN tags t ON t.name_fold = LOWER(k.name)
+    WHERE k.tmdb_keyword_id NOT IN (SELECT tmdb_keyword_id FROM tag_tmdb_keywords);
 DROP INDEX "tags_name_fold_key";
 ALTER TABLE "tags" DROP COLUMN "name";
 ALTER TABLE "tags" DROP COLUMN "name_fold";
--- palavra-chave sem tag vira tag (sem título) com o nome en, uma por LOWER(name), salvo se já houver nome en com esse dobrado
+-- palavra-chave sem tag vira tag (sem título) com o nome en, uma por LOWER(name)
 CREATE TABLE "_tag_nova" ("name" TEXT NOT NULL, "tag_id" INTEGER NOT NULL);
 INSERT INTO _tag_nova (name, tag_id)
     SELECT k.name, (SELECT COALESCE(MAX(id), 0) FROM tags) + DENSE_RANK() OVER (ORDER BY LOWER(k.name))
     FROM tmdb_keyword_names k
-    WHERE k.tmdb_keyword_id NOT IN (SELECT tmdb_keyword_id FROM tag_tmdb_keywords)
-      AND LOWER(k.name) NOT IN (SELECT name_fold FROM tag_names WHERE lang = 'en');
+    WHERE k.tmdb_keyword_id NOT IN (SELECT tmdb_keyword_id FROM tag_tmdb_keywords);
 INSERT INTO tags (id, created_at) SELECT DISTINCT tag_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM _tag_nova;
 INSERT INTO tag_names (tag_id, lang, name, name_fold) SELECT tag_id, 'en', MIN(name), LOWER(MIN(name)) FROM _tag_nova GROUP BY tag_id;
 INSERT INTO tag_tmdb_keywords (tmdb_keyword_id, tag_id)

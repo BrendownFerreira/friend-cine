@@ -136,6 +136,20 @@ describe(`migração 0004 (${MYSQL ? 'MySQL' : 'SQLite'})`, () => {
     expect(await banco.all(sobra)).toEqual([]);
   });
 
+  it('palavra-chave fica com a tag de mesmo dobrado, mesmo se a grafia difere', async () => {
+    // o tags.ts antigo achava a tag pelo dobrado: "dystopia" aceita caiu na tag digitada "Dystopia"
+    for (const l of [
+      `INSERT INTO titles (id, kind, name, name_fold, created_at, updated_at) VALUES (1, 'movie', 'T1', 't1', ${D}, ${D})`,
+      `INSERT INTO tags (id, name, name_fold, created_at) VALUES (1, 'Dystopia', 'dystopia', ${D})`,
+      'INSERT INTO title_tags (title_id, tag_id) VALUES (1, 1)',
+      "INSERT INTO tmdb_keyword_names (tmdb_keyword_id, name) VALUES (10, 'dystopia')",
+    ])
+      await banco.exec(l);
+    await banco.exec(sql('0004_organizacao_catalogo'));
+    expect(await banco.all('SELECT tmdb_keyword_id AS k, tag_id AS t FROM tag_tmdb_keywords')).toEqual([{ k: 10, t: 1 }]);
+    expect(await banco.all('SELECT tag_id AS t, lang, name FROM tag_names')).toEqual([{ t: 1, lang: 'pt-BR', name: 'Dystopia' }]);
+  });
+
   it('documentário antigo vira categoria', async () => {
     await gravarHoje([['Drama'], ['Documentário', 'Kids', 'TV Movie']]);
     await banco.exec(sql('0004_organizacao_catalogo'));
