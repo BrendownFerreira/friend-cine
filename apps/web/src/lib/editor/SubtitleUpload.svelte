@@ -41,6 +41,8 @@
     fileError = '';
     error = '';
     if (!f) return;
+    // recusa cedo sem ler (um vídeo escolhido por engano): o texto em UTF-8 nunca é menor que o arquivo sem o BOM de 3 bytes
+    if (f.size > SUBTITLE_MAX_BYTES + 3) return void (fileError = 'A legenda passa de 2 MB.');
     const text = decodeSubtitle(new Uint8Array(await f.arrayBuffer()));
     if (file !== f) return; // outra escolha chegou antes
     // mesma régua da API: bytes do texto em UTF-8
