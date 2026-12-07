@@ -180,7 +180,7 @@ model AudioTrack {
 model SubtitleTrack {
   id          Int      @id @default(autoincrement())
   sourceId    Int      @map("source_id")
-  streamIndex Int      @map("stream_index")
+  streamIndex Int?     @map("stream_index")
   language    String
   label       String?  @db.Text
   format      String?

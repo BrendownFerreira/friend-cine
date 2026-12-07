@@ -523,6 +523,7 @@ export class MediaService {
     return this.trackHandler('subtitle', async (job, ctx) => {
       const t = await this.db.subtitleTrack.findUnique({ where: { id: job.target_id! } });
       if (!t) throw new Error('A legenda foi removida');
+      if (t.streamIndex === null) throw new Error('A legenda enviada não passa pela extração');
       const src = await this.source(t.sourceId);
       const dir = `${src.playableId}/${src.id}/subs`;
       mkdirSync(this.abs(dir), { recursive: true });
