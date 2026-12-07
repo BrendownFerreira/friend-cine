@@ -201,6 +201,25 @@ describe('coleções aninhadas', () => {
     expect(res.json().names).toEqual({ 'pt-BR': 'Alien (TMDB 2)' });
   });
 
+  it('contagem soma os títulos das descendentes sem repetir', async () => {
+    const c = await makeApp();
+    const universo = await post(c, 'Universo', { kind: 'universe' });
+    const franquia = await post(c, 'Franquia', { kind: 'franchise' });
+    const t1 = await seedMovie(c.db, { name: 'Um' });
+    const t2 = await seedMovie(c.db, { name: 'Dois' });
+    await setItems(c, franquia.id, [{ titleId: t1.titleId }, { titleId: t2.titleId }]);
+    await setItems(c, universo.id, [{ collectionId: franquia.id }]);
+    expect((await get(c, `${C}/${universo.id}`)).count).toBe(2);
+    expect((await get(c, `${C}?root=1`)).items).toMatchObject([{ id: universo.id, count: 2 }]);
+    // título em duas filhas conta uma vez
+    const outra = await post(c, 'Outra', { kind: 'franchise' });
+    await setItems(c, outra.id, [{ titleId: t1.titleId }]);
+    await setItems(c, universo.id, [{ collectionId: franquia.id }, { collectionId: outra.id }]);
+    expect((await get(c, `${C}/${universo.id}`)).count).toBe(2);
+    expect((await get(c, `${C}/${universo.id}`)).items).toMatchObject([{ collection: { count: 2 } }, { collection: { count: 1 } }]);
+    expect((await get(c, C)).items.map((i: { name: string; count: number }) => [i.name, i.count])).toEqual([['Franquia', 2], ['Outra', 1], ['Universo', 2]]);
+  });
+
   it('ciclo gravado à mão no banco não trava os percursos', async () => {
     const c = await makeApp();
     const a = await post(c, 'A');

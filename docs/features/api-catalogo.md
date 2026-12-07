@@ -49,7 +49,7 @@ await app.register(catalogPlugin, {
 | `GET/POST /api/v1/categories`, `PATCH/DELETE /api/v1/categories/:id` | corpo `{ names, position? }`; apagar tira a categoria dos títulos e solta os gêneros presos a ela; a lista é renumerada |
 | `GET/POST /api/v1/genres`, `PATCH/DELETE /api/v1/genres/:id` | `GET` devolve a árvore achatada (`parentId`, `categoryId`, `tmdbGenreId`, `count`), filtro `q`; corpo `{ names, parentId?, categoryId? }`; pôr o gênero dentro dele mesmo ou de um descendente → 409; apagar solta os filhos para a raiz e tira o gênero dos títulos |
 | `GET /api/v1/tags`, `PATCH/DELETE /api/v1/tags/:id` | filtro `q`; cada tag traz `names`, `tmdbKeywordIds` (várias palavras-chave do TMDB) e `count`; `PATCH { names }` substitui todos os nomes; apagar tira a tag dos títulos. Não há `POST`: a tag nasce ao salvar um título |
-| `GET /api/v1/collections` | filtros `q` (nome em qualquer idioma), `kind`, `root=1` (só as que não estão dentro de nenhuma), paginação |
+| `GET /api/v1/collections` | filtros `q` (nome em qualquer idioma), `kind`, `root=1` (só as que não estão dentro de nenhuma), paginação; `count` é o número de títulos da coleção e de todas as descendentes, sem repetir (o mesmo na lista, no detalhe e nas filhas do detalhe) |
 | `POST /api/v1/collections`, `PATCH/DELETE /api/v1/collections/:id`, `GET /api/v1/collections/:id` | ver "Coleções aninhadas" |
 | `POST /api/v1/collections/tmdb-fill` | percorre os filmes com `tmdbId`, cria as coleções do TMDB e põe os títulos nelas (respeita as recusas); devolve `added` e as coleções tocadas |
 

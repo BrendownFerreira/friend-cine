@@ -32,8 +32,6 @@ const nameRows = (names: Record<string, string>) => Object.entries(names).map(([
 const byName = async (tx: Tx, name: string) =>
   (await tx.collectionName.findUnique({ where: { lang_nameFold: { lang: 'pt-BR', nameFold: fold(name) } }, select: { collection: true } }))?.collection ?? null;
 const WITH_NAMES = { names: NAMES } as const;
-/** Quantos títulos a coleção tem direto (as coleções filhas não contam). */
-const TITLE_COUNT = { _count: { select: { items: { where: { titleId: { not: null } } } } } } as const;
 
 /** Renumera de 0 a n-1 pela ordem atual (posição, depois id). */
 async function renumber(tx: Tx, collectionId: number): Promise<void> {
@@ -63,6 +61,22 @@ export async function selfAndDescendants(tx: Tx, collectionId: number): Promise<
 /** Verdadeiro se pôr `childId` dentro de `parentId` fecha um ciclo (inclui parentId === childId). */
 export async function wouldCycle(tx: Tx, parentId: number, childId: number): Promise<boolean> {
   return (await selfAndDescendants(tx, childId)).has(parentId);
+}
+
+/**
+ * Quantos títulos cada coleção tem, contando os das descendentes sem repetir (a regra de titleIdsDeep).
+ * Lê as ligações e os itens de título uma vez e conta em memória.
+ */
+async function deepTitleCounts(tx: Tx, ids: number[]): Promise<Map<number, number>> {
+  const links = await childLinks(tx);
+  const deep = new Map(ids.map((id) => [id, descendantsIn(links, id)]));
+  const rows = await tx.collectionItem.findMany({
+    where: { collectionId: { in: [...new Set([...deep.values()].flatMap((s) => [...s]))] }, titleId: { not: null } },
+    select: { collectionId: true, titleId: true },
+  });
+  const titlesOf = new Map<number, number[]>();
+  for (const r of rows) titlesOf.set(r.collectionId, [...(titlesOf.get(r.collectionId) ?? []), r.titleId!]);
+  return new Map([...deep].map(([id, cols]) => [id, new Set([...cols].flatMap((c) => titlesOf.get(c) ?? [])).size]));
 }
 
 /** Ids dos títulos da coleção e de todas as descendentes, sem repetir. */
@@ -293,13 +307,13 @@ export function collectionRoutes(app: FastifyInstance, opts: { tmdb: TmdbClient;
   const typed = app.withTypeProvider<ZodTypeProvider>();
 
   const mustCollection = async (tx: Tx, id: number) => {
-    const row = await tx.collection.findUnique({ where: { id }, include: { ...WITH_NAMES, ...TITLE_COUNT } });
+    const row = await tx.collection.findUnique({ where: { id }, include: WITH_NAMES });
     if (!row) throw new AppError('NOT_FOUND', 'Coleção não encontrada', 404);
     return row;
   };
   const out = async (tx: Tx, id: number) => {
-    const { _count, ...row } = await mustCollection(tx, id);
-    return toCollection(row, _count.items);
+    const row = await mustCollection(tx, id);
+    return toCollection(row, (await deepTitleCounts(tx, [id])).get(id)!);
   };
 
   typed.get(routes.listCollections.path, {
@@ -315,8 +329,9 @@ export function collectionRoutes(app: FastifyInstance, opts: { tmdb: TmdbClient;
       where.id = { in: found.map((r) => Number(r.id)) };
     }
     // shortcut: o nome de exibição sai de outra tabela, então ordena e pagina em memória; vale enquanto coleções forem milhares
-    const rows = await db.collection.findMany({ where, include: { ...WITH_NAMES, ...TITLE_COUNT } });
-    const all = rows.map(({ _count, ...r }) => toCollection(r, _count.items))
+    const rows = await db.collection.findMany({ where, include: WITH_NAMES });
+    const counts = await deepTitleCounts(db, rows.map((r) => r.id));
+    const all = rows.map((r) => toCollection(r, counts.get(r.id)!))
       .sort((a, b) => fold(a.name).localeCompare(fold(b.name)) || a.id - b.id);
     return { items: all.slice((page - 1) * pageSize, page * pageSize), total: all.length };
   });
@@ -366,22 +381,22 @@ export function collectionRoutes(app: FastifyInstance, opts: { tmdb: TmdbClient;
   typed.get(routes.getCollection.path, {
     schema: { params: routes.getCollection.params, response: { 200: routes.getCollection.response } },
   }, async (req) => {
-    const { _count, ...row } = await mustCollection(db, req.params.id);
+    const row = await mustCollection(db, req.params.id);
     const [items, parents] = await Promise.all([
       db.collectionItem.findMany({
         where: { collectionId: row.id }, orderBy: [{ position: 'asc' }, { id: 'asc' }],
-        select: { role: true, position: true, title: { include: TITLE_INCLUDE }, childCollection: { include: { ...WITH_NAMES, ...TITLE_COUNT } } },
+        select: { role: true, position: true, title: { include: TITLE_INCLUDE }, childCollection: { include: WITH_NAMES } },
       }),
       db.collectionItem.findMany({ where: { childCollectionId: row.id }, orderBy: { collectionId: 'asc' }, select: { collection: { select: { id: true, names: NAMES } } } }),
     ]);
+    const counts = await deepTitleCounts(db, [row.id, ...items.flatMap((i) => (i.childCollection ? [i.childCollection.id] : []))]);
     const detail: CollectionDetail = {
-      ...toCollection(row, _count.items),
+      ...toCollection(row, counts.get(row.id)!),
       parents: parents.map(({ collection: c }) => ({ id: c.id, name: pickName(c.names) })),
       items: await Promise.all(items.map(async (i): Promise<CollectionDetail['items'][number]> => {
         const base = { role: i.role as CollectionRole, position: i.position };
         if (i.title) return { type: 'title', ...base, title: await toListItem(db, i.title) };
-        const { _count: n, ...child } = i.childCollection!;
-        return { type: 'collection', ...base, collection: toCollection(child, n.items) };
+        return { type: 'collection', ...base, collection: toCollection(i.childCollection!, counts.get(i.childCollection!.id)!) };
       })),
     };
     return detail;
