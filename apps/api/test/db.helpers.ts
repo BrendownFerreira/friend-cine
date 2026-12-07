@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inject } from 'vitest';
 import { loadConfig, type Config } from '../src/config.js';
+import { TABELAS_EM_ORDEM } from '../src/db/clonar.js';
 import { createDb, type Db } from '../src/db/index.js';
 
 declare module 'vitest' {
@@ -38,7 +39,7 @@ export function configTeste(dbFile?: string): Config {
 }
 
 // filhos antes dos pais; sources antes de versions não importa, o gatilho só desliga versões
-const TABELAS = ['title_tags', 'collection_items', 'collection_refusals', 'title_genres', 'audio_tracks', 'subtitle_tracks', 'versions', 'jobs', 'sources', 'playables', 'episodes', 'seasons', 'tags', 'collections', 'tmdb_keyword_names', 'titles', 'activity', 'incoming_files'];
+const TABELAS = TABELAS_EM_ORDEM;
 
 /** Banco novo e migrado para um teste, com a config que o abre. */
 export async function novoBancoTeste(): Promise<{ db: Db; config: Config }> {

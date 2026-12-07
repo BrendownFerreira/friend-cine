@@ -20,6 +20,8 @@
     "db:gerar": "npm -w @friend-cine/api run db:gerar",
     "db:migracao": "npm -w @friend-cine/api run db:migracao --",
     "db:copiar": "npm -w @friend-cine/api run db:copiar --",
+    "db:ensaio": "npm -w @friend-cine/api run db:ensaio --",
+    "db:trazer": "npm -w @friend-cine/api run db:trazer --",
     "test:mysql": "node scripts/test-mysql.mjs"
   },
   "devDependencies": {
