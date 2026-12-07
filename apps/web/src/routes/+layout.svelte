@@ -28,6 +28,7 @@
     { href: '/fila', label: 'Fila', icon: 'queue' },
     { href: '/atividade', label: 'Atividade', icon: 'activity' },
     { href: '/colecoes', label: 'Coleções', icon: 'grid' },
+    { href: '/classificacao', label: 'Classificação', icon: 'manage' },
   ] as const;
   const onManage = $derived(manage.some((m) => path.startsWith(m.href)) || path.startsWith('/colecao/'));
 
