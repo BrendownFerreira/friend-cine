@@ -1,7 +1,8 @@
 <script lang="ts">
-  import type { EpisodeListItem, Season, TitleDetail, TitleListItem, Version } from '@friend-cine/shared';
+  import type { CollectionDetail, EpisodeListItem, Season, TitleDetail, TitleListItem, Version } from '@friend-cine/shared';
   import { untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../lib/api';
+  import { DEFAULT_FILTERS, toQuery } from '../../../lib/catalogo/filters';
   import TitleRail from '../../../lib/catalogo/TitleRail.svelte';
   import EpisodeList from '../../../lib/titulo/EpisodeList.svelte';
   import { versionLabel, watchState } from '../../../lib/titulo/playable-state';
@@ -26,6 +27,7 @@
   let seasonId = $state(0);
   let attempt = $state(0);
   let similar = $state<TitleListItem[]>([]);
+  let colRails = $state<CollectionDetail[]>([]);
 
   // um vídeo sem episódio (filme, anime em longa) tem a página de filme; o resto é lista por temporada
   const moviePlayable = $derived(title?.playables.find((p) => p.episodeId === null) ?? null);
@@ -37,20 +39,21 @@
     untrack(() => load(id));
   });
   let seq = 0;
-  // mesmo gênero principal primeiro, completado com o mesmo tipo
+  // trilhos extras: sem eles a página segue completa. Um cartaz sozinho não é trilho.
   async function loadSimilar(t: TitleDetail, mine: number) {
     similar = [];
-    const pick = async (query: { genre?: string; kind?: TitleDetail['kind'] }) =>
-      (await apiCall('listTitles', { query: { ...query, sort: 'createdAt', pageSize: 21 } })).items.filter((x) => x.id !== t.id);
     try {
-      const byGenre = t.genres[0] ? await pick({ genre: t.genres[0] }) : [];
-      const byKind = byGenre.length < 8 ? await pick({ kind: t.kind }) : [];
-      const list = [...byGenre, ...byKind.filter((x) => !byGenre.some((g) => g.id === x.id))];
-      // um cartaz sozinho não é trilho
-      if (mine === seq) similar = list.length >= 2 ? list.slice(0, 20) : [];
+      const { items } = await apiCall('getSimilar', { params: { id: t.id } });
+      if (mine === seq) similar = items.length >= 2 ? items : [];
     } catch {
-      // trilho extra: sem ele a página segue completa
+      // sem o trilho
     }
+  }
+  // um trilho por coleção do título, com ele mesmo incluído, na ordem da coleção
+  async function loadCollections(t: TitleDetail, mine: number) {
+    colRails = [];
+    const found = await Promise.all(t.collections.map((c) => apiCall('getCollection', { params: { id: c.id } }).catch(() => null)));
+    if (mine === seq) colRails = found.flatMap((c) => (c && c.titles.length >= 2 ? [c] : []));
   }
   async function load(id: number | null) {
     const mine = ++seq;
@@ -72,6 +75,7 @@
       seasons = [...s].sort((a, b) => a.number - b.number);
       seasonId = seasons[0]?.id ?? 0;
       status = 'ready';
+      void loadCollections(t, mine);
       void loadSimilar(t, mine);
     } catch (e) {
       if (mine !== seq) return;
@@ -165,8 +169,13 @@
           {#if title.year}<span>{title.year}</span>{/if}
           <span class="kind">{kinds[title.kind]}</span>
           {#if title.runtime}<span>{formatDuration(title.runtime * 60)}</span>{/if}
-          {#if title.genres.length}<span class="genres">{title.genres.join(', ')}</span>{/if}
         </p>
+        {#if title.genres.length || title.tags.length}
+          <ul class="links" aria-label="Gêneros e etiquetas">
+            {#each title.genres as g (g)}<li><a href={`/catalogo${toQuery({ ...DEFAULT_FILTERS, genre: g })}`}>{g}</a></li>{/each}
+            {#each title.tags as t (t)}<li><a class="tag" href={`/catalogo${toQuery({ ...DEFAULT_FILTERS, tag: t })}`}>{t}</a></li>{/each}
+          </ul>
+        {/if}
       </div>
       <div class="body">
         {#if title.overview}<p class="overview">{title.overview}</p>{/if}
@@ -215,8 +224,13 @@
   {:else if title.kind !== 'movie' && title.kind !== 'other' && !moviePlayable}
     <div class="page-x"><EmptyState title="Nenhum episódio ainda" text="Envie arquivos em Gerenciar › Entrada." icon="play" /></div>
   {/if}
-  {#if similar.length}
-    <div class="similar"><TitleRail id="parecidos" title="Parecidos" items={similar} /></div>
+  {#if colRails.length || similar.length}
+    <div class="similar">
+      {#each colRails as c (c.id)}
+        <TitleRail id={`colecao-${c.id}`} title={c.name} items={c.titles} more={`/colecao/${c.id}`} />
+      {/each}
+      {#if similar.length}<TitleRail id="parecidos" title="Parecidos" items={similar} />{/if}
+    </div>
   {/if}
 {/if}
 
@@ -224,6 +238,8 @@
 
 <style>
   .similar {
+    display: grid;
+    gap: clamp(28px, 4vw, 44px);
     padding: clamp(28px, 4vw, 44px) 0 64px;
   }
   .top {
@@ -316,9 +332,34 @@
     border-radius: 4px;
     font-size: var(--text-sm);
   }
-  .genres {
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .links a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+    padding: 0 8px;
+    border-radius: 4px;
     color: var(--muted);
     font-weight: 500;
+    text-decoration: none;
+    text-underline-offset: 4px;
+  }
+  .links a:hover {
+    color: var(--text);
+    text-decoration: underline;
+  }
+  /* etiqueta se distingue do gênero pelo "#", sem depender de cor */
+  .tag::before {
+    content: '#';
+    margin-right: 1px;
+    opacity: 0.7;
   }
   .body {
     grid-area: body;

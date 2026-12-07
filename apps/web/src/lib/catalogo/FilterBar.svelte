@@ -5,8 +5,8 @@
   import type { Filters } from './filters';
   import Select from './Select.svelte';
 
-  type Props = { filters: Filters; genres: string[]; years: number[]; onchange: (f: Filters) => void };
-  let { filters, genres, years, onchange }: Props = $props();
+  type Props = { filters: Filters; genres: string[]; tags: string[]; years: number[]; onchange: (f: Filters) => void };
+  let { filters, genres, tags, years, onchange }: Props = $props();
 
   const kinds: { value: TitleKind | 'all'; label: string }[] = [
     { value: 'all', label: 'Tudo' },
@@ -50,6 +50,7 @@
   </div>
   <div class="fields">
     <Select label="Gênero" value={filters.genre} allLabel="Todos os gêneros" options={genres} onchange={(v) => onchange({ ...filters, genre: v })} />
+    <Select label="Etiqueta" value={filters.tag} allLabel="Todas as etiquetas" options={tags} onchange={(v) => onchange({ ...filters, tag: v })} />
     <Select label="Ano" value={filters.year === null ? '' : String(filters.year)} allLabel="Todos os anos" options={years.map(String)} onchange={(v) => onchange({ ...filters, year: v ? Number(v) : null })} />
     <label class="field search">
       <span class="visually-hidden">Buscar título</span>
@@ -100,7 +101,7 @@
   }
   .fields {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 8px;
   }
   .field {
@@ -120,9 +121,6 @@
   }
   .field:hover {
     border-color: var(--muted);
-  }
-  .search {
-    grid-column: 1 / -1;
   }
   input {
     flex: 1;
@@ -149,9 +147,9 @@
       padding-inline: 0;
     }
     .fields {
-      grid-template-columns: minmax(150px, 200px) minmax(130px, 170px) minmax(200px, 1fr);
+      grid-template-columns: minmax(140px, 190px) minmax(140px, 190px) minmax(110px, 150px) minmax(180px, 1fr);
       justify-self: end;
-      width: min(100%, 640px);
+      width: min(100%, 820px);
     }
     .search {
       grid-column: auto;

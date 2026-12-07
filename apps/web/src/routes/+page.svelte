@@ -1,7 +1,8 @@
 <script lang="ts">
-  import type { Room, Title, TitleKind, TitleListItem } from '@friend-cine/shared';
+  import type { Collection, Room, Title, TitleKind, TitleListItem } from '@friend-cine/shared';
   import { apiCall, ApiClientError } from '../lib/api';
   import { toQuery, DEFAULT_FILTERS } from '../lib/catalogo/filters';
+  import CollectionRail from '../lib/catalogo/CollectionRail.svelte';
   import Hero from '../lib/catalogo/Hero.svelte';
   import RoomsRow from '../lib/catalogo/RoomsRow.svelte';
   import TitleRail from '../lib/catalogo/TitleRail.svelte';
@@ -19,6 +20,7 @@
   let errorText = $state('');
   let hero = $state<{ title: Title; ready: boolean } | null | undefined>(undefined);
   let rooms = $state<Room[]>([]);
+  let collections = $state<Collection[]>([]);
 
   async function load() {
     errorText = '';
@@ -43,6 +45,8 @@
   $effect(() => {
     void load();
     apiCall('listRooms', { query: { pageSize: 50 } }).then((r) => (rooms = r.items), () => (rooms = []));
+    // trilho extra: sem ele o início segue completo; coleção vazia não tem capa nem o que mostrar
+    apiCall('listCollections', { query: { pageSize: 20 } }).then((r) => (collections = r.items.filter((c) => c.count > 0)), () => (collections = []));
   });
 
   type Rail = { id: string; title: string; items: TitleListItem[]; more: string };
@@ -105,6 +109,9 @@
   {:else}
     {#each rails as r (r.id)}
       <TitleRail id={r.id} title={r.title} items={r.items} more={r.more} />
+      {#if r.id === 'trilho-novos' && collections.length}
+        <CollectionRail id="trilho-colecoes" title="Coleções" {collections} more="/colecoes" />
+      {/if}
     {/each}
     <div class="all page-x">
       <Button icon="grid" href="/catalogo">Ver o catálogo completo</Button>
