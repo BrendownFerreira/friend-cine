@@ -6,11 +6,20 @@ import {
 } from '../src/index.js';
 
 describe('contratos', () => {
+  it('legenda enviada, apagar legenda e refazer miniaturas', () => {
+    expect(routes.addSubtitle.path).toBe('/api/v1/sources/:id/subtitles');
+    expect(routes.deleteSubtitleTrack.method).toBe('DELETE');
+    expect(routes.refreshThumbnails.path).toBe('/api/v1/sources/:id/refresh-thumbnails');
+    expect(routes.updateSubtitleTrack.body.safeParse({ language: 'pt-BR' }).success).toBe(true);
+    expect(routes.updateAudioTrack.body.safeParse({ language: 'pt_BR' }).success).toBe(false);
+    expect(routes.addSubtitle.body.safeParse({ filename: 'a.srt', language: 'xx_YY', label: null, content: 'x' }).success).toBe(false);
+    expect(routes.addSubtitle.body.safeParse({ filename: 'a.srt', language: 'pt-br', label: null, content: 'x' }).success).toBe(true);
+  });
   it('rotas', () => {
     expect(routes.getTitle.path).toBe('/api/v1/titles/:id');
     expect(routes.activateVersion.method).toBe('POST');
     expect(routes.activateVersion.path).toBe('/api/v1/playables/:id/versions/:slot/activate');
-    expect(Object.keys(routes)).toHaveLength(38);
+    expect(Object.keys(routes)).toHaveLength(41);
     expect(routes.getRoom.path).toBe('/api/v1/rooms/:id');
     expect(routes.deletePlayable.method).toBe('DELETE');
     expect(routes.deleteSource.path).toBe('/api/v1/sources/:id');

@@ -5,6 +5,10 @@ import {
 } from '../domain/entities.js';
 import { ActivityEntity, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
 import { CreatedRoomSchema, RoomSchema } from '../domain/room.js';
+import { LanguageCodeSchema } from '../rules/language.js';
+
+/** Tamanho máximo de uma legenda enviada (.srt/.vtt). */
+export const SUBTITLE_MAX_BYTES = 2 * 1024 * 1024;
 
 /** Cabeçalho com o apelido de quem faz a mudança (rotas que alteram estado). */
 export const ACTOR_HEADER = 'x-actor';
@@ -248,13 +252,25 @@ export const routes = {
   },
   updateAudioTrack: {
     method: 'PATCH', path: `${V1}/audio-tracks/:id`, params: idParams,
-    body: z.object({ enabled: z.boolean(), isDefault: z.boolean(), label: z.string().nullable() }).partial(),
+    body: z.object({ enabled: z.boolean(), isDefault: z.boolean(), label: z.string().nullable(), language: LanguageCodeSchema }).partial(),
     response: AudioTrackSchema,
   },
   updateSubtitleTrack: {
     method: 'PATCH', path: `${V1}/subtitle-tracks/:id`, params: idParams,
-    body: z.object({ enabled: z.boolean(), isDefault: z.boolean(), forced: z.boolean(), label: z.string().nullable() }).partial(),
+    body: z.object({ enabled: z.boolean(), isDefault: z.boolean(), forced: z.boolean(), label: z.string().nullable(), language: LanguageCodeSchema }).partial(),
     response: SubtitleTrackSchema,
+  },
+  addSubtitle: {
+    method: 'POST', path: `${V1}/sources/:id/subtitles`, params: idParams,
+    body: z.object({ filename: z.string().min(1).max(255), language: LanguageCodeSchema, label: z.string().max(60).nullable(), content: z.string().min(1).max(SUBTITLE_MAX_BYTES) }),
+    response: SubtitleTrackSchema,
+  },
+  deleteSubtitleTrack: {
+    // só legenda enviada; a embutida no arquivo se desliga, não se apaga
+    method: 'DELETE', path: `${V1}/subtitle-tracks/:id`, params: idParams, response: ok,
+  },
+  refreshThumbnails: {
+    method: 'POST', path: `${V1}/sources/:id/refresh-thumbnails`, params: idParams, response: z.array(JobSchema),
   },
   listJobs: {
     method: 'GET', path: `${V1}/jobs`,

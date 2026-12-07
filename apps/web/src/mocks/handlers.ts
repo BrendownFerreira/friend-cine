@@ -1,5 +1,5 @@
 // Handlers do MSW: uma implementação por rota do contrato. As mutações alteram `fixtures` em memória.
-import { ACTOR_HEADER, decodeActor, routes, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
+import { ACTOR_HEADER, MEDIA_PREFIX, decodeActor, routes, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
 import { delay, http, HttpResponse } from 'msw';
 import { buildPlayable, fixtures, stamp, titleDetail } from './fixtures';
 
@@ -285,6 +285,37 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const t = must(fixtures.playables.flatMap((p) => p.subtitleTracks).find((x) => x.id === c.params.id), 'Legenda não encontrada');
     Object.assign(t, c.body, { updatedAt: now() });
     return t;
+  },
+  addSubtitle: (c) => {
+    const p = must(fixtures.playables.find((x) => x.sources.some((s) => s.id === c.params.id)), 'Fonte não encontrada');
+    const at = now();
+    const t = {
+      id: nextId(fixtures.playables.flatMap((x) => x.subtitleTracks)), sourceId: c.params.id, streamIndex: null, language: c.body.language, label: c.body.label,
+      format: 'webvtt', forced: false, enabled: true, isDefault: false, supported: true, vttUrl: `${MEDIA_PREFIX}/demo/subs/pt.vtt`, state: 'ready', createdAt: at, updatedAt: at,
+    } as unknown as (typeof p.subtitleTracks)[number];
+    p.subtitleTracks.push(t);
+    log(c, 'source', c.params.id, 'add-subtitle', `Legenda enviada em "${p.title.name}": ${c.body.filename}`);
+    return t;
+  },
+  deleteSubtitleTrack: (c) => {
+    const p = must(fixtures.playables.find((x) => x.subtitleTracks.some((s) => s.id === c.params.id)), 'Legenda não encontrada');
+    if (p.subtitleTracks.find((s) => s.id === c.params.id)?.streamIndex !== null) throw new Fail('CONFLICT', 'Só legenda enviada pode ser apagada', 409);
+    p.subtitleTracks = p.subtitleTracks.filter((s) => s.id !== c.params.id);
+    log(c, 'subtitle', c.params.id, 'delete', `Legenda enviada de "${p.title.name}" apagada`);
+    return ok;
+  },
+  refreshThumbnails: (c) => {
+    const p = must(fixtures.playables.find((x) => x.sources.some((s) => s.id === c.params.id)), 'Fonte não encontrada');
+    const at = now();
+    const mk = (kind: 'thumbnails' | 'preview', label: string) => ({
+      ...must(fixtures.jobs.find((j) => j.kind === kind), 'Modelo de tarefa ausente'), id: nextId(fixtures.jobs), kind, state: 'queued', progress: 0, error: null, attempts: 0,
+      startedAt: null, finishedAt: null, playableId: p.playable.id, targetType: 'source', targetId: c.params.id, label: `${p.title.name}, ${label} (SIMULADO)`, createdAt: at, updatedAt: at,
+    } as (typeof fixtures.jobs)[number]);
+    const made: (typeof fixtures.jobs)[number][] = [];
+    for (const j of [mk('thumbnails', 'miniaturas'), mk('preview', 'prévia')]) { fixtures.jobs.push(j); made.push(j); }
+    p.activeJobs.push(...made);
+    log(c, 'source', c.params.id, 'refresh-thumbnails', `Miniaturas de "${p.title.name}" refeitas`);
+    return made;
   },
   listJobs: ({ query: q }) => page(fixtures.jobs.filter((j) => (!q.state || j.state === q.state) && (!q.kind || j.kind === q.kind) && (!q.playableId || j.playableId === q.playableId)), q),
   cancelJob: (c) => {

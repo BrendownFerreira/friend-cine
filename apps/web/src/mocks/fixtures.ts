@@ -165,6 +165,9 @@ const jobs: Job[] = [
   job(7, 'preview', 'cpu', 'canceled', pidOf(4), 'Ilha Vazia, prévia (SIMULADO)'),
   job(8, 'subtitle', 'io', 'running', pidOf(7), 'O Último Farol, legenda Português (SIMULADO)', { progress: 0.6, etaSeconds: 12 }),
 ];
+// uma legenda enviada (sem fluxo no arquivo) no primeiro vídeo pronto
+const withSubs = playables.find((p) => p.subtitleTracks[0]?.state === 'ready');
+if (withSubs) withSubs.subtitleTracks.push(SubtitleTrackSchema.parse({ id: withSubs.playable.id * 10 + 9, sourceId: withSubs.playable.id, streamIndex: null, language: 'pt-BR', label: 'Enviada PT-BR', format: 'webvtt', forced: false, enabled: true, isDefault: false, supported: true, vttUrl: `${DEMO}/subs/pt.vtt`, state: 'ready', ...stamp }));
 for (const p of playables) p.activeJobs = jobs.filter((j) => j.playableId === p.playable.id && (j.state === 'queued' || j.state === 'running'));
 
 const incoming: IncomingFile[] = [
