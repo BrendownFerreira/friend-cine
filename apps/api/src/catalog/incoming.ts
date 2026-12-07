@@ -88,8 +88,17 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
         if (!t) throw new AppError('NOT_FOUND', 'Título não encontrado', 404);
         ({ id: titleId, kind } = t);
       } else {
-        kind = b.newTitle!.kind;
-        titleId = await insertTitle(tx, b.newTitle!);
+        const n = b.newTitle!;
+        // série com o mesmo TMDB já no acervo: o episódio entra nela (lote de episódios classificado como "novo título")
+        // shortcut: dois classify simultâneos da mesma série nova ainda criam dois títulos; trava ou único no banco se acontecer
+        const same = (n.kind === 'series' || n.kind === 'anime') && n.tmdbId != null && n.tmdbKind != null
+          ? await tx.title.findFirst({ where: { tmdbId: n.tmdbId, tmdbKind: n.tmdbKind, kind: { in: ['series', 'anime'] } }, orderBy: { id: 'asc' }, select: { id: true, kind: true } })
+          : null;
+        if (same) ({ id: titleId, kind } = same);
+        else {
+          kind = n.kind;
+          titleId = await insertTitle(tx, n);
+        }
       }
       const episodic = kind === 'series' || kind === 'anime';
       if (episodic && (b.seasonNumber == null || b.episodeNumber == null))

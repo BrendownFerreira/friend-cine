@@ -158,6 +158,26 @@ describe('classifyIncoming', () => {
     expect(await db.playable.count()).toBe(2);
     expect(await db.incomingFile.count()).toBe(0);
   });
+  it('série nova com o mesmo TMDB de uma que já existe: o episódio entra nela, sem título duplicado', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const a = await addIncoming(db, dataDir, 'importar/Cyberpunk.S01E01.mkv');
+    const b = await addIncoming(db, dataDir, 'importar/Cyberpunk.S01E02.mkv');
+    const tmdb = { tmdbId: 105248, tmdbKind: 'tv' } as const;
+    const r1 = await classify(app, a, { newTitle: { kind: 'series', name: 'Cyberpunk: Mercenários', ...tmdb }, seasonNumber: 1, episodeNumber: 1 }, actorHeaders);
+    const r2 = await classify(app, b, { newTitle: { kind: 'series', name: 'Cyberpunk Mercenarios', ...tmdb }, seasonNumber: 1, episodeNumber: 2 }, actorHeaders);
+    expect([r1.statusCode, r2.statusCode]).toEqual([200, 200]);
+    expect(await db.title.findMany({ select: { name: true } })).toEqual([{ name: 'Cyberpunk: Mercenários' }]);
+    expect(r2.json().titleId).toBe(r1.json().titleId);
+    expect(await db.season.count()).toBe(1);
+    expect(await db.episode.count()).toBe(2);
+  });
+  it('filme novo com o mesmo TMDB de um que já existe continua virando outro título', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const tmdb = { tmdbId: 70160, tmdbKind: 'movie' } as const;
+    for (const f of ['importar/a.mkv', 'importar/b.mkv'])
+      expect((await classify(app, await addIncoming(db, dataDir, f), { newTitle: { kind: 'movie', name: 'Jogos Vorazes', ...tmdb } }, actorHeaders)).statusCode).toBe(200);
+    expect(await db.title.count()).toBe(2);
+  });
   it('episódio já existente sem playable reaproveita o episódio e cria o playable', async () => {
     const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
     const { titleId, episodeId } = await seedEpisode(db, { withPlayable: false });
