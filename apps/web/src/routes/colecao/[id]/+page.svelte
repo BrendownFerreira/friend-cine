@@ -115,14 +115,20 @@
     const found = await Promise.all(ids.map((id) => apiCall('getCollection', { params: { id } }).catch(() => null)));
     if (mine === seq) children = Object.fromEntries(ids.map((id, k) => [id, found[k] ?? null]));
   }
-  // os títulos da coleção e das filhas, de onde a imagem pode vir
+  // os títulos da coleção e das descendentes (a API já desce), de onde a imagem pode vir; relidos a cada gravação dos itens
+  let candSeq = 0;
   async function loadCandidates() {
-    if (!col) return;
+    const c = col;
+    if (!c) return;
+    const mine = ++candSeq;
     candidatesError = '';
     try {
-      candidates = (await apiCall('listTitles', { query: { collection: col.id, pageSize: 200 } })).items;
+      const { items } = await apiCall('listTitles', { query: { collection: c.id, pageSize: 200 } });
+      if (mine !== candSeq || col?.id !== c.id) return;
+      candidates = items;
+      if (pick !== null && !items.some((t) => t.id === pick)) pick = null; // o título escolhido saiu da coleção
     } catch (e) {
-      candidatesError = message(e);
+      if (mine === candSeq) candidatesError = message(e);
     }
   }
 
@@ -156,6 +162,7 @@
       await apiCall('updateCollection', { params: { id: c.id }, body: { items: toItemsInput(items) } });
       c.items = items.map((i, position) => ({ ...i, position }));
       notice = done;
+      if (candidates !== null) void loadCandidates();
       const mine = ++saves;
       // a contagem (títulos das filhas incluídos) só o servidor sabe; sem a releitura, fica a lista local
       void apiCall('getCollection', { params: { id: c.id } }).then(
@@ -233,8 +240,6 @@
     if (!col) return;
     const err = await saveItems([...col.items, it], `${nameOf(it)} entrou na coleção.`);
     if (err) addError = err;
-    else if (it.type === 'title' && candidates && !candidates.some((t) => t.id === it.title.id)) candidates = [...candidates, it.title];
-    else if (it.type === 'collection') void loadCandidates();
     await refocus(() => document.getElementById('busca'));
   }
 

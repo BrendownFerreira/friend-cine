@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { acceptChip, chipOptions, type Suggestion } from './chips';
+  import { acceptChip, blurChip, chipOptions, type Suggestion } from './chips';
 
   type Props = {
     id: string;
@@ -29,8 +29,7 @@
   const act = $derived(Math.min(active, Math.max(options.length - 1, 0)));
   const optId = (i: number) => `${id}-opt-${i}`;
 
-  function add(v: string) {
-    const t = acceptChip(v, values, suggestions, allowCreate);
+  function add(v: string, t = acceptChip(v, values, suggestions, allowCreate)) {
     if (t === null || (max && t.length > max)) return;
     values = [...values, t];
     text = '';
@@ -101,8 +100,8 @@
       onfocus={() => (open = true)}
       onblur={() => {
         open = false;
-        // texto que ficou no campo entra ao sair dele; a sugestão da lista usa mousedown sem blur, então não confirma duas vezes
-        if (text.trim()) add(text);
+        // ao sair só entra a opção que casa exato; o resto fica no campo (a sugestão da lista usa mousedown sem blur)
+        if (text.trim()) add(text, blurChip(text, values, suggestions));
       }}
       {onkeydown}
     />

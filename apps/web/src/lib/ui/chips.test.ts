@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptChip, chipOptions } from './chips';
+import { acceptChip, blurChip, chipOptions } from './chips';
 
 const sug = [{ label: 'Ficção científica' }, { label: 'Drama' }];
 
@@ -52,5 +52,15 @@ describe('acceptChip', () => {
   });
   it('allowCreate true cria o texto aparado', () => {
     expect(acceptChip(' nova ', [], sug, true)).toBe('nova');
+  });
+});
+
+describe('blurChip (sair do campo)', () => {
+  it('texto que casa exato, sem caixa e acento, escolhe a opção existente', () => {
+    expect(blurChip('FICCAO CIENTIFICA', [], sug)).toBe('Ficção científica');
+  });
+  it('texto que não casa com nada não vira item novo', () => {
+    expect(blurChip('nova', [], sug)).toBeNull();
+    expect(blurChip('fic', [], sug)).toBeNull();
   });
 });

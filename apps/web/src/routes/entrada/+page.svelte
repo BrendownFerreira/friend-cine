@@ -138,6 +138,12 @@
     await tick();
     if (document.activeElement === document.body) document.getElementById('conteudo')?.focus({ preventScroll: true });
   }
+  // o "Tentar de novo" some com o alerta logo no clique: ao fim da carga o foco vai ao título da seção
+  async function retry(run: () => Promise<void>) {
+    await run();
+    await tick();
+    if (document.activeElement === document.body) document.getElementById('pendentes')?.focus();
+  }
 
   // --- classificação em lote e descarte ---
   async function confirmSelected() {
@@ -206,13 +212,13 @@
     </div>
 
     <section class="block pending" aria-labelledby="pendentes">
-      <h2 id="pendentes">Esperando classificação</h2>
+      <h2 id="pendentes" tabindex="-1">Esperando classificação</h2>
       {#if loading}
         <div class="skeletons" aria-busy="true" aria-label="Carregando a entrada">
           {#each [0, 1, 2] as i (i)}<Skeleton height="120px" />{/each}
         </div>
       {:else if loadError && rows.length === 0}
-        <ErrorState message={loadError} onretry={load} />
+        <ErrorState message={loadError} onretry={() => retry(load)} />
       {:else if rows.length === 0}
         <EmptyState icon="inbox" title="Nada esperando classificação." text="Arraste arquivos aqui." />
       {:else}
@@ -220,7 +226,7 @@
         {#if catalog === 'falhou'}
           <p class="alert" role="alert">
             Categorias e gêneros indisponíveis. Os arquivos ainda podem ser classificados, mas sem eles.
-            <Button variant="ghost" onclick={loadCatalog}>Tentar de novo</Button>
+            <Button variant="ghost" onclick={() => retry(loadCatalog)}>Tentar de novo</Button>
           </p>
         {/if}
         <IncomingList bind:rows {catalog} {working} onconfirm={confirmSelected} ondiscard={() => (asking = true)} />

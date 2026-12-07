@@ -29,3 +29,6 @@ export function acceptChip(text: string, chosen: string[], suggestions: Suggesti
   if (hit) return hit.label;
   return allowCreate ? t : null;
 }
+
+/** Ao sair do campo: só a opção existente que casa exato (sem caixa e acento) entra; criar pede Enter ou "Criar …". */
+export const blurChip = (text: string, chosen: string[], suggestions: Suggestion[]): string | null => acceptChip(text, chosen, suggestions, false);

@@ -58,6 +58,9 @@ const noClash = (list: { id: number; names: Names }[], names: Names, message: st
 };
 /** Nome digitado na tela é pt-BR. */
 const byPtName = <T extends { names: Names }>(list: T[], name: string) => list.find((x) => x.names['pt-BR'] !== undefined && fold(x.names['pt-BR']) === fold(name));
+/** Gênero e tag pelo nome em qualquer idioma, o pedido primeiro (o findByName da API). */
+const byAnyName = <T extends { names: Names }>(list: T[], name: string, lang = 'pt-BR') =>
+  list.find((x) => x.names[lang] !== undefined && fold(x.names[lang]) === fold(name)) ?? list.find((x) => Object.values(x.names).some((n) => fold(n) === fold(name)));
 const matches = (names: Names, q?: string) => !q || Object.values(names).some((n) => fold(n).includes(fold(q)));
 const byName = <T extends { name: string }>(a: T, b: T) => a.name.localeCompare(b.name, 'pt-BR');
 const uniqueById = <T extends { id: number }>(list: T[]) => list.filter((x, i) => list.findIndex((y) => y.id === x.id) === i);
@@ -98,20 +101,20 @@ const pushTag = (names: Names, tmdbKeywordIds: number[]) => {
   fixtures.tags.push(tag);
   return tag;
 };
-// palavra-chave do TMDB cai na tag ligada a ela; sem ligação, acha pelo nome `en` ou cria a tag com ele
+// palavra-chave do TMDB cai na tag ligada a ela; sem ligação, acha pelo nome (`en` primeiro) ou cria a tag com ele
 const tagFor = (x: TagInput) => {
   if ('id' in x) return tagOf(x.id);
   if ('tmdbKeywordId' in x) {
-    const found = fixtures.tags.find((t) => t.tmdbKeywordIds.includes(x.tmdbKeywordId)) ?? fixtures.tags.find((t) => t.names.en !== undefined && fold(t.names.en) === fold(x.name));
+    const found = fixtures.tags.find((t) => t.tmdbKeywordIds.includes(x.tmdbKeywordId)) ?? byAnyName(fixtures.tags, x.name, 'en');
     if (!found) return pushTag({ en: x.name }, [x.tmdbKeywordId]);
     if (!found.tmdbKeywordIds.includes(x.tmdbKeywordId)) found.tmdbKeywordIds.push(x.tmdbKeywordId);
     return found;
   }
-  return byPtName(fixtures.tags, x.name) ?? pushTag({ 'pt-BR': x.name }, []);
+  return byAnyName(fixtures.tags, x.name) ?? pushTag({ 'pt-BR': x.name }, []);
 };
 const genreFor = (x: number | { name: string }) => {
   if (typeof x === 'number') return genreOf(x);
-  const found = byPtName(fixtures.genres, x.name);
+  const found = byAnyName(fixtures.genres, x.name);
   if (found) return found;
   const genre = { id: nextId(fixtures.genres), slug: null, names: { 'pt-BR': x.name }, parentId: null, categoryId: null, tmdbGenreId: null };
   fixtures.genres.push(genre);
@@ -311,7 +314,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     if (names) noClash(fixtures.genres, names, 'Já existe um gênero com esse nome', genre.id);
     if (parentId) {
       genreOf(parentId);
-      if (genreTree(genre.id).has(parentId)) throw new Fail('CONFLICT', 'Um gênero não pode ficar dentro dele mesmo nem de um filho', 409);
+      if (genreTree(genre.id).has(parentId)) throw new Fail('CONFLICT', 'Um gênero não pode ficar dentro dele mesmo', 409);
     }
     if (categoryId) categoryOf(categoryId);
     Object.assign(genre, names && { names }, parentId !== undefined && { parentId }, categoryId !== undefined && { categoryId });
@@ -351,7 +354,8 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     page(
       fixtures.collections
         .filter((c) => matches(c.names, q.q) && (!q.kind || c.kind === q.kind) && (!q.root || !fixtures.collections.some((p) => hasChild(p, c.id))))
-        .map(toCollection),
+        .map(toCollection)
+        .sort((a, b) => fold(a.name).localeCompare(fold(b.name)) || a.id - b.id),
       q,
     ),
   getCollection: ({ params }) => {
@@ -380,8 +384,10 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const before = toCollection(col);
     if (c.body.names) noClash(fixtures.collections, c.body.names, 'Já existe uma coleção com esse nome', col.id);
     type ItemInput = ({ titleId: number } | { collectionId: number }) & { role?: CollectionItemRow['role'] };
+    const input = c.body.items as ItemInput[] | undefined;
+    if (input && new Set(input.map((i) => ('titleId' in i ? `t${i.titleId}` : `c${i.collectionId}`))).size !== input.length) throw new Fail('VALIDATION', 'Item repetido na lista', 400);
     // sem papel no corpo, o item que já estava mantém o dele
-    const items = (c.body.items as ItemInput[] | undefined)?.map((i): CollectionItemRow => {
+    const items = input?.map((i): CollectionItemRow => {
       const same = (x: CollectionItemRow) => ('titleId' in i ? 'titleId' in x && x.titleId === i.titleId : 'collectionId' in x && x.collectionId === i.collectionId);
       const role = i.role ?? col.items.find(same)?.role ?? 'main';
       if ('titleId' in i) {
@@ -394,6 +400,9 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     });
     const poster = c.body.posterFromTitleId ? titleOf(c.body.posterFromTitleId) : null;
     const backdrop = c.body.backdropFromTitleId ? titleOf(c.body.backdropFromTitleId) : null;
+    // a imagem vem de um título da coleção (já com os itens novos) ou das descendentes, como a API
+    const inside = new Set((items ?? col.items).flatMap((i) => ('titleId' in i ? [i.titleId] : [...titlesUnder(i.collectionId)])));
+    if ([poster, backdrop].some((t) => t && !inside.has(t.id))) throw new Fail('VALIDATION', 'A imagem tem de vir de um título da coleção ou de uma coleção de dentro dela', 400);
     if (c.body.names) col.names = c.body.names;
     if (c.body.kind) col.kind = c.body.kind;
     if (items) col.items = items;

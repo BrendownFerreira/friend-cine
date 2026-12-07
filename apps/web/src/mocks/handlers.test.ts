@@ -282,6 +282,28 @@ describe('handlers simulados', () => {
     expect(t.tags.map((x) => x.name)).toEqual(['Distopia']);
   });
 
+  it('alinhado com a API: textos dos erros, ordem das coleções, nome em qualquer idioma e contagem com as filhas', async () => {
+    const fantasia = ((await ok('listGenres')).items as { id: number; name: string }[]).find((g) => g.name === 'Fantasia')!;
+    const ciclo = await call('updateGenre', { params: { id: fantasia.id }, body: { parentId: fantasia.id } });
+    expect(ciclo.data.error.message).toBe('Um gênero não pode ficar dentro dele mesmo');
+    // coleção 2: a filha 3 (títulos 4 e 7) e o título 1; o título 5 é de fora
+    const fora = await call('updateCollection', { params: { id: 2 }, body: { posterFromTitleId: 5 } });
+    expect(fora.status).toBe(400);
+    expect(fora.data.error.message).toBe('A imagem tem de vir de um título da coleção ou de uma coleção de dentro dela');
+    expect((await ok('updateCollection', { params: { id: 2 }, body: { backdropFromTitleId: 7 } })).backdropUrl).toContain('backdrop');
+    const repetido = await call('updateCollection', { params: { id: 2 }, body: { items: [{ titleId: 1 }, { titleId: 1 }] } });
+    expect(repetido.status).toBe(400);
+    expect(repetido.data.error.message).toBe('Item repetido na lista');
+    expect((await ok('getCollection', { params: { id: 2 } })).count).toBe(3);
+    const nomes = (await ok('listCollections', { query: { pageSize: 100 } })).items.map((c) => c.name as string);
+    const fold = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+    expect(nomes).toEqual([...nomes].sort((a, b) => fold(a).localeCompare(fold(b))));
+    // nome en acha o gênero e a tag existentes em vez de criar outros
+    const t = (await ok('updateTitle', { params: { id: 6 }, body: { genres: [{ name: 'science fiction' }], tags: [{ name: 'Revenge' }] } })) as never as { genres: { name: string }[]; tags: { name: string }[] };
+    expect(t.genres.map((x) => x.name)).toEqual(['Ficção científica']);
+    expect(t.tags.map((x) => x.name)).toEqual(['Vingança']);
+  });
+
   it('buscar coleções no TMDB traz títulos na primeira vez e nada na segunda', async () => {
     const first = (await ok('fillCollectionsFromTmdb')) as never as { added: number };
     expect(first.added).toBeGreaterThan(0);

@@ -8,6 +8,6 @@ describe('nota do papel na prateleira da coleção', () => {
   });
   it('os outros só mostram o papel quando não é o principal', () => {
     expect(roleNote('main', false)).toBeNull();
-    expect(roleNote('spinoff', false)).toBe('Spin-off');
+    expect(roleNote('spinoff', false)).toBe('Derivado');
   });
 });
