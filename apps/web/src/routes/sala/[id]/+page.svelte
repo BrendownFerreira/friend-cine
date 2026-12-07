@@ -150,7 +150,6 @@
   let passInput = $state<HTMLInputElement>();
   $effect(() => {
     if (askPassword === null || !passInput) return;
-    void askPassword; // de novo a cada aviso ("Senha errada")
     void tick().then(() => {
       if (!document.querySelector('dialog[open]')) passInput?.focus();
     });
@@ -159,7 +158,11 @@
   function submitPassword(e: SubmitEvent) {
     e.preventDefault();
     if (!room) return;
-    if (!RoomPassword.safeParse(typed).success) return void (askPassword = 'A senha tem só números, de 1 a 6.');
+    if (!RoomPassword.safeParse(typed).success) {
+      askPassword = 'A senha tem só números, de 1 a 6.';
+      passInput?.focus(); // o mesmo aviso repetido não reroda o efeito de foco
+      return;
+    }
     savePassword(room.id, typed, 'tab');
     typed = '';
     askPassword = null; // o player monta e o onready entra com a senha

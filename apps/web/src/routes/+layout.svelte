@@ -66,7 +66,7 @@
     firstNickname = false;
     await tick();
     // um campo com autofocus na página (ex.: o pedido de senha da sala) tem preferência
-    (document.querySelector<HTMLElement>('#conteudo [autofocus]') ?? document.getElementById('conteudo'))?.focus({ preventScroll: true });
+    (document.querySelector<HTMLElement>('#conteudo [autofocus]:not(dialog *)') ?? document.getElementById('conteudo'))?.focus({ preventScroll: true });
   }
   function closeMenu() {
     menuOpen = null;
