@@ -31,6 +31,9 @@ model Title {
   genres           TitleGenre[]
   seasons          Season[]
   playables        Playable[]
+  collectionRefusals CollectionRefusal[]
+  tags             TitleTag[]
+  collectionItems  CollectionItem[]
 
   @@index([nameFold])
   @@index([originalNameFold])
@@ -252,4 +255,71 @@ model IncomingFile {
   updatedAt     DateTime @map("updated_at")
 
   @@map("incoming_files")
+}
+
+model Tag {
+  id        Int        @id @default(autoincrement())
+  name      String     @db.VarChar(100)
+  nameFold  String     @unique @map("name_fold") @db.VarChar(100)
+  createdAt DateTime   @map("created_at")
+  titles    TitleTag[]
+
+  @@map("tags")
+}
+
+model TitleTag {
+  id      Int   @id @default(autoincrement())
+  titleId Int   @map("title_id")
+  tagId   Int   @map("tag_id")
+  title   Title @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  tag     Tag   @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([titleId, tagId])
+  @@map("title_tags")
+}
+
+model TmdbKeywordName {
+  id            Int    @id @default(autoincrement())
+  tmdbKeywordId Int    @unique @map("tmdb_keyword_id")
+  name          String @db.VarChar(100)
+
+  @@map("tmdb_keyword_names")
+}
+
+model Collection {
+  id               Int                 @id @default(autoincrement())
+  name             String              @db.VarChar(255)
+  nameFold         String              @unique @map("name_fold") @db.VarChar(255)
+  tmdbCollectionId Int?                @unique @map("tmdb_collection_id")
+  posterPath       String?             @map("poster_path") @db.Text
+  backdropPath     String?             @map("backdrop_path") @db.Text
+  createdAt        DateTime            @map("created_at")
+  updatedAt        DateTime            @map("updated_at")
+  items            CollectionItem[]
+  refusals         CollectionRefusal[]
+
+  @@map("collections")
+}
+
+model CollectionItem {
+  id           Int        @id @default(autoincrement())
+  collectionId Int        @map("collection_id")
+  titleId      Int        @map("title_id")
+  position     Int
+  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  title        Title      @relation(fields: [titleId], references: [id], onDelete: Cascade)
+
+  @@unique([collectionId, titleId])
+  @@map("collection_items")
+}
+
+model CollectionRefusal {
+  id           Int        @id @default(autoincrement())
+  collectionId Int        @map("collection_id")
+  titleId      Int        @map("title_id")
+  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  title        Title      @relation(fields: [titleId], references: [id], onDelete: Cascade)
+
+  @@unique([collectionId, titleId])
+  @@map("collection_refusals")
 }
