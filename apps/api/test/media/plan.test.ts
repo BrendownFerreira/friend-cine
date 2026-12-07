@@ -146,7 +146,7 @@ describe('probe', () => {
   });
   it('áudio original = padrão do arquivo; sem padrão, a primeira', () => {
     expect(p.audio.map((a) => a.isOriginal)).toEqual([false, true]);
-    expect(p.audio[0]).toMatchObject({ language: 'por', label: 'PT BR 5.1' });
+    expect(p.audio[0]).toMatchObject({ language: 'pt-BR', label: 'PT BR 5.1' });
     const noDefault = parseProbe({ streams: raw.streams.map((s) => ({ ...s, disposition: {} })) });
     expect(noDefault.audio.map((a) => a.isOriginal)).toEqual([true, false]);
   });

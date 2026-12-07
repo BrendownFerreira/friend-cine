@@ -66,6 +66,16 @@ export async function mediaPlugin(app: FastifyInstance, { media }: MediaPluginOp
   r.patch(d.updateSubtitleTrack.path, {
     schema: { params: d.updateSubtitleTrack.params, body: d.updateSubtitleTrack.body, response: { 200: d.updateSubtitleTrack.response } },
   }, async (req) => media.updateSubtitleTrack(req.params.id, req.body, requireActor(req)));
+  r.post(d.addSubtitle.path, {
+    schema: { params: d.addSubtitle.params, body: d.addSubtitle.body, response: { 200: d.addSubtitle.response } },
+    bodyLimit: 3 * 1024 * 1024,
+  }, async (req) => media.addSubtitle(req.params.id, req.body, requireActor(req)));
+  r.delete(d.deleteSubtitleTrack.path, {
+    schema: { params: d.deleteSubtitleTrack.params, response: { 200: d.deleteSubtitleTrack.response } },
+  }, async (req) => {
+    await media.deleteSubtitleTrack(req.params.id, requireActor(req));
+    return { ok: true as const };
+  });
   r.get(d.listJobs.path, { schema: { querystring: d.listJobs.query, response: { 200: d.listJobs.response } } },
     async (req) => media.listJobs(req.query));
   r.post(d.cancelJob.path, { schema: { params: d.cancelJob.params, response: { 200: d.cancelJob.response } } },
