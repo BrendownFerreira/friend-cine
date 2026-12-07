@@ -6,8 +6,10 @@ import type { Prisma } from '../generated/mysql/client.js';
 import { recordActivity } from '../activity.js';
 import { requireActor } from '../actor.js';
 import { AppError } from '../errors.js';
-import { orConflict } from './conflict.js';
-import { playableMediaUrls, toEpisode, toSeason, toTitle, WITH_GENRES, type Tx, type TitleRow } from './mappers.js';
+import { isForeignKeyViolation, isUniqueViolation, isWriteConflict, orConflict } from './conflict.js';
+import { findOrCreateTmdbCollection, setTitleCollections } from './collections.js';
+import { ensureTags, setTitleTags } from './tags.js';
+import { playableMediaUrls, toEpisode, toSeason, toTitle, TITLE_INCLUDE, type Tx, type TitleRow } from './mappers.js';
 
 const TMDB_PATH = /^\/([A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))$/;
 const OWN_URL = /^\/images\/(tmdb\/(?:w92|w154|w185|w342|w500|w780|w1280|original)\/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))$/;
@@ -16,7 +18,7 @@ const OWN_URL = /^\/images\/(tmdb\/(?:w92|w154|w185|w342|w500|w780|w1280|origina
 export const fold = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 /** Entrada (caminho do TMDB ou nossa URL) → caminho relativo a DATA_DIR/images; a imagem é baixada sob demanda por /images. */
-function imageRel(input: string | null, size: 'w500' | 'w1280'): string | null {
+export function imageRel(input: string | null, size: 'w500' | 'w1280'): string | null {
   if (input === null) return null;
   const tmdb = TMDB_PATH.exec(input);
   if (tmdb) return `tmdb/${size}/${tmdb[1]}`;
@@ -50,34 +52,43 @@ export async function insertTitle(tx: Tx, b: z.infer<typeof routes.createTitle.b
   return id;
 }
 
+// primeiro playable do título (filme, ou episódio de menor temporada/número) que tem fonte original
+const mediaOfTitle = async (tx: Tx, titleId: number) => {
+  const first = await tx.playable.findFirst({
+    where: { titleId, sources: { some: { role: 'original' } } }, orderBy: BY_EPISODE, select: ORIGINAL,
+  });
+  return playableMediaUrls(first?.sources[0]);
+};
+
+/** Item de lista (com pôster de reserva e prévia do vídeo): o mesmo na lista do catálogo e na coleção. */
+export const toListItem = async (tx: Tx, row: TitleRow) => {
+  const media = await mediaOfTitle(tx, row.id);
+  return { ...toTitle(row, media.posterUrl), previewUrl: media.previewUrl };
+};
+
 const group = (kind: string) => (kind === 'movie' || kind === 'other' ? 'single' : 'episodic');
 
 export function titleRoutes(app: FastifyInstance) {
   const { db } = app;
   const typed = app.withTypeProvider<ZodTypeProvider>();
 
-  const getTitleRow = (tx: Tx, id: number) => tx.title.findUnique({ where: { id }, include: WITH_GENRES });
+  const getTitleRow = (tx: Tx, id: number) => tx.title.findUnique({ where: { id }, include: TITLE_INCLUDE });
   const mustTitle = async (tx: Tx, id: number) => {
     const row = await getTitleRow(tx, id);
     if (!row) throw new AppError('NOT_FOUND', 'Título não encontrado', 404);
     return row;
   };
 
-  // primeiro playable do título (filme, ou episódio de menor temporada/número) que tem fonte original
-  const mediaOfTitle = async (tx: Tx, titleId: number) => {
-    const first = await tx.playable.findFirst({
-      where: { titleId, sources: { some: { role: 'original' } } }, orderBy: BY_EPISODE, select: ORIGINAL,
-    });
-    return playableMediaUrls(first?.sources[0]);
-  };
   const titleOut = async (tx: Tx, row: TitleRow) => toTitle(row, (await mediaOfTitle(tx, row.id)).posterUrl);
 
   typed.get(routes.listTitles.path, {
     schema: { querystring: routes.listTitles.query, response: { 200: routes.listTitles.response } },
   }, async (req) => {
-    const { page, pageSize, kind, genre, q, year, sort } = req.query;
+    const { page, pageSize, kind, genre, tag, collection, q, year, sort } = req.query;
     const where: Prisma.TitleWhereInput = { kind, year };
     if (genre) where.genres = { some: { name: genre } };
+    if (tag) where.tags = { some: { tag: { nameFold: fold(tag) } } };
+    if (collection) where.collectionItems = { some: { collectionId: collection } };
     if (q) {
       // o `contains` do Prisma não escapa % nem _ ; LIKE cru com ESCAPE '!' (vale nos dois bancos) sobre o texto sem acento nem caixa
       const like = `%${fold(q).replace(/[!%_]/g, '!$&')}%`;
@@ -94,15 +105,36 @@ export function titleRoutes(app: FastifyInstance) {
     } satisfies Record<typeof sort, Prisma.TitleOrderByWithRelationInput[]>;
     const [total, rows] = await Promise.all([
       db.title.count({ where }),
-      db.title.findMany({ where, orderBy: orderBy[sort], take: pageSize, skip: (page - 1) * pageSize, include: WITH_GENRES }),
+      db.title.findMany({ where, orderBy: orderBy[sort], take: pageSize, skip: (page - 1) * pageSize, include: TITLE_INCLUDE }),
     ]);
     return {
-      items: await Promise.all(rows.map(async (row) => {
-        const media = await mediaOfTitle(db, row.id);
-        return { ...toTitle(row, media.posterUrl), previewUrl: media.previewUrl };
-      })),
+      items: await Promise.all(rows.map((row) => toListItem(db, row))),
       total,
     };
+  });
+
+  typed.get(routes.getSimilar.path, {
+    schema: { params: routes.getSimilar.params, response: { 200: routes.getSimilar.response } },
+  }, async (req) => {
+    const src = await mustTitle(db, req.params.id);
+    const srcCols = new Set(src.collectionItems.map((c) => c.collection.id));
+    const srcTags = new Set(src.tags.map((t) => t.tag.name));
+    const srcGenres = new Set(src.genres.map((g) => g.name));
+    // shortcut: conta em memória sobre o catálogo inteiro, trocar por SQL agregado se passar de alguns milhares de títulos
+    const all = await db.title.findMany({ where: { id: { not: src.id } }, include: TITLE_INCLUDE });
+    const scored = all
+      .filter((r) => !r.collectionItems.some((c) => srcCols.has(c.collection.id)))
+      .map((r) => ({
+        r,
+        points: 2 * r.tags.filter((t) => srcTags.has(t.tag.name)).length + r.genres.filter((g) => srcGenres.has(g.name)).length,
+        dist: src.year == null || r.year == null ? Infinity : Math.abs(r.year - src.year),
+      }));
+    const hits = scored.filter((s) => s.points > 0)
+      .sort((a, b) => b.points - a.points || a.dist - b.dist || a.r.nameFold.localeCompare(b.r.nameFold) || a.r.id - b.r.id);
+    const picked = hits.length > 0 ? hits
+      : scored.filter((s) => s.r.kind === src.kind)
+        .sort((a, b) => b.r.createdAt.getTime() - a.r.createdAt.getTime() || b.r.id - a.r.id);
+    return { items: await Promise.all(picked.slice(0, 12).map((s) => toListItem(db, s.r))) };
   });
 
   typed.get(routes.getTitle.path, {
@@ -147,33 +179,73 @@ export function titleRoutes(app: FastifyInstance) {
     // fora da transação: imagem inválida → 400 antes de abrir (e undefined = não mexe)
     const posterPath = b.posterPath === undefined ? undefined : imageRel(b.posterPath, 'w500');
     const backdropPath = b.backdropPath === undefined ? undefined : imageRel(b.backdropPath, 'w1280');
-    return db.$transaction(async (tx) => {
-      const row = await mustTitle(tx, req.params.id);
-      if (b.kind !== undefined && group(b.kind) !== group(row.kind)) {
-        const has = (await tx.playable.findFirst({ where: { titleId: row.id }, select: { id: true } }))
-          ?? (await tx.season.findFirst({ where: { titleId: row.id }, select: { id: true } }));
-        if (has) throw new AppError('CONFLICT', 'Não é possível trocar entre filme/outro e série/anime com vídeos ou temporadas', 409);
+    // 404 do título e das coleções antes de criar qualquer coisa: pedido que falha não deixa tag órfã nem cria ou adota coleção
+    const row0 = b.tags || b.collections ? await mustTitle(db, req.params.id) : undefined;
+    for (const ref of b.collections ?? []) {
+      if ('id' in ref) {
+        if (!(await db.collection.findUnique({ where: { id: ref.id }, select: { id: true } }))) throw new AppError('NOT_FOUND', 'Coleção não encontrada', 404);
+      } else {
+        imageRel(ref.posterPath, 'w500');
+        imageRel(ref.backdropPath, 'w1280');
       }
-      const before = await titleOut(tx, row);
-      await tx.title.update({
-        where: { id: row.id },
-        data: {
-          kind: b.kind, name: b.name, year: b.year, overview: b.overview, tmdbId: b.tmdbId, tmdbKind: b.tmdbKind,
-          runtime: b.runtime, originalName: b.originalName, posterPath, backdropPath, updatedAt: new Date(),
-          nameFold: b.name === undefined ? undefined : fold(b.name),
-          originalNameFold: b.originalName === undefined ? undefined : b.originalName === null ? null : fold(b.originalName),
-          genres: b.genres === undefined ? undefined : {
-            deleteMany: {}, create: b.genres.map((name, position) => ({ position, name })),
+    }
+    // coleções do TMDB nascem (ou são adotadas) fora da transação, pelo mesmo motivo das tags
+    let collectionIds: number[] | undefined;
+    if (b.collections) {
+      collectionIds = [];
+      for (const ref of b.collections) {
+        if ('id' in ref) {
+          collectionIds.push(ref.id);
+          continue;
+        }
+        const { id } = await findOrCreateTmdbCollection(db, ref, b.year === undefined ? row0!.year : b.year);
+        // a sugestão do TMDB respeita a recusa; só a forma { id } (escolha explícita) repõe o título e apaga a recusa
+        const refused = await db.collectionRefusal.findUnique({ where: { collectionId_titleId: { collectionId: id, titleId: row0!.id } }, select: { id: true } });
+        if (!refused) collectionIds.push(id);
+      }
+    }
+    const write = async () => {
+      // tags novas nascem fora da transação (ver ensureTags)
+      if (b.tags) await ensureTags(db, b.tags);
+      return db.$transaction(async (tx) => {
+        const row = await mustTitle(tx, req.params.id);
+        if (b.kind !== undefined && group(b.kind) !== group(row.kind)) {
+          const has = (await tx.playable.findFirst({ where: { titleId: row.id }, select: { id: true } }))
+            ?? (await tx.season.findFirst({ where: { titleId: row.id }, select: { id: true } }));
+          if (has) throw new AppError('CONFLICT', 'Não é possível trocar entre filme/outro e série/anime com vídeos ou temporadas', 409);
+        }
+        const before = await titleOut(tx, row);
+        await tx.title.update({
+          where: { id: row.id },
+          data: {
+            kind: b.kind, name: b.name, year: b.year, overview: b.overview, tmdbId: b.tmdbId, tmdbKind: b.tmdbKind,
+            runtime: b.runtime, originalName: b.originalName, posterPath, backdropPath, updatedAt: new Date(),
+            nameFold: b.name === undefined ? undefined : fold(b.name),
+            originalNameFold: b.originalName === undefined ? undefined : b.originalName === null ? null : fold(b.originalName),
+            genres: b.genres === undefined ? undefined : {
+              deleteMany: {}, create: b.genres.map((name, position) => ({ position, name })),
+            },
           },
-        },
+        });
+        if (b.tags) await setTitleTags(tx, row.id, b.tags);
+        if (collectionIds) await setTitleCollections(tx, row.id, collectionIds);
+        const after = await titleOut(tx, (await getTitleRow(tx, row.id))!);
+        await recordActivity(tx, {
+          actor, entity: 'title', entityId: row.id, action: 'update', before, after,
+          summary: `Título "${after.name}" atualizado`,
+        });
+        return after;
       });
-      const after = await titleOut(tx, (await getTitleRow(tx, row.id))!);
-      await recordActivity(tx, {
-        actor, entity: 'title', entityId: row.id, action: 'update', before, after,
-        summary: `Título "${after.name}" atualizado`,
-      });
-      return after;
-    });
+    };
+    // corrida no MariaDB (único da tag ou da palavra-chave, tag apagada por outra transação, deadlock): a transação voltou inteira, repete
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await write();
+      } catch (err) {
+        if (!(isUniqueViolation(err) || isForeignKeyViolation(err) || isWriteConflict(err))) throw err;
+        if (attempt >= 3) throw new AppError('CONFLICT', 'Outro pedido mexeu no mesmo item; tente de novo', 409);
+      }
+    }
   });
 
   typed.get(routes.listSeasons.path, {

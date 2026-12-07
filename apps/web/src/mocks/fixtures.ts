@@ -1,6 +1,6 @@
 // Dados SIMULADOS do modo de desenvolvimento sem API. Cada item passa pelo schema do shared.
 import {
-  ActivitySchema, AudioTrackSchema, EpisodeListItemSchema, IMAGES_PREFIX, IncomingFileSchema, JobSchema, MEDIA_PREFIX, PlayableDetailSchema,
+  ActivitySchema, AudioTrackSchema, CollectionSchema, EpisodeListItemSchema, IMAGES_PREFIX, IncomingFileSchema, JobSchema, MEDIA_PREFIX, PlayableDetailSchema,
   RoomSchema, SeasonSchema, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema,
   type Activity, type EpisodeListItem, type Job, type Room, type Season, type Slot, type TitleKind, type VersionState,
 } from '@friend-cine/shared';
@@ -16,20 +16,20 @@ const PREVIEW = `${DEMO}/preview.mp4`;
 const nn = (n: number) => String(((n - 1) % 12) + 1).padStart(2, '0');
 const ago = (hours: number) => new Date(Date.parse('2026-12-05T12:00:00Z') - hours * 3_600_000).toISOString();
 
-type Spec = { id: number; kind: TitleKind; name: string; year: number; genres: string[]; runtime: number | null; overview: string; art: boolean };
+type Spec = { id: number; kind: TitleKind; name: string; year: number; genres: string[]; tags: string[]; runtime: number | null; overview: string; art: boolean };
 const specs: Spec[] = [
-  { id: 1, kind: 'movie', name: 'Rua das Acácias', year: 2019, genres: ['Drama'], runtime: 112, art: true, overview: 'Uma família disputa o sobrado da avó no último verão antes da demolição do quarteirão.' },
-  { id: 2, kind: 'movie', name: 'Nave Mãe', year: 2023, genres: ['Ficção científica', 'Aventura'], runtime: 128, art: true, overview: 'A tripulação de uma nave de carga descobre que a inteligência de bordo guarda um segredo sobre a rota.' },
-  { id: 3, kind: 'series', name: 'Noites de Cobre', year: 2021, genres: ['Crime', 'Drama'], runtime: 48, art: true, overview: 'Numa cidade portuária, uma perita da polícia cruza com o homem que apagou o próprio passado.' },
-  { id: 4, kind: 'movie', name: 'Ilha Vazia', year: 2017, genres: ['Suspense'], runtime: 98, art: true, overview: 'Cinco amigos chegam a uma ilha sem sinal e percebem que a balsa de volta não existe.' },
-  { id: 5, kind: 'anime', name: 'Kaze no Tabi', year: 2022, genres: ['Aventura', 'Fantasia'], runtime: 24, art: true, overview: 'Uma jovem cartógrafa segue o vento por seis reinos para refazer o mapa que o pai deixou incompleto.' },
-  { id: 6, kind: 'series', name: 'Delegacia 7', year: 2018, genres: ['Comédia'], runtime: 30, art: true, overview: 'O plantão noturno da menor delegacia da cidade, contado com muito café e pouquíssimo crime.' },
-  { id: 7, kind: 'movie', name: 'O Último Farol', year: 2020, genres: ['Drama', 'Mistério'], runtime: 105, art: true, overview: 'O faroleiro aposentado volta ao posto quando a luz se acende sozinha numa noite de tempestade.' },
-  { id: 8, kind: 'movie', name: 'Sombras de Verão', year: 2015, genres: ['Romance'], runtime: 94, art: false, overview: 'Dois estranhos dividem uma casa de praia por engano e combinam de não contar a ninguém.' },
-  { id: 9, kind: 'other', name: 'Rios Perdidos', year: 2024, genres: ['Documentário'], runtime: 72, art: true, overview: 'Uma expedição segue o curso de rios que desapareceram dos mapas e reaparecem na memória de quem vive perto.' },
-  { id: 10, kind: 'movie', name: 'Café com Trovões', year: 2012, genres: ['Comédia', 'Romance'], runtime: 101, art: true, overview: 'Uma confeiteira e um meteorologista disputam o mesmo ponto de esquina e a mesma chuva.' },
-  { id: 11, kind: 'anime', name: 'Hoshi no Kakera', year: 2019, genres: ['Ficção científica'], runtime: 88, art: true, overview: 'Fragmentos de uma estrela caem sobre um vilarejo e cada um concede um desejo pequeno e perigoso.' },
-  { id: 12, kind: 'movie', name: 'Sem Arquivo', year: 2025, genres: ['Drama'], runtime: null, art: true, overview: 'Título cadastrado sem nenhum vídeo ainda, para testar o estado vazio.' },
+  { id: 1, tags: ['Família', 'Memória'], kind: 'movie', name: 'Rua das Acácias', year: 2019, genres: ['Drama'], runtime: 112, art: true, overview: 'Uma família disputa o sobrado da avó no último verão antes da demolição do quarteirão.' },
+  { id: 2, tags: ['Espaço', 'Inteligência artificial'], kind: 'movie', name: 'Nave Mãe', year: 2023, genres: ['Ficção científica', 'Aventura'], runtime: 128, art: true, overview: 'A tripulação de uma nave de carga descobre que a inteligência de bordo guarda um segredo sobre a rota.' },
+  { id: 3, tags: ['Crime organizado'], kind: 'series', name: 'Noites de Cobre', year: 2021, genres: ['Crime', 'Drama'], runtime: 48, art: true, overview: 'Numa cidade portuária, uma perita da polícia cruza com o homem que apagou o próprio passado.' },
+  { id: 4, tags: ['Isolamento'], kind: 'movie', name: 'Ilha Vazia', year: 2017, genres: ['Suspense'], runtime: 98, art: true, overview: 'Cinco amigos chegam a uma ilha sem sinal e percebem que a balsa de volta não existe.' },
+  { id: 5, tags: ['Viagem', 'Jornada'], kind: 'anime', name: 'Kaze no Tabi', year: 2022, genres: ['Aventura', 'Fantasia'], runtime: 24, art: true, overview: 'Uma jovem cartógrafa segue o vento por seis reinos para refazer o mapa que o pai deixou incompleto.' },
+  { id: 6, tags: ['Humor policial'], kind: 'series', name: 'Delegacia 7', year: 2018, genres: ['Comédia'], runtime: 30, art: true, overview: 'O plantão noturno da menor delegacia da cidade, contado com muito café e pouquíssimo crime.' },
+  { id: 7, tags: ['Memória', 'Isolamento'], kind: 'movie', name: 'O Último Farol', year: 2020, genres: ['Drama', 'Mistério'], runtime: 105, art: true, overview: 'O faroleiro aposentado volta ao posto quando a luz se acende sozinha numa noite de tempestade.' },
+  { id: 8, tags: ['Verão'], kind: 'movie', name: 'Sombras de Verão', year: 2015, genres: ['Romance'], runtime: 94, art: false, overview: 'Dois estranhos dividem uma casa de praia por engano e combinam de não contar a ninguém.' },
+  { id: 9, tags: ['Viagem'], kind: 'other', name: 'Rios Perdidos', year: 2024, genres: ['Documentário'], runtime: 72, art: true, overview: 'Uma expedição segue o curso de rios que desapareceram dos mapas e reaparecem na memória de quem vive perto.' },
+  { id: 10, tags: ['Verão'], kind: 'movie', name: 'Café com Trovões', year: 2012, genres: ['Comédia', 'Romance'], runtime: 101, art: true, overview: 'Uma confeiteira e um meteorologista disputam o mesmo ponto de esquina e a mesma chuva.' },
+  { id: 11, tags: ['Espaço'], kind: 'anime', name: 'Hoshi no Kakera', year: 2019, genres: ['Ficção científica'], runtime: 88, art: true, overview: 'Fragmentos de uma estrela caem sobre um vilarejo e cada um concede um desejo pequeno e perigoso.' },
+  { id: 12, tags: [], kind: 'movie', name: 'Sem Arquivo', year: 2025, genres: ['Drama'], runtime: null, art: true, overview: 'Título cadastrado sem nenhum vídeo ainda, para testar o estado vazio.' },
 ];
 
 // temporadas e episódios: [titleId, número da temporada, estados dos episódios; null = sem arquivo]
@@ -42,10 +42,19 @@ const seasonSpecs: [number, number, (VersionState | null)[]][] = [
 // filmes com arquivo: [titleId, estado da versão original]
 const movieStates: [number, VersionState][] = [[1, 'ready'], [2, 'ready'], [4, 'ready'], [7, 'processing'], [8, 'ready'], [9, 'ready'], [10, 'ready'], [11, 'ready']];
 
+// coleções simuladas: `titleIds` na ordem de exibição
+export const collections: (Omit<z.infer<typeof CollectionSchema>, 'count'> & { titleIds: number[] })[] = [
+  {
+    id: 1, name: 'Saga das Estrelas (SIMULADO)', tmdbCollectionId: null, posterUrl: `${IMAGES_PREFIX}/poster-02.jpg`, backdropUrl: `${IMAGES_PREFIX}/backdrop-02.jpg`,
+    titleIds: [2, 11], createdAt: ago(300), updatedAt: ago(20),
+  },
+];
+
 const titleBase = (s: Spec) => ({
   id: s.id, kind: s.kind, name: `${s.name} (SIMULADO)`, originalName: s.kind === 'anime' ? s.name : null, year: s.year, overview: s.overview,
   posterUrl: s.art ? `${IMAGES_PREFIX}/poster-${nn(s.id)}.jpg` : null, backdropUrl: s.art ? `${IMAGES_PREFIX}/backdrop-${nn(s.id)}.jpg` : null,
-  genres: s.genres, tmdbId: null, tmdbKind: null, runtime: s.runtime, createdAt: ago(900 - s.id * 40), updatedAt: ago(100 - s.id),
+  genres: s.genres, tags: s.tags, collections: collections.filter((c) => c.titleIds.includes(s.id)).map(({ id, name }) => ({ id, name })),
+  tmdbId: null, tmdbKind: null, runtime: s.runtime, createdAt: ago(900 - s.id * 40), updatedAt: ago(100 - s.id),
 });
 
 const seasons: Season[] = [];
@@ -181,6 +190,7 @@ const rooms: Room[] = [
 
 export const fixtures = {
   titles,
+  collections,
   titleDetails: specs.map((s) => titleDetail(s.id)),
   seasons,
   episodes,

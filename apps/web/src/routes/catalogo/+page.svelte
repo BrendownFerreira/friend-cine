@@ -21,7 +21,12 @@
   // shortcut: gêneros e anos saem dos 200 primeiros títulos (limite da API por página); paginar se o acervo passar disso.
   let genres = $state<string[]>([]);
   let years = $state<number[]>([]);
+  let tags = $state<string[]>([]);
   $effect(() => {
+    apiCall('listTags', { query: {} }).then(
+      ({ items }) => (tags = items.map((t) => t.name).sort((a, b) => a.localeCompare(b, 'pt-BR'))),
+      () => {},
+    );
     apiCall('listTitles', { query: { sort: 'createdAt', pageSize: 200 } }).then(
       ({ items }) => {
         genres = [...new Set(items.flatMap((t) => t.genres))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
@@ -49,7 +54,7 @@
     const f = filters;
     try {
       const res = await apiCall('listTitles', {
-        query: { page: pageNo + 1, pageSize: PAGE_SIZE, sort: 'name', ...(f.kind !== 'all' && { kind: f.kind }), ...(f.genre && { genre: f.genre }), ...(f.year !== null && { year: f.year }), ...(f.q && { q: f.q }) },
+        query: { page: pageNo + 1, pageSize: PAGE_SIZE, sort: 'name', ...(f.kind !== 'all' && { kind: f.kind }), ...(f.genre && { genre: f.genre }), ...(f.tag && { tag: f.tag }),...(f.year !== null && { year: f.year }), ...(f.q && { q: f.q }) },
       });
       if (mine !== seq) return; // chegou depois de o filtro mudar
       pageNo++;
@@ -98,7 +103,7 @@
   </header>
 
   <section class="titles" aria-label="Títulos">
-    <FilterBar filters={filters} {genres} {years} onchange={setFilters} />
+    <FilterBar filters={filters} {genres} {tags} {years} onchange={setFilters} />
 
     {#if status === 'error' && items.length === 0}
       <ErrorState message={errorText} onretry={() => load(true)} />

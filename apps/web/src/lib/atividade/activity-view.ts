@@ -4,9 +4,10 @@ import type { Activity, ActivityAction, ActivityEntity } from '@friend-cine/shar
 export const entityNames: Record<ActivityEntity, string> = {
   title: 'título', season: 'temporada', episode: 'episódio', playable: 'vídeo', source: 'arquivo de origem', version: 'versão',
   audio_track: 'faixa de áudio', subtitle_track: 'legenda', job: 'tarefa', incoming: 'arquivo da entrada', room: 'sala',
+  collection: 'coleção',
 };
 const article: Record<ActivityEntity, 'o' | 'a'> = {
-  title: 'o', season: 'a', episode: 'o', playable: 'o', source: 'o', version: 'a', audio_track: 'a', subtitle_track: 'a', job: 'a', incoming: 'o', room: 'a',
+  title: 'o', season: 'a', episode: 'o', playable: 'o', source: 'o', version: 'a', audio_track: 'a', subtitle_track: 'a', job: 'a', incoming: 'o', room: 'a', collection: 'a',
 };
 const verbs: Record<ActivityAction, string> = {
   create: 'criou', update: 'editou', delete: 'apagou', classify: 'classificou', discard: 'descartou', upload: 'enviou', replace: 'trocou',
@@ -40,6 +41,14 @@ export function groupByDay(items: Activity[], now = new Date()): { label: string
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** Valor como texto: lista de objetos com nome (coleções) mostra os nomes, não [object Object]. */
+export function formatValue(v: unknown): string {
+  if (v === undefined || v === null) return 'nada';
+  if (typeof v === 'boolean') return v ? 'sim' : 'não';
+  if (Array.isArray(v)) return v.length ? v.map((x) => (isRecord(x) && typeof x.name === 'string' ? x.name : typeof x === 'object' ? JSON.stringify(x) : String(x))).join(', ') : 'nada';
+  return typeof v === 'object' ? JSON.stringify(v) : String(v);
+}
+
 /** Só os campos cujo valor mudou; valor que não é objeto vira o campo "valor". */
 export function changedFields(before: unknown, after: unknown): { field: string; before: unknown; after: unknown }[] {
   const b = isRecord(before) ? before : before == null ? {} : { valor: before };

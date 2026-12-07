@@ -22,6 +22,21 @@ const yearOf = (date: unknown): number | null => {
   return m ? Number(m[1]) : null;
 };
 
+const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null;
+
+// item fora da forma (sem id inteiro ou sem nome) é descartado, como os gêneros
+function collectionOf(c: unknown): TmdbDetails['collection'] {
+  if (!isObj(c) || !Number.isInteger(c.id) || !str(c.name)) return null;
+  return { tmdbId: c.id as number, name: c.name as string, posterPath: str(c.poster_path), backdropPath: str(c.backdrop_path) };
+}
+
+// filme manda `keywords.keywords`, série manda `keywords.results`; `tagName` quem preenche é a rota
+function keywordsOf(kind: 'movie' | 'tv', k: unknown): TmdbDetails['keywords'] {
+  const list = isObj(k) ? k[kind === 'movie' ? 'keywords' : 'results'] : undefined;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((x) => (isObj(x) && Number.isInteger(x.id) && str(x.name) ? [{ tmdbId: x.id as number, name: x.name as string, tagName: null }] : []));
+}
+
 function mapResult(kind: 'movie' | 'tv', r: Raw): TmdbResult {
   const movie = kind === 'movie';
   return {
@@ -106,7 +121,7 @@ export function createTmdbClient(opts: {
       );
     },
     async details(kind, id) {
-      const r = await get(`/${kind}/${id}`, {});
+      const r = await get(`/${kind}/${id}`, { append_to_response: 'keywords' });
       if (typeof r !== 'object' || r === null) throw unavailable();
       const eps = Array.isArray(r.episode_run_time) ? (r.episode_run_time as unknown[]) : [];
       const runtime = kind === 'movie' ? r.runtime : eps[0];
@@ -116,6 +131,8 @@ export function createTmdbClient(opts: {
         // o TMDB manda 0 quando não sabe
         runtime: Number.isInteger(runtime) && (runtime as number) > 0 ? (runtime as number) : null,
         backdropPath: str(r.backdrop_path),
+        collection: collectionOf(r.belongs_to_collection),
+        keywords: keywordsOf(kind, r.keywords),
       };
     },
   };

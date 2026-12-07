@@ -9,9 +9,10 @@ import { AppError } from '../errors.js';
 import { orConflict } from './conflict.js';
 import { returnSourceToIncoming } from './incoming-store.js';
 import type { Source } from '../generated/mysql/client.js';
-import { toPlayable, toTitle, WITH_GENRES, type Tx } from './mappers.js';
+import { toPlayable, toTitle, TITLE_INCLUDE, type Tx } from './mappers.js';
 import type { CatalogContext } from './plugin.js';
 import { resolveInside } from './paths.js';
+import { dropOrphanTags } from './tags.js';
 
 /*
  * Ganchos para quem integra (ctx.hooks):
@@ -102,14 +103,16 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
     schema: { params: routes.deleteTitle.params, querystring: routes.deleteTitle.query, response: { 200: routes.deleteTitle.response } },
   }, async (req) => {
     const actor = requireActor(req);
-    const row = await db.title.findUnique({ where: { id: req.params.id }, include: WITH_GENRES });
+    const row = await db.title.findUnique({ where: { id: req.params.id }, include: TITLE_INCLUDE });
     if (!row) throw notFound('Título');
     const playablesNow = async (tx: Tx) => (await tx.title.findUnique({ where: { id: row.id }, select: { id: true } }))
       ? (await tx.playable.findMany({ where: { titleId: row.id }, orderBy: { id: 'asc' }, select: { id: true } })).map((p) => p.id)
       : null;
     await deletePlayables(req, 'Título', playablesNow, req.query.deleteOriginals,
       (tx) => tx.title.updateMany({ where: { id: row.id }, data: { updatedAt: new Date() } }), async (tx) => {
+      const tagIds = (await tx.titleTag.findMany({ where: { titleId: row.id }, select: { tagId: true } })).map((r) => r.tagId);
       await tx.title.deleteMany({ where: { id: row.id } });
+      await dropOrphanTags(tx, tagIds);
       await recordActivity(tx, {
         actor, entity: 'title', entityId: row.id, action: 'delete', before: toTitle(row), after: null,
         summary: `Título "${row.name}" apagado`,

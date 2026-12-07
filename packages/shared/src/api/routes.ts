@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  ActivitySchema, AudioTrackSchema, EpisodeListItemSchema, EpisodeSchema, JobSchema, PlayableSchema, SeasonSchema,
+  ActivitySchema, AudioTrackSchema, CollectionDetailSchema, CollectionSchema, EpisodeListItemSchema, EpisodeSchema, JobSchema, NameCountSchema, PlayableSchema, SeasonSchema,
   SourceBase, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema, sourceRoleRule,
 } from '../domain/entities.js';
 import { ActivityEntity, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
@@ -68,6 +68,14 @@ const TitleInput = z.object({
   posterPath: z.string().nullable().optional(),
   backdropPath: z.string().nullable().optional(),
   genres: z.array(z.string().max(GENRE_MAX)).optional(),
+  tags: z.array(z.object({ name: z.string().trim().min(1).max(GENRE_MAX), tmdbKeywordId: z.number().int().positive().optional() })).optional(),
+  collections: z.array(z.union([
+    z.object({ id: z.number().int().positive() }),
+    z.object({
+      tmdbId: z.number().int().positive(), name: z.string().trim().min(1).max(TITLE_NAME_MAX),
+      posterPath: z.string().nullable(), backdropPath: z.string().nullable(),
+    }),
+  ])).optional(),
   tmdbId: z.number().int().nullable().optional(),
   tmdbKind: TmdbKind.nullable().optional(),
   runtime: z.number().int().nullable().optional(),
@@ -135,6 +143,8 @@ export const routes = {
       ...pagination,
       kind: TitleKind.optional(),
       genre: z.string().optional(),
+      tag: z.string().optional(),
+      collection: z.coerce.number().int().positive().optional(),
       q: z.string().optional(),
       year: z.coerce.number().int().optional(),
       sort: z.enum(['name', 'year', 'createdAt']).default('name'),
@@ -171,8 +181,40 @@ export const routes = {
     params: z.object({ kind: TmdbKind, id: z.coerce.number().int().positive() }),
     response: TmdbResultSchema.extend({
       genres: z.array(z.string()), runtime: z.number().int().nullable(), backdropPath: z.string().nullable(),
+      collection: z.object({
+        tmdbId: z.number().int(), name: z.string(), posterPath: z.string().nullable(), backdropPath: z.string().nullable(),
+      }).nullable(),
+      keywords: z.array(z.object({ tmdbId: z.number().int(), name: z.string(), tagName: z.string().nullable() })),
     }),
   },
+  listGenres: { method: 'GET', path: `${V1}/genres`, query: z.object({ q: z.string().optional() }), response: z.object({ items: z.array(NameCountSchema) }) },
+  listTags: { method: 'GET', path: `${V1}/tags`, query: z.object({ q: z.string().optional() }), response: z.object({ items: z.array(NameCountSchema) }) },
+  listCollections: {
+    method: 'GET', path: `${V1}/collections`, query: z.object({ ...pagination, q: z.string().optional() }), response: paginated(CollectionSchema),
+  },
+  fillCollectionsFromTmdb: {
+    method: 'POST', path: `${V1}/collections/tmdb-fill`,
+    response: z.object({
+      added: z.number().int().nonnegative(),
+      collections: z.array(z.object({ id: z.number().int().positive(), name: z.string(), added: z.number().int().nonnegative() })),
+    }),
+  },
+  getCollection: { method: 'GET', path: `${V1}/collections/:id`, params: idParams, response: CollectionDetailSchema },
+  createCollection: {
+    method: 'POST', path: `${V1}/collections`,
+    body: z.object({
+      name: z.string().trim().min(1).max(TITLE_NAME_MAX), tmdbCollectionId: z.number().int().positive().optional(),
+      posterPath: z.string().nullable().optional(), backdropPath: z.string().nullable().optional(),
+    }),
+    response: CollectionSchema,
+  },
+  updateCollection: {
+    method: 'PATCH', path: `${V1}/collections/:id`, params: idParams,
+    body: z.object({ name: z.string().trim().min(1).max(TITLE_NAME_MAX).optional(), order: z.array(z.number().int().positive()).optional() }),
+    response: CollectionSchema,
+  },
+  deleteCollection: { method: 'DELETE', path: `${V1}/collections/:id`, params: idParams, response: ok },
+  getSimilar: { method: 'GET', path: `${V1}/titles/:id/similar`, params: idParams, response: z.object({ items: z.array(TitleListItemSchema) }) },
   listIncoming: {
     method: 'GET', path: `${V1}/incoming`, query: paginationQuery, response: paginated(IncomingFileSchema),
   },

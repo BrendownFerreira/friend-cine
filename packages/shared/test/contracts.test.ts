@@ -10,7 +10,7 @@ describe('contratos', () => {
     expect(routes.getTitle.path).toBe('/api/v1/titles/:id');
     expect(routes.activateVersion.method).toBe('POST');
     expect(routes.activateVersion.path).toBe('/api/v1/playables/:id/versions/:slot/activate');
-    expect(Object.keys(routes)).toHaveLength(29);
+    expect(Object.keys(routes)).toHaveLength(38);
     expect(routes.getRoom.path).toBe('/api/v1/rooms/:id');
     expect(routes.deletePlayable.method).toBe('DELETE');
     expect(routes.deleteSource.path).toBe('/api/v1/sources/:id');
@@ -116,7 +116,7 @@ describe('contratos', () => {
   });
   it('listTitles responde com previewUrl', () => {
     const t = { id: 1, kind: 'movie', name: 'X', originalName: null, year: null, overview: null, posterUrl: null, backdropUrl: null,
-      genres: [], tmdbId: null, tmdbKind: null, runtime: null, createdAt: '2026-12-05T00:00:00.000Z', updatedAt: '2026-12-05T00:00:00.000Z' };
+      genres: [], tags: [], collections: [], tmdbId: null, tmdbKind: null, runtime: null, createdAt: '2026-12-05T00:00:00.000Z', updatedAt: '2026-12-05T00:00:00.000Z' };
     expect(routes.listTitles.response.safeParse({ items: [{ ...t, previewUrl: null }], total: 1 }).success).toBe(true);
     expect(routes.listTitles.response.safeParse({ items: [t], total: 1 }).success).toBe(false);
     expect(TitleListItemSchema.shape.previewUrl).toBeDefined();

@@ -8,7 +8,7 @@ import {
 describe('entidades', () => {
   it('aceita um título de filme mínimo', () => {
     const t = TitleSchema.parse({ id: 1, kind: 'movie', name: 'Drácula', originalName: null, year: 2025,
-      overview: null, posterUrl: null, backdropUrl: null, genres: [], tmdbId: null, tmdbKind: null,
+      overview: null, posterUrl: null, backdropUrl: null, genres: [], tags: [], collections: [], tmdbId: null, tmdbKind: null,
       runtime: null, createdAt: '2026-12-05T00:00:00.000Z', updatedAt: '2026-12-05T00:00:00.000Z' });
     expect(t.kind).toBe('movie');
   });
@@ -47,7 +47,7 @@ describe('revisão: entidades', () => {
   });
   it('detalhe do título lista os playables', () => {
     const t = { id: 1, kind: 'movie', name: 'X', originalName: null, year: null, overview: null, posterUrl: null,
-      backdropUrl: null, genres: [], tmdbId: null, tmdbKind: null, runtime: null, createdAt: now, updatedAt: now };
+      backdropUrl: null, genres: [], tags: [], collections: [], tmdbId: null, tmdbKind: null, runtime: null, createdAt: now, updatedAt: now };
     const p = { id: 2, episodeId: null, originalSourceId: null, originalState: null, posterUrl: null, previewUrl: null };
     expect(TitleDetailSchema.safeParse({ ...t, playables: [p] }).success).toBe(true);
     expect(TitleDetailSchema.safeParse(t).success).toBe(false);
@@ -65,7 +65,7 @@ describe('revisão: entidades', () => {
 
 describe('onda final: URLs, enums e lista', () => {
   const title = { id: 1, kind: 'movie', name: 'X', originalName: null, year: null, overview: null, posterUrl: '/images/1.jpg',
-    backdropUrl: null, genres: [], tmdbId: null, tmdbKind: null, runtime: null, createdAt: now, updatedAt: now };
+    backdropUrl: null, genres: [], tags: [], collections: [], tmdbId: null, tmdbKind: null, runtime: null, createdAt: now, updatedAt: now };
 
   it('a API expõe URLs, nunca caminhos de disco', () => {
     expect('posterPath' in TitleSchema.shape).toBe(false);
@@ -101,7 +101,7 @@ describe('onda final: URLs, enums e lista', () => {
   });
   it('atividade tem entidade e ação em enum', () => {
     expect(ActivityEntity.options).toEqual(['title', 'season', 'episode', 'playable', 'source', 'version', 'audio_track',
-      'subtitle_track', 'job', 'incoming', 'room']);
+      'subtitle_track', 'job', 'incoming', 'room', 'collection']);
     expect(ActivityAction.options).toEqual(['create', 'update', 'delete', 'classify', 'discard', 'upload', 'replace',
       'activate', 'deactivate', 'cancel', 'retry']);
     const a = { id: 1, at: now, actor: 'Ana', entity: 'title', entityId: 1, action: 'create', before: null, after: null,

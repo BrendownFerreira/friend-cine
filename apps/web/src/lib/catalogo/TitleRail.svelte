@@ -3,8 +3,9 @@
   import Icon from '../ui/Icon.svelte';
   import PosterCard from './PosterCard.svelte';
 
-  type Props = { id: string; title: string; items: TitleListItem[]; more?: string };
-  let { id, title, items, more }: Props = $props();
+  // `base` troca o destino dos cartazes (a CollectionRail usa `/colecao`)
+  type Props = { id: string; title: string; items: (Pick<TitleListItem, 'id' | 'name' | 'posterUrl'> & { previewUrl?: string | null })[]; more?: string; base?: string };
+  let { id, title, items, more, base = '/titulo' }: Props = $props();
 
   let track: HTMLUListElement | undefined = $state();
   let atStart = $state(true);
@@ -31,7 +32,7 @@
   <div class="frame">
     <ul class="track page-x" bind:this={track} onscroll={update}>
       {#each items as t (t.id)}
-        <li><PosterCard href={`/titulo/${t.id}`} name={t.name} posterUrl={t.posterUrl} previewUrl={t.previewUrl} /></li>
+        <li><PosterCard href={`${base}/${t.id}`} name={t.name} posterUrl={t.posterUrl} previewUrl={t.previewUrl} /></li>
       {/each}
     </ul>
     <!-- setas só para mouse: teclado e controle remoto andam pelos cartões -->

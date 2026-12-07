@@ -18,6 +18,8 @@ export const TitleSchema = z.object({
   posterUrl: z.string().nullable(),
   backdropUrl: z.string().nullable(),
   genres: z.array(z.string()),
+  tags: z.array(z.string()),
+  collections: z.array(z.object({ id, name: z.string() })),
   tmdbId: z.number().int().nullable(),
   tmdbKind: TmdbKind.nullable(),
   runtime: z.number().int().nullable(),
@@ -43,6 +45,24 @@ export const TitleDetailSchema = TitleSchema.extend({
   ),
 });
 export type TitleDetail = z.infer<typeof TitleDetailSchema>;
+
+export const NameCountSchema = z.object({ name: z.string(), count: z.number().int().nonnegative() });
+export type NameCount = z.infer<typeof NameCountSchema>;
+
+export const CollectionSchema = z.object({
+  id,
+  name: z.string(),
+  tmdbCollectionId: z.number().int().nullable(),
+  posterUrl: z.string().nullable(),
+  backdropUrl: z.string().nullable(),
+  count: z.number().int().nonnegative(),
+  ...timestamps,
+});
+export type Collection = z.infer<typeof CollectionSchema>;
+
+/** Coleção com os títulos em ordem de posição. */
+export const CollectionDetailSchema = CollectionSchema.extend({ titles: z.array(TitleListItemSchema) });
+export type CollectionDetail = z.infer<typeof CollectionDetailSchema>;
 
 export const SeasonSchema = z.object({
   id,

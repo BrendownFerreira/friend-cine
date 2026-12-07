@@ -5,10 +5,12 @@ import { createTmdbClient, type TmdbClient } from '../tmdb/client.js';
 import { tmdbRoutes } from '../tmdb/routes.js';
 import { uploadRoutes } from '../uploads/tus.js';
 import { activityRoutes } from './activity.js';
+import { collectionRoutes } from './collections.js';
 import { deleteRoutes } from './delete.js';
 import { imageRoutes } from './images.js';
 import { incomingRoutes } from './incoming.js';
 import { createImportScanner } from './scanner.js';
+import { tagRoutes } from './tags.js';
 import { titleRoutes } from './titles.js';
 
 export interface CatalogHooks {
@@ -33,6 +35,8 @@ export interface CatalogOptions {
   fetch?: typeof fetch;
   /** intervalo da varredura de DATA_DIR/importar; 0 desliga (padrão 10 s) */
   scanIntervalMs?: number;
+  /** pausa entre pedidos do preenchimento de coleções ao TMDB (padrão 300 ms) */
+  tmdbIntervalMs?: number;
 }
 
 /** O que os registradores de rota do catálogo recebem. */
@@ -51,6 +55,8 @@ export const catalogPlugin: FastifyPluginAsync<CatalogOptions> = async (app, opt
     tmdb: createTmdbClient({ apiKey: tmdbCredential(app.config), fetch: opts.fetch }),
   };
   titleRoutes(app);
+  tagRoutes(app);
+  collectionRoutes(app, { tmdb: ctx.tmdb, intervalMs: opts.tmdbIntervalMs });
   deleteRoutes(app, ctx);
   activityRoutes(app);
   tmdbRoutes(app, ctx.tmdb);

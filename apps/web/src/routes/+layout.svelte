@@ -27,8 +27,9 @@
     { href: '/entrada', label: 'Entrada', icon: 'inbox' },
     { href: '/fila', label: 'Fila', icon: 'queue' },
     { href: '/atividade', label: 'Atividade', icon: 'activity' },
+    { href: '/colecoes', label: 'Coleções', icon: 'grid' },
   ] as const;
-  const onManage = $derived(manage.some((m) => path.startsWith(m.href)));
+  const onManage = $derived(manage.some((m) => path.startsWith(m.href)) || path.startsWith('/colecao/'));
 
   $effect(() => {
     if (shell) return spatialNav(shell);
