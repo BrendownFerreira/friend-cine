@@ -50,7 +50,7 @@
     if (!target || busy) return;
     const trimmed = name.trim();
     if (!trimmed) return void (error = 'Dê um nome à sala.');
-    if (password && !RoomPassword.safeParse(password).success) return void (passError = 'A senha tem só números, de 1 a 6.');
+    if (password && !RoomPassword.safeParse(password).success) return void (passError = 'A senha tem 6 números.');
     passError = '';
     busy = true;
     error = '';
@@ -84,7 +84,7 @@
     {#if error}<p id="wt-error" class="error" role="alert">{error}</p>{/if}
     <label for="wt-pass">Senha (opcional)</label>
     <input id="wt-pass" bind:value={password} inputmode="numeric" maxlength="6" autocomplete="off" aria-invalid={passError ? 'true' : undefined} aria-describedby={passError ? 'wt-pass-hint wt-pass-error' : 'wt-pass-hint'} />
-    <p id="wt-pass-hint" class="hint">Só números, até 6. Vazia, a sala fica aberta.</p>
+    <p id="wt-pass-hint" class="hint">6 números. Vazia, a sala fica aberta.</p>
     {#if passError}<p id="wt-pass-error" class="error" role="alert">{passError}</p>{/if}
     <div class="actions">
       <Button type="button" variant="ghost" onclick={close}>Cancelar</Button>

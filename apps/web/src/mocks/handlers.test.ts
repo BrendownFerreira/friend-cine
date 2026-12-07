@@ -109,11 +109,11 @@ describe('handlers simulados', () => {
   });
 
   it('createRoom com senha no simulado', async () => {
-    const room = await ok('createRoom', { body: { name: 'Trancada', playableId: 1, password: '55' } });
+    const room = await ok('createRoom', { body: { name: 'Trancada', playableId: 1, password: '555555' } });
     expect(room.hasPassword).toBe(true);
     expect(room).not.toHaveProperty('password');
     const id = room.id as string;
-    expect(mockRoomPasswords.get(id)).toBe('55');
+    expect(mockRoomPasswords.get(id)).toBe('555555');
     const listed = await ok('listRooms');
     expect(JSON.stringify(listed)).not.toContain('"password"');
     expect(JSON.stringify(await ok('listActivity'))).not.toContain('"password"');
@@ -125,7 +125,7 @@ describe('handlers simulados', () => {
   });
 
   it('apagar o vídeo 1 tira o playable do detalhe do título', async () => {
-    const locked = await ok('createRoom', { body: { name: 'Some junto', playableId: 1, password: '9' } });
+    const locked = await ok('createRoom', { body: { name: 'Some junto', playableId: 1, password: '999999' } });
     await ok('deletePlayable', { params: { id: 1 }, query: { deleteOriginals: false } });
     expect(mockRoomPasswords.has(locked.id as string)).toBe(false); // a senha sai junto com a sala
     expect((await call('getPlayable', { params: { id: 1 } })).status).toBe(404);

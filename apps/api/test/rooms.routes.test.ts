@@ -84,7 +84,7 @@ describe('rotas de sala', () => {
 
   it('createRoom: senha fora do formato → 400 e nenhuma sala', async () => {
     open = await makeRoomsApp();
-    for (const password of ['12a', '1234567', '', ' 12', '١٢٣']) {
+    for (const password of ['12a', '1234567', '12345', '', ' 12', '١٢٣']) {
       expect((await create(open.moviePlayable, 'X', password)).statusCode, password).toBe(400);
     }
     expect(open.app.rooms.list()).toHaveLength(0);

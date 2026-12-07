@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Senha opcional da sala: só dígitos ASCII, guardada como texto (`007` ≠ `7`). */
-export const RoomPassword = z.string().regex(/^\d{1,6}$/);
+export const RoomPassword = z.string().regex(/^\d{6}$/);
 
 export const RoomSchema = z.object({
   id: z.string().min(1),

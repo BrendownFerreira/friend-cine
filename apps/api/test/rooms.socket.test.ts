@@ -445,7 +445,7 @@ describe('dono da sala', () => {
 });
 
 describe('sala com senha', () => {
-  const create = async (password = '007') =>
+  const create = async (password = '000007') =>
     (await ctx.app.inject({
       method: 'POST', url: '/api/v1/rooms', headers: { [ACTOR_HEADER]: encodeActor('Ana') },
       payload: { playableId: ctx.moviePlayable, name: 'Fechada', password },
@@ -461,7 +461,7 @@ describe('sala com senha', () => {
     return c.seen('room:welcome') ? { welcome: await c.take('room:welcome') } : { error: await c.take('room:error') };
   }
   /** Com o dono dentro, a sala não fecha por estar vazia quando o relógio anda. */
-  async function withOwner(password = '007') {
+  async function withOwner(password = '000007') {
     const room = await create(password);
     const dono = await client();
     dono.socket.emit('room:join', { roomId: room.id, nickname: 'Ana', ownerKey: room.ownerKey });
@@ -473,10 +473,10 @@ describe('sala com senha', () => {
     const { id } = await create();
     const c = await client();
     expect(await attempt(c, id)).toEqual({ error: { code: 'PASSWORD_REQUIRED', message: 'Esta sala tem senha' } });
-    expect(await attempt(c, id, '7')).toEqual(wrong);
-    const { welcome } = await attempt(c, id, '007');
+    expect(await attempt(c, id, '700000')).toEqual(wrong);
+    const { welcome } = await attempt(c, id, '000007');
     expect(welcome.room.hasPassword).toBe(true);
-    expect(JSON.stringify(welcome)).not.toContain('"007"');
+    expect(JSON.stringify(welcome)).not.toContain('"000007"');
     expect(JSON.stringify(welcome)).not.toContain('password');
   });
 
@@ -490,7 +490,7 @@ describe('sala com senha', () => {
   it('quem não entrou não age na sala com senha', async () => {
     const { id } = await create();
     const membro = await client();
-    expect((await attempt(membro, id, '007')).welcome).toBeDefined();
+    expect((await attempt(membro, id, '000007')).welcome).toBeDefined();
     membro.clear();
     const intruso = await client();
     expect((await attempt(intruso, id)).error.code).toBe('PASSWORD_REQUIRED');
@@ -506,7 +506,7 @@ describe('sala com senha', () => {
   it('sala com senha, dono fora: DELETE sem chave → 403 FORBIDDEN e a sala continua; com a chave → 200', async () => {
     const headers = { [ACTOR_HEADER]: encodeActor('Beto') };
     const { id, ownerKey } = await create();
-    expect((await attempt(await client(), id, '007')).welcome).toBeDefined();
+    expect((await attempt(await client(), id, '000007')).welcome).toBeDefined();
     const negado = await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${id}`, headers });
     expect(negado.statusCode).toBe(403);
     expect(negado.json().error.code).toBe('FORBIDDEN');
@@ -518,26 +518,26 @@ describe('sala com senha', () => {
   it('limite: 5 erros barram por 5 minutos, até com a senha certa', async () => {
     const { id } = await withOwner();
     const c = await client(ip(1));
-    for (let i = 0; i < 4; i++) expect(await attempt(c, id, '1')).toEqual(wrong);
-    expect(await attempt(c, id, '1')).toEqual(locked(5));
-    expect(await attempt(c, id, '007')).toEqual(locked(5));
+    for (let i = 0; i < 4; i++) expect(await attempt(c, id, '111111')).toEqual(wrong);
+    expect(await attempt(c, id, '111111')).toEqual(locked(5));
+    expect(await attempt(c, id, '000007')).toEqual(locked(5));
     ctx.clock.advance(PASSWORD_LOCK_MS - 60_000);
-    expect(await attempt(c, id, '007')).toEqual(locked(1));
+    expect(await attempt(c, id, '000007')).toEqual(locked(1));
     ctx.clock.advance(59_999);
-    expect(await attempt(c, id, '007')).toEqual(locked(1));
+    expect(await attempt(c, id, '000007')).toEqual(locked(1));
     ctx.clock.advance(1);
-    expect((await attempt(c, id, '007')).welcome).toBeDefined();
+    expect((await attempt(c, id, '000007')).welcome).toBeDefined();
   });
 
   it('limite é por endereço: outro CF-Connecting-IP entra durante a espera', async () => {
     const { id } = await withOwner();
     const a = await client(ip(1));
-    for (let i = 0; i < 5; i++) await attempt(a, id, '1');
-    expect(await attempt(a, id, '007')).toEqual(locked(5));
+    for (let i = 0; i < 5; i++) await attempt(a, id, '111111');
+    expect(await attempt(a, id, '000007')).toEqual(locked(5));
     const b = await client(ip(2));
-    expect((await attempt(b, id, '007')).welcome).toBeDefined();
+    expect((await attempt(b, id, '000007')).welcome).toBeDefined();
     const a2 = await client(ip(1));
-    expect(await attempt(a2, id, '007')).toEqual(locked(5));
+    expect(await attempt(a2, id, '000007')).toEqual(locked(5));
   });
 
   it('com TRUST_CF_CONNECTING_IP desligado, CF-Connecting-IP diferentes contam como o mesmo endereço', async () => {
@@ -545,48 +545,48 @@ describe('sala com senha', () => {
     await start();
     const { id } = await create();
     const a = await client(ip(1));
-    for (let i = 0; i < 4; i++) expect(await attempt(a, id, '1')).toEqual(wrong);
+    for (let i = 0; i < 4; i++) expect(await attempt(a, id, '111111')).toEqual(wrong);
     const b = await client(ip(2));
-    expect(await attempt(b, id, '1')).toEqual(locked(5));
-    expect(await attempt(b, id, '007')).toEqual(locked(5));
+    expect(await attempt(b, id, '111111')).toEqual(locked(5));
+    expect(await attempt(b, id, '000007')).toEqual(locked(5));
   });
 
   it('o dono não mexe na conta de erros', async () => {
     const { id, ownerKey } = await create();
     const a = await client(ip(1));
-    for (let i = 0; i < 5; i++) await attempt(a, id, '1');
-    expect(await attempt(a, id, '007')).toEqual(locked(5));
+    for (let i = 0; i < 5; i++) await attempt(a, id, '111111');
+    expect(await attempt(a, id, '000007')).toEqual(locked(5));
     const dono = await client(ip(1));
     dono.socket.emit('room:join', { roomId: id, nickname: 'Ana', ownerKey });
     expect((await dono.take('room:welcome')).members[0].owner).toBe(true);
     const convidado = await client(ip(1));
-    expect(await attempt(convidado, id, '007')).toEqual(locked(5));
+    expect(await attempt(convidado, id, '000007')).toEqual(locked(5));
   });
 
   it('limite é por sala: erros numa sala não contam na outra', async () => {
     const x = await create();
     const y = await create();
     const c = await client(ip(1));
-    for (let i = 0; i < 5; i++) await attempt(c, x.id, '1');
-    expect(await attempt(c, x.id, '007')).toEqual(locked(5));
-    expect((await attempt(c, y.id, '007')).welcome).toBeDefined();
+    for (let i = 0; i < 5; i++) await attempt(c, x.id, '111111');
+    expect(await attempt(c, x.id, '000007')).toEqual(locked(5));
+    expect((await attempt(c, y.id, '000007')).welcome).toBeDefined();
   });
 
   it('senha ausente não conta como erro', async () => {
     const { id } = await create();
     const c = await client(ip(1));
     for (let i = 0; i < 10; i++) expect((await attempt(c, id)).error.code).toBe('PASSWORD_REQUIRED');
-    expect((await attempt(c, id, '007')).welcome).toBeDefined();
+    expect((await attempt(c, id, '000007')).welcome).toBeDefined();
   });
 
   it('acerto zera a conta do endereço', async () => {
     const { id } = await withOwner();
     const c1 = await client(ip(1));
-    for (let i = 0; i < 4; i++) expect(await attempt(c1, id, '1')).toEqual(wrong);
-    expect((await attempt(c1, id, '007')).welcome).toBeDefined();
+    for (let i = 0; i < 4; i++) expect(await attempt(c1, id, '111111')).toEqual(wrong);
+    expect((await attempt(c1, id, '000007')).welcome).toBeDefined();
     c1.socket.disconnect();
     const c2 = await client(ip(1));
-    for (let i = 0; i < 4; i++) expect(await attempt(c2, id, '1')).toEqual(wrong);
+    for (let i = 0; i < 4; i++) expect(await attempt(c2, id, '111111')).toEqual(wrong);
   });
 });
 

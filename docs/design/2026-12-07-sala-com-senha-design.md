@@ -28,7 +28,7 @@ entre amigos. O convite já pode levar a senha, para quem recebe entrar direto.
 
 ## Desenho
 
-- **Criar:** campo opcional "Senha" na criação da sala, só dígitos 0–9, 1 a 6 caracteres. Vazio = sala
+- **Criar:** campo opcional "Senha" na criação da sala, só dígitos 0–9, exatamente 6 (decisão do dono em 2026-12-07: "é mais facil obrigar 6 caracteres e pronto"; antes era de 1 a 6). Vazio = sala
   aberta, como hoje. Validação no contrato (`packages/shared`), no servidor e na tela.
 - **Guardar:** a senha vive só na memória do servidor, junto da sala (`apps/api/src/rooms/registry.ts`), e
   some quando a sala fecha. Comparação em tempo constante (`timingSafeEqual`, como a chave do dono).

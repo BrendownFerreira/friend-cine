@@ -171,7 +171,7 @@
     e.preventDefault();
     if (!room) return;
     if (!RoomPassword.safeParse(typed).success) {
-      askPassword = 'A senha tem só números, de 1 a 6.';
+      askPassword = 'A senha tem 6 números.';
       passInput?.focus(); // o mesmo aviso repetido não reroda o efeito de foco
       return;
     }
