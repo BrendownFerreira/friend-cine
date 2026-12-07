@@ -15,8 +15,8 @@ import type { CatalogContext } from './plugin.js';
 import { originalDestination } from './originals.js';
 import { resolveInside } from './paths.js';
 import { VIDEO_EXT } from './scanner.js';
-import { resolveGenres } from './tags.js';
-import { insertTitle } from './titles.js';
+import { resolveGenres } from './genres.js';
+import { checkTitleRefs, insertTitle } from './titles.js';
 
 // o caminho no servidor não sai pela API (nem pela atividade)
 const incomingInfo = (r: { id: number; originalName: string; size: bigint }) => ({ id: r.id, filename: r.originalName, size: Number(r.size) });
@@ -172,7 +172,8 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     });
     // dois arquivos na mesma temporada nova ao mesmo tempo: no MariaDB o segundo esbarra na unicidade da temporada (P2002)
     // ou num deadlock (P2034) e a transação volta inteira; repetir uma vez já enxerga a temporada que o primeiro criou
-    // gêneros novos do título novo nascem fora da transação (ver ensureTags)
+    // gêneros novos do título novo nascem fora da transação (ver ensureTags), depois do 404 dos ids
+    if (b.newTitle) await checkTitleRefs(db, b.newTitle);
     if (b.newTitle?.genres) await resolveGenres(db, b.newTitle.genres);
     const { playable, sourceId } = await orConflict('Outro pedido mexeu no mesmo item; tente de novo', () =>
       classificar().catch((err: unknown) => (isUniqueViolation(err) || isWriteConflict(err) ? classificar() : Promise.reject(err))));
