@@ -5,6 +5,7 @@ export * from './rules/filename.js';
 export * from './rules/language.js';
 export * from './rules/sync.js';
 export * from './rules/taxonomia.js';
+export * from './rules/tmdb-sugestao.js';
 export * from './api/errors.js';
 export * from './api/routes.js';
 export * from './socket/events.js';
