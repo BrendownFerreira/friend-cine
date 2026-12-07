@@ -3,6 +3,11 @@ export function applyTrackUpdate<T extends { id: number; sourceId: number; isDef
   return list.map((t) => (t.id === updated.id ? updated : updated.isDefault && t.sourceId === updated.sourceId ? { ...t, isDefault: false } : t));
 }
 
+/** Patch ao trocar o idioma: faixa sem rótulo passa a usar o nome do idioma; rótulo do dono nunca é tocado. */
+export function languagePatch(track: { label: string | null }, language: string): { language: string; label?: string } {
+  return track.label === null ? { language, label: languageName(language) } : { language };
+}
+
 /** "pt-BR" vira "Português (Brasil)"; código desconhecido volta como veio. */
 export function languageName(code: string): string {
   try {

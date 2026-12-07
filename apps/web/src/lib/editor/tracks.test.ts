@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyTrackUpdate, languageName } from './tracks';
+import { applyTrackUpdate, languagePatch, languageName } from './tracks';
 
 const t = (id: number, sourceId: number, isDefault: boolean) => ({ id, sourceId, isDefault });
 
@@ -18,5 +18,14 @@ describe('languageName', () => {
   it('nomeia em português e devolve o código quando não conhece', () => {
     expect(languageName('en')).toBe('Inglês');
     expect(languageName('!!')).toBe('!!');
+  });
+});
+
+describe('languagePatch', () => {
+  it('rótulo escrito nunca é tocado', () => {
+    expect(languagePatch({ label: 'COMPLETA PT-BR' }, 'pt-BR')).toEqual({ language: 'pt-BR' });
+  });
+  it('sem rótulo, leva o nome do idioma', () => {
+    expect(languagePatch({ label: null }, 'es-419')).toEqual({ language: 'es-419', label: 'Espanhol (América Latina)' });
   });
 });

@@ -130,3 +130,18 @@ it('probe: legenda com disposition.default nasce isDefault false', () => {
   });
   expect(p.subtitles[0]!.isDefault).toBe(false);
 });
+
+it('PATCH de idioma: grava canônico nas duas tabelas e recusa formato inválido', async () => {
+  const { t, sourceId } = await ready();
+  const at = new Date();
+  const a = await t.db.audioTrack.create({ data: { sourceId, streamIndex: 1, language: 'und', codec: 'aac', channels: 2, createdAt: at, updatedAt: at } });
+  const s = (await post(t, sourceId, { filename: 'a.srt', language: 'por', label: null, content: SRT })).json();
+  const patch = (url: string, payload: object) => t.app.inject({ method: 'PATCH', url, headers: actor, payload });
+  const ra = await patch(`/api/v1/audio-tracks/${a.id}`, { language: 'pt-br' });
+  expect(ra.statusCode).toBe(200);
+  expect(ra.json().language).toBe('pt-BR');
+  const rs = await patch(`/api/v1/subtitle-tracks/${s.id}`, { language: 'es-419' });
+  expect(rs.json().language).toBe('es-419');
+  expect((await patch(`/api/v1/audio-tracks/${a.id}`, { language: 'xx_YY' })).statusCode).toBe(400);
+  expect((await t.db.audioTrack.findUniqueOrThrow({ where: { id: a.id } })).language).toBe('pt-BR');
+});

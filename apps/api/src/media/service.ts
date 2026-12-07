@@ -250,11 +250,11 @@ export class MediaService {
     return this.toVersion(await this.version(playableId, slot));
   }
 
-  async updateAudioTrack(id: number, body: { enabled?: boolean; isDefault?: boolean; label?: string | null }, actor: string): Promise<AudioTrack> {
+  async updateAudioTrack(id: number, body: { enabled?: boolean; isDefault?: boolean; label?: string | null; language?: string }, actor: string): Promise<AudioTrack> {
     const before = await this.db.audioTrack.findUnique({ where: { id } });
     const notFound = () => new AppError('NOT_FOUND', 'Faixa de áudio não encontrada', 404);
     if (!before) throw notFound();
-    const data = fields({ enabled: body.enabled, isDefault: body.isDefault, label: body.label === undefined ? undefined : cleanLabel(body.label) });
+    const data = fields({ enabled: body.enabled, isDefault: body.isDefault, language: body.language, label: body.label === undefined ? undefined : cleanLabel(body.label) });
     return this.db.$transaction(async (tx) => {
       if (body.isDefault) await tx.audioTrack.updateMany({ where: { sourceId: before.sourceId }, data: { isDefault: 0 } });
       if (data) await tx.audioTrack.updateMany({ where: { id }, data });
@@ -270,13 +270,13 @@ export class MediaService {
   }
 
   async updateSubtitleTrack(
-    id: number, body: { enabled?: boolean; isDefault?: boolean; forced?: boolean; label?: string | null }, actor: string,
+    id: number, body: { enabled?: boolean; isDefault?: boolean; forced?: boolean; label?: string | null; language?: string }, actor: string,
   ): Promise<SubtitleTrack> {
     const before = await this.db.subtitleTrack.findUnique({ where: { id } });
     const notFound = () => new AppError('NOT_FOUND', 'Legenda não encontrada', 404);
     if (!before) throw notFound();
     const data = fields({
-      enabled: body.enabled, isDefault: body.isDefault, forced: body.forced,
+      enabled: body.enabled, isDefault: body.isDefault, forced: body.forced, language: body.language,
       label: body.label === undefined ? undefined : cleanLabel(body.label),
     });
     return this.db.$transaction(async (tx) => {

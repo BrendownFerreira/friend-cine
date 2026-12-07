@@ -1,6 +1,7 @@
 <script lang="ts" generics="T extends { id: number; language: string; label: string | null; enabled: boolean; isDefault: boolean }">
   import { ApiClientError } from '../api';
-  import { languageName } from './tracks';
+  import LanguageSelect from './LanguageSelect.svelte';
+  import { languageName, languagePatch } from './tracks';
 
   // Uma faixa (áudio ou legenda): rótulo editável, ligar e padrão (e forçada nas legendas). `save` chama a API e devolve a faixa.
   type Props = {
@@ -60,6 +61,10 @@
   {#if unsupported}
     <p class="why">{unsupported}</p>
   {:else}
+    <div class="lang-field">
+      <label for="{uid}-g" class="visually-hidden">Idioma da faixa</label>
+      <LanguageSelect id="{uid}-g" value={track.language} disabled={busy} onchange={(code) => run(languagePatch(track, code))} />
+    </div>
     <div class="label">
       <label for="{uid}-l" class="visually-hidden">Rótulo da faixa em {languageName(track.language)}</label>
       <input
@@ -171,7 +176,7 @@
   }
   @media (min-width: 900px) {
     .row {
-      grid-template-columns: 1fr minmax(180px, 240px) auto;
+      grid-template-columns: 1fr minmax(160px, 200px) minmax(180px, 240px) auto;
       align-items: center;
     }
     .hint,
