@@ -1,12 +1,16 @@
 <script lang="ts">
   import type { TitleKind } from '@friend-cine/shared';
+  import { untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../api';
+  import { genreOptions } from '../catalogo/genre-tree';
   import Button from '../ui/Button.svelte';
+  import ChipInput from '../ui/ChipInput.svelte';
   import Spinner from '../ui/Spinner.svelte';
-  import { hasEpisode, type Row } from './incoming-view';
+  import { applyTmdb, dropTmdb, existingOf, hasEpisode, idsOf, labelsOf, type Catalog, type CatalogState, type ExistingTitle, type Row } from './incoming-view';
+  import { detailsOf } from './suggest';
 
-  type Props = { row: Row; disabled: boolean };
-  let { row = $bindable(), disabled }: Props = $props();
+  type Props = { row: Row; catalog: CatalogState; disabled: boolean };
+  let { row = $bindable(), catalog, disabled }: Props = $props();
 
   const uid = $props.id();
   const kinds: { value: TitleKind; label: string }[] = [
@@ -17,7 +21,7 @@
   const kindLabel = (k: TitleKind | null) => kinds.find((o) => o.value === k)?.label ?? '';
 
   let q = $state('');
-  let results = $state<{ id: number; name: string; year: number | null; kind: TitleKind }[]>([]);
+  let results = $state<(ExistingTitle & { year: number | null })[]>([]);
   let searched = $state(false);
   let searching = $state(false);
   let searchError = $state('');
@@ -30,7 +34,7 @@
     searchError = '';
     try {
       const page = await apiCall('listTitles', { query: { q: term, pageSize: 8 } });
-      results = page.items.map((t) => ({ id: t.id, name: t.name, year: t.year, kind: t.kind }));
+      results = page.items;
       searched = true;
     } catch (e) {
       searchError = e instanceof ApiClientError ? e.message : 'A busca falhou.';
@@ -46,10 +50,36 @@
     }
   }
   function choose(t: (typeof results)[number]) {
-    row.titleId = t.id;
-    row.titleKind = t.kind;
-    row.title = t.name;
+    Object.assign(row, existingOf(t), { title: t.name });
   }
+  // o TMDB sugere quando a linha é (ou vira) "Título novo" com "Usar dados do TMDB" marcado e o catálogo carregado:
+  // sem catálogo, id sugerido ficaria sem etiqueta e seria gravado às cegas
+  const cat = $derived(typeof catalog === 'object' ? catalog : null);
+  let suggesting = $state(false);
+  async function suggest(c: Catalog) {
+    const tmdb = row.tmdb;
+    if (!tmdb) return;
+    const asked = row.kind;
+    suggesting = true;
+    const d = await detailsOf(tmdb);
+    suggesting = false;
+    // a linha pode ter mudado durante a espera: lê de novo e só aplica sobre o que ela é agora
+    if (!row.useTmdb || row.mode !== 'new' || row.tmdb?.tmdbId !== tmdb.tmdbId || row.tmdbSuggested) return;
+    if (!d) row.tmdbFailed = true;
+    else Object.assign(row, applyTmdb($state.snapshot(row), d, c, asked));
+  }
+  $effect(() => {
+    if (cat && row.mode === 'new' && row.useTmdb && row.tmdb && !row.tmdbSuggested && !row.tmdbFailed) untrack(() => void suggest(cat));
+  });
+  function setTmdb(on: boolean) {
+    row.useTmdb = on;
+    if (!on) Object.assign(row, dropTmdb($state.snapshot(row))); // o que a sugestão trouxe sai; o que o dono pôs fica
+  }
+
+  const catOptions = $derived(cat ? cat.categories.map((c) => ({ label: c.name })) : []);
+  const genOptions = $derived(cat ? genreOptions(cat.genres, row.categories).map((g) => ({ label: cat.genLabels.get(g.id)! })) : []);
+  const named = (ids: number[], names: Map<number, string> | undefined) => (names ? ids.flatMap((id) => (names.has(id) ? [{ id, label: names.get(id)! }] : [])) : []);
+  const readOnly = $derived({ cats: named(row.titleCategories, cat?.catLabels), gens: named(row.titleGenres, cat?.genLabels) });
   const chosenName = $derived(row.titleId === null ? '' : (results.find((r) => r.id === row.titleId)?.name ?? row.title));
 </script>
 
@@ -87,7 +117,7 @@
           <input id="{uid}-y" bind:value={row.year} inputmode="numeric" maxlength="4" autocomplete="off" />
         </div>
         <div class="field kind-f">
-          <span class="lbl" id="{uid}-k">Tipo</span>
+          <span class="lbl" id="{uid}-k">Formato</span>
           <div class="kinds" role="group" aria-labelledby="{uid}-k">
             {#each kinds as k (k.value)}
               <button type="button" aria-pressed={row.kind === k.value} onclick={() => (row.kind = k.value)}>{k.label}</button>
@@ -96,10 +126,27 @@
         </div>
       </div>
       {#if row.tmdb}
-        <label class="tmdb">
-          <input type="checkbox" bind:checked={row.useTmdb} />
-          <span>Usar dados do TMDB: {row.tmdb.name}{row.tmdb.year ? ` (${row.tmdb.year})` : ''}</span>
-        </label>
+        <div class="tmdb">
+          <label>
+            <input type="checkbox" checked={row.useTmdb} onchange={(e) => setTmdb(e.currentTarget.checked)} />
+            <span>Usar dados do TMDB: {row.tmdb.name}{row.tmdb.year ? ` (${row.tmdb.year})` : ''}</span>
+          </label>
+          {#if suggesting}<Spinner size={16} label="Buscando sugestões do TMDB" />{/if}
+        </div>
+        {#if row.tmdbFailed}
+          <p class="msg bad" role="alert">Não foi possível buscar as sugestões do TMDB. Desmarque e marque de novo para tentar outra vez.</p>
+        {/if}
+      {/if}
+      {#if cat}
+        <div class="field">
+          <ChipInput id="{uid}-cat" label="Categorias" bind:values={() => labelsOf(row.categories, cat.catLabels), (v) => (row.categories = idsOf(v, cat.catLabels, row.categories))} suggestions={catOptions} allowCreate={false} describedby="{uid}-cg-h" />
+        </div>
+        <div class="field">
+          <ChipInput id="{uid}-gen" label="Gêneros" bind:values={() => labelsOf(row.genres, cat.genLabels), (v) => (row.genres = idsOf(v, cat.genLabels, row.genres))} suggestions={genOptions} allowCreate={false} describedby="{uid}-cg-h" />
+          <p id="{uid}-cg-h" class="hint">{row.tmdbSuggested ? 'Sugeridos pelo TMDB. Tire o que não serve antes de classificar.' : 'Opcionais. Dá para ajustar depois, em Editar.'}</p>
+        </div>
+      {:else if catalog === 'carregando'}
+        <p class="msg">Carregando categorias e gêneros…</p>
       {/if}
     {:else}
       <div class="field">
@@ -110,7 +157,26 @@
         </div>
       </div>
       {#if searchError}<p class="msg bad" role="alert">{searchError}</p>{/if}
-      {#if row.titleId !== null}<p class="picked" role="status">Título escolhido: <strong>{chosenName}</strong></p>{/if}
+      {#if row.titleId !== null}
+        <div class="picked" role="status">
+          <p>Título escolhido: <strong>{chosenName}</strong></p>
+          <dl class="was">
+            <div><dt>Formato</dt><dd>{kindLabel(row.titleKind)}</dd></div>
+            {#if cat}
+              <div>
+                <dt>Categorias</dt>
+                <dd>{#each readOnly.cats as c (c.id)}<span class="tag">{c.label}</span>{:else}<span class="none">Nenhuma</span>{/each}</dd>
+              </div>
+              <div>
+                <dt>Gêneros</dt>
+                <dd>{#each readOnly.gens as g (g.id)}<span class="tag">{g.label}</span>{:else}<span class="none">Nenhum</span>{/each}</dd>
+              </div>
+            {:else if catalog === 'carregando'}
+              <div><dt>Categorias e gêneros</dt><dd><span class="none">Carregando…</span></dd></div>
+            {/if}
+          </dl>
+        </div>
+      {/if}
       {#if searched && !searching}
         {#if results.length}
           <ul class="results" aria-label="Resultados da busca">
@@ -211,12 +277,17 @@
     gap: 4px 20px;
   }
   .modes label,
-  .tmdb {
+  .tmdb label {
     display: flex;
     align-items: center;
     gap: 10px;
     min-height: var(--tap);
     cursor: pointer;
+  }
+  .tmdb {
+    display: flex;
+    align-items: center;
+    gap: 10px;
   }
   .grid,
   .ep {
@@ -281,8 +352,54 @@
     color: var(--muted);
     font-size: 0.9375rem;
   }
+  .hint {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  .fields :global(.chips > label) {
+    font-size: 0.9375rem;
+  }
   .picked {
+    display: grid;
+    gap: 10px;
+  }
+  .picked > p {
     color: var(--ok);
+  }
+  /* classificação do título existente: só leitura, por isso sem borda de controle */
+  .was {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 12px 14px;
+    border-radius: var(--radius);
+    background: var(--raised);
+  }
+  .was > div {
+    display: grid;
+    gap: 4px 12px;
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+    align-items: baseline;
+  }
+  .was dt {
+    color: var(--muted);
+    font-size: 0.9375rem;
+  }
+  .was dd {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0;
+  }
+  .tag {
+    padding: 2px 10px;
+    border: 1px solid var(--line);
+    border-radius: 99px;
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
+  .none {
+    color: var(--muted);
   }
   .results {
     display: grid;

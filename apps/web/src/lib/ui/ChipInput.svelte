@@ -21,6 +21,8 @@
 
   const options = $derived(chipOptions(text, values, suggestions, allowCreate));
   const shown = $derived(open && options.length > 0);
+  // sem permissão de criar, texto que não bate com nada não pode sumir calado: a lista diz que não achou
+  const none = $derived(open && !allowCreate && text.trim() !== '' && options.length === 0);
   const act = $derived(Math.min(active, Math.max(options.length - 1, 0)));
   const optId = (i: number) => `${id}-opt-${i}`;
 
@@ -110,6 +112,7 @@
       </li>
     {/each}
   </ul>
+  {#if none}<p class="none" role="status">Nenhum resultado para “{text.trim()}”.</p>{/if}
 </div>
 
 <style>
@@ -149,6 +152,7 @@
     font-weight: 600;
   }
   .chip button {
+    position: relative;
     display: grid;
     place-items: center;
     width: 28px;
@@ -158,6 +162,12 @@
     background: transparent;
     color: var(--muted);
     cursor: pointer;
+  }
+  /* área de toque de --tap sem mudar o desenho: o botão continua com 28 px, a área clicável o ultrapassa */
+  .chip button::after {
+    content: '';
+    position: absolute;
+    inset: calc((28px - var(--tap)) / 2);
   }
   .chip button:hover {
     color: var(--bad);
@@ -194,6 +204,20 @@
   }
   ul[hidden] {
     display: none;
+  }
+  .none {
+    position: absolute;
+    z-index: 5;
+    top: 100%;
+    left: 0;
+    right: 0;
+    margin: 4px 0 0;
+    padding: 10px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--raised);
+    color: var(--muted);
+    font-size: var(--text-sm);
   }
   li {
     display: flex;
