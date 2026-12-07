@@ -6,6 +6,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ### Adicionado
 
+- `instalar.sh` e `iniciar.sh` agora são POSIX `sh` (sem bash) e cobrem o Alpine Linux (3.23+): instalam `nodejs npm ffmpeg openssl` com `apk add`, usando `doas` quando não há `sudo`. `scripts/testar-instaladores.sh` simula o caso do Alpine e confere a sintaxe também no ash do busybox.
 - Banco pelo Prisma, escolhido por `DB_DRIVER`: SQLite (padrão) ou MariaDB/MySQL (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`), com migrações versionadas aplicadas na inicialização. `npm run db:copiar` leva os dados do `friend-cine.db` antigo (feita sozinha na primeira partida com SQLite) e `npm run test:mysql` roda os testes no MariaDB. `/api/v1/health` mostra `dbDriver`.
 - `iniciar.bat` e `iniciar.sh` reinstalam e remontam o app quando o `package-lock.json` muda (`npm ci` + montagem, uma vez por atualização).
 - `npm run db:migracao -- <nome>` escreve a próxima migração do MySQL com `prisma migrate diff`, sem alterar nenhum banco do app (só o rascunho `DB_SHADOW_NAME`).
