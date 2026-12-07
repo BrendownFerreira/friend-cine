@@ -10,6 +10,7 @@
   import { initialSubtitle } from './subtitle-default';
   import { cueAt, parseThumbsVtt, type ThumbCue } from './thumbs';
   import type { PlayerAdapter } from '../sala/sync';
+  import { qualityName } from '../titulo/playable-state';
 
   type Props = {
     src: string;
@@ -91,8 +92,7 @@
   const remoteMode = () => matchMedia('(hover: none)').matches || document.documentElement.hasAttribute('data-tv');
 
   // nome pela classe da tela, como nos streamings: 1920×800 (filme largo) é 1080p, não 800p
-  const qualityName = (l: { width: number; height: number }) => `${Math.max(l.height, Math.round((l.width * 9) / 16))}p`;
-  const levelName = (i: number) => (levels[i] ? qualityName(levels[i]) : '');
+  const levelName = (i: number) => (levels[i] ? qualityName(levels[i].width, levels[i].height) : '');
   const autoLabel = $derived(pinned === null && levels[playingLevel] ? `Auto (${levelName(playingLevel)})` : 'Auto');
   const shown = $derived(scrub ?? time);
 
@@ -658,7 +658,7 @@
             <div class="menu" role="menu" aria-label="Qualidade" data-nav-layer>
               {@render item(autoLabel, pinned === null, () => selectQuality(null))}
               {#each levels.map((l, i) => ({ l, i })).sort((a, b) => b.l.height - a.l.height || b.l.bitrate - a.l.bitrate) as { l, i } (i)}
-                {@render item(qualityName(l), pinned === i, () => selectQuality(i))}
+                {@render item(qualityName(l.width, l.height), pinned === i, () => selectQuality(i))}
               {/each}
             </div>
           {/if}

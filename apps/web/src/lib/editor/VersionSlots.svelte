@@ -3,7 +3,7 @@
   import { tick } from 'svelte';
   import { ApiClientError, apiCall } from '../api';
   import Button from '../ui/Button.svelte';
-  import { versionStateText } from '../titulo/playable-state';
+  import { slotName, versionStateText } from '../titulo/playable-state';
   import UploadButton from './UploadButton.svelte';
 
   type Props = { playableId: number; versions: Version[]; activeJobs: Job[]; onversion: (v: Version) => void; onreload: () => void };
@@ -47,7 +47,7 @@
     {@const state = version?.state ?? 'off'}
     <li data-slot-row={slot} aria-busy={busy === slot || undefined}>
       <div class="head">
-        <h3>{slot === 'original' ? 'Original' : slot}</h3>
+        <h3>{slotName(slot, version)}</h3>
         <span class="badge {state}"><span class="dot" aria-hidden="true"></span>{stateText[state]}{#if job && state === 'processing'}, {Math.round(job.progress * 100)}%{/if}</span>
       </div>
       <p class="info">

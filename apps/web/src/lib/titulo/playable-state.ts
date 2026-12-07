@@ -20,9 +20,20 @@ export function pickRoomSource<S extends { role: string; masterUrl: string | nul
   return withMaster.find((s) => s.role === 'original') ?? withMaster[0] ?? null;
 }
 
-/** "Original pronto", "1080p em preparo"; versão desligada não aparece. */
-export function versionLabel(slot: Slot, state: VersionState): string | null {
+type Size = { width: number | null; height: number | null } | null | undefined;
+
+/** Qualidade pela altura, ou pela largura em 16:9 (filme com faixas pretas: 1920×800 é 1080p). */
+export const qualityName = (width: number, height: number) => `${Math.max(height, Math.round((width * 9) / 16))}p`;
+
+/** "Original 1080p" quando a resolução do original é conhecida; as outras posições já são a qualidade. */
+export function slotName(slot: Slot, size?: Size): string {
+  if (slot !== 'original') return slot;
+  return size?.width && size.height ? `Original ${qualityName(size.width, size.height)}` : 'Original';
+}
+
+/** "Original 1080p pronto", "1080p em preparo"; versão desligada não aparece. */
+export function versionLabel(slot: Slot, state: VersionState, size?: Size): string | null {
   const words: Record<VersionState, string | null> = { off: null, queued: 'em preparo', processing: 'em preparo', ready: 'pronto', failed: 'falhou' };
   const word = words[state];
-  return word && `${slot === 'original' ? 'Original' : slot} ${word}`;
+  return word && `${slotName(slot, size)} ${word}`;
 }

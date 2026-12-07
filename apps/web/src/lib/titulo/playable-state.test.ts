@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pickRoomSource, versionLabel, watchState } from './playable-state';
+import { pickRoomSource, qualityName, slotName, versionLabel, watchState } from './playable-state';
 
 describe('watchState', () => {
   it('sem nenhuma versão pronta não deixa assistir', () => {
@@ -25,6 +25,26 @@ describe('versionLabel', () => {
     expect(versionLabel('360p', 'queued')).toBe('360p em preparo');
     expect(versionLabel('720p', 'failed')).toBe('720p falhou');
     expect(versionLabel('2160p', 'off')).toBeNull();
+  });
+  it('o original diz a qualidade quando a resolução é conhecida', () => {
+    expect(versionLabel('original', 'ready', { width: 1920, height: 1080 })).toBe('Original 1080p pronto');
+    expect(versionLabel('original', 'ready', { width: null, height: null })).toBe('Original pronto');
+  });
+});
+
+describe('slotName', () => {
+  it('original com resolução vira "Original <qualidade>"; as outras posições ficam como são', () => {
+    expect(slotName('original', { width: 1280, height: 720 })).toBe('Original 720p');
+    expect(slotName('original', null)).toBe('Original');
+    expect(slotName('720p', { width: 1920, height: 1080 })).toBe('720p');
+  });
+});
+
+describe('qualityName', () => {
+  it('filme com faixas pretas conta pela largura', () => {
+    expect(qualityName(1920, 800)).toBe('1080p');
+    expect(qualityName(3840, 2160)).toBe('2160p');
+    expect(qualityName(1440, 1080)).toBe('1080p');
   });
 });
 

@@ -111,7 +111,7 @@
   }
 
   const movieWatch = $derived(watchState({ originalState: moviePlayable?.originalState ?? null, versions: versions ?? undefined }));
-  const versionChips = $derived((versions ?? []).flatMap((v) => versionLabel(v.slot, v.state) ?? []).concat(versions ? [] : moviePlayable?.originalState ? (versionLabel('original', moviePlayable.originalState) ?? []) : []));
+  const versionChips = $derived((versions ?? []).flatMap((v) => versionLabel(v.slot, v.state, v) ?? []).concat(versions ? [] : moviePlayable?.originalState ? (versionLabel('original', moviePlayable.originalState) ?? []) : []));
   const season = $derived(seasons.find((s) => s.id === seasonId));
 
   let target = $state<{ playableId: number; label: string; opener: HTMLElement | null } | null>(null);
