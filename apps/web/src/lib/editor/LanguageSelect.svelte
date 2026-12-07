@@ -1,37 +1,45 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { COMMON_LANGUAGES, LanguageCodeSchema } from '@friend-cine/shared';
   import { languageName } from './tracks';
 
   // Idioma da faixa: lista curta legível, o código atual se ficar fora dela e "Outro…" para digitar um código.
-  type Props = { value: string; id: string; onchange: (code: string) => void; disabled?: boolean };
+  type Props = { value: string; id: string; onchange: (code: string) => void | Promise<void>; disabled?: boolean };
   let { value, id, onchange, disabled }: Props = $props();
 
   const OTHER = '__outro__';
-  const name = (c: string) => (c === 'und' ? 'Indefinido' : languageName(c));
   const codes = $derived(COMMON_LANGUAGES.includes(value) ? [...COMMON_LANGUAGES] : [value, ...COMMON_LANGUAGES]);
 
   let other = $state(false);
   let draft = $state('');
   let error = $state('');
 
-  function pick(e: Event & { currentTarget: HTMLSelectElement }) {
-    if (e.currentTarget.value === OTHER) {
+  async function pick(e: Event & { currentTarget: HTMLSelectElement }) {
+    const el = e.currentTarget;
+    if (el.value === OTHER) {
       other = true;
       draft = '';
       error = '';
-    } else if (e.currentTarget.value !== value) onchange(e.currentTarget.value);
+      return;
+    }
+    if (el.value !== value) await onchange(el.value);
+    el.value = value; // falha ou troca ignorada: o select mostra o idioma gravado
   }
-  function commit() {
+  async function leave(refocus: boolean) {
+    other = false;
+    error = '';
+    if (!refocus) return;
+    await tick();
+    document.getElementById(id)?.focus();
+  }
+  function commit(refocus = false) {
     if (!other) return;
-    const r = LanguageCodeSchema.safeParse(draft.trim());
+    const text = draft.trim();
+    if (!text) return void leave(refocus);
+    const r = LanguageCodeSchema.safeParse(text);
     if (!r.success) return void (error = 'Use um código como pt-BR, en ou es-419.');
-    other = false;
-    error = '';
-    if (r.data !== value) onchange(r.data);
-  }
-  function cancel() {
-    other = false;
-    error = '';
+    void leave(refocus);
+    if (r.data !== value) void onchange(r.data);
   }
   function focusOnMount(node: HTMLElement) {
     node.focus();
@@ -50,21 +58,21 @@
       aria-invalid={error ? 'true' : undefined}
       aria-describedby={error ? `${id}-e` : undefined}
       {disabled}
-      onblur={commit}
+      onblur={() => commit()}
       onkeydown={(e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
-          commit();
+          commit(true);
         } else if (e.key === 'Escape') {
           e.preventDefault();
-          cancel();
+          void leave(true);
         }
       }}
     />
     {#if error}<p id="{id}-e" class="err" role="alert">{error}</p>{/if}
   {:else}
     <select {id} {value} {disabled} onchange={pick}>
-      {#each codes as c (c)}<option value={c}>{name(c)}</option>{/each}
+      {#each codes as c (c)}<option value={c}>{languageName(c)}</option>{/each}
       <option value={OTHER}>Outro…</option>
     </select>
   {/if}

@@ -22,6 +22,13 @@ describe('languageName', () => {
 });
 
 describe('languagePatch', () => {
+  it('rascunho de rótulo não salvo conta como rótulo escrito', () => {
+    expect(languagePatch({ label: 'Rascunho' }, 'en')).toEqual({ language: 'en' });
+  });
+  it('und vira Indefinido', () => {
+    expect(languageName('und')).toBe('Indefinido');
+    expect(languagePatch({ label: null }, 'und')).toEqual({ language: 'und', label: 'Indefinido' });
+  });
   it('rótulo escrito nunca é tocado', () => {
     expect(languagePatch({ label: 'COMPLETA PT-BR' }, 'pt-BR')).toEqual({ language: 'pt-BR' });
   });

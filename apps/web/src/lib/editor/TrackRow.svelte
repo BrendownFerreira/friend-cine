@@ -25,14 +25,14 @@
 
   const label = $derived(draft ?? track.label ?? '');
 
-  async function run(patch: Record<string, unknown>) {
+  async function run(patch: Record<string, unknown>): Promise<void> {
     if (busy) return;
     busy = true;
     error = '';
     saved = false;
     try {
       onupdate(await save(patch));
-      draft = null;
+      if ('label' in patch) draft = null; // um rascunho digitado durante outro PATCH não se perde
       saved = true;
       clearTimeout(timer);
       timer = setTimeout(() => (saved = false), 2500);
@@ -63,7 +63,7 @@
   {:else}
     <div class="lang-field">
       <label for="{uid}-g" class="visually-hidden">Idioma da faixa</label>
-      <LanguageSelect id="{uid}-g" value={track.language} disabled={busy} onchange={(code) => run(languagePatch(track, code))} />
+      <LanguageSelect id="{uid}-g" value={track.language} onchange={(code) => run(languagePatch({ label: draft ?? track.label }, code))} />
     </div>
     <div class="label">
       <label for="{uid}-l" class="visually-hidden">Rótulo da faixa em {languageName(track.language)}</label>

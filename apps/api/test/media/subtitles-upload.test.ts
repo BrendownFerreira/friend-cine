@@ -142,6 +142,10 @@ it('PATCH de idioma: grava canônico nas duas tabelas e recusa formato inválido
   expect(ra.json().language).toBe('pt-BR');
   const rs = await patch(`/api/v1/subtitle-tracks/${s.id}`, { language: 'es-419' });
   expect(rs.json().language).toBe('es-419');
+  const keep = await patch(`/api/v1/audio-tracks/${a.id}`, { enabled: true, isDefault: true, label: 'Meu rótulo' });
+  expect(keep.statusCode).toBe(200);
+  const lang = (await patch(`/api/v1/audio-tracks/${a.id}`, { language: 'en' })).json();
+  expect(lang).toMatchObject({ language: 'en', label: 'Meu rótulo', enabled: true, isDefault: true });
   expect((await patch(`/api/v1/audio-tracks/${a.id}`, { language: 'xx_YY' })).statusCode).toBe(400);
-  expect((await t.db.audioTrack.findUniqueOrThrow({ where: { id: a.id } })).language).toBe('pt-BR');
+  expect((await t.db.audioTrack.findUniqueOrThrow({ where: { id: a.id } })).language).toBe('en');
 });

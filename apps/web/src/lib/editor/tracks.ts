@@ -10,6 +10,7 @@ export function languagePatch(track: { label: string | null }, language: string)
 
 /** "pt-BR" vira "Português (Brasil)"; código desconhecido volta como veio. */
 export function languageName(code: string): string {
+  if (code === 'und') return 'Indefinido';
   try {
     const name = new Intl.DisplayNames(['pt-BR'], { type: 'language' }).of(code);
     return name ? name.charAt(0).toLocaleUpperCase('pt-BR') + name.slice(1) : code;
