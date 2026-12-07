@@ -33,4 +33,27 @@ describe('toWebVtt', () => {
     expect(r.vtt).toBe('WEBVTT\n\n01:00:00.000 --> 01:00:02.000\nL1\nL2\n\n00:00:01.000 --> 00:00:02.000\nOi\n');
     expect(r.end).toBe(3602);
   });
+  it('--> no texto e nas configurações é escapado', () => {
+    const r = toWebVtt('00:00:01,000 --> 00:00:02,000 align:start-->x\nA --> B\n', 'srt');
+    expect(r.vtt).toBe('WEBVTT\n\n00:00:01.000 --> 00:00:02.000 align:start--&gt;x\nA --&gt; B\n');
+  });
+  it('SRT sem linha em branco entre falas: as duas aparecem e o número some', () => {
+    const r = toWebVtt('1\n00:00:01,000 --> 00:00:02,000\nA\n2\n00:00:03,000 --> 00:00:04,000\nB\n', 'srt');
+    expect(r.vtt).toBe('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nA\n\n00:00:03.000 --> 00:00:04.000\nB\n');
+  });
+  it('entrada patológica não trava (sem ReDoS)', () => {
+    const t0 = performance.now();
+    expect(() => toWebVtt(`00:00:01,000 --> 00:00:02,000${' '.repeat(100000)} `, 'srt')).toThrow(/falas de legenda/);
+    expect(performance.now() - t0).toBeLessThan(200);
+  });
+  it('hora com 400 dígitos é descartada, sem Infinity nem NaN', () => {
+    const r = toWebVtt(`00:00:01,000 --> ${'9'.repeat(400)}:00:02,000\nX\n\n00:00:03,000 --> 00:00:04,000\nB\n`, 'srt');
+    expect(r.vtt).toBe('WEBVTT\n\n00:00:03.000 --> 00:00:04.000\nB\n');
+    expect(r.end).toBe(4);
+    expect(`${r.vtt}${r.end}`).not.toMatch(/Infinity|NaN/);
+  });
+  it('linha só com espaços separa blocos e não perde texto', () => {
+    const r = toWebVtt('00:00:01,000 --> 00:00:02,000\nA\n \n \nB\n\n00:00:03,000 --> 00:00:04,000\nC\n', 'srt');
+    expect(r.vtt).toBe('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nA\n\n00:00:03.000 --> 00:00:04.000\nC\n');
+  });
 });
