@@ -1,4 +1,5 @@
 <script lang="ts" generics="T extends { id: number; language: string; label: string | null; enabled: boolean; isDefault: boolean }">
+  import type { Snippet } from 'svelte';
   import { ApiClientError } from '../api';
   import LanguageSelect from './LanguageSelect.svelte';
   import { languageName, languagePatch, latestOnly } from './tracks';
@@ -12,8 +13,9 @@
     unsupported?: string;
     save: (patch: Record<string, unknown>) => Promise<T>;
     onupdate: (t: T) => void;
+    actions?: Snippet;
   };
-  let { track, meta, chip, forced, unsupported, save, onupdate }: Props = $props();
+  let { track, meta, chip, forced, unsupported, save, onupdate, actions }: Props = $props();
 
   const uid = $props.id();
   let draft = $state<string | null>(null); // null: sem edição, vale o rótulo da faixa
@@ -89,6 +91,7 @@
       {#if forced !== undefined}
         <button type="button" aria-pressed={forced} disabled={!track.enabled} aria-describedby={track.enabled ? undefined : `${uid}-h`} onclick={() => run({ forced: !forced })}>Forçada</button>
       {/if}
+      {@render actions?.()}
     </div>
     {#if !track.enabled}<p id="{uid}-h" class="hint">Ligue a faixa para torná-la padrão{forced !== undefined ? ' ou forçada' : ''}.</p>{/if}
     <p class="state" role={error ? 'alert' : 'status'} class:bad={!!error}>{error || (busy ? 'Salvando…' : saved ? 'Salvo' : '')}</p>

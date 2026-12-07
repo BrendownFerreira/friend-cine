@@ -62,8 +62,14 @@
     <Section title="Áudios" hint="Só uma faixa é a padrão. O rótulo aparece no seletor do player.">
       <AudioTracks tracks={detail.audioTracks} onupdate={(t) => detail && (detail.audioTracks = applyTrackUpdate(detail.audioTracks, t))} />
     </Section>
-    <Section title="Legendas" hint="Forçada toca sozinha, só com as falas em outra língua.">
-      <SubtitleTracks tracks={detail.subtitleTracks} onupdate={(t) => detail && (detail.subtitleTracks = applyTrackUpdate(detail.subtitleTracks, t))} />
+    <Section title="Legendas" hint="Forçada toca sozinha, só com as falas em outra língua. Envie um .srt ou .vtt se faltar alguma.">
+      <SubtitleTracks
+        tracks={detail.subtitleTracks}
+        sources={detail.sources}
+        onupdate={(t) => detail && (detail.subtitleTracks = applyTrackUpdate(detail.subtitleTracks, t))}
+        onadd={(t) => detail && (detail.subtitleTracks = [...detail.subtitleTracks, t])}
+        onremove={(id) => detail && (detail.subtitleTracks = detail.subtitleTracks.filter((x) => x.id !== id))}
+      />
     </Section>
     <Section title="Arquivos de origem">
       <SourcesInfo sources={detail.sources} onreload={reload} />
