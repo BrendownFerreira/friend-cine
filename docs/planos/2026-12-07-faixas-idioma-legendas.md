@@ -52,7 +52,7 @@ reserva fica em `buildMaster`; a web ganha seletor de idioma, formulário de env
 
 ---
 
-### Tarefa 1: contrato compartilhado e mocks
+### Task 1: contrato compartilhado e mocks
 
 **Files:**
 - Modify: `packages/shared/src/rules/language.ts`, `packages/shared/src/domain/entities.ts:162-178`,
@@ -109,7 +109,7 @@ expect(routes.addSubtitle.body.safeParse({ filename: 'a.srt', language: 'xx_YY',
 - [ ] **Passo 5:** `npx vitest run packages/shared/test apps/web/src/mocks` → passa; `npx tsc -b` sem erro.
 - [ ] **Passo 6: commit** `feat(shared): idioma com região, legenda enviada e refazer miniaturas no contrato`
 
-### Tarefa 2: migração `0003_legendas_enviadas`
+### Task 2: migração `0003_legendas_enviadas`
 
 **Files:**
 - Modify: `apps/api/prisma/schema.prisma:183` (`streamIndex Int? @map("stream_index")`), derivado SQLite via `npm run db:gerar`
@@ -126,7 +126,7 @@ expect(routes.addSubtitle.body.safeParse({ filename: 'a.srt', language: 'xx_YY',
 - [ ] **Passo 3:** `npx vitest run apps/api/test/db.copiar.test.ts apps/api/test/db.test.ts` → passa.
 - [ ] **Passo 4: commit** `feat(api): legenda enviada tem stream_index nulo (migração 0003)`
 
-### Tarefa 3: conversão SRT/VTT
+### Task 3: conversão SRT/VTT
 
 **Files:**
 - Create: `apps/api/src/media/subtitle-file.ts`
@@ -160,7 +160,7 @@ it('texto sem fala é recusado', () => expect(() => toWebVtt('oi\n\ntchau', 'srt
   configurações de fala do VTT (texto depois do segundo tempo) preservadas; linhas `NOTE`/`STYLE` do VTT descartadas.
 - [ ] **Passo 4:** mesmo comando → passa. **Commit** `feat(api): conversão de SRT e VTT enviados para WebVTT`
 
-### Tarefa 4: enviar, apagar e proteger a legenda enviada
+### Task 4: enviar, apagar e proteger a legenda enviada
 
 **Files:**
 - Modify: `apps/api/src/media/service.ts` (novos `addSubtitle`, `deleteSubtitleTrack`; `prepareSource:420`; `getPlayable:277`; `master:310`; `toSubtitle:738`), `apps/api/src/media/plugin.ts` (rotas), `apps/api/src/media/probe.ts:153,174` 
@@ -197,7 +197,7 @@ it('texto sem fala é recusado', () => expect(() => toWebVtt('oi\n\ntchau', 'srt
   - `pipeline.test.ts:48`: `'por'` do áudio `pt-BR` passa a `'pt-BR'` (afastamento 2).
 - [ ] **Passo 4:** `npx vitest run apps/api/test/media` → passa. **Commit** `feat(api): enviar e apagar legenda .srt/.vtt`
 
-### Tarefa 5: troca da original leva a enviada; apagar arquivo próprio limpa
+### Task 5: troca da original leva a enviada; apagar arquivo próprio limpa
 
 **Files:**
 - Modify: `apps/api/src/uploads/tus.ts:128-172` (`replaceOriginal`), `apps/api/src/catalog/delete.ts:143-165` (`deleteSource`)
@@ -213,7 +213,7 @@ it('texto sem fala é recusado', () => expect(() => toWebVtt('oi\n\ntchau', 'srt
   transação e, depois dela, junta à remoção os `.vtt` e os `.m3u8` (mesmo `resolveInside(mediaBase, …)`).
 - [ ] **Passo 4:** mesmo comando → passa. **Commit** `feat(api): legenda enviada sobrevive à troca da original`
 
-### Tarefa 6: regra de reserva no master e "Padrão vence a forçada" no player
+### Task 6: regra de reserva no master e "Padrão vence a forçada" no player
 
 **Files:**
 - Modify: `apps/api/src/media/hls.ts:72-93`, `apps/web/src/lib/player/subtitle-default.ts`
@@ -238,7 +238,7 @@ it('texto sem fala é recusado', () => expect(() => toWebVtt('oi\n\ntchau', 'srt
   atualize o comentário dele.
 - [ ] **Passo 4:** mesmo comando → passa. **Commit** `feat: português de reserva no master e Padrão vence a forçada`
 
-### Tarefa 7: refazer miniaturas e prévia
+### Task 7: refazer miniaturas e prévia
 
 **Files:**
 - Modify: `apps/api/src/media/service.ts` (`refreshThumbnails`; `thumbnailsHandler:549`; `previewHandler:566`), `apps/api/src/media/plugin.ts`
@@ -259,7 +259,7 @@ it('texto sem fala é recusado', () => expect(() => toWebVtt('oi\n\ntchau', 'srt
   `updateMany`, remove o caminho anterior se for diferente.
 - [ ] **Passo 4:** `npx vitest run apps/api/test/media` → passa. **Commit** `feat(api): refazer miniaturas e prévia de uma fonte`
 
-### Tarefa 8: idioma editável na tela
+### Task 8: idioma editável na tela
 
 **Files:**
 - Modify: `apps/api/src/media/service.ts:220-260` (`language` nos dois `update…Track`), `apps/web/src/lib/editor/TrackRow.svelte`, `apps/web/src/lib/editor/tracks.ts`
@@ -283,7 +283,7 @@ it('texto sem fala é recusado', () => expect(() => toWebVtt('oi\n\ntchau', 'srt
   Na tela larga a grade vira `1fr minmax(160px,200px) minmax(180px,240px) auto`.
 - [ ] **Passo 4:** mesmo comando → passa; `npm -w @friend-cine/web run check` sem erro. **Commit** `feat(web): idioma editável nas faixas de áudio e legenda`
 
-### Tarefa 9: enviar e apagar legenda na tela
+### Task 9: enviar e apagar legenda na tela
 
 **Files:**
 - Create: `apps/web/src/lib/editor/SubtitleUpload.svelte`, `apps/web/src/lib/editor/subtitle-file.ts`
@@ -314,7 +314,7 @@ it('tira o BOM', () => expect(decodeSubtitle(new Uint8Array([0xef, 0xbb, 0xbf, 0
   com as falas em outra língua. Envie um .srt ou .vtt se faltar alguma."
 - [ ] **Passo 4:** mesmo comando → passa; `npm -w @friend-cine/web run check`. **Commit** `feat(web): enviar e apagar legenda no editor do título`
 
-### Tarefa 10: botão "Refazer miniaturas e prévia"
+### Task 10: botão "Refazer miniaturas e prévia"
 
 **Files:**
 - Modify: `apps/web/src/lib/editor/SourcesInfo.svelte`, `apps/web/src/lib/editor/PlayablePanel.svelte:68-70`
@@ -325,7 +325,7 @@ it('tira o BOM', () => expect(decodeSubtitle(new Uint8Array([0xef, 0xbb, 0xbf, 0
   `refreshThumbnails` e `onreload()`; erro na linha da fonte como o de apagar.
 - [ ] **Passo 2:** `npm -w @friend-cine/web run check` sem erro. **Commit** `feat(web): refazer miniaturas e prévia por arquivo`
 
-### Tarefa 11: documentação e conferência
+### Task 11: documentação e conferência
 
 **Files:**
 - Modify: `docs/midia.md:39-45` (legenda enviada, regra de reserva, carimbo das miniaturas), `docs/features/web-telas.md` (editor), `docs/features/api-catalogo.md` se listar rotas de mídia, `CHANGELOG.md`
