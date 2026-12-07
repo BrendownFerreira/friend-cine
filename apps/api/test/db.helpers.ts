@@ -45,9 +45,19 @@ export async function novoBancoTeste(): Promise<{ db: Db; config: Config }> {
   if (process.env.TEST_DB_DRIVER === 'mysql') {
     const config = configTeste();
     const db = await createDb(config);
+    // só as tabelas que o teste anterior sujou: zerar as 18 custa ~4 s por teste com o banco na rede
+    const sujas = await db.$transaction(async (tx) => {
+      // mesma conexão: o MySQL 8 guarda AUTO_INCREMENT em cache por sessão; o MariaDB não tem a variável
+      await tx.$executeRawUnsafe('SET SESSION information_schema_stats_expiry = 0').catch(() => {});
+      return tx.$queryRawUnsafe<{ t: string; linhas: bigint | number; ai: bigint | number | null }[]>(
+      TABELAS.map((t) => `SELECT '${t}' t, EXISTS(SELECT 1 FROM \`${t}\`) linhas, (SELECT auto_increment FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '${t}') ai`).join(' UNION ALL '),
+      );
+    });
+    const porNome = new Map(sujas.map((s) => [s.t, s]));
     for (const t of TABELAS) {
-      await db.$executeRawUnsafe(`DELETE FROM \`${t}\``);
-      await db.$executeRawUnsafe(`ALTER TABLE \`${t}\` AUTO_INCREMENT = 1`);
+      const s = porNome.get(t);
+      if (Number(s?.linhas)) await db.$executeRawUnsafe(`DELETE FROM \`${t}\``);
+      if (Number(s?.linhas) || Number(s?.ai ?? 1) > 1) await db.$executeRawUnsafe(`ALTER TABLE \`${t}\` AUTO_INCREMENT = 1`);
     }
     return { db, config };
   }
