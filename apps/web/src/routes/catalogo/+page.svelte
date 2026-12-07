@@ -1,9 +1,10 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import type { TitleListItem } from '@friend-cine/shared';
+  import type { Category, Genre, Tag, TitleListItem } from '@friend-cine/shared';
   import { tick, untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../lib/api';
+  import { categoryChoices, genreChoices, pickCategory, tagChoices } from '../../lib/catalogo/facets';
   import FilterBar from '../../lib/catalogo/FilterBar.svelte';
   import { DEFAULT_FILTERS, fromQuery, toQuery, type Filters } from '../../lib/catalogo/filters';
   import PosterGrid from '../../lib/catalogo/PosterGrid.svelte';
@@ -18,24 +19,45 @@
   const key = $derived(toQuery(filters));
   const filtered = $derived(key !== '');
 
-  // shortcut: gêneros e anos saem dos 200 primeiros títulos (limite da API por página); paginar se o acervo passar disso.
-  let genres = $state<{ id: number; name: string }[]>([]);
+  // shortcut: os anos saem dos 200 primeiros títulos (limite da API por página); paginar se o acervo passar disso.
+  // Categorias, gêneros e etiquetas vêm das listas próprias; sem elas a página segue, só sem esses filtros.
+  let allCategories = $state<Category[]>([]);
+  let allGenres = $state<Genre[]>([]);
+  let allTags = $state<Tag[]>([]);
+  let loaded = $state({ categories: false, genres: false, tags: false });
   let years = $state<number[]>([]);
-  let tags = $state<{ id: number; name: string }[]>([]);
-  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'pt-BR');
   $effect(() => {
-    // tag sem título agora fica guardada; o filtro só oferece as que têm título
+    apiCall('listCategories', {}).then(
+      ({ items }) => ((allCategories = items), (loaded.categories = true)),
+      () => {},
+    );
+    apiCall('listGenres', { query: {} }).then(
+      ({ items }) => ((allGenres = items), (loaded.genres = true)),
+      () => {},
+    );
     apiCall('listTags', { query: {} }).then(
-      ({ items }) => (tags = items.filter((t) => t.count > 0).sort(byName)),
+      ({ items }) => ((allTags = items), (loaded.tags = true)),
       () => {},
     );
     apiCall('listTitles', { query: { sort: 'createdAt', pageSize: 200 } }).then(
-      ({ items }) => {
-        genres = [...new Map(items.flatMap((t) => t.genres).map((g) => [g.id, g])).values()].sort(byName);
-        years = [...new Set(items.flatMap((t) => (t.year === null ? [] : [t.year])))].sort((a, b) => b - a);
-      },
+      ({ items }) => (years = [...new Set(items.flatMap((t) => (t.year === null ? [] : [t.year])))].sort((a, b) => b - a)),
       () => {},
     );
+  });
+  const categoryOptions = $derived(categoryChoices(allCategories, filters.category));
+  const genreOptions = $derived(genreChoices(allGenres, filters.category, allCategories, filters.genre));
+  const tagOptions = $derived(tagChoices(allTags, filters.tag));
+  // link velho (gênero apagado, categoria que não existe mais): depois que a lista chega, o filtro sai da URL
+  $effect(() => {
+    const f = filters;
+    const stale = {
+      category: loaded.categories && f.category !== '' && !allCategories.some((c) => c.slug === f.category),
+      genre: loaded.genres && f.genre !== null && !allGenres.some((g) => g.id === f.genre),
+      tag: loaded.tags && f.tag !== null && !allTags.some((t) => t.id === f.tag),
+    };
+    if (stale.category || stale.genre || stale.tag) {
+      void goto(`${page.url.pathname}${toQuery({ ...f, ...(stale.category && { category: '' }), ...(stale.genre && { genre: null }), ...(stale.tag && { tag: null }) })}`, { replace: true, reset: false });
+    }
   });
 
   let items = $state<TitleListItem[]>([]);
@@ -56,7 +78,7 @@
     const f = filters;
     try {
       const res = await apiCall('listTitles', {
-        query: { page: pageNo + 1, pageSize: PAGE_SIZE, sort: 'name', ...(f.kind !== 'all' && { kind: f.kind }), ...(f.genre !== null && { genre: f.genre }), ...(f.tag !== null && { tag: f.tag }), ...(f.year !== null && { year: f.year }), ...(f.q && { q: f.q }) },
+        query: { page: pageNo + 1, pageSize: PAGE_SIZE, sort: 'name', ...(f.kind !== 'all' && { kind: f.kind }), ...(f.category && { category: f.category }), ...(f.genre !== null && { genre: f.genre }), ...(f.tag !== null && { tag: f.tag }), ...(f.year !== null && { year: f.year }), ...(f.q && { q: f.q }) },
       });
       if (mine !== seq) return; // chegou depois de o filtro mudar
       pageNo++;
@@ -105,13 +127,13 @@
   </header>
 
   <section class="titles" aria-label="Títulos">
-    <FilterBar filters={filters} {genres} {tags} {years} onchange={setFilters} />
+    <FilterBar {filters} categories={categoryOptions} genres={genreOptions} tags={tagOptions} {years} onchange={setFilters} oncategory={(slug) => setFilters(pickCategory(filters, slug, allGenres, allCategories))} />
 
     {#if status === 'error' && items.length === 0}
       <ErrorState message={errorText} onretry={() => load(true)} />
     {:else if status === 'ready' && items.length === 0}
       {#if filtered}
-        <EmptyState title="Nada com esses filtros." text="Tente outro tipo, gênero ou termo de busca.">
+        <EmptyState title="Nada com esses filtros." text="Tente outro formato, categoria, gênero ou termo de busca.">
           <Button onclick={() => setFilters(DEFAULT_FILTERS)}>Limpar filtros</Button>
         </EmptyState>
       {:else}

@@ -6,7 +6,7 @@
   type Props = { title: Title; ready: boolean };
   let { title, ready }: Props = $props();
 
-  const kinds = { movie: 'Filme', series: 'Série', anime: 'Anime', other: 'Outros' } as const;
+  const kinds = { movie: 'Filme', series: 'Série', other: 'Outros' } as const;
   let loaded = $state(false);
   let broken = $state(false);
 </script>

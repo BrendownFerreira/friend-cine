@@ -96,7 +96,11 @@
   .pop {
     position: absolute;
     z-index: 20;
-    inset: calc(100% + 6px) 0 auto 0;
+    inset: calc(100% + 6px) auto auto 0;
+    /* rótulo longo ("Fantasia › Isekai") não quebra: a lista cresce além do botão, até caber na tela */
+    width: max-content;
+    min-width: max(100%, 200px);
+    max-width: min(320px, calc(100vw - 2 * var(--gutter)));
     max-height: min(320px, 50vh);
     overflow-y: auto;
     padding: 6px;
@@ -133,7 +137,6 @@
   }
   @media (min-width: 900px) {
     .pop {
-      right: auto;
       min-width: max(100%, 240px);
     }
   }

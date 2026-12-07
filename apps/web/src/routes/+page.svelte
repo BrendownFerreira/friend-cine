@@ -1,6 +1,7 @@
 <script lang="ts">
-  import type { Collection, Room, Title, TitleKind, TitleListItem } from '@friend-cine/shared';
+  import type { Category, Collection, Room, Title, TitleKind, TitleListItem } from '@friend-cine/shared';
   import { apiCall, ApiClientError } from '../lib/api';
+  import { categoryShelves } from '../lib/catalogo/shelves';
   import { toQuery, DEFAULT_FILTERS } from '../lib/catalogo/filters';
   import CollectionRail from '../lib/catalogo/CollectionRail.svelte';
   import Hero from '../lib/catalogo/Hero.svelte';
@@ -21,6 +22,7 @@
   let hero = $state<{ title: Title; ready: boolean } | null | undefined>(undefined);
   let rooms = $state<Room[]>([]);
   let collections = $state<Collection[]>([]);
+  let categories = $state<Category[]>([]);
 
   async function load() {
     errorText = '';
@@ -45,8 +47,9 @@
   $effect(() => {
     void load();
     apiCall('listRooms', { query: { pageSize: 50 } }).then((r) => (rooms = r.items), () => (rooms = []));
-    // trilho extra: sem ele o início segue completo; coleção vazia não tem capa nem o que mostrar
-    apiCall('listCollections', { query: { pageSize: 20 } }).then((r) => (collections = r.items.filter((c) => c.count > 0)), () => (collections = []));
+    // trilhos extras: sem eles o início segue completo. Só as coleções-raiz (as outras se abrem por dentro delas); coleção vazia não tem capa nem o que mostrar
+    apiCall('listCollections', { query: { pageSize: 20, root: '1' } }).then((r) => (collections = r.items.filter((c) => c.count > 0)), () => (collections = []));
+    apiCall('listCategories', {}).then((r) => (categories = r.items), () => (categories = []));
   });
 
   type Rail = { id: string; title: string; items: TitleListItem[]; more: string };
@@ -60,6 +63,10 @@
   const rails = $derived.by((): Rail[] => {
     if (!titles?.length) return [];
     const out: Rail[] = [{ id: 'trilho-novos', title: 'Adicionados recentemente', items: titles.slice(0, RAIL_MAX), more: '/catalogo' }];
+    // uma prateleira por categoria com título, na ordem das categorias; o nome é o que o dono deu a ela
+    for (const s of categoryShelves(titles, categories)) {
+      out.push({ id: `trilho-categoria-${s.category.slug}`, title: s.category.name, items: s.items.slice(0, RAIL_MAX), more: link({ category: s.category.slug }) });
+    }
     for (const k of kindRails) {
       const items = titles.filter((t) => t.kind === k.kind);
       if (items.length >= RAIL_MIN) out.push({ id: `trilho-${k.kind}`, title: k.title, items: items.slice(0, RAIL_MAX), more: link({ kind: k.kind }) });
