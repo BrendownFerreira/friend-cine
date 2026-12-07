@@ -74,7 +74,7 @@ sequenceDiagram
 - Problema: o dono corrige metadados e cuida de versões e faixas.
 - Requisitos: dados do título com busca TMDB (`tmdbSearch`, `tmdbDetails`); versões e vagas; áudios e legendas com padrão e rótulos; fontes (informação e remoção, com confirmação); envio do arquivo próprio e troca do original por tus.
 - Faixas: `LanguageSelect` (lista curta, o código atual se estiver fora dela e "Outro…" para digitar) em cada áudio e legenda; salva na hora e preenche o rótulo só se vazio. `SubtitleUpload` (botão "Enviar legenda": `.srt`/`.vtt`, idioma, rótulo que acompanha o idioma até ser editado, arquivo de destino só se houver arquivo próprio; UTF-8 e, se falhar, windows-1252). `SubtitleTracks` mostra o chip "Enviada" e o botão Apagar (com `Confirm`) nas legendas enviadas.
-- Fontes (`SourcesInfo`): botão "Refazer miniaturas e prévia" por arquivo; desabilitado como "Na fila…" com job ativo e ausente se o arquivo não foi analisado.
+- Fontes (`SourcesInfo`): botão "Refazer miniaturas e prévia" por arquivo; desabilitado como "Na fila…" com job ativo e ausente enquanto o arquivo não tem largura e altura (a mesma condição do 409 da API).
 - Estados: salvando por campo, erro junto ao controle, confirmação antes de remover.
 - Acessibilidade: `Confirm` com foco em Cancelar; botões de ícone com rótulo.
 - Critérios: salvar muda o título; remover fonte pede confirmação; padrão de áudio e de legenda são exclusivos.

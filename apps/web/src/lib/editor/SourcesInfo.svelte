@@ -50,7 +50,7 @@
     <li data-source-row={s.id}>
       <div class="head">
         <h3>{s.role === 'original' ? 'Arquivo original' : `Arquivo próprio, ${s.slot}`}</h3>
-        {#if s.probe != null || s.width !== null}
+        {#if s.width && s.height}
           <Button type="button" variant="ghost" disabled={busy || queued(s)} onclick={() => refresh(s)}>{queued(s) ? 'Na fila…' : 'Refazer miniaturas e prévia'}</Button>
         {/if}
         {#if s.role === 'custom'}
