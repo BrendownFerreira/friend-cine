@@ -10,8 +10,9 @@
     describedby?: string;
     max?: number;
     inputEl?: HTMLInputElement;
+    onadd?: (value: string) => void;
   };
-  let { id, label, values = $bindable(), suggestions, allowCreate = true, describedby, max, inputEl = $bindable() }: Props = $props();
+  let { id, label, values = $bindable(), suggestions, allowCreate = true, describedby, max, inputEl = $bindable(), onadd }: Props = $props();
 
   let text = $state('');
   let open = $state(false);
@@ -30,6 +31,7 @@
     text = '';
     active = 0;
     moved = false;
+    onadd?.(t);
   }
   function remove(i: number) {
     values = values.filter((_, j) => j !== i);
@@ -64,7 +66,8 @@
 <div class="chips">
   <label for={id}>{label}</label>
   <div class="box">
-    {#each values as v, i (v)}
+    <!-- chave pelo índice: a API aceita valor repetido e a chave pelo valor derrubaria a tela -->
+    {#each values as v, i (i)}
       <span class="chip">
         {v}
         <button type="button" aria-label="Remover {v}" onclick={() => remove(i)}>
@@ -90,7 +93,11 @@
         moved = false;
       }}
       onfocus={() => (open = true)}
-      onblur={() => (open = false)}
+      onblur={() => {
+        open = false;
+        // texto que ficou no campo entra ao sair dele; a sugestão da lista usa mousedown sem blur, então não confirma duas vezes
+        if (text.trim()) add(text);
+      }}
       {onkeydown}
     />
   </div>

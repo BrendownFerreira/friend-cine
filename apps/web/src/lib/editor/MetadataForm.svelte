@@ -51,8 +51,28 @@
   let keywords = $state<TmdbDetails['keywords']>([]);
   let tmdbCollection = $state<TmdbDetails['collection']>(null);
   let tagInput: HTMLInputElement | undefined = $state();
-  // texto da palavra-chave escolhida -> id no TMDB, até salvar
-  const picked: { text: string; id: number }[] = [];
+  // clicar na palavra-chave arma o id; a próxima tag adicionada leva o id e desarma (nome da tag -> id no TMDB, até salvar)
+  let armed: number | null = null;
+  const tagIds: { name: string; id: number }[] = [];
+  function onTagAdd(name: string) {
+    if (armed !== null) tagIds.push({ name, id: armed });
+    armed = null;
+  }
+  // campo vazio ou foco fora desarma; o texto pendente no blur já entrou pelo onadd antes deste ouvinte
+  $effect(() => {
+    const el = tagInput;
+    if (!el) return;
+    const disarm = () => {
+      if (!el.value.trim()) armed = null;
+    };
+    const blur = () => (armed = null);
+    el.addEventListener('input', disarm);
+    el.addEventListener('blur', blur);
+    return () => {
+      el.removeEventListener('input', disarm);
+      el.removeEventListener('blur', blur);
+    };
+  });
   let detailsSeq = 0; // o pedido de segundo plano não vale depois de um fill
 
   onMount(() => {
@@ -96,14 +116,13 @@
   );
 
   function pickKeyword(k: TmdbDetails['keywords'][number]) {
-    const text = k.tagName ?? k.name;
-    picked.push({ text, id: k.tmdbId });
     if (!tagInput) return;
     // o campo é do ChipInput: escreve o texto e avisa por 'input' para o estado dele acompanhar
-    tagInput.value = text;
+    tagInput.value = k.tagName ?? k.name;
     tagInput.dispatchEvent(new Event('input', { bubbles: true }));
     tagInput.focus();
     tagInput.select();
+    armed = k.tmdbId; // depois do foco: o blur do campo desarma
   }
 
   async function fill(d: TmdbDetails) {
@@ -113,7 +132,8 @@
     f.overview = d.overview ?? '';
     f.genres = [...d.genres];
     detailsSeq++;
-    picked.length = 0; // os ids do filme anterior não valem mais
+    tagIds.length = 0; // os ids do filme anterior não valem mais
+    armed = null;
     keywords = d.keywords;
     tmdbCollection = d.collection;
     const c = d.collection;
@@ -143,6 +163,9 @@
     yearError = /^(\d{4})?$/.test(f.year.trim()) ? '' : 'Use quatro dígitos, como 2019.';
     if (nameError || yearError) return;
     const snapshot = now();
+    // lista só vai no pedido se mudou: editor aberto há tempo não regrava (nem recusa) o que outra pessoa mudou
+    const base = (JSON.parse(saved) as { f: Fields }).f;
+    const changed = <K extends 'genres' | 'tags' | 'collections'>(k: K) => JSON.stringify(f[k]) !== JSON.stringify(base[k]);
     status = 'saving';
     error = '';
     try {
@@ -154,12 +177,14 @@
           originalName: f.originalName.trim() || null,
           year: f.year.trim() ? Number(f.year) : null,
           overview: f.overview.trim() || null,
-          genres: f.genres,
-          tags: f.tags.map((name) => {
-            const hit = picked.findLast((p) => sameChip(p.text, name));
-            return hit ? { name, tmdbKeywordId: hit.id } : { name };
+          ...(changed('genres') && { genres: f.genres }),
+          ...(changed('tags') && {
+            tags: f.tags.map((name) => {
+              const hit = tagIds.findLast((p) => sameChip(p.name, name));
+              return hit ? { name, tmdbKeywordId: hit.id } : { name };
+            }),
           }),
-          collections: f.collections.map((c) => ('id' in c ? { id: c.id } : c)),
+          ...(changed('collections') && { collections: f.collections.map((c) => ('id' in c ? { id: c.id } : c)) }),
           tmdbId: extra.tmdbId,
           tmdbKind: extra.tmdbKind,
           runtime: extra.runtime,
@@ -228,13 +253,14 @@
       <p id="m-gen-h" class="hint">Digite e tecle Enter para adicionar, como Drama ou Suspense.</p>
     </div>
     <div class="field">
-      <ChipInput id="m-tags" label="Tags" bind:values={f.tags} suggestions={toSuggestions(tagOpts)} max={GENRE_MAX} bind:inputEl={tagInput} describedby="m-tags-h" />
+      <ChipInput id="m-tags" label="Tags" bind:values={f.tags} suggestions={toSuggestions(tagOpts)} max={GENRE_MAX} bind:inputEl={tagInput} onadd={onTagAdd} describedby="m-tags-h" />
       <p id="m-tags-h" class="hint">Palavras soltas para achar o título depois, como Distopia ou Viagem no tempo.</p>
       {#if pendingKeywords.length}
         <div class="kw" role="group" aria-label="Palavras-chave do TMDB">
           <span class="kw-l">Do TMDB</span>
           {#each pendingKeywords as k (k.tmdbId)}
-            <button type="button" onclick={() => pickKeyword(k)}>{k.tagName ?? k.name}</button>
+            <!-- mousedown sem tirar o foco do campo: trocar de palavra-chave não confirma a anterior -->
+            <button type="button" onmousedown={(e) => e.preventDefault()} onclick={() => pickKeyword(k)}>{k.tagName ?? k.name}</button>
           {/each}
         </div>
       {/if}

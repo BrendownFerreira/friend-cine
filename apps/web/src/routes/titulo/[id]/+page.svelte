@@ -172,8 +172,8 @@
         </p>
         {#if title.genres.length || title.tags.length}
           <ul class="links" aria-label="Gêneros e etiquetas">
-            {#each title.genres as g (g)}<li><a href={`/catalogo${toQuery({ ...DEFAULT_FILTERS, genre: g })}`}>{g}</a></li>{/each}
-            {#each title.tags as t (t)}<li><a class="tag" href={`/catalogo${toQuery({ ...DEFAULT_FILTERS, tag: t })}`}>{t}</a></li>{/each}
+            {#each title.genres as g, i (i)}<li><a href={`/catalogo${toQuery({ ...DEFAULT_FILTERS, genre: g })}`}>{g}</a></li>{/each}
+            {#each title.tags as t, i (i)}<li><a class="tag" href={`/catalogo${toQuery({ ...DEFAULT_FILTERS, tag: t })}`}>{t}</a></li>{/each}
           </ul>
         {/if}
       </div>
