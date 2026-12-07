@@ -154,7 +154,7 @@ Escala sempre cabe na caixa da posição sem distorcer (`force_original_aspect_r
 
 - Texto (SRT, ASS/SSA, mov_text, WebVTT) → WebVTT. ASS perde estilo (registrar no rótulo).
 - Imagem (PGS, VobSub, DVB) → `supported=false`, listada como "não suportada" no editor.
-- Forçada/padrão vêm das flags do arquivo e podem ser editadas.
+- Forçada vem da flag do arquivo; o Padrão da legenda não (nasce desmarcado, só o dono marca; vale para análises novas, ver `docs/midia.md`). Ambas podem ser editadas.
 
 ### 7.5 Empacotamento
 
@@ -166,9 +166,10 @@ data/media/<playable>/<source>/
   subs/<track>.vtt
   video/<slot>/index.m3u8 + init.mp4 + seg-*.m4s
   master.m3u8   (gerado na hora pela API a partir do banco)
-  thumbs/sprite-*.jpg + thumbs.vtt   (miniaturas para pré-visualizar ao arrastar a barra)
-  preview.mp4   (prévia animada para passar o mouse)
-  poster.jpg    (quadro representativo, usado quando não há imagem do TMDB)
+  thumbs-<ms>/sprite-*.jpg + thumbs.vtt   (miniaturas para pré-visualizar ao arrastar a barra)
+  preview-<ms>.mp4   (prévia animada para passar o mouse)
+  poster-<ms>.jpg    (quadro representativo, usado quando não há imagem do TMDB)
+  (<ms> = carimbo de tempo da geração: refazer troca o nome e apaga o anterior; ver docs/midia.md)
 ```
 
 **Um master por fonte**: a fonte original agrupa a versão `original` e as geradas; cada fonte custom tem o seu.

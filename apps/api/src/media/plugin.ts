@@ -58,6 +58,8 @@ export async function mediaPlugin(app: FastifyInstance, { media }: MediaPluginOp
     async (req) => media.getPlayable(req.params.id));
   r.post(d.activateVersion.path, { schema: { params: d.activateVersion.params, response: { 200: d.activateVersion.response } } },
     async (req) => media.activateVersion(req.params.id, req.params.slot, requireActor(req)));
+  r.post(d.refreshThumbnails.path, { schema: { params: d.refreshThumbnails.params, response: { 200: d.refreshThumbnails.response } } },
+    async (req) => media.refreshThumbnails(req.params.id, requireActor(req)));
   r.post(d.deactivateVersion.path, { schema: { params: d.deactivateVersion.params, response: { 200: d.deactivateVersion.response } } },
     async (req) => media.deactivateVersion(req.params.id, req.params.slot, requireActor(req)));
   r.patch(d.updateAudioTrack.path, {
@@ -66,6 +68,16 @@ export async function mediaPlugin(app: FastifyInstance, { media }: MediaPluginOp
   r.patch(d.updateSubtitleTrack.path, {
     schema: { params: d.updateSubtitleTrack.params, body: d.updateSubtitleTrack.body, response: { 200: d.updateSubtitleTrack.response } },
   }, async (req) => media.updateSubtitleTrack(req.params.id, req.body, requireActor(req)));
+  r.post(d.addSubtitle.path, {
+    schema: { params: d.addSubtitle.params, body: d.addSubtitle.body, response: { 200: d.addSubtitle.response } },
+    bodyLimit: 3 * 1024 * 1024,
+  }, async (req) => media.addSubtitle(req.params.id, req.body, requireActor(req)));
+  r.delete(d.deleteSubtitleTrack.path, {
+    schema: { params: d.deleteSubtitleTrack.params, response: { 200: d.deleteSubtitleTrack.response } },
+  }, async (req) => {
+    await media.deleteSubtitleTrack(req.params.id, requireActor(req));
+    return { ok: true as const };
+  });
   r.get(d.listJobs.path, { schema: { querystring: d.listJobs.query, response: { 200: d.listJobs.response } } },
     async (req) => media.listJobs(req.query));
   r.post(d.cancelJob.path, { schema: { params: d.cancelJob.params, response: { 200: d.cancelJob.response } } },

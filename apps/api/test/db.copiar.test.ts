@@ -121,6 +121,15 @@ describe('cópia do SQLite antigo', () => {
     expect(j.id).toBeGreaterThan(52);
   }, 30_000);
 
+  it('legenda enviada: o banco novo aceita stream_index nulo e a cópia mantém a faixa embutida', async () => {
+    const { db, config } = await destino();
+    await copiarSqliteAntigo(sqliteAntigo().arquivo, db, config.DB_DRIVER);
+    // a origem antiga exige stream_index; nulo só nasce no banco novo (legenda enviada pelo dono)
+    await db.subtitleTrack.create({ data: { id: 42, sourceId: 11, streamIndex: null, language: 'por', vttPath: '11/legendas/a.vtt', state: 'ready', ...ts } });
+    expect((await db.subtitleTrack.findUniqueOrThrow({ where: { id: 42 } })).streamIndex).toBeNull();
+    expect((await db.subtitleTrack.findUniqueOrThrow({ where: { id: 41 } })).streamIndex).toBe(3);
+  }, 30_000);
+
   it('cópia: contagens de origem e destino batem por tabela', async () => {
     const { db, config } = await destino();
     const c = await copiarSqliteAntigo(sqliteAntigo().arquivo, db, config.DB_DRIVER);

@@ -162,7 +162,8 @@ export type AudioTrack = z.infer<typeof AudioTrackSchema>;
 export const SubtitleTrackSchema = z.object({
   id,
   sourceId: id,
-  streamIndex: z.number().int().nonnegative(),
+  /** nulo: legenda enviada (.srt/.vtt), não veio de um fluxo do arquivo */
+  streamIndex: z.number().int().nonnegative().nullable(),
   language: z.string(),
   label: z.string().nullable(),
   format: z.string().nullable(),

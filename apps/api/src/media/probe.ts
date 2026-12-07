@@ -150,7 +150,7 @@ export function parseProbe(json: unknown): ParsedProbe {
         label,
         format,
         forced: Boolean(s.disposition?.forced),
-        isDefault: Boolean(s.disposition?.default),
+        isDefault: false, // o padrão da legenda é escolha do dono, nunca do arquivo
         supported,
       };
     });
@@ -171,7 +171,8 @@ export async function applyProbe(db: Db, sourceId: number, json: unknown, parsed
       },
     });
     await tx.audioTrack.deleteMany({ where: { sourceId } });
-    await tx.subtitleTrack.deleteMany({ where: { sourceId } });
+    // a legenda enviada (stream_index nulo) sobrevive ao probe de novo
+    await tx.subtitleTrack.deleteMany({ where: { sourceId, streamIndex: { not: null } } });
     await tx.audioTrack.createMany({
       data: parsed.audio.map((a) => ({
         sourceId, streamIndex: a.streamIndex, language: a.language, label: a.label, codec: a.codec, channels: a.channels,

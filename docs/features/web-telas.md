@@ -73,10 +73,12 @@ sequenceDiagram
 
 - Problema: o dono corrige metadados e cuida de versões e faixas.
 - Requisitos: dados do título com busca TMDB (`tmdbSearch`, `tmdbDetails`); versões e vagas; áudios e legendas com padrão e rótulos; fontes (informação e remoção, com confirmação); envio do arquivo próprio e troca do original por tus.
+- Faixas: `LanguageSelect` (lista curta, o código atual se estiver fora dela e "Outro…" para digitar) em cada áudio e legenda; salva na hora e preenche o rótulo só se vazio. `SubtitleUpload` (botão "Enviar legenda": `.srt`/`.vtt`, idioma, rótulo que acompanha o idioma até ser editado, arquivo de destino só se houver arquivo próprio; UTF-8 e, se falhar, windows-1252). `SubtitleTracks` mostra o chip "Enviada" e o botão Apagar (com `Confirm`) nas legendas enviadas.
+- Fontes (`SourcesInfo`): botão "Refazer miniaturas e prévia" por arquivo; desabilitado como "Na fila…" com job ativo e ausente enquanto o arquivo não tem largura e altura (a mesma condição do 409 da API).
 - Estados: salvando por campo, erro junto ao controle, confirmação antes de remover.
 - Acessibilidade: `Confirm` com foco em Cancelar; botões de ícone com rótulo.
 - Critérios: salvar muda o título; remover fonte pede confirmação; padrão de áudio e de legenda são exclusivos.
-- Rotas da API: `getTitle`, `updateTitle`, `getPlayable`, `updateAudioTrack`, `updateSubtitleTrack`, `deleteSource`, `tmdbSearch`, `tmdbDetails`; envio em `UPLOAD_PATH` (tus).
+- Rotas da API: `getTitle`, `updateTitle`, `getPlayable`, `updateAudioTrack`, `updateSubtitleTrack`, `addSubtitle`, `deleteSubtitleTrack`, `refreshThumbnails`, `deleteSource`, `tmdbSearch`, `tmdbDetails`; envio em `UPLOAD_PATH` (tus).
 
 ## Entrada (`/entrada`)
 
@@ -131,6 +133,7 @@ sequenceDiagram
 
 - Problema: tocar HLS com controles bons em mouse, toque e controle remoto.
 - Requisitos: hls.js com ABR (`abr.ts`); controles próprios (reproduzir, posição com miniaturas, volume, tela cheia, áudio, legenda, qualidade); `data-nav-trap` com `nav:leave` nas bordas; Cast (`cast.ts`); modo controle remoto em `hover: none` ou `data-tv`.
+- Legenda inicial: o player deixou de ligar sozinho a legenda forçada; liga só a `default` do master (o servidor aplica o Padrão e a regra de reserva, ver [mídia](../midia.md)).
 - Acessibilidade: `aria-label` em todo botão de ícone e na posição e volume; menus com `data-nav-layer`.
 - Rotas da API: nenhuma própria; recebe `masterUrl`, `thumbsUrl` e legendas do playable.
 

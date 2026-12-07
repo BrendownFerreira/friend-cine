@@ -4,6 +4,7 @@
   import Button from '../ui/Button.svelte';
   import Icon, { type IconName } from '../ui/Icon.svelte';
   import Spinner from '../ui/Spinner.svelte';
+  import { languageName } from '../editor/tracks';
   import { decideLevel } from './abr';
   import { createPlayerAdapter } from './adapter';
   import { castRemote, castTo, initCast, onCastSession } from './cast';
@@ -92,6 +93,8 @@
   const remoteMode = () => matchMedia('(hover: none)').matches || document.documentElement.hasAttribute('data-tv');
 
   // nome pela classe da tela, como nos streamings: 1920×800 (filme largo) é 1080p, não 800p
+  // faixa sem rótulo chega com NAME igual ao código (hls.ts); no menu vira o nome do idioma
+  const trackName = (t: { name: string; lang?: string }) => (t.lang && t.name === t.lang ? languageName(t.lang) : t.name);
   const levelName = (i: number) => (levels[i] ? qualityName(levels[i].width, levels[i].height) : '');
   const autoLabel = $derived(pinned === null && levels[playingLevel] ? `Auto (${levelName(playingLevel)})` : 'Auto');
   const shown = $derived(scrub ?? time);
@@ -178,12 +181,12 @@
       evaluate();
     });
     h.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_e, d) => {
-      audioTracks = d.audioTracks.map((t) => t.name);
+      audioTracks = d.audioTracks.map(trackName);
       audioIdx = h.audioTrack;
     });
     h.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_e, d) => (audioIdx = d.id));
     h.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_e, d) => {
-      subTracks = d.subtitleTracks.map((t) => t.name);
+      subTracks = d.subtitleTracks.map(trackName);
       h.subtitleDisplay = false; // a legenda é desenhada aqui (.cc), não pelo navegador
       h.subtitleTrack = subIdx = initialSubtitle(d.subtitleTracks);
     });

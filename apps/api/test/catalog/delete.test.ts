@@ -176,6 +176,27 @@ describe('deleteSource', () => {
     expect(await count(db, 'playable')).toBe(1);
     expect(await activity(db)).toMatchObject([{ entity: 'source', action: 'delete', actor: 'Ana' }]);
   });
+  it('apagar arquivo próprio remove os .vtt/.m3u8 das legendas enviadas dele', async () => {
+    const { app, db, dataDir, actorHeaders } = await makeApp();
+    const { playableId, sourceId } = await seedMovie(db, { name: 'Duna', year: 2021 });
+    files(dataDir, playableId, sourceId);
+    const custom = await addCustom(db, playableId);
+    touch(dataDir, `originals/${playableId}/2.mp4`);
+    const t = new Date();
+    const mk = (sid: number, uuid: string) => db.subtitleTrack.create({
+      data: { sourceId: sid, streamIndex: null, language: 'pt', vttPath: `${playableId}/legendas/${uuid}.vtt`, state: 'ready', createdAt: t, updatedAt: t },
+    });
+    await mk(custom, 'a');
+    await mk(sourceId, 'b'); // de outra fonte: fica
+    for (const u of ['a', 'b']) for (const e of ['vtt', 'm3u8']) touch(dataDir, `media/${playableId}/legendas/${u}.${e}`);
+    const res = await app.inject({ method: 'DELETE', url: `/api/v1/sources/${custom}`, headers: actorHeaders });
+    expect(res.statusCode).toBe(200);
+    expect(exists(dataDir, `media/${playableId}/legendas/a.vtt`)).toBe(false);
+    expect(exists(dataDir, `media/${playableId}/legendas/a.m3u8`)).toBe(false);
+    expect(exists(dataDir, `media/${playableId}/legendas/b.vtt`)).toBe(true);
+    expect(exists(dataDir, `media/${playableId}/legendas/b.m3u8`)).toBe(true);
+  });
+
   it('custom: sem gancho de playables apagados; deleteQuery não existe (sempre devolve à entrada)', async () => {
     const { app, db, dataDir, actorHeaders } = await makeApp();
     const { playableId } = await seedMovie(db);

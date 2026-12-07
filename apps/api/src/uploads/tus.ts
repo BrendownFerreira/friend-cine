@@ -145,10 +145,14 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
       // as posições geradas ativas seguem para a nova; o gatilho do DELETE as desliga
       if (await returnSourceToIncoming(tx, dataDir, current) === null)
         app.log.warn({ playableId, sourceId: current.id, path: current.path }, 'Arquivo da original antiga não está no disco; nada voltou à entrada');
+      // as legendas enviadas (sem stream) morrem em cascata com a fonte: lê antes e recria na nova
+      const uploadedSubs = await tx.subtitleTrack.findMany({ where: { sourceId: old.id, streamIndex: null } });
       await tx.source.delete({ where: { id: old.id } });
       const id = await insertSource(tx, playableId, 'original', null, size);
       const dest = originalDestination(dataDir, playableId, id, extOf(m.filename));
       await tx.source.update({ where: { id }, data: { path: dest } });
+      if (uploadedSubs.length)
+        await tx.subtitleTrack.createMany({ data: uploadedSubs.map((s) => ({ ...s, id: undefined, sourceId: id })) });
       const now = new Date();
       for (const slot of ['original', ...slots])
         await tx.version.updateMany({

@@ -1,6 +1,8 @@
 <script lang="ts" generics="T extends { id: number; language: string; label: string | null; enabled: boolean; isDefault: boolean }">
+  import type { Snippet } from 'svelte';
   import { ApiClientError } from '../api';
-  import { languageName } from './tracks';
+  import LanguageSelect from './LanguageSelect.svelte';
+  import { languageChanger, languageName } from './tracks';
 
   // Uma faixa (áudio ou legenda): rótulo editável, ligar e padrão (e forçada nas legendas). `save` chama a API e devolve a faixa.
   type Props = {
@@ -11,8 +13,9 @@
     unsupported?: string;
     save: (patch: Record<string, unknown>) => Promise<T>;
     onupdate: (t: T) => void;
+    actions?: Snippet;
   };
-  let { track, meta, chip, forced, unsupported, save, onupdate }: Props = $props();
+  let { track, meta, chip, forced, unsupported, save, onupdate, actions }: Props = $props();
 
   const uid = $props.id();
   let draft = $state<string | null>(null); // null: sem edição, vale o rótulo da faixa
@@ -24,14 +27,15 @@
 
   const label = $derived(draft ?? track.label ?? '');
 
-  async function run(patch: Record<string, unknown>) {
+  async function run(patch: Record<string, unknown>): Promise<void> {
     if (busy) return;
     busy = true;
     error = '';
     saved = false;
+    const sent = draft;
     try {
       onupdate(await save(patch));
-      draft = null;
+      if ('label' in patch && draft === sent) draft = null; // o que o dono digitou durante o voo não se perde
       saved = true;
       clearTimeout(timer);
       timer = setTimeout(() => (saved = false), 2500);
@@ -41,6 +45,8 @@
       busy = false;
     }
   }
+  // troca rápida de idioma: um PATCH por vez, só a última escolha vai depois, e "rótulo vazio?" vale o do começo da rajada
+  const changeLanguage = languageChanger(() => ({ language: track.language, label: draft ?? track.label }), run);
   function commitLabel() {
     if (draft === null) return;
     const next = draft.trim() || null;
@@ -60,6 +66,10 @@
   {#if unsupported}
     <p class="why">{unsupported}</p>
   {:else}
+    <div class="lang-field">
+      <label for="{uid}-g" class="visually-hidden">Idioma da faixa</label>
+      <LanguageSelect id="{uid}-g" value={track.language} onchange={changeLanguage} />
+    </div>
     <div class="label">
       <label for="{uid}-l" class="visually-hidden">Rótulo da faixa em {languageName(track.language)}</label>
       <input
@@ -79,6 +89,7 @@
       {#if forced !== undefined}
         <button type="button" aria-pressed={forced} disabled={!track.enabled} aria-describedby={track.enabled ? undefined : `${uid}-h`} onclick={() => run({ forced: !forced })}>Forçada</button>
       {/if}
+      {@render actions?.()}
     </div>
     {#if !track.enabled}<p id="{uid}-h" class="hint">Ligue a faixa para torná-la padrão{forced !== undefined ? ' ou forçada' : ''}.</p>{/if}
     <p class="state" role={error ? 'alert' : 'status'} class:bad={!!error}>{error || (busy ? 'Salvando…' : saved ? 'Salvo' : '')}</p>
@@ -171,7 +182,7 @@
   }
   @media (min-width: 900px) {
     .row {
-      grid-template-columns: 1fr minmax(180px, 240px) auto;
+      grid-template-columns: 1fr minmax(160px, 200px) minmax(180px, 240px) auto;
       align-items: center;
     }
     .hint,

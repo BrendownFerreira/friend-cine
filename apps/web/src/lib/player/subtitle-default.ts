@@ -1,5 +1,4 @@
-/** Legenda que já nasce ligada: a forçada (sempre), senão a marcada como padrão, senão nenhuma (-1). */
+/** Legenda que já nasce ligada: a que o master marca com DEFAULT=YES (o servidor já aplicou a regra do Padrão e a reserva), senão nenhuma (-1). */
 export function initialSubtitle(tracks: { forced?: boolean; default?: boolean }[]): number {
-  const forced = tracks.findIndex((t) => t.forced);
-  return forced >= 0 ? forced : tracks.findIndex((t) => t.default);
+  return tracks.findIndex((t) => t.default);
 }

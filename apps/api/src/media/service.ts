@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  generatableSlots, type AudioTrack, type Job, type JobKind, type JobState, type JobTargetType, type PlayableDetailSchema,
+  generatableSlots, SUBTITLE_MAX_BYTES, type AudioTrack, type Job, type JobKind, type JobState, type JobTargetType, type PlayableDetailSchema,
   type Slot, type SubtitleTrack, type Version, type VersionOrigin,
 } from '@friend-cine/shared';
 import type { z } from 'zod';
@@ -20,6 +21,7 @@ import {
 import { detectEncoder, type Encoder } from './encoder.js';
 import { CanceledError, ffprobeJson, runFfmpeg, type RunOptions } from './ffmpeg.js';
 import { avc1, buildMaster, measureHls, mediaUrl } from './hls.js';
+import { toWebVtt } from './subtitle-file.js';
 import { applyProbe, cleanLabel, isVideoContainer, parseProbe, type ParsedProbe, type VideoInfo } from './probe.js';
 import {
   isCopyable, planAudio, planPoster, planPreview, planSubtitle, planThumbs, planVideo, subtitlePlaylist, thumbsVtt,
@@ -44,6 +46,11 @@ export interface MediaOptions {
   /** para testes: pula a detecção */
   encoder?: Encoder;
 }
+
+/** Pasta, dentro de media/<playable>/, das legendas enviadas (o nome do arquivo é um UUID). */
+export const UPLOADED_SUBS_DIR = 'legendas';
+/** Legenda enviada tem `stream_index` nulo: vai por último, depois das extraídas. */
+const SUB_ORDER = [{ streamIndex: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }] as const;
 
 const now = () => new Date();
 const bool = (n: number) => n === 1;
@@ -194,6 +201,32 @@ export class MediaService {
     return this.toVersion(await this.version(playableId, slot));
   }
 
+  /** Põe de novo na fila as miniaturas e a prévia da fonte; os arquivos novos saem com nome novo (cache do navegador e da Cloudflare). */
+  async refreshThumbnails(sourceId: number, actor: string): Promise<Job[]> {
+    const src = await this.source(sourceId);
+    if (!src.width || !src.height) throw new AppError('CONFLICT', 'Este arquivo ainda não foi analisado', 409);
+    const encoder = await this.encoderOrDetect();
+    const rows = await orConflict('Esta fonte mudou; recarregue', () => this.db.$transaction(async (tx) => {
+      await lockPlayable(tx, src.playableId);
+      await this.source(sourceId, tx);
+      const active = await tx.job.findFirst({
+        where: { kind: { in: ['thumbnails', 'preview', 'probe'] }, targetType: 'source', targetId: sourceId, state: { in: ACTIVE } }, select: { id: true },
+      });
+      if (active) throw new AppError('CONFLICT', 'Miniaturas e prévia já estão na fila', 409);
+      const base = { playableId: src.playableId, targetType: 'source', targetId: sourceId, priority: PRIORITY.manual } as const;
+      const out = [
+        await this.queue.enqueue({ ...base, kind: 'thumbnails', resource: 'cpu' }, tx),
+        await this.queue.enqueue({ ...base, kind: 'preview', resource: encoder === 'cpu' ? 'cpu' : 'gpu' }, tx),
+      ];
+      await recordActivity(tx, {
+        actor, entity: 'source', entityId: sourceId, action: 'update', before: null, after: null, summary: 'Pediu para refazer miniaturas e prévia',
+      });
+      return out;
+    }));
+    this.queue.enqueued(rows);
+    return Promise.all(rows.map((j) => this.toLabeledJob(j)));
+  }
+
   async deactivateVersion(playableId: number, slot: Slot, actor: string): Promise<Version> {
     if (slot === 'original') throw new AppError('VALIDATION', 'A versão original não pode ser desligada', 400);
     const v = await this.version(playableId, slot);
@@ -217,11 +250,11 @@ export class MediaService {
     return this.toVersion(await this.version(playableId, slot));
   }
 
-  async updateAudioTrack(id: number, body: { enabled?: boolean; isDefault?: boolean; label?: string | null }, actor: string): Promise<AudioTrack> {
+  async updateAudioTrack(id: number, body: { enabled?: boolean; isDefault?: boolean; label?: string | null; language?: string }, actor: string): Promise<AudioTrack> {
     const before = await this.db.audioTrack.findUnique({ where: { id } });
     const notFound = () => new AppError('NOT_FOUND', 'Faixa de áudio não encontrada', 404);
     if (!before) throw notFound();
-    const data = fields({ enabled: body.enabled, isDefault: body.isDefault, label: body.label === undefined ? undefined : cleanLabel(body.label) });
+    const data = fields({ enabled: body.enabled, isDefault: body.isDefault, language: body.language, label: body.label === undefined ? undefined : cleanLabel(body.label) });
     return this.db.$transaction(async (tx) => {
       if (body.isDefault) await tx.audioTrack.updateMany({ where: { sourceId: before.sourceId }, data: { isDefault: 0 } });
       if (data) await tx.audioTrack.updateMany({ where: { id }, data });
@@ -237,13 +270,13 @@ export class MediaService {
   }
 
   async updateSubtitleTrack(
-    id: number, body: { enabled?: boolean; isDefault?: boolean; forced?: boolean; label?: string | null }, actor: string,
+    id: number, body: { enabled?: boolean; isDefault?: boolean; forced?: boolean; label?: string | null; language?: string }, actor: string,
   ): Promise<SubtitleTrack> {
     const before = await this.db.subtitleTrack.findUnique({ where: { id } });
     const notFound = () => new AppError('NOT_FOUND', 'Legenda não encontrada', 404);
     if (!before) throw notFound();
     const data = fields({
-      enabled: body.enabled, isDefault: body.isDefault, forced: body.forced,
+      enabled: body.enabled, isDefault: body.isDefault, forced: body.forced, language: body.language,
       label: body.label === undefined ? undefined : cleanLabel(body.label),
     });
     return this.db.$transaction(async (tx) => {
@@ -260,6 +293,76 @@ export class MediaService {
     });
   }
 
+  /** Legenda .srt/.vtt enviada pelo dono: vira WebVTT em `media/<playable>/legendas/`, sem passar pela fila. */
+  async addSubtitle(
+    sourceId: number, body: { filename: string; language: string; label: string | null; content: string }, actor: string,
+  ): Promise<SubtitleTrack> {
+    const ext = path.extname(body.filename).slice(1).toLowerCase();
+    if (ext !== 'srt' && ext !== 'vtt') throw new AppError('VALIDATION', 'Envie um arquivo .srt ou .vtt', 400);
+    // o Zod conta caracteres UTF-16; o limite é em bytes
+    if (Buffer.byteLength(body.content, 'utf8') > SUBTITLE_MAX_BYTES) throw new AppError('VALIDATION', 'A legenda passa de 2 MB', 400);
+    const src = await this.source(sourceId);
+    const { vtt, end } = toWebVtt(body.content, ext);
+    const name = randomUUID();
+    const dir = `${src.playableId}/${UPLOADED_SUBS_DIR}`;
+    const rel = `${dir}/${name}.vtt`;
+    mkdirSync(this.abs(dir), { recursive: true });
+    try {
+      writeFileSync(this.abs(rel), vtt);
+      writeFileSync(this.abs(`${dir}/${name}.m3u8`), subtitlePlaylist(`${name}.vtt`, Math.max(1, end)));
+      return await this.db.$transaction(async (tx) => {
+        await lockPlayable(tx, src.playableId);
+        await this.source(sourceId, tx); // a troca da original ou o apagar podem ter vencido
+        const at = now();
+        const row = await tx.subtitleTrack.create({
+          data: {
+            sourceId, streamIndex: null, language: body.language, label: cleanLabel(body.label), format: 'webvtt', supported: 1,
+            state: 'ready', vttPath: rel, createdAt: at, updatedAt: at,
+          },
+        });
+        const after = this.toSubtitle(row);
+        await recordActivity(tx, {
+          actor, entity: 'subtitle_track', entityId: row.id, action: 'upload', before: null, after,
+          summary: `Enviou a legenda ${after.label ?? after.language} (${body.filename})`,
+        });
+        return after;
+      });
+    } catch (err) {
+      this.removeUploadedSubtitle(rel);
+      throw err;
+    }
+  }
+
+  /** Só a legenda enviada se apaga; a embutida no arquivo se desliga. */
+  async deleteSubtitleTrack(id: number, actor: string): Promise<void> {
+    const before = await this.db.subtitleTrack.findUnique({ where: { id } });
+    if (!before) throw new AppError('NOT_FOUND', 'Legenda não encontrada', 404);
+    if (before.streamIndex !== null) throw new AppError('CONFLICT', 'Só legenda enviada pode ser apagada', 409);
+    const src = await this.source(before.sourceId);
+    await this.db.$transaction(async (tx) => {
+      await lockPlayable(tx, src.playableId);
+      // relê pela condição: outro apagar, ou a troca da original, pode ter vencido, e os arquivos não são mais desta linha
+      const { count } = await tx.subtitleTrack.deleteMany({ where: { id, streamIndex: null } });
+      if (count === 0) throw new AppError('NOT_FOUND', 'Legenda não encontrada', 404);
+      await recordActivity(tx, {
+        actor, entity: 'subtitle_track', entityId: id, action: 'delete', before: this.toSubtitle(before), after: null,
+        summary: `Apagou a legenda ${before.label ?? before.language}`,
+      });
+    });
+    if (before.vttPath) this.removeUploadedSubtitle(before.vttPath);
+  }
+
+  /** Apaga o .vtt e o .m3u8; falha só vira aviso: a linha do banco já foi decidida. */
+  private removeUploadedSubtitle(vttRel: string): void {
+    for (const rel of [vttRel, vttRel.replace(/\.vtt$/, '.m3u8')]) {
+      try {
+        this.remove(rel);
+      } catch (err) {
+        this.opts.log?.error({ err, rel }, 'não consegui apagar o arquivo da legenda enviada');
+      }
+    }
+  }
+
   // ───────────────────────────── leitura ─────────────────────────────
 
   async getPlayable(id: number): Promise<PlayableDetail> {
@@ -269,12 +372,13 @@ export class MediaService {
     const original = sources.find((s) => s.role === 'original');
     const inIds = { in: sources.map((s) => s.id) };
     const byTrack = [{ sourceId: 'asc' }, { streamIndex: 'asc' }] as const;
+    const bySub = [{ sourceId: 'asc' }, ...SUB_ORDER] as const;
     const [ready, versions, audio, subs, jobs] = await Promise.all([
       // mesma condição do master(): sem versão pronta a URL daria 404
       this.db.version.findMany({ where: { playableId: id, state: 'ready', hlsDir: { not: null } }, select: { sourceId: true } }),
       this.db.version.findMany({ where: { playableId: id } }),
       this.db.audioTrack.findMany({ where: { sourceId: inIds }, orderBy: [...byTrack] }),
-      this.db.subtitleTrack.findMany({ where: { sourceId: inIds }, orderBy: [...byTrack] }),
+      this.db.subtitleTrack.findMany({ where: { sourceId: inIds }, orderBy: [...bySub] }),
       this.jobsPage([{ where: { playableId: id, state: { in: ACTIVE } }, orderBy: [{ id: 'asc' }] }], 1000, 0),
     ]);
     const playing = new Set(ready.map((r) => r.sourceId));
@@ -308,7 +412,7 @@ export class MediaService {
         where: { sourceId: src.id, enabled: 1, state: 'ready', renditionDir: { not: null } }, orderBy: { streamIndex: 'asc' },
       }),
       this.db.subtitleTrack.findMany({
-        where: { sourceId: src.id, enabled: 1, state: 'ready', vttPath: { not: null } }, orderBy: { streamIndex: 'asc' },
+        where: { sourceId: src.id, enabled: 1, state: 'ready', vttPath: { not: null } }, orderBy: [...SUB_ORDER],
       }),
     ]);
     return buildMaster(
@@ -417,7 +521,7 @@ export class MediaService {
       await add({ kind: 'video', resource: copy ? 'io' : encodeResource, targetType: 'version', targetId: v.id, payload });
       for (const a of await tx.audioTrack.findMany({ where: { sourceId: src.id }, select: { id: true }, orderBy: { id: 'asc' } }))
         await add({ kind: 'audio', resource: 'cpu', targetType: 'audio_track', targetId: a.id });
-      for (const s of await tx.subtitleTrack.findMany({ where: { sourceId: src.id, supported: 1 }, select: { id: true }, orderBy: { id: 'asc' } }))
+      for (const s of await tx.subtitleTrack.findMany({ where: { sourceId: src.id, supported: 1, streamIndex: { not: null } }, select: { id: true }, orderBy: { id: 'asc' } }))
         await add({ kind: 'subtitle', resource: 'cpu', targetType: 'subtitle_track', targetId: s.id });
       await add({ kind: 'thumbnails', resource: 'cpu', targetType: 'source', targetId: src.id });
       await add({ kind: 'preview', resource: encodeResource, targetType: 'source', targetId: src.id });
@@ -523,6 +627,7 @@ export class MediaService {
     return this.trackHandler('subtitle', async (job, ctx) => {
       const t = await this.db.subtitleTrack.findUnique({ where: { id: job.target_id! } });
       if (!t) throw new Error('A legenda foi removida');
+      if (t.streamIndex === null) throw new Error('A legenda enviada não passa pela extração');
       const src = await this.source(t.sourceId);
       const dir = `${src.playableId}/${src.id}/subs`;
       mkdirSync(this.abs(dir), { recursive: true });
@@ -549,16 +654,21 @@ export class MediaService {
   private thumbnailsHandler(): JobHandler {
     return {
       run: async (job, ctx) => {
+        const stamp = Date.now(); // nome novo a cada execução: o navegador e a Cloudflare não servem a versão antiga
         const src = await this.source(job.target_id!);
         const video = this.videoInfo(src);
         const duration = src.duration ?? 1;
-        const rel = `${src.playableId}/${src.id}/thumbs`;
-        const dir = this.fresh(rel);
-        await runFfmpeg(planThumbs(this.input(src), dir, video), { signal: ctx.signal, onSpawn: ctx.setPid });
-        writeFileSync(path.join(dir, 'thumbs.vtt'), thumbsVtt(duration, video));
-        const poster = `${src.playableId}/${src.id}/poster.jpg`;
-        await runFfmpeg(planPoster(this.input(src), this.abs(poster), video, duration), { signal: ctx.signal, onSpawn: ctx.setPid });
-        await this.db.source.updateMany({ where: { id: src.id }, data: { thumbsVttPath: `${rel}/thumbs.vtt`, posterPath: poster, updatedAt: now() } });
+        const rel = `${src.playableId}/${src.id}/thumbs-${stamp}`;
+        const poster = `${src.playableId}/${src.id}/poster-${stamp}.jpg`;
+        await this.discardOnError([rel, poster], async () => {
+          const dir = this.fresh(rel);
+          await runFfmpeg(planThumbs(this.input(src), dir, video), { signal: ctx.signal, onSpawn: ctx.setPid });
+          writeFileSync(path.join(dir, 'thumbs.vtt'), thumbsVtt(duration, video));
+          await runFfmpeg(planPoster(this.input(src), this.abs(poster), video, duration), { signal: ctx.signal, onSpawn: ctx.setPid });
+          await this.db.source.updateMany({ where: { id: src.id }, data: { thumbsVttPath: `${rel}/thumbs.vtt`, posterPath: poster, updatedAt: now() } });
+        });
+        if (src.thumbsVttPath) this.removeOld(path.posix.dirname(src.thumbsVttPath), rel);
+        if (src.posterPath) this.removeOld(src.posterPath, poster);
       },
     };
   }
@@ -566,14 +676,18 @@ export class MediaService {
   private previewHandler(): JobHandler {
     return {
       run: async (job, ctx) => {
+        const stamp = Date.now();
         const src = await this.source(job.target_id!);
-        const rel = `${src.playableId}/${src.id}/preview.mp4`;
+        const rel = `${src.playableId}/${src.id}/preview-${stamp}.mp4`;
         mkdirSync(path.dirname(this.abs(rel)), { recursive: true });
         const encoder = await this.encoderOrDetect();
         const duration = src.duration ?? 1;
-        await runFfmpeg(planPreview(this.input(src), this.abs(rel), this.videoInfo(src), duration, encoder),
-          this.runOpts(ctx, duration >= 16 ? 12 : Math.min(duration, 12)));
-        await this.db.source.updateMany({ where: { id: src.id }, data: { previewPath: rel, updatedAt: now() } });
+        await this.discardOnError([rel], async () => {
+          await runFfmpeg(planPreview(this.input(src), this.abs(rel), this.videoInfo(src), duration, encoder),
+            this.runOpts(ctx, duration >= 16 ? 12 : Math.min(duration, 12)));
+          await this.db.source.updateMany({ where: { id: src.id }, data: { previewPath: rel, updatedAt: now() } });
+        });
+        if (src.previewPath) this.removeOld(src.previewPath, rel);
       },
     };
   }
@@ -629,6 +743,26 @@ export class MediaService {
 
   private remove(rel: string): void {
     rmSync(this.abs(rel), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+
+  /** Render que falha ou é cancelado não deixa os caminhos com carimbo que criou; o erro segue para a fila. */
+  private async discardOnError(rels: string[], render: () => Promise<void>): Promise<void> {
+    try {
+      await render();
+    } catch (err) {
+      for (const rel of rels) this.removeOld(rel, '');
+      throw err;
+    }
+  }
+
+  /** Apaga a mídia do render anterior; falhar aqui não derruba o job (sobra lixo, não dado perdido). */
+  private removeOld(old: string, current: string): void {
+    if (old === current) return;
+    try {
+      this.remove(old);
+    } catch (err) {
+      this.opts.log?.error({ err, old }, 'não consegui apagar a mídia anterior');
+    }
   }
 
   /** Playable, alvo e fonte do job precisam existir: refazer um trabalho órfão estouraria um gatilho do banco (500). */

@@ -146,7 +146,7 @@ describe('probe', () => {
   });
   it('áudio original = padrão do arquivo; sem padrão, a primeira', () => {
     expect(p.audio.map((a) => a.isOriginal)).toEqual([false, true]);
-    expect(p.audio[0]).toMatchObject({ language: 'por', label: 'PT BR 5.1' });
+    expect(p.audio[0]).toMatchObject({ language: 'pt-BR', label: 'PT BR 5.1' });
     const noDefault = parseProbe({ streams: raw.streams.map((s) => ({ ...s, disposition: {} })) });
     expect(noDefault.audio.map((a) => a.isOriginal)).toEqual([true, false]);
   });
@@ -217,7 +217,7 @@ describe('progresso, miniaturas, prévia e master', () => {
     expect(m).toContain('NAME="PT x#EXT-X-ENDLIST",LANGUAGE="por",DEFAULT=YES');
     expect(m).toContain('NAME="eng",LANGUAGE="eng",DEFAULT=NO');
     expect(m).toContain('URI="/media/1/2/audio/7/index.m3u8"');
-    expect(m).toContain('TYPE=SUBTITLES,GROUP-ID="subs",NAME="Forçada",LANGUAGE="por",DEFAULT=NO,AUTOSELECT=NO,FORCED=YES,URI="/media/1/2/subs/9.m3u8"');
+    expect(m).toContain('TYPE=SUBTITLES,GROUP-ID="subs",NAME="Forçada",LANGUAGE="por",DEFAULT=YES,AUTOSELECT=YES,FORCED=YES,URI="/media/1/2/subs/9.m3u8"');
     const inf = lines.filter((l) => l.startsWith('#EXT-X-STREAM-INF'));
     expect(inf[0]).toContain('RESOLUTION=1920x800');
     expect(inf[0]).toContain('BANDWIDTH=9400000');
@@ -226,5 +226,43 @@ describe('progresso, miniaturas, prévia e master', () => {
     expect(lines[lines.indexOf(inf[0]!) + 1]).toBe('/media/1/2/video/original/index.m3u8');
     expect(buildMaster([{ width: 2, height: 2, codec: null, bitrate: null, peak_bitrate: null, hls_dir: 'a' }], [], []))
       .not.toContain('AUDIO=');
+  });
+});
+
+describe('master: legenda de reserva em português', () => {
+  const sub = (language: string, forced: number, is_default: number, n = language + forced) =>
+    ({ language, label: n, forced, is_default, vtt_path: `1/2/subs/${n}.vtt` });
+  const aud = (language: string) => [{ language, label: null, is_default: 1, is_original: 0, rendition_dir: '1/2/audio/7' }];
+  const vid = [{ width: 2, height: 2, codec: null, bitrate: null, peak_bitrate: null, hls_dir: 'a' }];
+  /** Nomes (label) das legendas com DEFAULT=YES. */
+  const defaults = (audio: string, subs: ReturnType<typeof sub>[]) =>
+    buildMaster(vid, aud(audio), subs).split('\n')
+      .filter((l) => l.startsWith('#EXT-X-MEDIA:TYPE=SUBTITLES') && l.includes('DEFAULT=YES'))
+      .map((l) => /NAME="([^"]*)"/.exec(l)![1]);
+
+  it('nenhuma Padrão, áudio eng: DEFAULT=YES na pt-BR completa, mesmo com a forçada pt antes na lista', () => {
+    const m = buildMaster(vid, aud('eng'), [sub('pt', 1, 0, 'F'), sub('pt-BR', 0, 0, 'C')]);
+    expect(m).toContain('NAME="C",LANGUAGE="pt-BR",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO');
+    expect(m).toContain('NAME="F",LANGUAGE="pt",DEFAULT=NO,AUTOSELECT=NO,FORCED=YES');
+  });
+  it('nenhuma Padrão, áudio eng, só forçada pt: DEFAULT=YES na forçada', () => {
+    expect(defaults('eng', [sub('eng', 0, 0, 'E'), sub('pt', 1, 0, 'F')])).toEqual(['F']);
+  });
+  it('nenhuma Padrão, áudio por: só a forçada pt ganha DEFAULT=YES; a completa fica NO', () => {
+    expect(defaults('por', [sub('pt-BR', 0, 0, 'C'), sub('pt', 1, 0, 'F')])).toEqual(['F']);
+    expect(defaults('por', [sub('pt-BR', 0, 0, 'C')])).toEqual([]);
+  });
+  it('nenhuma Padrão, áudio und: igual ao áudio por', () => {
+    expect(defaults('und', [sub('pt-BR', 0, 0, 'C'), sub('pt', 1, 0, 'F')])).toEqual(['F']);
+    expect(defaults('und', [sub('pt-BR', 0, 0, 'C')])).toEqual([]);
+  });
+  it('com Padrão marcado: só ela tem DEFAULT=YES (a regra não entra)', () => {
+    expect(defaults('eng', [sub('pt-BR', 0, 0, 'C'), sub('eng', 0, 1, 'E'), sub('pt', 1, 0, 'F')])).toEqual(['E']);
+  });
+  it('pt-BR vence por, que vence pt-PT; empate fica com a primeira', () => {
+    expect(defaults('eng', [sub('pt-PT', 0, 0, 'P'), sub('por', 0, 0, 'O'), sub('pt-BR', 0, 0, 'B')])).toEqual(['B']);
+    expect(defaults('eng', [sub('pt-PT', 0, 0, 'P'), sub('por', 0, 0, 'O')])).toEqual(['O']);
+    expect(defaults('eng', [sub('pt-PT', 0, 0, 'P')])).toEqual(['P']);
+    expect(defaults('eng', [sub('pt', 0, 0, 'A'), sub('POR', 0, 0, 'B')])).toEqual(['A']);
   });
 });

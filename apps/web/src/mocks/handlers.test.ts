@@ -66,6 +66,19 @@ describe('handlers simulados', () => {
     expect(again.collections).toEqual(t.collections);
   });
 
+  it('legenda enviada: aparece no playable, só ela se apaga; refazer miniaturas enfileira dois jobs', async () => {
+    const sent = (await ok('addSubtitle', { params: { id: 2 }, body: { filename: 'a.srt', language: 'pt-br', label: null, content: '1' } })) as never as { id: number; streamIndex: number | null };
+    expect(sent.streamIndex).toBeNull();
+    const p = (await ok('getPlayable', { params: { id: 2 } })) as never as { subtitleTracks: { id: number }[] };
+    expect(p.subtitleTracks.some((t) => t.id === sent.id)).toBe(true);
+    await ok('deleteSubtitleTrack', { params: { id: sent.id } });
+    const embedded = p.subtitleTracks.find((t) => t.id !== sent.id)!;
+    expect((await call('deleteSubtitleTrack', { params: { id: embedded.id } })).status).toBe(409);
+    expect((await call('addSubtitle', { params: { id: 99999 }, body: { filename: 'a.srt', language: 'en', label: null, content: '1' } })).status).toBe(404);
+    const jobs = (await call('refreshThumbnails', { params: { id: 2 } })).data as never as { kind: string; state: string }[];
+    expect(jobs.map((j) => [j.kind, j.state])).toEqual([['thumbnails', 'queued'], ['preview', 'queued']]);
+  });
+
   it('todo playable tem as cinco posições de versão', async () => {
     const p = (await ok('getPlayable', { params: { id: 2 } })) as never as { versions: { slot: string; state: string }[] };
     expect(p.versions.map((v) => v.slot)).toEqual(['original', '2160p', '1080p', '720p', '360p']);
