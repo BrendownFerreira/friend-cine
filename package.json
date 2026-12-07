@@ -35,5 +35,15 @@
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.74.0",
     "vitest": "^5.1.2"
+  },
+  "allowScripts": {
+    "better-sqlite3": true,
+    "@prisma/engines": true,
+    "prisma": true,
+    "esbuild": true
+  },
+  "overrides": {
+    "ws": "^8.23.1",
+    "effect": "^3.22.6"
   }
 }
