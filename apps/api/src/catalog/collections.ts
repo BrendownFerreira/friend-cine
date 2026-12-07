@@ -69,6 +69,19 @@ export async function titleIdsDeep(tx: Tx, collectionId: number): Promise<number
   return [...new Set(rows.map((r) => r.titleId!))];
 }
 
+/** Títulos que não entram nos parecidos: os das franquias e sagas do título e os das franquias/sagas irmãs sob o mesmo pai. */
+export async function similarExcludedTitleIds(tx: Tx, titleId: number): Promise<Set<number>> {
+  const kindOf = async (ids: number[]) =>
+    (await tx.collection.findMany({ where: { id: { in: ids }, kind: { in: ['franchise', 'saga'] } }, select: { id: true } })).map((c) => c.id);
+  const direct = await kindOf((await tx.collectionItem.findMany({ where: { titleId }, select: { collectionId: true } })).map((r) => r.collectionId));
+  const links = await childLinks(tx);
+  const parents = new Set(links.filter((l) => direct.includes(l.child)).map((l) => l.parent));
+  const siblings = await kindOf(links.filter((l) => parents.has(l.parent)).map((l) => l.child));
+  const out = new Set<number>();
+  for (const id of new Set([...direct, ...siblings])) for (const t of await titleIdsDeep(tx, id)) out.add(t);
+  return out;
+}
+
 /** Caminhos raiz → coleção direta, um por coleção direta e por pai (vários pais dão vários caminhos). */
 export async function collectionPaths(tx: Tx, titleId: number): Promise<{ id: number; name: string }[][]> {
   const direct = await tx.collectionItem.findMany({ where: { titleId }, select: { collectionId: true } });
