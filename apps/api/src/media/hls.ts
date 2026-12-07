@@ -66,16 +66,42 @@ export interface MasterSubtitle {
 /** Reserva para o áudio no BANDWIDTH (a maior rendição: AAC 5.1 a 384 kb/s). */
 const AUDIO_BANDWIDTH = 400_000;
 
-/** Master por requisição: versões `ready` e faixas `enabled` prontas, grupo único de áudio e de legenda (§7.5). */
+/** Português: base `pt` ou `por`, sem diferenciar maiúsculas. */
+export function isPortuguese(code: string): boolean {
+  return /^(pt|por)(-|_|$)/i.test(code);
+}
+/** Preferência entre variantes completas: pt-BR (0) < pt/por (1) < pt-PT (2). */
+function ptRank(code: string): number {
+  const c = code.toLowerCase().replace('_', '-');
+  return c === 'pt-br' ? 0 : c === 'pt-pt' ? 2 : 1;
+}
+
+/**
+ * Legenda com DEFAULT=YES: a marcada como Padrão; se nenhuma, a reserva em português (desenho de 2026-12-07).
+ * Áudio inicial não português: a completa pt-BR, depois pt/por, depois pt-PT, senão a forçada.
+ * Áudio português ou `und`: só a forçada (a completa não liga sozinha). Empate: a primeira da lista.
+ */
+function pickDefaultSub(subs: MasterSubtitle[], audioLang: string | undefined): MasterSubtitle | undefined {
+  const marked = subs.find((s) => s.is_default);
+  if (marked) return marked;
+  const pt = subs.filter((s) => isPortuguese(s.language));
+  const forced = pt.find((s) => s.forced);
+  if (audioLang === undefined || audioLang.toLowerCase() === 'und' || isPortuguese(audioLang)) return forced;
+  const full = pt.filter((s) => !s.forced).sort((a, b) => ptRank(a.language) - ptRank(b.language))[0]; // sort estável: empate fica na ordem recebida
+  return full ?? forced;
+}
+
+/** Master por requisição: versões `ready` e faixas `enabled` prontas, grupo único de áudio e de legenda (§7.5); DEFAULT da legenda: Padrão marcada ou reserva pt (pickDefaultSub). */
 export function buildMaster(versions: MasterVersion[], audio: MasterAudio[], subs: MasterSubtitle[]): string {
   const out = ['#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-INDEPENDENT-SEGMENTS'];
   const defaultAudio = audio.find((a) => a.is_default) ?? audio.find((a) => a.is_original) ?? audio[0];
+  const defaultSub = pickDefaultSub(subs, defaultAudio?.language);
   for (const a of audio)
     out.push(`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="${attr(a.label ?? a.language)}",LANGUAGE="${attr(a.language)}",` +
       `DEFAULT=${a === defaultAudio ? 'YES' : 'NO'},AUTOSELECT=YES,URI="${mediaUrl(a.rendition_dir)}/index.m3u8"`);
   for (const s of subs)
     out.push(`#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="${attr(s.label ?? s.language)}",LANGUAGE="${attr(s.language)}",` +
-      `DEFAULT=${s.is_default ? 'YES' : 'NO'},AUTOSELECT=${s.is_default ? 'YES' : 'NO'},FORCED=${s.forced ? 'YES' : 'NO'},` +
+      `DEFAULT=${s === defaultSub ? 'YES' : 'NO'},AUTOSELECT=${s === defaultSub ? 'YES' : 'NO'},FORCED=${s.forced ? 'YES' : 'NO'},` +
       `URI="${mediaUrl(s.vtt_path.replace(/\.vtt$/, '.m3u8'))}"`);
   const sorted = [...versions].sort((a, b) => (b.height ?? 0) - (a.height ?? 0));
   for (const v of sorted) {
