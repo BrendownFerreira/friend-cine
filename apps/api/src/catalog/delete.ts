@@ -158,7 +158,7 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
       // o envio de legenda trava o playable: depois dele, a lista das enviadas não muda mais
       await lockPlayable(tx, row.playableId);
       subFiles = (await tx.subtitleTrack.findMany({ where: { sourceId: row.id, streamIndex: null, vttPath: { not: null } }, select: { vttPath: true } }))
-        .flatMap((s) => [s.vttPath!, s.vttPath!.replace(/.vtt$/, '.m3u8')]);
+        .flatMap((s) => [s.vttPath!, s.vttPath!.replace(/\.vtt$/, '.m3u8')]);
       if ((await tx.source.deleteMany({ where: { id: row.id, path: row.path } })).count === 0) throw notFound('Fonte');
       await giveBack(tx, req, row);
       await recordActivity(tx, {

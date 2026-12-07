@@ -15,7 +15,7 @@ type Cue = { start: number; stop: number; settings: string; body: string[] };
 
 /** Converte SRT/VTT em WebVTT limpo. Falas sem texto ou com fim < início são descartadas. */
 export function toWebVtt(content: string, ext: 'srt' | 'vtt'): { vtt: string; end: number } {
-  const text = content.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+  const text = content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const out: string[] = [];
   let endMs = 0;
   const close = (c: Cue | null) => {

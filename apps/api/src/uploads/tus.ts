@@ -152,7 +152,7 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
       const dest = originalDestination(dataDir, playableId, id, extOf(m.filename));
       await tx.source.update({ where: { id }, data: { path: dest } });
       if (uploadedSubs.length)
-        await tx.subtitleTrack.createMany({ data: uploadedSubs.map(({ id: _id, sourceId: _s, ...rest }) => ({ ...rest, sourceId: id })) });
+        await tx.subtitleTrack.createMany({ data: uploadedSubs.map((s) => ({ ...s, id: undefined, sourceId: id })) });
       const now = new Date();
       for (const slot of ['original', ...slots])
         await tx.version.updateMany({

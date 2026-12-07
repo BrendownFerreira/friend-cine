@@ -43,7 +43,7 @@ describe('toWebVtt', () => {
   });
   it('entrada patológica não trava (sem ReDoS)', () => {
     const t0 = performance.now();
-    expect(() => toWebVtt(`00:00:01,000 --> 00:00:02,000${' '.repeat(100000)} `, 'srt')).toThrow(/falas de legenda/);
+    expect(() => toWebVtt(`00:00:01,000 --> 00:00:02,000${' '.repeat(100000)}\u2028`, 'srt')).toThrow(/falas de legenda/);
     expect(performance.now() - t0).toBeLessThan(200);
   });
   it('hora com 400 dígitos é descartada, sem Infinity nem NaN', () => {
