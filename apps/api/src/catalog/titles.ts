@@ -233,7 +233,7 @@ export function titleRoutes(app: FastifyInstance) {
     }
     const write = async () => {
       // tags e gêneros novos nascem fora da transação (ver ensureTags)
-      if (b.tags) await ensureTags(db, b.tags);
+      const tagIds = b.tags ? await ensureTags(db, b.tags) : undefined;
       const genreIds = b.genres ? await resolveGenres(db, b.genres) : undefined;
       return db.$transaction(async (tx) => {
         const row = await mustTitle(tx, req.params.id);
@@ -254,7 +254,7 @@ export function titleRoutes(app: FastifyInstance) {
         });
         if (genreIds) await setTitleGenres(tx, row.id, genreIds);
         if (b.categories) await setTitleCategories(tx, row.id, b.categories);
-        if (b.tags) await setTitleTags(tx, row.id, b.tags);
+        if (tagIds) await setTitleTags(tx, row.id, tagIds);
         if (collectionRefs) await setTitleCollections(tx, row.id, collectionRefs);
         const after = await titleOut(tx, (await getTitleRow(tx, row.id))!);
         await recordActivity(tx, {
