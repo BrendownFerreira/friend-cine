@@ -25,7 +25,7 @@ async function call(name: Name, o: { params?: Record<string, string | number>; q
 }
 const ok = async (name: Name, o?: Parameters<typeof call>[1]) => {
   const r = await call(name, o);
-  expect(r.status, `${name}`).toBe(200);
+  expect(r.status, `${name} ${JSON.stringify(r.data)}`).toBe(200);
   return r.data as never as Record<string, unknown> & { items: Record<string, unknown>[] };
 };
 
@@ -53,6 +53,17 @@ describe('handlers simulados', () => {
   it('editar o título grava as tags como lista de nomes', async () => {
     const t = await ok('updateTitle', { params: { id: 1 }, body: { tags: [{ name: 'Distopia' }] } });
     expect(t.tags).toEqual(['Distopia']);
+  });
+
+  it('detalhes do TMDB trazem coleção e palavras-chave, e editar aplica as coleções', async () => {
+    const d = await ok('tmdbDetails', { params: { kind: 'movie', id: 9001 } });
+    expect(d.collection).toMatchObject({ tmdbId: 131635 });
+    expect((d.keywords as { tagName: string | null }[]).length).toBeGreaterThan(1);
+    const body = { collections: [{ tmdbId: 131635, name: 'Jogos Vorazes', posterPath: null, backdropPath: null }] };
+    const t = (await ok('updateTitle', { params: { id: 3 }, body })) as never as { collections: { id: number; name: string }[] };
+    expect(t.collections.map((c) => c.name)).toEqual(['Jogos Vorazes']);
+    const again = (await ok('updateTitle', { params: { id: 3 }, body: { collections: [{ id: t.collections[0]!.id }] } })) as never as typeof t;
+    expect(again.collections).toEqual(t.collections);
   });
 
   it('todo playable tem as cinco posições de versão', async () => {
@@ -97,5 +108,24 @@ describe('handlers simulados', () => {
     expect(created.status).toBe(200);
     const id = (created.data as unknown as { id: number }).id;
     await ok('getTitle', { params: { id } });
+  });
+
+  it('coleções: criar, reordenar, nome repetido e apagar', async () => {
+    const c = (await ok('createCollection', { body: { name: 'Trilogia teste' } })) as never as { id: number };
+    expect((await call('createCollection', { body: { name: 'trilogia TESTE' } })).status).toBe(409);
+    const base = (await ok('getCollection', { params: { id: 1 } })) as never as { titles: { id: number }[] };
+    const order = base.titles.map((t) => t.id).reverse();
+    await ok('updateCollection', { params: { id: 1 }, body: { order } });
+    const after = (await ok('getCollection', { params: { id: 1 } })) as never as { titles: { id: number }[] };
+    expect(after.titles.map((t) => t.id)).toEqual(order);
+    expect((await call('updateCollection', { params: { id: 1 }, body: { order: [999] } })).status).toBe(400);
+    await ok('deleteCollection', { params: { id: c.id } });
+    expect((await call('getCollection', { params: { id: c.id } })).status).toBe(404);
+  });
+
+  it('buscar coleções no TMDB traz títulos na primeira vez e nada na segunda', async () => {
+    const first = (await ok('fillCollectionsFromTmdb')) as never as { added: number };
+    expect(first.added).toBeGreaterThan(0);
+    expect(((await ok('fillCollectionsFromTmdb')) as never as { added: number }).added).toBe(0);
   });
 });

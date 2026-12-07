@@ -40,7 +40,14 @@ const log = (c: Ctx, entity: string, entityId: number | null, action: string, su
 const playableOf = (id: number) => must(fixtures.playables.find((p) => p.playable.id === id), 'Vídeo não encontrado');
 const titleOf = (id: number) => must(fixtures.titles.find((t) => t.id === id), 'Título não encontrado');
 const collectionOf = (id: number) => must(fixtures.collections.find((c) => c.id === id), 'Coleção não encontrada');
-const toCollection = ({ titleIds, ...c }: Collection) => ({ ...c, count: titleIds.length });
+// títulos apagados não contam: deleteTitle não mexe nas coleções
+const liveIds = (c: Collection) => c.titleIds.filter((id) => fixtures.titles.some((t) => t.id === id));
+const toCollection = (c: Collection) => ({ ...c, titleIds: undefined, count: liveIds(c).length });
+const sameName = (name: string, except?: number) =>
+  fixtures.collections.some((c) => c.id !== except && c.name.toLocaleLowerCase('pt-BR') === name.trim().toLocaleLowerCase('pt-BR'));
+const noDuplicate = (name: string, except?: number) => {
+  if (sameName(name, except)) throw new Fail('CONFLICT', 'Já existe uma coleção com esse nome', 409);
+};
 const countBy = (names: string[][], q?: string) => {
   const counts = new Map<string, number>();
   for (const n of names.flat()) counts.set(n, (counts.get(n) ?? 0) + 1);
@@ -90,9 +97,25 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const patch = { ...c.body }; // as imagens vêm do TMDB pela API; aqui só os campos de texto
     delete patch.posterPath;
     delete patch.backdropPath;
-    delete patch.collections; // as coleções ficam para a tela de edição (Tarefa 8)
+    delete patch.collections;
     if (patch.tags) patch.tags = patch.tags.map((x: { name: string }) => x.name);
     const before = { ...t };
+    if (c.body.collections) {
+      const at = now();
+      const ids = (c.body.collections as ({ id: number } | { tmdbId: number; name: string })[]).map((x) => {
+        if ('id' in x) return collectionOf(x.id);
+        // a API normaliza o nome do TMDB ("X: Coleção" vira "X"); o mock só tira o sufixo
+        const name = x.name.replace(/:?\s*Coleção$/i, '').trim();
+        const found = fixtures.collections.find((k) => k.tmdbCollectionId === x.tmdbId) ?? fixtures.collections.find((k) => k.name === name);
+        if (found) return found;
+        const col: Collection = { id: nextId(fixtures.collections), name, tmdbCollectionId: x.tmdbId, posterUrl: null, backdropUrl: null, titleIds: [], createdAt: at, updatedAt: at };
+        fixtures.collections.push(col);
+        return col;
+      });
+      for (const k of fixtures.collections) k.titleIds = k.titleIds.filter((id) => id !== t.id);
+      for (const k of ids) k.titleIds.push(t.id);
+      patch.collections = ids.map(({ id, name }) => ({ id, name }));
+    }
     Object.assign(t, patch, { updatedAt: now() });
     log(c, 'title', t.id, 'update', `Título "${t.name}" editado`, before, t);
     return t;
@@ -127,7 +150,13 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   }),
   tmdbDetails: ({ params }) => ({
     tmdbId: params.id, tmdbKind: params.kind, name: 'Título do TMDB (SIMULADO)', originalName: null, year: 2023, overview: 'Detalhe simulado do TMDB.',
-    posterPath: '/simulado-1.jpg', genres: ['Drama'], runtime: 110, backdropPath: '/simulado-2.jpg', collection: null, keywords: [],
+    posterPath: '/simulado-1.jpg', genres: ['Drama'], runtime: 110, backdropPath: '/simulado-2.jpg',
+    collection: params.kind === 'movie' ? { tmdbId: 131635, name: 'Jogos Vorazes: Coleção', posterPath: '/simulado-3.jpg', backdropPath: null } : null,
+    keywords: [
+      { tmdbId: 4565, name: 'dystopia', tagName: 'Distopia' },
+      { tmdbId: 9748, name: 'revenge', tagName: 'Vingança' },
+      { tmdbId: 1234, name: 'survival game', tagName: null },
+    ],
   }),
   listGenres: ({ query }) => ({ items: countBy(fixtures.titles.map((t) => t.genres), query.q) }),
   listTags: ({ query }) => ({ items: countBy(fixtures.titles.map((t) => t.tags), query.q) }),
@@ -135,9 +164,10 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     page(fixtures.collections.filter((c) => !q.q || c.name.toLowerCase().includes(q.q.toLowerCase())).map(toCollection), q),
   getCollection: ({ params }) => {
     const c = collectionOf(params.id);
-    return { ...toCollection(c), titles: c.titleIds.flatMap((id) => fixtures.titles.filter((t) => t.id === id)) };
+    return { ...toCollection(c), titles: liveIds(c).flatMap((id) => fixtures.titles.filter((t) => t.id === id)) };
   },
   createCollection: (c) => {
+    noDuplicate(c.body.name);
     const at = now();
     const col: Collection = {
       id: nextId(fixtures.collections), name: c.body.name, tmdbCollectionId: c.body.tmdbCollectionId ?? null, posterUrl: null, backdropUrl: null,
@@ -150,8 +180,14 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   updateCollection: (c) => {
     const col = collectionOf(c.params.id);
     const before = toCollection(col);
-    if (c.body.name) col.name = c.body.name;
-    if (c.body.order) col.titleIds = [...c.body.order.filter((id: number) => col.titleIds.includes(id)), ...col.titleIds.filter((id) => !c.body.order.includes(id))];
+    const order: number[] | undefined = c.body.order;
+    const live = liveIds(col);
+    if (order && (order.length !== live.length || !live.every((id) => order.includes(id)))) throw new Fail('VALIDATION', 'A ordem deve ter exatamente os títulos da coleção', 400);
+    if (c.body.name) {
+      noDuplicate(c.body.name, col.id);
+      col.name = c.body.name;
+    }
+    if (order) col.titleIds = [...order];
     col.updatedAt = now();
     for (const t of fixtures.titles) for (const x of t.collections) if (x.id === col.id) x.name = col.name;
     log(c, 'collection', col.id, 'update', `Coleção "${col.name}" editada`, before, toCollection(col));
@@ -164,7 +200,17 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     log(c, 'collection', col.id, 'delete', `Coleção "${col.name}" apagada`, toCollection(col), null);
     return ok;
   },
-  fillCollectionsFromTmdb: () => ({ added: 0, collections: [] }),
+  // simulado: a primeira busca junta os títulos 1 e 3 numa coleção do TMDB; as seguintes não acham nada novo
+  fillCollectionsFromTmdb: (c) => {
+    const name = 'Coleção do TMDB (SIMULADO)';
+    if (fixtures.collections.some((x) => x.name === name)) return { added: 0, collections: [] };
+    const at = now();
+    const col: Collection = { id: nextId(fixtures.collections), name, tmdbCollectionId: 1, posterUrl: null, backdropUrl: null, titleIds: [1, 3], createdAt: at, updatedAt: at };
+    fixtures.collections.push(col);
+    for (const t of fixtures.titles) if (col.titleIds.includes(t.id)) t.collections.push({ id: col.id, name: col.name });
+    log(c, 'collection', col.id, 'create', `Coleção "${col.name}" criada pelo TMDB`, null, toCollection(col));
+    return { added: 2, collections: [{ id: col.id, name, added: 2 }] };
+  },
   getSimilar: ({ params }) => {
     const t = titleOf(params.id);
     return { items: fixtures.titles.filter((o) => o.id !== t.id && (o.tags.some((x) => t.tags.includes(x)) || o.genres.some((x) => t.genres.includes(x)))).slice(0, 12) };
