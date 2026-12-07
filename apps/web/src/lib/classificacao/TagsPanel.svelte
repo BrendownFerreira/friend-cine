@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Tag } from '@friend-cine/shared';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { ApiClientError, apiCall } from '../api';
   import Confirm from '../editor/Confirm.svelte';
   import Axis from './Axis.svelte';
@@ -8,7 +8,7 @@
   import EmptyState from '../ui/EmptyState.svelte';
   import ErrorState from '../ui/ErrorState.svelte';
   import Skeleton from '../ui/Skeleton.svelte';
-  import { countLabel, matchesName, otherNames } from './classificacao';
+  import { countLabel, matchesName, neighbourId, otherNames } from './classificacao';
   import NamesForm from './NamesForm.svelte';
   import { refocus } from './refocus';
   import Row from './Row.svelte';
@@ -21,6 +21,11 @@
   let q = $state('');
   let editing = $state<number | null>(null);
   let deleting = $state<Tag | null>(null);
+  let actionError = $state('');
+  // o aviso do leitor de tela e o foco só valem se a aba ainda é esta (uma recarga pode chegar depois da troca)
+  let alive = true;
+  onDestroy(() => (alive = false));
+  const say = (text: string) => alive && onnotice(text);
 
   const shown = $derived(items.filter((t) => matchesName(t.names, q)));
   const message = (e: unknown) => (e instanceof ApiClientError ? e.message : 'Algo deu errado.');
@@ -38,24 +43,28 @@
   onMount(load);
 
   async function rename(t: Tag, names: Tag['names']) {
+    actionError = '';
     await apiCall('updateTag', { params: { id: t.id }, body: { names } });
-    onnotice('Tag renomeada.');
+    say('Tag renomeada.');
     await load();
     editing = null;
-    await refocus(`#editar-tag-${t.id}`);
+    if (alive) await refocus(`#editar-tag-${t.id}`);
   }
   async function destroy() {
     const t = deleting;
     if (!t) return;
     deleting = null;
+    actionError = '';
+    const next = neighbourId(shown.map((x) => x.id), t.id);
     try {
       await apiCall('deleteTag', { params: { id: t.id } });
-      onnotice(`Tag "${t.name}" apagada.`);
-      await load();
     } catch (e) {
-      onnotice(message(e));
+      actionError = `Não foi possível apagar "${t.name}". ${message(e)}`; // o foco volta sozinho ao Apagar (o diálogo fecha)
+      return;
     }
-    await refocus();
+    say(`Tag "${t.name}" apagada.`);
+    await load();
+    if (alive) await refocus(...(next === null ? [] : [`#editar-tag-${next}`]));
   }
 </script>
 
@@ -76,6 +85,7 @@
     <p class="hint" role="status">{q.trim() ? `${shown.length} de ${items.length} tags` : `${items.length} ${items.length === 1 ? 'tag' : 'tags'}`}</p>
   </div>
   {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
+  {#if actionError}<p class="alert" role="alert">{actionError}</p>{/if}
   {#if shown.length === 0}
     <EmptyState title="Nenhuma tag com esse nome." text="Confira a escrita ou limpe o filtro." />
   {:else}

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Category } from '@friend-cine/shared';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { ApiClientError, apiCall } from '../api';
   import Confirm from '../editor/Confirm.svelte';
   import Axis from './Axis.svelte';
@@ -8,7 +8,7 @@
   import EmptyState from '../ui/EmptyState.svelte';
   import ErrorState from '../ui/ErrorState.svelte';
   import Skeleton from '../ui/Skeleton.svelte';
-  import { countLabel, otherNames } from './classificacao';
+  import { countLabel, neighbourId, otherNames } from './classificacao';
   import NamesForm from './NamesForm.svelte';
   import { refocus } from './refocus';
   import Row from './Row.svelte';
@@ -21,6 +21,11 @@
   let editing = $state<number | null>(null);
   let deleting = $state<Category | null>(null);
   let busy = $state(false);
+  let actionError = $state('');
+  // o aviso do leitor de tela e o foco só valem se a aba ainda é esta (uma recarga pode chegar depois da troca)
+  let alive = true;
+  onDestroy(() => (alive = false));
+  const say = (text: string) => alive && onnotice(text);
 
   const message = (e: unknown) => (e instanceof ApiClientError ? e.message : 'Algo deu errado.');
 
@@ -37,43 +42,49 @@
   onMount(load);
 
   async function create(names: Category['names']) {
+    actionError = '';
     const c = await apiCall('createCategory', { body: { names } });
-    onnotice(`Categoria "${c.name}" criada.`);
+    say(`Categoria "${c.name}" criada.`);
     await load();
   }
   async function rename(c: Category, names: Category['names']) {
+    actionError = '';
     await apiCall('updateCategory', { params: { id: c.id }, body: { names } });
-    onnotice('Categoria renomeada.');
+    say('Categoria renomeada.');
     await load();
     editing = null;
-    await refocus(`#editar-cat-${c.id}`);
+    if (alive) await refocus(`#editar-cat-${c.id}`);
   }
   async function move(c: Category, i: number, by: -1 | 1) {
     if (busy) return;
     busy = true;
+    actionError = '';
     try {
       await apiCall('updateCategory', { params: { id: c.id }, body: { position: i + by } });
-      onnotice(`"${c.name}" ficou na posição ${i + by + 1}.`);
+      say(`"${c.name}" ficou na posição ${i + by + 1}.`);
       await load();
     } catch (e) {
-      onnotice(message(e));
+      actionError = `Não foi possível mover "${c.name}". ${message(e)}`;
     } finally {
       busy = false;
     }
-    await refocus(`#${by === -1 ? 'sobe' : 'desce'}-cat-${c.id}`, `#${by === -1 ? 'desce' : 'sobe'}-cat-${c.id}`);
+    if (alive) await refocus(`#${by === -1 ? 'sobe' : 'desce'}-cat-${c.id}`, `#${by === -1 ? 'desce' : 'sobe'}-cat-${c.id}`);
   }
   async function destroy() {
     const c = deleting;
     if (!c) return;
     deleting = null;
+    actionError = '';
+    const next = neighbourId(items.map((x) => x.id), c.id);
     try {
       await apiCall('deleteCategory', { params: { id: c.id } });
-      onnotice(`Categoria "${c.name}" apagada.`);
-      await load();
     } catch (e) {
-      onnotice(message(e));
+      actionError = `Não foi possível apagar "${c.name}". ${message(e)}`; // o foco volta sozinho ao Apagar (o diálogo fecha)
+      return;
     }
-    await refocus();
+    say(`Categoria "${c.name}" apagada.`);
+    await load();
+    if (alive) await refocus(...(next === null ? [] : [`#editar-cat-${next}`]));
   }
 </script>
 
@@ -94,6 +105,7 @@
   <EmptyState icon="grid" title="Nenhuma categoria ainda." text="Crie a primeira acima. Ela aparece no catálogo, na Entrada e no editar do título." />
 {:else}
   {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
+  {#if actionError}<p class="alert" role="alert">{actionError}</p>{/if}
   <ul class="list" aria-label="Categorias">
     {#each items as c, i (c.id)}
       <Row editing={editing === c.id}>

@@ -1,6 +1,6 @@
 import type { Genre } from '@friend-cine/shared';
 import { describe, expect, it } from 'vitest';
-import { countLabel, genreRows, matchesName, namesFrom, otherNames, parentChoices } from './classificacao';
+import { countLabel, genreRows, matchesName, namesFrom, neighbourId, otherNames, parentChoices, tabTarget } from './classificacao';
 
 const g = (id: number, name: string, parentId: number | null = null, categoryId: number | null = null): Genre => ({
   id, slug: null, name, names: { 'pt-BR': name }, parentId, categoryId, tmdbGenreId: null, count: 0,
@@ -61,5 +61,33 @@ describe('matchesName e countLabel', () => {
     expect(countLabel(0)).toBe('Sem títulos');
     expect(countLabel(1)).toBe('1 título');
     expect(countLabel(3)).toBe('3 títulos');
+  });
+});
+
+describe('tabTarget', () => {
+  it('setas andam com volta nas pontas, Home e End vão às pontas', () => {
+    expect(tabTarget('ArrowRight', 0, 3)).toBe(1);
+    expect(tabTarget('ArrowRight', 2, 3)).toBe(0);
+    expect(tabTarget('ArrowLeft', 0, 3)).toBe(2);
+    expect(tabTarget('Home', 2, 3)).toBe(0);
+    expect(tabTarget('End', 0, 3)).toBe(2);
+  });
+  it('outras teclas e atalhos do navegador (Alt+Esquerda, Ctrl+Home) passam', () => {
+    expect(tabTarget('Enter', 0, 3)).toBeNull();
+    expect(tabTarget('ArrowLeft', 1, 3, { altKey: true })).toBeNull();
+    expect(tabTarget('Home', 1, 3, { ctrlKey: true })).toBeNull();
+    expect(tabTarget('ArrowRight', 1, 3, { metaKey: true })).toBeNull();
+  });
+});
+
+describe('neighbourId', () => {
+  it('depois de apagar, o foco vai à linha seguinte, ou à anterior se era a última', () => {
+    expect(neighbourId([4, 5, 6], 5)).toBe(6);
+    expect(neighbourId([4, 5, 6], 6)).toBe(5);
+    expect(neighbourId([4, 5, 6], 4)).toBe(5);
+  });
+  it('sem outra linha, ou id fora da lista, não há vizinho', () => {
+    expect(neighbourId([4], 4)).toBeNull();
+    expect(neighbourId([4, 5], 9)).toBeNull();
   });
 });

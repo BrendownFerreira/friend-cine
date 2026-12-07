@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Category, Genre } from '@friend-cine/shared';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { ApiClientError, apiCall } from '../api';
   import { genreLabel } from '../catalogo/genre-tree';
   import Confirm from '../editor/Confirm.svelte';
@@ -9,7 +9,7 @@
   import EmptyState from '../ui/EmptyState.svelte';
   import ErrorState from '../ui/ErrorState.svelte';
   import Skeleton from '../ui/Skeleton.svelte';
-  import { countLabel, genreRows, otherNames, parentChoices } from './classificacao';
+  import { countLabel, genreRows, neighbourId, otherNames, parentChoices } from './classificacao';
   import NamesForm from './NamesForm.svelte';
   import { refocus } from './refocus';
   import Row from './Row.svelte';
@@ -25,6 +25,11 @@
   let form = $state<Form | null>(null);
   let top = $state<{ categoryId: number | null }>({ categoryId: null });
   let deleting = $state<Genre | null>(null);
+  let actionError = $state('');
+  // o aviso do leitor de tela e o foco só valem se a aba ainda é esta (uma recarga pode chegar depois da troca)
+  let alive = true;
+  onDestroy(() => (alive = false));
+  const say = (text: string) => alive && onnotice(text);
 
   const rows = $derived(genreRows(genres));
   const categoryName = (id: number | null) => categories.find((c) => c.id === id)?.name;
@@ -43,38 +48,44 @@
   onMount(load);
 
   async function createTop(names: Genre['names']) {
+    actionError = '';
     const g = await apiCall('createGenre', { body: { names, ...(top.categoryId !== null && { categoryId: top.categoryId }) } });
-    onnotice(`Gênero "${g.name}" criado.`);
+    say(`Gênero "${g.name}" criado.`);
     await load();
   }
   async function createChild(names: Genre['names']) {
+    actionError = '';
     const f = form!;
     const g = await apiCall('createGenre', { body: { names, parentId: f.id, ...(f.categoryId !== null && { categoryId: f.categoryId }) } });
-    onnotice(`Gênero "${g.name}" criado dentro de "${genres.find((x) => x.id === f.id)?.name}".`);
+    say(`Gênero "${g.name}" criado dentro de "${genres.find((x) => x.id === f.id)?.name}".`);
     await load();
     form = null;
-    await refocus(`#filho-gen-${f.id}`);
+    if (alive) await refocus(`#filho-gen-${f.id}`);
   }
   async function save(names: Genre['names']) {
+    actionError = '';
     const f = form!;
     await apiCall('updateGenre', { params: { id: f.id }, body: { names, parentId: f.parentId, categoryId: f.categoryId } });
-    onnotice('Gênero salvo.');
+    say('Gênero salvo.');
     await load();
     form = null;
-    await refocus(`#editar-gen-${f.id}`);
+    if (alive) await refocus(`#editar-gen-${f.id}`);
   }
   async function destroy() {
     const g = deleting;
     if (!g) return;
     deleting = null;
+    actionError = '';
+    const next = neighbourId(rows.map((r) => r.genre.id), g.id);
     try {
       await apiCall('deleteGenre', { params: { id: g.id } });
-      onnotice(`Gênero "${g.name}" apagado.`);
-      await load();
     } catch (e) {
-      onnotice(message(e));
+      actionError = `Não foi possível apagar "${g.name}". ${message(e)}`; // o foco volta sozinho ao Apagar (o diálogo fecha)
+      return;
     }
-    await refocus();
+    say(`Gênero "${g.name}" apagado.`);
+    await load();
+    if (alive) await refocus(...(next === null ? [] : [`#editar-gen-${next}`]));
   }
   const closeForm = (id: number, button: string) => () => {
     form = null;
@@ -112,6 +123,7 @@
   <EmptyState icon="grid" title="Nenhum gênero ainda." text="Crie o primeiro acima, ou deixe o TMDB sugerir quando classificar um título." />
 {:else}
   {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
+  {#if actionError}<p class="alert" role="alert">{actionError}</p>{/if}
   <ul class="list" aria-label="Gêneros">
     {#each rows as { genre: g, depth } (g.id)}
       <Row {depth} editing={form?.kind === 'edit' && form.id === g.id}>
@@ -134,7 +146,7 @@
           <span class="count" class:none={g.count === 0}>{countLabel(g.count)}</span>
         {/if}
         {#snippet actions()}
-          <Button variant="ghost" id="filho-gen-{g.id}" aria-label={`Criar gênero dentro de ${g.name}`} onclick={() => (form = { kind: 'child', id: g.id, parentId: g.id, categoryId: g.categoryId })}>Novo filho</Button>
+          <Button variant="ghost" id="filho-gen-{g.id}" aria-label={`Novo filho de ${g.name}`} onclick={() => (form = { kind: 'child', id: g.id, parentId: g.id, categoryId: g.categoryId })}>Novo filho</Button>
           <Button variant="ghost" id="editar-gen-{g.id}" aria-label={`Editar ${g.name}`} onclick={() => (form = { kind: 'edit', id: g.id, parentId: g.parentId, categoryId: g.categoryId })}>Editar</Button>
           <Button variant="ghost" class="danger" aria-label={`Apagar ${g.name}`} onclick={() => (deleting = g)}>Apagar</Button>
         {/snippet}

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { tabTarget } from '../../lib/classificacao/classificacao';
   import CategoriesPanel from '../../lib/classificacao/CategoriesPanel.svelte';
   import GenresPanel from '../../lib/classificacao/GenresPanel.svelte';
   import TagsPanel from '../../lib/classificacao/TagsPanel.svelte';
@@ -16,9 +17,8 @@
 
   // Abas com ativação automática: as setas, Home e End movem o foco e já trocam de aba (padrão WAI-ARIA).
   async function onkey(e: KeyboardEvent) {
-    const i = tabs.findIndex((t) => t.id === tab);
-    const to = { ArrowRight: (i + 1) % tabs.length, ArrowLeft: (i + tabs.length - 1) % tabs.length, Home: 0, End: tabs.length - 1 }[e.key];
-    if (to === undefined) return;
+    const to = tabTarget(e.key, tabs.findIndex((t) => t.id === tab), tabs.length, e);
+    if (to === null) return;
     e.preventDefault();
     tab = tabs[to]!.id;
     notice = '';
@@ -87,8 +87,9 @@
     border-bottom-color: var(--accent);
     color: var(--text);
   }
-  .panel:focus {
-    outline: none;
+  .panel:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 4px;
   }
   .panel[hidden] {
     display: none;

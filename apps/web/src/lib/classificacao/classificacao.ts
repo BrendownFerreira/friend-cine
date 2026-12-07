@@ -71,4 +71,17 @@ export const matchesName = (names: LabelNames, q: string) => {
   return !f || Object.values(names).some((n) => fold(n).includes(f));
 };
 
+/** Aba para onde a tecla leva (setas com volta, Home, End); null deixa a tecla passar, inclusive Alt+Esquerda e Ctrl+Home do navegador. */
+export function tabTarget(key: string, i: number, n: number, mods: { altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean } = {}): number | null {
+  if (mods.altKey || mods.ctrlKey || mods.metaKey) return null;
+  const to: Record<string, number> = { ArrowRight: (i + 1) % n, ArrowLeft: (i + n - 1) % n, Home: 0, End: n - 1 };
+  return to[key] ?? null;
+}
+
+/** A linha que recebe o foco quando a do `id` some: a seguinte, ou a anterior se era a última; null sem outra. */
+export function neighbourId(ids: number[], id: number): number | null {
+  const i = ids.indexOf(id);
+  return i < 0 ? null : (ids[i + 1] ?? ids[i - 1] ?? null);
+}
+
 export const countLabel = (n: number) => (n === 0 ? 'Sem títulos' : n === 1 ? '1 título' : `${n} títulos`);
