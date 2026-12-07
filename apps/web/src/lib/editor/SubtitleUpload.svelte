@@ -13,6 +13,8 @@
   const uid = $props.id();
   let open = $state(false);
   let file = $state<File | null>(null);
+  let content = $state('');
+  let fileError = $state(''); // do arquivo escolhido; o `error` é do envio e não trava o botão
   let language = $state('pt-BR');
   let label = $state<string | null>(null); // null: acompanha o nome do idioma
   let sourceId = $state<number | null>(null);
@@ -25,23 +27,32 @@
   function reset() {
     open = false;
     file = null;
+    content = '';
+    fileError = '';
     language = 'pt-BR';
     label = null;
     sourceId = null;
     error = '';
   }
-  function pickFile(e: Event & { currentTarget: HTMLInputElement }) {
-    file = e.currentTarget.files?.[0] ?? null;
-    error = file && file.size > SUBTITLE_MAX_BYTES ? 'A legenda passa de 2 MB.' : '';
+  async function pickFile(e: Event & { currentTarget: HTMLInputElement }) {
+    const f = e.currentTarget.files?.[0] ?? null;
+    file = f;
+    content = '';
+    fileError = '';
+    error = '';
+    if (!f) return;
+    const text = decodeSubtitle(new Uint8Array(await f.arrayBuffer()));
+    if (file !== f) return; // outra escolha chegou antes
+    // mesma régua da API: bytes do texto em UTF-8
+    if (new TextEncoder().encode(text).length > SUBTITLE_MAX_BYTES) fileError = 'A legenda passa de 2 MB.';
+    else content = text;
   }
   async function send(e: SubmitEvent) {
     e.preventDefault();
-    if (!file || chosen === undefined || busy) return;
-    if (file.size > SUBTITLE_MAX_BYTES) return void (error = 'A legenda passa de 2 MB.');
+    if (!file || !content || fileError || chosen === undefined || busy) return;
     busy = true;
     error = '';
     try {
-      const content = decodeSubtitle(new Uint8Array(await file.arrayBuffer()));
       onadd(await apiCall('addSubtitle', { params: { id: chosen }, body: { filename: file.name, language, label: shownLabel.trim() || null, content } }));
       reset();
     } catch (err) {
@@ -76,9 +87,9 @@
         </select>
       </div>
     {/if}
-    {#if error}<p class="err" role="alert">{error}</p>{/if}
+    {#if fileError || error}<p class="err" role="alert">{fileError || error}</p>{/if}
     <div class="act">
-      <Button type="submit" variant="primary" loading={busy} disabled={!file || !!error}>{busy ? 'Enviando…' : 'Enviar'}</Button>
+      <Button type="submit" variant="primary" loading={busy} disabled={!content || !!fileError}>{busy ? 'Enviando…' : 'Enviar'}</Button>
       <Button type="button" variant="ghost" disabled={busy} onclick={reset}>Cancelar</Button>
     </div>
   </form>
