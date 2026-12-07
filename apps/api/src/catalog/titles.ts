@@ -8,7 +8,7 @@ import { requireActor } from '../actor.js';
 import { AppError } from '../errors.js';
 import { isForeignKeyViolation, isUniqueViolation, isWriteConflict, orConflict } from './conflict.js';
 import {
-  collectionPaths, findOrCreateManualCollection, findOrCreateTmdbCollection, selfAndDescendants, setTitleCollections, type CollectionRef,
+  collectionPaths, findOrCreateManualCollection, findOrCreateTmdbCollection, selfAndDescendants, setTitleCollections, similarExcludedTitleIds, type CollectionRef,
 } from './collections.js';
 import { setTitleCategories } from './categories.js';
 import { genreWithDescendants, resolveGenres, setTitleGenres, type GenreInput } from './genres.js';
@@ -137,16 +137,18 @@ export function titleRoutes(app: FastifyInstance) {
     schema: { params: routes.getSimilar.params, response: { 200: routes.getSimilar.response } },
   }, async (req) => {
     const src = await mustTitle(db, req.params.id);
-    const srcCols = new Set(src.collectionItems.map((c) => c.collection.id));
+    const excluded = await similarExcludedTitleIds(db, src.id);
+    const srcCats = new Set(src.categories.map((c) => c.category.id));
     const srcTags = new Set(src.tags.map((t) => t.tag.id));
     const srcGenres = new Set(src.genres.map((g) => g.genre.id));
     // shortcut: conta em memória sobre o catálogo inteiro, trocar por SQL agregado se passar de alguns milhares de títulos
     const all = await db.title.findMany({ where: { id: { not: src.id } }, include: TITLE_INCLUDE });
     const scored = all
-      .filter((r) => !r.collectionItems.some((c) => srcCols.has(c.collection.id)))
+      .filter((r) => !excluded.has(r.id))
       .map((r) => ({
         r,
-        points: 2 * r.tags.filter((t) => srcTags.has(t.tag.id)).length + r.genres.filter((g) => srcGenres.has(g.genre.id)).length,
+        points: 2 * r.tags.filter((t) => srcTags.has(t.tag.id)).length + r.genres.filter((g) => srcGenres.has(g.genre.id)).length
+          + r.categories.filter((c) => srcCats.has(c.category.id)).length,
         dist: src.year == null || r.year == null ? Infinity : Math.abs(r.year - src.year),
       }));
     const hits = scored.filter((s) => s.points > 0)

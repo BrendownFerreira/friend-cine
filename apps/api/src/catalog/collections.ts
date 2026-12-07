@@ -73,6 +73,20 @@ export async function titleIdsDeep(tx: Tx, collectionId: number): Promise<number
   return [...new Set(rows.map((r) => r.titleId!))];
 }
 
+/** Títulos que não entram nos parecidos: os das franquias e sagas do título e os das franquias/sagas irmãs sob o mesmo pai. */
+export async function similarExcludedTitleIds(tx: Tx, titleId: number): Promise<Set<number>> {
+  const franchiseOrSagaIds = async (ids: number[]) =>
+    (await tx.collection.findMany({ where: { id: { in: ids }, kind: { in: ['franchise', 'saga'] } }, select: { id: true } })).map((c) => c.id);
+  const direct = await franchiseOrSagaIds((await tx.collectionItem.findMany({ where: { titleId }, select: { collectionId: true } })).map((r) => r.collectionId));
+  const links = await childLinks(tx);
+  const parents = new Set(links.filter((l) => direct.includes(l.child)).map((l) => l.parent));
+  const siblings = await franchiseOrSagaIds(links.filter((l) => parents.has(l.parent)).map((l) => l.child));
+  const deep = new Set<number>();
+  for (const id of new Set([...direct, ...siblings])) for (const c of descendantsIn(links, id)) deep.add(c);
+  const rows = await tx.collectionItem.findMany({ where: { collectionId: { in: [...deep] }, titleId: { not: null } }, select: { titleId: true } });
+  return new Set(rows.map((r) => r.titleId!));
+}
+
 /** Teto da trilha: vários pais multiplicam os caminhos; o que passa disso é cortado sem aviso. */
 const MAX_PATHS = 20;
 const MAX_DEPTH = 10;

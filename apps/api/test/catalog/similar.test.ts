@@ -12,6 +12,9 @@ const similar = async (c: Ctx, id: number) => {
   return { status: res.statusCode, names: (res.json().items ?? []).map((i: { name: string }) => i.name) as string[] };
 };
 
+const collection = async (c: Ctx, name: string, kind: string) =>
+  (await c.db.collection.create({ data: { kind, names: { create: { lang: 'pt-BR', name, nameFold: name.toLowerCase() } }, createdAt: new Date(), updatedAt: new Date() } })).id;
+
 describe('parecidos', () => {
   it('tag vale mais que gênero', async () => {
     const c = await makeApp();
@@ -66,6 +69,50 @@ describe('parecidos', () => {
     const col = await c.db.collection.create({ data: { names: { create: { lang: 'pt-BR', name: 'Col', nameFold: 'col' } }, createdAt: new Date(), updatedAt: new Date() } });
     await c.db.collectionItem.createMany({ data: [a.titleId, membro.titleId].map((titleId, position) => ({ collectionId: col.id, titleId, position })) });
     expect((await similar(c, a.titleId)).names).toEqual(['Recente', 'Antigo']);
+  });
+
+  it('temática não exclui', async () => {
+    const c = await makeApp();
+    const a = await seedMovie(c.db, { name: 'A', genres: ['Ação'] });
+    const b = await seedMovie(c.db, { name: 'B', genres: ['Ação'] });
+    const col = await collection(c, 'Filmes de Natal', 'theme');
+    await c.db.collectionItem.createMany({ data: [a.titleId, b.titleId].map((titleId, position) => ({ collectionId: col, titleId, position })) });
+    expect((await similar(c, a.titleId)).names).toEqual(['B']);
+  });
+
+  it('franquia exclui', async () => {
+    const c = await makeApp();
+    const a = await seedMovie(c.db, { name: 'A', genres: ['Ação'] });
+    const b = await seedMovie(c.db, { name: 'B', genres: ['Ação'] });
+    const col = await collection(c, 'Franquia', 'franchise');
+    await c.db.collectionItem.createMany({ data: [a.titleId, b.titleId].map((titleId, position) => ({ collectionId: col, titleId, position })) });
+    expect((await similar(c, a.titleId)).names).toEqual([]);
+  });
+
+  it('irmã sob o mesmo pai exclui', async () => {
+    const c = await makeApp();
+    const a = await seedMovie(c.db, { name: 'A', genres: ['Ação'] });
+    const b = await seedMovie(c.db, { name: 'B', genres: ['Ação'] });
+    const x = await seedMovie(c.db, { name: 'X', genres: ['Ação'] });
+    const fa = await collection(c, 'Fa', 'franchise');
+    const fb = await collection(c, 'Fb', 'franchise');
+    const u = await collection(c, 'U', 'universe');
+    await c.db.collectionItem.create({ data: { collectionId: fa, titleId: a.titleId, position: 0 } });
+    await c.db.collectionItem.create({ data: { collectionId: fb, titleId: b.titleId, position: 0 } });
+    await c.db.collectionItem.createMany({ data: [fa, fb].map((childCollectionId, position) => ({ collectionId: u, childCollectionId, position })) });
+    expect((await similar(c, a.titleId)).names).toEqual(['X']);
+    void x;
+  });
+
+  it('categoria conta ponto', async () => {
+    const c = await makeApp();
+    const a = await seedMovie(c.db, { name: 'A', year: 2000, genres: ['Ação'] });
+    await seedMovie(c.db, { name: 'B', year: 2000, genres: ['Ação'] });
+    const z = await seedMovie(c.db, { name: 'Z', year: 2000, genres: ['Ação'] });
+    const anime = await c.db.category.findUniqueOrThrow({ where: { slug: 'anime' } });
+    for (const id of [a.titleId, z.titleId]) await c.db.titleCategory.create({ data: { titleId: id, categoryId: anime.id } });
+    // sem a categoria o nome (B antes de Z) inverteria a ordem
+    expect((await similar(c, a.titleId)).names).toEqual(['Z', 'B']);
   });
 
   it('limite de 12', async () => {
