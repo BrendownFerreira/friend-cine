@@ -51,7 +51,6 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;
-    padding-top: clamp(28px, 4vw, 44px);
   }
   h2 {
     font-size: var(--text-lg);

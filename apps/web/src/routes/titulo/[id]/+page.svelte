@@ -267,9 +267,9 @@
   {:else if title.kind !== 'movie' && title.kind !== 'other' && !moviePlayable}
     <div class="page-x"><EmptyState title="Nenhum episódio ainda" text="Envie arquivos em Gerenciar › Entrada." icon="play" /></div>
   {/if}
-  <CastRail cast={title.credits.cast} />
-  {#if colRails.length || similar.length}
+  {#if title.credits.cast.length || colRails.length || similar.length}
     <div class="similar">
+      <CastRail cast={title.credits.cast} />
       {#each colRails as c (c.id)}
         <TitleRail id={`colecao-${c.id}`} title={c.name} items={c.titles} more={`/colecao/${c.id}`} />
       {/each}

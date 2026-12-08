@@ -81,8 +81,8 @@
   /* nome em linha: a área de toque cresce para os lados de cima e de baixo sem mexer na linha */
   dd a {
     display: inline-block;
-    padding: 10px 0;
-    margin: -10px 0;
+    padding: calc((var(--tap) - 1lh) / 2) 0;
+    margin: calc((var(--tap) - 1lh) / -2) 0;
     color: inherit;
     text-decoration: underline;
     text-decoration-color: color-mix(in srgb, var(--text) 40%, transparent);
