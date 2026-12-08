@@ -14,6 +14,7 @@ function originalRank(width: number | null, height: number | null): number | nul
 }
 
 /** Melhor qualidade pronta de cada título (uma consulta para todos): o slot vale por ele mesmo, a `original` pelas dimensões. */
+// shortcut: carrega uma linha por versão pronta de cada episódio, trocar por SQL agrupado se séries longas pesarem na lista
 export async function qualityByTitle(tx: Tx, titleIds: number[]): Promise<Map<number, string>> {
   const best = new Map<number, number>();
   if (!titleIds.length) return new Map();
@@ -28,21 +29,22 @@ export async function qualityByTitle(tx: Tx, titleIds: number[]): Promise<Map<nu
   return new Map([...best].map(([id, rank]) => [id, label(rank)]));
 }
 
-const isPortuguese = (language: string) => {
-  const l = normalizeLanguage(language);
-  return l === 'pt-BR' || l === 'por';
-};
+// códigos que normalizeLanguage dá ao português (pt-PT também vira `por`)
+const PORTUGUESE = ['pt-BR', 'por'];
 
-/** Badges de áudio do título: faixas prontas e ligadas das fontes de todos os vídeos dele. */
-export async function audioOfTitle(tx: Tx, titleId: number): Promise<TitleDetail['audio']> {
+/**
+ * Badges de áudio do título: faixas prontas e ligadas das fontes de todos os vídeos dele. "Dublado" é áudio em português num título
+ * cujo idioma original (do TMDB, `pt`) não é o português; sem o idioma original, vale a marca `isOriginal` da faixa.
+ */
+export async function audioOfTitle(tx: Tx, titleId: number, originalLanguage: string | null): Promise<TitleDetail['audio']> {
   const where = { state: 'ready', enabled: 1, source: { playable: { titleId } } };
-  const [audio, subtitles] = await Promise.all([
-    tx.audioTrack.findMany({ where, select: { language: true, isOriginal: true, channels: true } }),
-    tx.subtitleTrack.findMany({ where, select: { language: true } }),
+  const originalIsPt = originalLanguage === null ? null : PORTUGUESE.includes(normalizeLanguage(originalLanguage));
+  const [dubbed, subtitled, surround] = await Promise.all([
+    originalIsPt === true ? null : tx.audioTrack.findFirst({
+      where: { ...where, language: { in: PORTUGUESE }, ...(originalIsPt === null ? { isOriginal: 0 } : {}) }, select: { id: true },
+    }),
+    tx.subtitleTrack.findFirst({ where: { ...where, language: { in: PORTUGUESE }, forced: 0 }, select: { id: true } }),
+    tx.audioTrack.findFirst({ where: { ...where, channels: { gte: 6 } }, select: { id: true } }),
   ]);
-  return {
-    dubbed: audio.some((a) => isPortuguese(a.language) && a.isOriginal === 0),
-    subtitled: subtitles.some((s) => isPortuguese(s.language)),
-    surround: audio.some((a) => (a.channels ?? 0) >= 6),
-  };
+  return { dubbed: !!dubbed, subtitled: !!subtitled, surround: !!surround };
 }

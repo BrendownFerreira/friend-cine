@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { refreshTitleTmdb } from '../../src/catalog/tmdb-refresh.js';
 import { createTmdbClient } from '../../src/tmdb/client.js';
 import { closeApps, makeApp, seedEpisode, seedMovie } from './helpers.js';
 
@@ -248,9 +249,9 @@ describe('áudio', () => {
         state: o.state ?? 'ready', createdAt: new Date(), updatedAt: new Date(),
       },
     });
-  const legenda = (t: T, sourceId: number, o: { language: string; enabled?: number; state?: string }) =>
+  const legenda = (t: T, sourceId: number, o: { language: string; enabled?: number; state?: string; forced?: number }) =>
     t.db.subtitleTrack.create({
-      data: { sourceId, streamIndex: 1, language: o.language, enabled: o.enabled ?? 1, state: o.state ?? 'ready', createdAt: new Date(), updatedAt: new Date() },
+      data: { sourceId, streamIndex: 1, language: o.language, enabled: o.enabled ?? 1, forced: o.forced ?? 0, state: o.state ?? 'ready', createdAt: new Date(), updatedAt: new Date() },
     });
 
   it('sem faixas: tudo falso', async () => {
@@ -279,5 +280,85 @@ describe('áudio', () => {
     await legenda(t, sourceId, { language: 'pt-BR', enabled: 0 });
     await legenda(t, sourceId, { language: 'en' });
     expect((await get(t, titleId)).audio).toEqual({ dubbed: false, subtitled: false, surround: false });
+  });
+
+  it('legenda forçada não conta como Legendado', async () => {
+    const t = await makeApp({ scanIntervalMs: 0 });
+    const { titleId, sourceId } = await seedMovie(t.db);
+    await legenda(t, sourceId, { language: 'pt-BR', forced: 1 });
+    expect((await get(t, titleId)).audio.subtitled).toBe(false);
+    await legenda(t, sourceId, { language: 'por' });
+    expect((await get(t, titleId)).audio.subtitled).toBe(true);
+  });
+
+  it('dublado segue o idioma original do título, não a faixa padrão do arquivo', async () => {
+    const t = await makeApp({ scanIntervalMs: 0 });
+    const { titleId, sourceId } = await seedMovie(t.db);
+    // original em português: a faixa em português não é dublagem, mesmo sem marca de original
+    await t.db.title.update({ where: { id: titleId }, data: { originalLanguage: 'pt' } });
+    await audio(t, sourceId, { language: 'pt-BR', isOriginal: 0 });
+    expect((await get(t, titleId)).audio.dubbed).toBe(false);
+    // original em inglês: o português é dublagem, mesmo que o arquivo o marque como padrão
+    await t.db.title.update({ where: { id: titleId }, data: { originalLanguage: 'en' } });
+    await t.db.audioTrack.updateMany({ where: { sourceId }, data: { isOriginal: 1 } });
+    expect((await get(t, titleId)).audio.dubbed).toBe(true);
+  });
+
+  it('o refresh grava o idioma original do TMDB', async () => {
+    const { app, db, actorHeaders } = await montar(tmdbFilme({ original_language: 'ja' }));
+    const { titleId } = await vinculado(db);
+    await app.inject({ method: 'POST', url: REFRESH(titleId), headers: actorHeaders });
+    expect(await db.title.findUniqueOrThrow({ where: { id: titleId } })).toMatchObject({ originalLanguage: 'ja' });
+  });
+
+  it('a faixa, a legenda e os seis canais olham a série inteira', async () => {
+    const t = await makeApp({ scanIntervalMs: 0 });
+    const e1 = await seedEpisode(t.db);
+    const e2 = await seedEpisode(t.db, { titleId: e1.titleId, episode: 2 });
+    await audio(t, e1.sourceId!, { language: 'eng', channels: 2 });
+    await audio(t, e2.sourceId!, { language: 'por', channels: 6 });
+    await legenda(t, e2.sourceId!, { language: 'pt-BR' });
+    expect((await get(t, e1.titleId)).audio).toEqual({ dubbed: true, subtitled: true, surround: true });
+  });
+});
+
+describe('vínculo com o TMDB no PATCH e no refresh', () => {
+  it('desvincular (tmdbId null) zera os dados automáticos e mantém a faixa manual', async () => {
+    const { app, db, actorHeaders } = await montar(tmdbFilme());
+    const { titleId } = await vinculado(db, {
+      ageRating: '14', ageRatingSource: 'br', ageRatingManual: '18', voteAverage: 8, voteCount: 5, tagline: 'F', status: 'Released',
+      releaseDate: '2021-10-22', countries: 'US', originalLanguage: 'en',
+    });
+    const r = await app.inject({ method: 'PATCH', url: `/api/v1/titles/${titleId}`, headers: actorHeaders, payload: { tmdbId: null, tmdbKind: null } });
+    expect(r.statusCode).toBe(200);
+    expect(await db.title.findUniqueOrThrow({ where: { id: titleId } })).toMatchObject({
+      tmdbId: null, ageRating: null, ageRatingSource: null, ageRatingManual: '18', voteAverage: null, voteCount: null, tagline: null,
+      status: null, releaseDate: null, countries: null, originalLanguage: null,
+    });
+  });
+
+  it('mudar só o tmdbKind, com o mesmo id, dispara o refresh', async () => {
+    const { app, db, actorHeaders, f } = await montar(tmdbFilme());
+    const { titleId } = await vinculado(db);
+    await app.inject({ method: 'PATCH', url: `/api/v1/titles/${titleId}`, headers: actorHeaders, payload: { tmdbId: TID, tmdbKind: 'tv' } });
+    await vi.waitFor(() => expect(f).toHaveBeenCalledTimes(1));
+    expect(new URL(String(f.mock.calls[0]![0] as string)).pathname).toBe(`/3/tv/${TID}`);
+  });
+
+  it('se o vínculo muda durante a leitura do TMDB, descarta sem gravar nem registrar atividade', async () => {
+    const { db } = await montar(tmdbFilme());
+    const { titleId } = await vinculado(db);
+    const tmdb = {
+      details: async () => {
+        await db.title.update({ where: { id: titleId }, data: { tmdbId: 777 } });
+        return {
+          ageRating: { value: '12', source: 'br' }, voteAverage: 5, voteCount: 1, tagline: 'Velha', status: 'x', releaseDate: null, countries: [], originalLanguage: 'en',
+        };
+      },
+    };
+    const out = await refreshTitleTmdb(db, tmdb as never, titleId, 'ator', { fresh: true });
+    expect(out.tmdbId).toBe(777);
+    expect(await db.title.findUniqueOrThrow({ where: { id: titleId } })).toMatchObject({ tagline: null, ageRating: null });
+    expect(await db.activity.count({ where: { entity: 'title', entityId: titleId, action: 'update' } })).toBe(0);
   });
 });

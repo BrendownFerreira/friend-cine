@@ -178,7 +178,7 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
     // o primeiro com fonte original dá o pôster de reserva do título (mesma ordem de mediaOfTitle)
     const first = playables.find((p) => p.sources.length > 0);
     const title = toTitle(row, playableMediaUrls(first?.sources[0]).posterUrl);
-    const [quality, audio] = await Promise.all([qualityByTitle(db, [row.id]), audioOfTitle(db, row.id)]);
+    const [quality, audio] = await Promise.all([qualityByTitle(db, [row.id]), audioOfTitle(db, row.id, row.originalLanguage)]);
     return {
       ...title,
       quality: quality.get(row.id) ?? null,
@@ -264,11 +264,13 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
           if (has) throw new AppError('CONFLICT', 'Não é possível trocar entre filme/outro e série com vídeos ou temporadas', 409);
         }
         const before = await titleOut(tx, row);
-        linked = b.tmdbId != null && b.tmdbId !== row.tmdbId;
+        linked = b.tmdbId != null && (b.tmdbId !== row.tmdbId || (b.tmdbKind !== undefined && b.tmdbKind !== row.tmdbKind));
+        // sem vínculo, os dados automáticos do TMDB não têm de onde vir; a faixa manual fica
+        const unlink = b.tmdbId === null ? { ageRating: null, ageRatingSource: null, voteAverage: null, voteCount: null, tagline: null, status: null, releaseDate: null, countries: null, originalLanguage: null } : {};
         await tx.title.update({
           where: { id: row.id },
           data: {
-            kind: b.kind, name: b.name, year: b.year, overview: b.overview, tmdbId: b.tmdbId, tmdbKind: b.tmdbKind,
+            ...unlink, kind: b.kind, name: b.name, year: b.year, overview: b.overview, tmdbId: b.tmdbId, tmdbKind: b.tmdbKind,
             runtime: b.runtime, originalName: b.originalName, posterPath, backdropPath, ageRatingManual: b.ageRating, updatedAt: new Date(),
             nameFold: b.name === undefined ? undefined : fold(b.name),
             originalNameFold: b.originalName === undefined ? undefined : b.originalName === null ? null : fold(b.originalName),

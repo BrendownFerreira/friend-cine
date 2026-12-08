@@ -10,7 +10,7 @@ import { TITLE_INCLUDE } from './mappers.js';
 import { titleOut } from './titles.js';
 
 /**
- * Relê o título no TMDB e grava só o que é de lá: faixa automática, nota, frase, situação, estreia e países. Nome, sinopse,
+ * Relê o título no TMDB e grava só o que é de lá: faixa automática, nota, frase, situação, estreia, países e idioma original. Nome, sinopse,
  * imagens, gêneros e a faixa manual não são tocados. Sem mudança, não grava nem registra atividade.
  */
 export async function refreshTitleTmdb(db: Db, tmdb: TmdbClient, titleId: number, actor: string, o: { fresh: boolean }) {
@@ -21,12 +21,16 @@ export async function refreshTitleTmdb(db: Db, tmdb: TmdbClient, titleId: number
   const data = {
     ageRating: det.ageRating?.value ?? null, ageRatingSource: det.ageRating?.source ?? null,
     voteAverage: det.voteAverage, voteCount: det.voteCount, tagline: det.tagline, status: det.status, releaseDate: det.releaseDate,
-    countries: det.countries.join(',') || null,
+    countries: det.countries.join(',') || null, originalLanguage: det.originalLanguage,
   };
   if ((Object.keys(data) as (keyof typeof data)[]).every((k) => row[k] === data[k])) return titleOut(db, row);
   return db.$transaction(async (tx) => {
-    const before = await titleOut(tx, row);
-    await tx.title.update({ where: { id: titleId }, data: { ...data, updatedAt: new Date() } });
+    // o vínculo pode ter mudado durante a leitura do TMDB: relê dentro da transação e só grava se ainda for o mesmo
+    const current = await tx.title.findUnique({ where: { id: titleId }, include: TITLE_INCLUDE });
+    if (!current) throw new AppError('NOT_FOUND', 'Título não encontrado', 404);
+    const before = await titleOut(tx, current);
+    const { count } = await tx.title.updateMany({ where: { id: titleId, tmdbId: row.tmdbId, tmdbKind: row.tmdbKind }, data: { ...data, updatedAt: new Date() } });
+    if (count === 0) return before;
     const after = await titleOut(tx, await tx.title.findUniqueOrThrow({ where: { id: titleId }, include: TITLE_INCLUDE }));
     await recordActivity(tx, { actor, entity: 'title', entityId: titleId, action: 'update', before, after, summary: `Título "${after.name}" atualizado pelo TMDB` });
     return after;
