@@ -5,7 +5,7 @@ type Input = { originalState: VersionState | null; versions?: { state: VersionSt
 /** "T2:E3" */
 export const episodeLabel = (seasonNumber: number, number: number): string => `T${seasonNumber}:E${number}`;
 
-export const NO_READY_VERSION ='Nenhuma versão pronta';
+export const NO_READY_VERSION = 'Nenhuma versão pronta';
 const IN_PREPARATION = 'Versões em preparo';
 /** Rótulos de estado de versão, os mesmos no editor e na fila. */
 export const versionStateText: Record<VersionState, string> = { off: 'Desligada', queued: 'Na fila', processing: 'Processando', ready: 'Pronta', failed: 'Falhou' };
