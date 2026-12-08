@@ -1,6 +1,6 @@
 import { ACTOR_HEADER, encodeActor, IMAGES_PREFIX, RoomSchema, routes } from '@friend-cine/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { makeRoomsApp } from './rooms.helpers.js';
+import { makeRoomsApp, seedVideo } from './rooms.helpers.js';
 
 let open: Awaited<ReturnType<typeof makeRoomsApp>> | undefined;
 afterEach(async () => {
@@ -97,6 +97,56 @@ describe('rotas de sala', () => {
     expect(JSON.stringify(row)).not.toContain('481516');
     expect((row.after as { hasPassword: boolean }).hasPassword).toBe(true);
     expect(row.summary).toBe(`Sala "Fechada" criada com senha (${id})`);
+  });
+
+  describe('startAt', () => {
+    const withStart = (playableId: number, startAt?: unknown) =>
+      open!.app.inject({ method: 'POST', url: routes.createRoom.path, headers, payload: { playableId, name: 'Sessão', startAt } });
+    const welcomeState = (roomId: string) => {
+      const w = open!.app.rooms.join(roomId, 'm1', 'Ana', { address: '1.1.1.1' });
+      if (!('state' in w)) throw new Error('entrada recusada');
+      return w.state;
+    };
+
+    it('a sala nasce pausada na posição pedida', async () => {
+      open = await makeRoomsApp();
+      await seedVideo(open.db, open.moviePlayable, { duration: 120 });
+      const { id } = (await withStart(open.moviePlayable, 42)).json();
+      expect(welcomeState(id)).toMatchObject({ playing: false, position: 42 });
+    });
+
+    it('startAt maior que a duração vira a duração', async () => {
+      open = await makeRoomsApp();
+      await seedVideo(open.db, open.moviePlayable, { duration: 120 });
+      const { id } = (await withStart(open.moviePlayable, 1e12)).json();
+      expect(welcomeState(id)).toMatchObject({ playing: false, position: 120 });
+    });
+
+    it('sem duração conhecida, vale como veio', async () => {
+      open = await makeRoomsApp();
+      await seedVideo(open.db, open.moviePlayable, { duration: null });
+      const { id } = (await withStart(open.moviePlayable, 77)).json();
+      expect(welcomeState(id)).toMatchObject({ position: 77 });
+    });
+
+    it('omitido continua 0; negativo, string e não finito são recusados com 400', async () => {
+      open = await makeRoomsApp();
+      await seedVideo(open.db, open.moviePlayable, { duration: 120 });
+      expect(welcomeState((await withStart(open.moviePlayable)).json().id)).toMatchObject({ playing: false, position: 0 });
+      for (const bad of [-1, 'abc', null]) expect((await withStart(open.moviePlayable, bad)).statusCode).toBe(400);
+      // NaN e Infinity não chegam pelo JSON (viram null); o Zod também os recusa direto
+      expect(routes.createRoom.body.safeParse({ playableId: 1, name: 'x', startAt: Number.NaN }).success).toBe(false);
+      expect(routes.createRoom.body.safeParse({ playableId: 1, name: 'x', startAt: Infinity }).success).toBe(false);
+      expect(open.app.rooms.list()).toHaveLength(1);
+    });
+
+    it('startAt não vai para a Atividade', async () => {
+      open = await makeRoomsApp();
+      await seedVideo(open.db, open.moviePlayable, { duration: 120 });
+      await withStart(open.moviePlayable, 42);
+      const row = await open.db.activity.findFirstOrThrow({ orderBy: { id: 'desc' } });
+      expect(JSON.stringify(row)).not.toContain('startAt');
+    });
   });
 
   it('app.close() limpa os timers do registro', async () => {

@@ -30,6 +30,25 @@ describe('botão principal da página do título', () => {
   });
 });
 
+describe('série vista até o fim: segue o próximo episódio', () => {
+  const visto = prog({ playableId: 23, finished: true });
+  const next = { episodeId: 4, label: 'T1:E4', name: null, playableId: 24, ready: true };
+  const base = { ...series, progress: visto, progressCode: 'T1:E3', today: '2026-12-07' };
+
+  it('próximo pronto: Assistir, T1:E4', () => {
+    expect(mainAction({ ...base, next })).toMatchObject({ kind: 'play', playableId: 24, label: 'Assistir, T1:E4' });
+  });
+  it('próximo sem versão pronta ou fora do acervo: desligado, com o motivo', () => {
+    expect(mainAction({ ...base, next: { ...next, ready: false } })).toMatchObject({ kind: 'blocked', playableId: null, label: 'Assistir, T1:E4', reason: 'Versões em preparo' });
+    expect(mainAction({ ...base, next: { ...next, playableId: null, ready: false }, airDateOf: () => '2027-01-12' })).toMatchObject({ kind: 'blocked', reason: 'Estreia em 12 de janeiro de 2027' });
+    expect(mainAction({ ...base, next: { ...next, playableId: null, ready: false }, airDateOf: () => null })).toMatchObject({ reason: 'Ainda não está no acervo' });
+  });
+  it('sem próximo: Assistir de novo, T1:E1; sem a resposta ainda: o primeiro episódio', () => {
+    expect(mainAction({ ...base, next: null })).toMatchObject({ kind: 'again', playableId: 21, label: 'Assistir de novo, T1:E1' });
+    expect(mainAction(base)).toMatchObject({ kind: 'play', label: 'Assistir, T1:E1' });
+  });
+});
+
 describe('registro que vale para o botão', () => {
   const playables = [
     { id: 5, episodeId: null, originalState: 'off' as const },

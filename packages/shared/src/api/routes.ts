@@ -415,7 +415,8 @@ export const routes = {
   getRoom: { method: 'GET', path: `${V1}/rooms/:id`, params: z.object({ id: z.string().min(1) }), response: RoomSchema },
   createRoom: {
     method: 'POST', path: `${V1}/rooms`,
-    body: z.object({ playableId: z.number().int().positive(), name: z.string().trim().min(1).max(60), password: RoomPassword.optional() }),
+    /** `startAt`: posição inicial em segundos (a sala nasce pausada ali); omitida, a sala começa em 0 */
+    body: z.object({ playableId: z.number().int().positive(), name: z.string().trim().min(1).max(60), password: RoomPassword.optional(), startAt: z.number().min(0).optional() }),
     response: CreatedRoomSchema,
   },
   /** com o dono na sala, só ele encerra (`ownerKey` no corpo, nunca na URL, que vai para o log); sem o dono, qualquer um, salvo em sala com senha (aí só com a chave) */

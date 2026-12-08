@@ -4,6 +4,7 @@ import { setupServer } from 'msw/node';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { handlers } from './handlers';
 import { mockRoomPasswords } from './room-passwords';
+import { mockRoomStart } from './room-start';
 
 const server = setupServer(...handlers);
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
@@ -218,6 +219,18 @@ describe('handlers simulados', () => {
     const open = await ok('createRoom', { body: { name: 'Aberta', playableId: 1 } });
     expect(open.hasPassword).toBe(false);
     expect(mockRoomPasswords.has(open.id as string)).toBe(false);
+  });
+
+  it('createRoom com startAt guarda a posição inicial; sem startAt não guarda; fechar a sala a apaga', async () => {
+    const at = await ok('createRoom', { body: { name: 'Do meio', playableId: 1, startAt: 90 } });
+    expect(mockRoomStart.get(at.id as string)).toBe(90);
+    expect(JSON.stringify(await ok('listActivity'))).not.toContain('startAt');
+    const zero = await ok('createRoom', { body: { name: 'Do começo', playableId: 1 } });
+    expect(mockRoomStart.has(zero.id as string)).toBe(false);
+    const past = await ok('createRoom', { body: { name: 'Além do fim', playableId: 1, startAt: 9999 } });
+    expect(mockRoomStart.get(past.id as string)).toBe(120); // a duração do vídeo simulado
+    await ok('closeRoom', { params: { id: at.id as string } });
+    expect(mockRoomStart.has(at.id as string)).toBe(false);
   });
 
   it('apagar o vídeo 1 tira o playable do detalhe do título', async () => {

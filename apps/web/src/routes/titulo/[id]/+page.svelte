@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { EpisodeListItem, SeasonListItem, TitleDetail, TitleListItem, Version } from '@friend-cine/shared';
+  import type { EpisodeListItem, NextEpisode, SeasonListItem, TitleDetail, TitleListItem, Version } from '@friend-cine/shared';
   import { untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../lib/api';
   import { DEFAULT_FILTERS, toQuery } from '../../../lib/catalogo/filters';
@@ -35,6 +35,7 @@
   let seasonId = $state(0);
   let progress = $state<Progress | null>(null); // lido uma vez por título aberto; só vale se o vídeo ainda está no título
   let progressCode = $state<string | null>(null); // "T1:E3" do episódio do registro (série)
+  let next = $state<NextEpisode | null | undefined>(); // série vista até o fim: o episódio seguinte; null é o último; indefinido, sem resposta
   let attempt = $state(0);
   let similar = $state<TitleListItem[]>([]);
   type RailTitle = TitleListItem & { note: string | null; current: boolean };
@@ -73,6 +74,7 @@
   async function load(id: number | null) {
     const mine = ++seq;
     title = versions = progress = progressCode = null;
+    next = undefined;
     seasons = [];
     seasonId = 0;
     if (id === null) return void (status = 'missing');
@@ -82,17 +84,21 @@
       const movie = t.playables.find((p) => p.episodeId === null);
       const saved = readProgress(t.id);
       const usable = usableProgress(saved, t.playables); // vídeo que sumiu ou episódio que não está pronto: ignora, sem apagar
-      const [p, s, code] = await Promise.all([
+      // série vista até o fim: o registro vale mesmo que o episódio visto não esteja mais pronto (o que segue vem da API)
+      const done = !movie && t.kind === 'series' && saved?.finished && t.playables.some((x) => x.id === saved.playableId) ? saved : null;
+      const [p, s, code, following] = await Promise.all([
         movie ? apiCall('getPlayable', { params: { id: movie.id } }).catch(() => null) : null, // sem o detalhe, o estado do original basta
         !movie && t.kind === 'series' ? apiCall('listSeasons', { params: { id }, query: { pageSize: 100 } }).then((r) => r.items) : [],
         // série com registro não visto: o episódio dele dá o "T1:E3" do botão; sem isso o botão cai para o primeiro episódio
         usable && !usable.finished && !movie && t.kind === 'series'
           ? apiCall('getPlayable', { params: { id: usable.playableId } }).then((r) => (r.episode ? episodeLabel(r.episode.seasonNumber, r.episode.number) : null), () => null)
           : null,
+        done ? apiCall('getNextEpisode', { params: { id: done.playableId } }).then((r) => r.next, () => undefined) : undefined, // falhou: o botão cai no primeiro episódio
       ]);
       if (mine !== seq) return;
       title = t;
-      progress = usable;
+      progress = done ?? usable;
+      next = following;
       progressCode = code;
       versions = p?.versions ?? null;
       seasons = [...s].sort((a, b) => a.number - b.number);
@@ -149,11 +155,14 @@
       ? firstWatchable?.playableId ? { playableId: firstWatchable.playableId, code: episodeLabel(season?.number ?? 0, firstWatchable.number) } : null
       : moviePlayable && movieWatch.canWatch ? { playableId: moviePlayable.id, code: null } : null,
   );
-  const action = $derived(mainAction({ kind: isEpisodic ? 'series' : 'movie', progress, start, progressCode }));
-  const whyNot = $derived(isEpisodic ? (epStatus === 'ready' ? serieWhy : null) : movieWatch.reason);
+  // limite conhecido: o próximo episódio em outra temporada não está em `episodes`, e a data dele não aparece
+  const airDateOf = (episodeId: number) => episodes.find((e) => e.id === episodeId)?.airDate ?? null;
+  const action = $derived(mainAction({ kind: isEpisodic ? 'series' : 'movie', progress, start, progressCode, next, airDateOf }));
+  const go = $derived(action && action.kind !== 'blocked' ? action : null); // o botão que leva ao vídeo; sem ele, desligado
+  const whyNot = $derived(action?.reason ?? (isEpisodic ? (epStatus === 'ready' ? serieWhy : null) : movieWatch.reason));
   // "Assistir junto" abre a sala para o mesmo vídeo do botão principal, do início
   const watchTogether = (opener: HTMLElement) =>
-    action && (target = { playableId: action.playableId, label: action.code ? `${title?.name}, ${action.code}` : (title?.name ?? ''), opener });
+    go?.playableId != null && (target = { playableId: go.playableId, label: go.code ? `${title?.name}, ${go.code}` : (title?.name ?? ''), opener });
 
   let backdropOk = $state(false);
   let backdropBroken = $state(false);
@@ -230,15 +239,15 @@
         </TitleFacts>
         {#if isEpisodic || moviePlayable || title.kind === 'movie' || title.kind === 'other'}
           <div class="actions">
-            {#if action}
-              <Button variant="primary" icon="play" href={`/assistir/${action.playableId}`}>{action.label}</Button>
+            {#if go}
+              <Button variant="primary" icon="play" href={`/assistir/${go.playableId}`}>{go.label}</Button>
               <Button onclick={(e) => watchTogether(e.currentTarget as HTMLElement)}>Assistir junto</Button>
             {:else}
-              <Button variant="primary" icon="play" aria-disabled="true" aria-describedby={whyNot ? 'play-why' : undefined} onclick={(e) => e.preventDefault()}>Assistir</Button>
-              <Button disabled>Assistir junto</Button>
+              <Button variant="primary" icon="play" aria-disabled="true" aria-describedby={whyNot ? 'play-why' : undefined} onclick={(e) => e.preventDefault()}>{action?.label ?? 'Assistir'}</Button>
+              <Button disabled aria-describedby={whyNot ? 'play-why' : undefined}>Assistir junto</Button>
             {/if}
             <Trailer name={title.name} trailerKey={title.trailerKey} />
-            {#if !action && whyNot}<p class="why" id="play-why" role="status">{whyNot}</p>{/if}
+            {#if !go && whyNot}<p class="why" id="play-why" role="status">{whyNot}</p>{/if}
           </div>
           {#if !isEpisodic && versionChips.length}
             <ul class="versions" aria-label="Versões">

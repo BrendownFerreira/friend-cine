@@ -1,6 +1,7 @@
 import { get } from 'svelte/store';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Socket } from 'socket.io-client';
+import { mockRoomStart } from '../../mocks/room-start';
 import { createRoomSync, type PlayerAdapter } from './sync-stub';
 
 function fakePlayer() {
@@ -45,6 +46,22 @@ describe('sincronia local (stub)', () => {
     sync.play();
     expect(player.isPaused()).toBe(false);
     expect(get(sync.state).playing).toBe(true);
+  });
+
+  it('sala criada com startAt nasce pausada na posição; sem startAt o player fica como está', () => {
+    mockRoomStart.set('sala-do-meio', 90);
+    const a = fakePlayer();
+    a.player.play(); // o player já tocava: a sala com posição inicial o pausa
+    const sync = createRoomSync({ socket, roomId: 'sala-do-meio', nickname: 'Ana', player: a.player });
+    expect(a.player.getTime()).toBe(90);
+    expect(a.player.isPaused()).toBe(true);
+    expect(get(sync.state)).toMatchObject({ playing: false, position: 90 });
+    sync.destroy();
+    mockRoomStart.delete('sala-do-meio');
+    const b = fakePlayer();
+    const plain = createRoomSync({ socket, roomId: 'sala-do-meio', nickname: 'Ana', player: b.player });
+    expect(b.player.getTime()).toBe(12);
+    plain.destroy();
   });
 
   it('sendChat() aparece no chat com o apelido', () => {

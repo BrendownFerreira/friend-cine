@@ -115,13 +115,13 @@ export class RoomRegistry {
     this.sink = sink;
   }
 
-  create(info: RoomInfo, password?: string, duration: number | null = null): CreatedRoom {
+  create(info: RoomInfo, password?: string, duration: number | null = null, startAt = 0): CreatedRoom {
     const id = randomBytes(4).toString('hex');
     const now = this.now();
     const rec: RoomRec = {
       info: { ...info, id, createdAt: new Date(now).toISOString() },
       members: new Map(),
-      clock: { playing: false, position: 0, at: now, rate: 1 },
+      clock: { playing: false, position: duration === null ? startAt : Math.min(startAt, duration), at: now, rate: 1 },
       autoResume: false,
       waiting: new Map(),
       chat: [],

@@ -15,6 +15,14 @@ describe('contratos', () => {
     expect(routes.addSubtitle.body.safeParse({ filename: 'a.srt', language: 'xx_YY', label: null, content: 'x' }).success).toBe(false);
     expect(routes.addSubtitle.body.safeParse({ filename: 'a.srt', language: 'pt-br', label: null, content: 'x' }).success).toBe(true);
   });
+  it('createRoom: startAt opcional, em segundos e nunca negativo', () => {
+    const base = { playableId: 1, name: 'Sala' };
+    expect(routes.createRoom.body.safeParse({ ...base, startAt: 90 }).success).toBe(true);
+    expect(routes.createRoom.body.safeParse({ ...base, startAt: 0 }).success).toBe(true);
+    expect(routes.createRoom.body.safeParse(base).success).toBe(true);
+    expect(routes.createRoom.body.safeParse({ ...base, startAt: -1 }).success).toBe(false);
+    expect(routes.createRoom.body.safeParse({ ...base, startAt: 'x' }).success).toBe(false);
+  });
   it('rotas', () => {
     expect(routes.getTitle.path).toBe('/api/v1/titles/:id');
     expect(routes.activateVersion.method).toBe('POST');

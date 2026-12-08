@@ -7,6 +7,7 @@ import { RoomSuggestionSchema, mergeSuggestion, type ChatMessage, type Member, t
 import { fixtures } from '../../mocks/fixtures';
 import { mockNextEpisode, mockRoomVideo } from '../../mocks/room-video';
 import { mockRoomPasswords } from '../../mocks/room-passwords';
+import { mockRoomStart } from '../../mocks/room-start';
 import type { PlayerAdapter, RoomSync, SyncError, SyncState } from '../sync/room-sync';
 
 export type { PlayerAdapter };
@@ -49,6 +50,12 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
     offsetMs: 0,
     drift: 0,
   });
+  // sala aberta com startAt (tela de assistir): começa dali, pausada; o onready chega com o vídeo montado, como o resumeFrom
+  const startAt = mockRoomStart.get(opts.roomId);
+  if (startAt !== undefined) {
+    player.seek(startAt);
+    player.pause();
+  }
   const state = writable(snapshot());
   const members = writable<Member[]>([self(true)]);
   const me = writable<Member>(self(true));

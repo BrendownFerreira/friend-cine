@@ -5,6 +5,7 @@ import {
   autoRatings, buildPlayable, categoryRef, fixtures, genreRef, people, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, titlesWithPerson, type CollectionItemRow, type MockCollection,
 } from './fixtures';
 import { mockRoomPasswords } from './room-passwords';
+import { mockRoomStart } from './room-start';
 import { mockNextEpisode } from './room-video';
 
 type Collection = MockCollection;
@@ -178,7 +179,11 @@ function createTitle(body: any) {
 
 function removePlayable(id: number, deleteOriginals: boolean, name: string) {
   removeWhere(fixtures.playables, (p) => p.playable.id === id);
-  for (const r of fixtures.rooms) if (r.playableId === id) mockRoomPasswords.delete(r.id);
+  for (const r of fixtures.rooms) {
+    if (r.playableId !== id) continue;
+    mockRoomPasswords.delete(r.id);
+    mockRoomStart.delete(r.id);
+  }
   fixtures.rooms = fixtures.rooms.filter((r) => r.playableId !== id);
   const ep = fixtures.episodes.find((e) => e.playableId === id);
   if (ep) Object.assign(ep, { playableId: null, state: null, previewUrl: null });
@@ -628,6 +633,8 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
       episodeLabel: ep && season ? `T${season.number}:E${ep.number}` : null, posterUrl: p.title.posterUrl, memberCount: 0, createdAt: now(), hasPassword: !!c.body.password,
     };
     if (c.body.password) mockRoomPasswords.set(room.id, c.body.password);
+    // como a API: startAt acima da duração conhecida vira a duração; omitido (ou 0) a sala nasce em 0:00 e nada se guarda
+    if (c.body.startAt) mockRoomStart.set(room.id, Math.min(c.body.startAt, p.sources[0]?.duration ?? c.body.startAt));
     fixtures.rooms.unshift(room);
     log(c, 'room', null, 'create', `Sala "${room.name}" criada`, null, room);
     return { ...room, ownerKey: `dono-simulado-${room.id}` };
@@ -636,6 +643,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const r = must(fixtures.rooms.find((x) => x.id === c.params.id), 'Sala não encontrada');
     fixtures.rooms = fixtures.rooms.filter((x) => x.id !== r.id);
     mockRoomPasswords.delete(r.id);
+    mockRoomStart.delete(r.id);
     log(c, 'room', null, 'delete', `Sala "${r.name}" fechada`, r, null);
     return ok;
   },

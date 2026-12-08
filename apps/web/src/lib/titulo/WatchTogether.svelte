@@ -1,6 +1,6 @@
 <script lang="ts">
   import { RoomPassword } from '@friend-cine/shared';
-  import { shareOnArrival } from '../sala/arrival';
+  import { playAfterShare, shareOnArrival } from '../sala/arrival';
   import { saveOwnerKey, savePassword } from '../sala/owner';
   import { goto } from '$app/navigation';
   import { tick } from 'svelte';
@@ -9,8 +9,9 @@
   import Button from '../ui/Button.svelte';
 
   // Diálogo "Assistir junto": nome da sala e criação; ao fechar, o foco volta a quem abriu.
-  type Props = { target: { playableId: number; label: string; opener: HTMLElement | null } | null; onclose: () => void };
-  let { target, onclose }: Props = $props();
+  // startAt (segundos, vindo do chamador; fica só no corpo do pedido): a sala nasce pausada ali e volta a tocar ao fechar a janela de compartilhar.
+  type Props = { target: { playableId: number; label: string; opener: HTMLElement | null } | null; onclose: () => void; startAt?: number; heading?: string };
+  let { target, onclose, startAt, heading = 'Assistir junto' }: Props = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
   let name = $state('');
@@ -58,7 +59,7 @@
     const mine = ++run;
     let id: string;
     try {
-      const created = await apiCall('createRoom', { body: { playableId: target.playableId, name: trimmed, ...(password && { password }) } });
+      const created = await apiCall('createRoom', { body: { playableId: target.playableId, name: trimmed, ...(password && { password }), ...(startAt !== undefined && { startAt }) } });
       id = created.id;
       saveOwnerKey(id, created.ownerKey); // quem cria é o dono: a chave fica neste navegador
       if (password) savePassword(id, password, 'browser'); // para a janela de compartilhar mandar o link com a senha
@@ -69,6 +70,7 @@
     }
     if (mine !== run) return; // a sala foi criada e fica na lista de Salas
     shareOnArrival(id);
+    if (startAt !== undefined) playAfterShare(id);
     await goto(`/sala/${encodeURIComponent(id)}`).catch(() => {
       error = 'A sala foi criada, mas não foi possível abri-la. Ela está na lista de Salas.';
       busy = false;
@@ -78,7 +80,7 @@
 
 <dialog bind:this={dialog} aria-labelledby="wt-title" data-nav-layer oncancel={(e) => (e.preventDefault(), close())}>
   <form onsubmit={submit} novalidate>
-    <h2 id="wt-title">Assistir junto</h2>
+    <h2 id="wt-title">{heading}</h2>
     {#if target}<p class="what">{target.label}</p>{/if}
     <label for="wt-name">Nome da sala</label>
     <!-- svelte-ignore a11y_autofocus -->

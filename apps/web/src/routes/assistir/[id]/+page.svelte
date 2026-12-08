@@ -1,12 +1,16 @@
 <script lang="ts">
-  import { beforeNavigate } from '$app/navigation';
-  import { untrack } from 'svelte';
+  import type { TitleListItem } from '@friend-cine/shared';
+  import { beforeNavigate, goto } from '$app/navigation';
+  import { tick, untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../lib/api';
-  import { readProgress, resumeFrom } from '../../../lib/assistir/progress';
+  import EndScreen from '../../../lib/a-seguir/EndScreen.svelte';
+  import { loadUpNext, playableChoice, secondsLeft, type UpNextData } from '../../../lib/a-seguir/up-next';
+  import { readProgress, resumeFrom, saveProgress } from '../../../lib/assistir/progress';
   import { trackProgress } from '../../../lib/assistir/track';
   import Player from '../../../lib/player/Player.svelte';
   import type { PlayerAdapter } from '../../../lib/sala/sync';
   import { episodeLabel, pickRoomSource } from '../../../lib/titulo/playable-state';
+  import WatchTogether from '../../../lib/titulo/WatchTogether.svelte';
   import Button from '../../../lib/ui/Button.svelte';
   import EmptyState from '../../../lib/ui/EmptyState.svelte';
   import ErrorState from '../../../lib/ui/ErrorState.svelte';
@@ -17,6 +21,8 @@
   let { data } = $props();
 
   const RESUME_NOTICE_MS = 8000;
+  const COUNTDOWN_MS = 10_000;
+  const noData: UpNextData = { next: null, sequel: null, others: [], similar: [] }; // a tela do fim abre de uma vez; as seções chegam com os dados
 
   let status = $state<'loading' | 'ready' | 'missing' | 'error'>('loading');
   let errorText = $state('');
@@ -25,13 +31,43 @@
   // posição de onde o vídeo retomou; a faixa "Retomando de ..." vale por RESUME_NOTICE_MS
   let resumedAt = $state<number | null>(null);
   let adapter: PlayerAdapter | undefined;
+  // o Player entrega o adaptador uma vez por montagem (onready); trocar de vídeo só troca o src, e o vídeo novo se liga de novo no $effect abaixo
+  let player = $state.raw<PlayerAdapter>();
+  let firstId: number | null = null; // vídeo que estava pronto quando o Player entregou o adaptador: esse não espera o `canplay`
+  let switching = $state(false); // há um vídeo novo a caminho; o quadro e o cabeçalho continuam os do antigo
   let stop: (() => void) | null = null;
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  // tela do fim: `endOpen` vale até fechar, recomeçar ou trocar de vídeo; `deadline` é o instante local em que a contagem acaba
+  let upNext = $state<UpNextData | null>(null);
+  let endOpen = $state(false);
+  let deadline = $state<number | null>(null);
+  let clock = $state(Date.now());
+  let going = false; // a navegação da contagem sai uma vez só
+  // "Abrir como sala": o botão só existe com o player pronto; o diálogo leva a posição de agora (só no corpo do pedido)
+  let ready = $state(false);
+  let roomTarget = $state<{ playableId: number; label: string; opener: HTMLElement | null } | null>(null);
+  let roomStart = $state(0);
+  let resumeOnCancel = false; // estava tocando quando o diálogo abriu: cancelar volta a tocar
 
   const loadPlayable = (id: number) => apiCall('getPlayable', { params: { id } });
   const source = $derived(detail ? pickRoomSource(detail.sources) : null);
   // a API não normaliza: nome nulo ou vazio é "sem nome"
   const episodeName = $derived(detail?.episode?.name?.trim() || null);
+  const nextId = $derived(upNext?.next?.ready ? upNext.next.playableId : null);
+  const left = $derived(deadline === null ? null : secondsLeft(deadline, clock));
+
+  // o relógio só corre enquanto há contagem; a limpeza o solta ao parar e ao sair da página
+  $effect(() => {
+    if (deadline === null) return;
+    clock = Date.now();
+    const timer = setInterval(() => (clock = Date.now()), 250);
+    return () => clearInterval(timer);
+  });
+  $effect(() => {
+    if (left !== 0 || nextId === null || going) return;
+    going = true;
+    void goto(`/assistir/${nextId}`);
+  });
 
   $effect(() => {
     const id = data.id;
@@ -44,6 +80,9 @@
   // Mesmo caminho (só hash ou query): a página continua e o rastreio também.
   beforeNavigate((nav) => {
     if (nav.willUnload || nav.to?.url.pathname === nav.from?.url.pathname) return;
+    going = true; // a pessoa já escolheu outro caminho: a contagem não leva ao "próximo" por cima
+    // o Player segue montado até o vídeo novo chegar: o antigo para, já que o rastreio dele soltou
+    adapter?.pause();
     resetPlayback();
   });
   $effect(() => resetPlayback);
@@ -52,24 +91,49 @@
     stop?.();
     stop = null;
     adapter = undefined;
+    ready = false;
     clearTimeout(noticeTimer);
     resumedAt = null;
+  }
+
+  // a tela do fim e a contagem são do vídeo: trocar de vídeo as zera (sair por navegação deixa a tela até a página trocar)
+  function resetEnd() {
+    endOpen = false;
+    deadline = null;
+    going = false;
+    upNext = null;
   }
 
   let seq = 0;
   async function load(id: number | null) {
     const mine = ++seq;
     resetPlayback();
-    detail = null;
-    if (id === null) return void (status = 'missing');
-    status = 'loading';
+    // o Voltar do navegador não passa por `nav:close`: o diálogo do vídeo antigo não sobrevive à troca
+    roomTarget = null;
+    resumeOnCancel = false;
+    // vendo um vídeo: o próximo entra no mesmo Player (a tela cheia sobrevive), e o quadro continua o do antigo até a resposta chegar
+    const keep = id !== null && status === 'ready' && detail !== null;
+    switching = keep;
+    if (!keep) {
+      resetEnd();
+      detail = null;
+      if (id === null) return void (status = 'missing');
+      status = 'loading';
+    }
     try {
-      const d = await loadPlayable(id);
+      const d = await loadPlayable(id!);
       if (mine !== seq) return;
+      resetEnd();
+      switching = false;
       detail = d;
       status = 'ready';
+      // em paralelo com o vídeo; nunca rejeita (o que falha vira vazio)
+      void loadUpNext(d.playable.id, d.title).then((v) => mine === seq && (upNext = v));
     } catch (e) {
       if (mine !== seq) return;
+      resetEnd();
+      switching = false;
+      detail = null;
       if (e instanceof ApiClientError && e.code === 'NOT_FOUND') status = 'missing';
       else {
         errorText = e instanceof ApiClientError ? e.message : 'Algo deu errado';
@@ -78,12 +142,46 @@
     }
   }
 
-  // uma vez por montagem do Player: o {#key} remonta ao trocar de vídeo e isto roda de novo
+  // uma vez por montagem do Player; os vídeos seguintes entram pelo mesmo Player, e o $effect abaixo os liga
   function onready(a: PlayerAdapter) {
     if (!detail || !source) return;
-    const { title, playable } = detail;
-    stop?.(); // nunca duas ligações para o mesmo adaptador
+    firstId = detail.playable.id;
+    player = a;
+  }
+  // sem versão pronta o Player some, e o adaptador dele com ele
+  $effect(() => {
+    if (!source) player = undefined;
+  });
+  // por vídeo: retomada, play, rastreio e o ouvinte de `ended`. O primeiro já está pronto; os seguintes esperam o `canplay`, que é quando o src novo aceita seek e play.
+  $effect(() => {
+    const a = player;
+    const d = detail;
+    const src = source;
+    if (!a || !d || !src) return;
+    return untrack(() => {
+      const now = firstId === d.playable.id;
+      firstId = null;
+      if (now) return begin(a, d, src);
+      const off = a.on('canplay', () => {
+        off();
+        begin(a, d, src);
+        // o foco ficou onde a navegação o deixou (corpo ou #conteudo), fora do player, que pode estar em tela cheia: o teclado e o controle remoto voltam a ele
+        const at = document.activeElement;
+        if (!at || at === document.body || at.id === 'conteudo') focusPlayerNow();
+      });
+      return () => {
+        off();
+        release();
+      };
+    });
+  });
+
+  // liga um vídeo ao adaptador e devolve a função que o solta (a mesma é guardada em `stop`)
+  function begin(a: PlayerAdapter, d: NonNullable<typeof detail>, src: NonNullable<typeof source>) {
+    const { title, playable } = d;
+    release(); // nunca duas ligações para o mesmo adaptador
     adapter = a;
+    ready = true;
     const startAt = resumeFrom(readProgress(title.id), playable.id);
     if (startAt > 0) {
       a.seek(startAt);
@@ -93,7 +191,77 @@
     }
     // autoplay bloqueado: o player fica parado no play
     Promise.resolve(a.play()).catch(() => {});
-    stop = trackProgress(a, { titleId: title.id, playableId: playable.id, duration: source.duration });
+    const stopTrack = trackProgress(a, { titleId: title.id, playableId: playable.id, duration: src.duration });
+    const offEnded = a.on('ended', () => onended(a));
+    stop = () => {
+      offEnded();
+      stopTrack();
+    };
+    return release;
+  }
+  function release() {
+    stop?.();
+    stop = null;
+  }
+
+  function onended(a: PlayerAdapter) {
+    if (!detail || !source) return;
+    // sem duração conhecida, a posição de agora marca o fim; sem isso o vídeo ficaria preso em "Continuar"
+    const duration = source.duration && source.duration > 0 ? source.duration : null;
+    saveProgress(detail.title.id, { playableId: detail.playable.id, position: duration ?? a.getTime(), duration, finished: true });
+    if (endOpen) return; // um segundo `ended` com a tela aberta não reinicia a contagem
+    // a contagem arma junto com a tela, para ela abrir já com "Começa em 10 s" (o foco inicial vai ao botão que fica); sem próximo pronto, sem contagem
+    clock = Date.now();
+    if (nextId !== null) deadline = clock + COUNTDOWN_MS;
+    // quem só assistiu (foco no corpo ou na área da página, onde a navegação o deixa) conta como "assistindo": a tela do fim leva o foco à ação principal
+    const at = document.activeElement;
+    if (!at || at === document.body || at.id === 'conteudo') focusPlayerNow();
+    endOpen = true;
+  }
+
+  const focusPlayerNow = () => document.querySelector<HTMLElement>('[aria-label="Player de vídeo"]')?.focus({ preventScroll: true });
+  // o foco que estava na tela do fim vai para o player, salvo se a pessoa já está noutro lugar
+  async function focusPlayer() {
+    await tick();
+    const at = document.activeElement;
+    if (!at || at === document.body) focusPlayerNow();
+  }
+  function closeEnd() {
+    endOpen = false;
+    deadline = null;
+    void focusPlayer();
+  }
+  function replay() {
+    closeEnd();
+    adapter?.seek(0);
+    Promise.resolve(adapter?.play()).catch(() => {});
+  }
+  const cancelCount = () => (deadline = null);
+  const watch = (playableId: number) => void goto(`/assistir/${playableId}`);
+  // filme (um vídeo) abre o player; série, erro ou sem vídeo pronto abre a página do título
+  async function openTitle(t: TitleListItem) {
+    going = true; // a navegação só começa depois do getTitle; até lá a contagem não pode levar ao "próximo"
+    let to = `/titulo/${t.id}`;
+    if (t.kind !== 'series') {
+      const choice = await apiCall('getTitle', { params: { id: t.id } }).then(playableChoice, () => null);
+      if (choice && 'playableId' in choice) to = `/assistir/${choice.playableId}`;
+    }
+    void goto(to);
+  }
+
+  // pausa para a posição ficar estável enquanto a pessoa preenche; o progresso já gravado (na pausa) vale
+  function openRoom(opener: HTMLElement) {
+    if (!adapter || !detail) return;
+    const { title, episode, playable } = detail;
+    roomStart = adapter.isEnded() ? 0 : Math.floor(adapter.getTime()); // vídeo que terminou abre a sala em 0:00, não no último segundo
+    resumeOnCancel = !adapter.isPaused();
+    adapter.pause();
+    roomTarget = { playableId: playable.id, label: episode ? `${title.name}, ${episodeLabel(episode.seasonNumber, episode.number)}` : title.name, opener };
+  }
+  function cancelRoom() {
+    roomTarget = null;
+    if (resumeOnCancel) Promise.resolve(adapter?.play()).catch(() => {});
+    resumeOnCancel = false;
   }
 
   function fromStart() {
@@ -119,22 +287,43 @@
   {#if source}
     <section class="watch page-x" aria-labelledby="assistir-titulo">
       <div class="col">
-        <div class="frame">
+        <div class="frame" aria-busy={switching}>
           {#if resumedAt !== null}
             <div class="resume" role="status">
               <span>Retomando de {formatClock(resumedAt)}</span>
               <button type="button" onclick={fromStart}>Começar do início</button>
             </div>
           {/if}
-          {#key detail.playable.id}
-            <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={detail.title.name} {onready} />
-          {/key}
+          <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={detail.title.name} {onready}>
+            {#snippet layer()}
+              {#if endOpen}
+                <EndScreen
+                  data={upNext ?? noData}
+                  secondsLeft={left}
+                  pickLabel="Assistir"
+                  onpick={watch}
+                  onpicktitle={openTitle}
+                  onreplay={replay}
+                  oncancel={cancelCount}
+                  onstartnow={nextId === null ? undefined : () => watch(nextId)}
+                  onbrowse={() => void goto('/catalogo')}
+                  onclose={closeEnd}
+                />
+              {/if}
+            {/snippet}
+          </Player>
         </div>
         <header class="info">
-          <a class="back" href={`/titulo/${detail.title.id}`}><Icon name="chevron-left" size={18} />{detail.title.name}</a>
-          <h1 id="assistir-titulo">{detail.title.name}</h1>
-          {#if detail.episode}
-            <p class="episode"><strong>{episodeLabel(detail.episode.seasonNumber, detail.episode.number)}</strong>{#if episodeName}<span>{episodeName}</span>{/if}</p>
+          <div class="heading">
+            <a class="back" href={`/titulo/${detail.title.id}`}><Icon name="chevron-left" size={18} />{detail.title.name}</a>
+            <h1 id="assistir-titulo">{detail.title.name}</h1>
+            {#if detail.episode}
+              <p class="episode"><strong>{episodeLabel(detail.episode.seasonNumber, detail.episode.number)}</strong>{#if episodeName}<span>{episodeName}</span>{/if}</p>
+            {/if}
+          </div>
+          <!-- durante a tela do fim a contagem pode levar a outra página com o diálogo aberto, e a sala nasceria no último segundo -->
+          {#if ready && !endOpen}
+            <Button onclick={(e) => openRoom(e.currentTarget as HTMLElement)}>Abrir como sala</Button>
           {/if}
         </header>
       </div>
@@ -147,6 +336,8 @@
     </section>
   {/if}
 {/if}
+
+<WatchTogether target={roomTarget} startAt={roomStart} heading="Abrir como sala" onclose={cancelRoom} />
 
 <style>
   .center {
@@ -198,10 +389,20 @@
     outline-offset: -3px;
   }
   .info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin-top: 12px;
+  }
+  /* abaixo de 280 px o botão desce para a linha de baixo */
+  .heading {
     display: grid;
+    flex: 1 1 280px;
     gap: 4px;
     justify-items: start;
-    margin-top: 12px;
+    min-width: 0;
   }
   .back {
     display: inline-flex;
