@@ -17,13 +17,14 @@
     locked?: boolean;
     /** encerrar só aparece para o dono, ou para todos quando ele não está na sala */
     canClose?: boolean;
+    /** a janela de compartilhar está aberta (a página a abre quando a sala é recém-criada) */
+    sharing?: boolean;
     oncontrols?: (open: boolean) => void;
     onleave: () => void;
     onclose: () => void;
   };
-  let { roomId, password, name, subtitle, sync = null, owner = false, controlsOpen = true, locked = false, canClose = true, oncontrols, onleave, onclose }: Props = $props();
+  let { roomId, password, name, subtitle, sync = null, owner = false, controlsOpen = true, locked = false, canClose = true, sharing = $bindable(false), oncontrols, onleave, onclose }: Props = $props();
 
-  let sharing = $state(false);
 </script>
 
 <header class="room-head">

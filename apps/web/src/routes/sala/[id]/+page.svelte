@@ -9,6 +9,7 @@
   import Chat from '../../../lib/sala/Chat.svelte';
   import MembersPanel from '../../../lib/sala/MembersPanel.svelte';
   import RoomHeader from '../../../lib/sala/RoomHeader.svelte';
+  import { takeShareOnArrival } from '../../../lib/sala/arrival';
   import { forgetPassword, ownerKeyOf, passwordOf, savePassword } from '../../../lib/sala/owner';
   import { readPasswordFragment } from '../../../lib/sala/password';
   import { createRoomSync, type PlayerAdapter, type RoomSync, type SyncState } from '../../../lib/sala/sync';
@@ -47,6 +48,7 @@
   let askPassword = $state<string | null>(null);
   let typed = $state('');
   let password = $state<string>(); // a senha que vai para a janela de compartilhar
+  let sharing = $state(false);
 
   let tab = $state<'pessoas' | 'chat' | 'a-seguir'>('chat'); // a partir de 900 px 'pessoas' e 'chat' são a mesma aba
   let panelOpen = $state(false); // só vale na TV
@@ -154,6 +156,7 @@
       if (!r.hasPassword) forgetPassword(id); // sala aberta: senha guardada veio de um #senha= forjado
       password = passwordOf(id);
       if (r.hasPassword && !ownerKeyOf(id) && !passwordOf(id)) askPassword = '';
+      sharing = takeShareOnArrival(id);
       status = 'ready';
     } catch (e) {
       if (mine !== seq) return;
@@ -380,6 +383,7 @@
         owner={isOwner}
         controlsOpen={syncState?.controlsOpen ?? true}
         {locked}
+        bind:sharing
         canClose={isOwner || (!ownerHere && !room.hasPassword)}
         oncontrols={(open) => sync?.setControls(open)}
         onleave={() => goto('/')}
