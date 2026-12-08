@@ -66,6 +66,13 @@ describe('mock do torrent: entrada', () => {
     expect((await list()).items[0]).toMatchObject({ state: 'metadata', peers: 0 });
   });
 
+  it('ao revelar os arquivos, o progresso em choosing sai junto do changed (como a API)', async () => {
+    const t = await add();
+    const all = ticks(3);
+    const at = all.find((x) => x.changed.includes(t.id))!;
+    expect(at.progress).toEqual([expect.objectContaining({ torrentId: t.id, state: 'choosing' })]);
+  });
+
   it('o mesmo magnet duas vezes devolve o mesmo card', async () => {
     const a = await add();
     const b = await add();

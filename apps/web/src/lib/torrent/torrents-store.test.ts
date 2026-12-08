@@ -65,6 +65,24 @@ describe('torrents-store', () => {
     await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
   });
 
+  it('duas notificações com a leitura em voo viram UMA releitura extra no fim', async () => {
+    const gates: Array<() => void> = [];
+    const socket = { on: vi.fn(), off: vi.fn(), emit: vi.fn(), disconnect: vi.fn() };
+    const load = vi.fn(() => new Promise<{ available: boolean; items: Torrent[] }>((res) => gates.push(() => res({ available: true, items: [] }))));
+    const store = createTorrentsStore({ socket: socket as never, load });
+    const changed = socket.on.mock.calls.find((c) => c[0] === 'torrents:changed')![1] as (p: unknown) => void;
+    expect(load).toHaveBeenCalledTimes(1);
+    changed({ torrentId: 1 });
+    changed({ torrentId: 2 });
+    expect(load).toHaveBeenCalledTimes(1);
+    gates[0]!();
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    gates[1]!();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(get(store.loading)).toBe(false);
+  });
+
   it('falha de carga vira mensagem e destroy desinscreve', async () => {
     const socket = { on: vi.fn(), off: vi.fn(), emit: vi.fn(), disconnect: vi.fn() };
     const store = createTorrentsStore({ socket: socket as never, load: async () => Promise.reject(new Error('x')) });
@@ -72,6 +90,7 @@ describe('torrents-store', () => {
     store.destroy();
     expect(socket.off).toHaveBeenCalledWith('torrents:progress', expect.any(Function));
     expect(socket.off).toHaveBeenCalledWith('torrents:changed', expect.any(Function));
+    expect(socket.off).toHaveBeenCalledWith('connect', expect.any(Function));
     expect(socket.disconnect).toHaveBeenCalled();
   });
 });

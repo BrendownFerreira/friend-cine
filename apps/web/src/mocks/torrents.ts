@@ -183,6 +183,8 @@ export function tickTorrents(): { progress: Progress[]; changed: number[] } {
       age.set(t.id, n);
       if (flag() !== 'semfontes' && n >= METADATA_TICKS) {
         reveal(t);
+        // como a API: o progresso em `choosing` chega antes da recarga que traz os arquivos
+        progress.push({ torrentId: t.id, state: t.state, downloaded: t.downloaded, rate: t.rate, peers: t.peers, etaSeconds: t.etaSeconds });
         changed.push(t.id);
       }
     } else if (t.state === 'queued') {

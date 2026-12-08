@@ -13,4 +13,7 @@ export const subtitleNote = (s: IncomingSubtitle): string | null => (s.usedIn ? 
 /** Depois de apagar o item `removedAt` de uma lista que ficou com `left` itens: o índice que recebe o foco (o seguinte, senão o anterior), ou null sem nenhum. */
 export const focusAfterRemove = (left: number, removedAt: number): number | null => (left === 0 ? null : Math.min(removedAt, left - 1));
 
+/** Apagar deu 404: outra aba já apagou a legenda, então ela sai da lista local (senão cada tentativa daria 404 de novo). */
+export const withoutGone = <T extends { id: number }>(items: T[], id: number, status: number): T[] => (status === 404 ? items.filter((x) => x.id !== id) : items);
+
 export const languageLabel = (code: string): string => (code === 'und' ? 'Idioma não identificado' : languageName(code));

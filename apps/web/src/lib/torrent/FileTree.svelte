@@ -62,7 +62,7 @@
     align-items: center;
     gap: 10px;
     min-height: var(--tap);
-    padding: 0 8px;
+    padding: 4px 8px; /* o nome longo quebra em linhas */
     border-radius: var(--radius);
   }
   summary {
@@ -100,9 +100,7 @@
   }
   .name {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   .size {
     color: var(--muted);
