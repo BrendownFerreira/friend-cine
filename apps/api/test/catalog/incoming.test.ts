@@ -447,7 +447,8 @@ describe('classifyIncoming', () => {
       expect((await classify(app, b, { titleId, seasonNumber: 1, episodeNumber: 2 }, actorHeaders)).statusCode).toBe(200);
       soltar();
       await vi.waitFor(async () => expect(await db.episode.count()).toBe(3), { timeout: 5000 });
-      expect(f.calls.filter((c) => c === `/tv/${TMDB_ID}`)).toHaveLength(1);
+      // a temporada é pedida uma vez só (o /tv/ID também é lido pelo completar do título, por isso não entra na conta)
+      expect(f.calls.filter((c) => c === `/tv/${TMDB_ID}/season/1`)).toHaveLength(1);
     });
     it('TMDB fora não atrapalha o classify', async () => {
       const fetch = vi.fn(async () => { throw new Error('rede caiu'); });

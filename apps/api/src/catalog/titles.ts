@@ -16,6 +16,7 @@ import { clearLinks, linksOfTitle } from './pessoas.js';
 import { audioOfTitle, qualityByTitle } from './quality.js';
 import { ensureTags, setTitleTags } from './tags.js';
 import { refreshTitleTmdb } from './tmdb-refresh.js';
+import { syncSeasons } from './tmdb-sync.js';
 import type { TmdbClient } from '../tmdb/client.js';
 import { playableMediaUrls, toEpisode, toSeason, toTitle, TITLE_INCLUDE, type Tx, type TitleRow } from './mappers.js';
 
@@ -50,9 +51,49 @@ export async function checkTitleRefs(tx: Tx, b: { categories?: number[]; genres?
   if ((await tx.genre.count({ where: { id: { in: genres } } })) !== genres.length) throw new AppError('NOT_FOUND', 'Gênero não encontrado', 404);
 }
 
+type CollectionsInput = NonNullable<z.infer<typeof routes.createTitle.body>['collections']>;
+
+/** 404 de coleção por id e imagem inválida da coleção do TMDB, antes de criar qualquer coisa. */
+export async function checkCollectionRefs(tx: Tx, collections: CollectionsInput): Promise<void> {
+  for (const ref of collections) {
+    if ('id' in ref) {
+      if (!(await tx.collection.findUnique({ where: { id: ref.id }, select: { id: true } }))) throw new AppError('NOT_FOUND', 'Coleção não encontrada', 404);
+    } else if ('tmdbId' in ref) {
+      imageRel(ref.posterPath, 'w500');
+      imageRel(ref.backdropPath, 'w1280');
+    }
+  }
+}
+
+/**
+ * Coleções do corpo → referências por id: as do TMDB e as criadas pelo nome nascem (ou são adotadas) aqui. Fora da transação do
+ * título (ver `ensureTags`); `year` é o do título, para desempatar o nome de coleção do TMDB.
+ */
+export async function resolveCollectionRefs(db: Tx, collections: CollectionsInput, titleId: number, year: number | null | undefined): Promise<CollectionRef[]> {
+  const refs: CollectionRef[] = [];
+  for (const ref of collections) {
+    if ('id' in ref) {
+      refs.push(ref);
+      continue;
+    }
+    if (!('tmdbId' in ref)) {
+      // pelo nome: a de mesmo nome pt-BR, ou uma nova com a imagem do título
+      refs.push({ id: await findOrCreateManualCollection(db, ref.name, ref.kind ?? 'franchise', titleId) });
+      continue;
+    }
+    const { id } = await findOrCreateTmdbCollection(db, ref, year);
+    // a sugestão do TMDB respeita a recusa; só a forma { id } (escolha explícita) repõe o título e apaga a recusa
+    const refused = await db.collectionRefusal.findUnique({ where: { collectionId_titleId: { collectionId: id, titleId } }, select: { id: true } });
+    if (!refused) refs.push({ id });
+  }
+  return refs;
+}
+
 /**
  * Insere um título novo (normaliza as imagens; caminho inválido → 400 e nada gravado); devolve o id. Gênero de nome novo
- * nasce aqui se faltar: chame `checkTitleRefs` e `resolveGenres(db, b.genres)` antes, fora da transação (ver `ensureTags`).
+ * nasce aqui se faltar: chame `checkTitleRefs` e `resolveGenres(db, b.genres)` antes, fora da transação (ver `ensureTags`); o
+ * mesmo vale para `ensureTags(db, b.tags)`. shortcut: coleção nova nasce dentro da transação, então dois pedidos que criam a mesma ao
+ * mesmo tempo podem esbarrar na unicidade (o classify repete; o POST devolve erro); trocar por criação prévia se acontecer.
  */
 export async function insertTitle(tx: Tx, b: z.infer<typeof routes.createTitle.body>): Promise<number> {
   const poster = imageRel(b.posterPath ?? null, 'w500');
@@ -70,6 +111,11 @@ export async function insertTitle(tx: Tx, b: z.infer<typeof routes.createTitle.b
   });
   await setTitleGenres(tx, id, genreIds);
   await setTitleCategories(tx, id, b.categories ?? []);
+  if (b.tags?.length) await setTitleTags(tx, id, await ensureTags(tx, b.tags));
+  if (b.collections?.length) {
+    await checkCollectionRefs(tx, b.collections);
+    await setTitleCollections(tx, id, await resolveCollectionRefs(tx, b.collections, id, b.year));
+  }
   return id;
 }
 
@@ -103,9 +149,13 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
     return row;
   };
 
-  // título novo ou ligado a outro do TMDB: traz faixa, nota e o resto sem a resposta esperar (o editor já pediu os detalhes, então sai do cache)
-  const refreshInBackground = (req: { log: FastifyInstance['log'] }, titleId: number, actor: string) => {
-    if (tmdb.available) void refreshTitleTmdb(db, tmdb, titleId, actor, { fresh: false }).catch((err) => req.log.warn({ err, titleId }, 'Atualização com o TMDB falhou depois de salvar o título'));
+  // título novo ou ligado a outro do TMDB: traz faixa, nota e o resto sem a resposta esperar (o editor já pediu os detalhes, então sai do cache); série também traz temporadas e episódios
+  const refreshInBackground = (req: { log: FastifyInstance['log'] }, t: { id: number; kind: string; tmdbKind: string | null }, actor: string) => {
+    if (!tmdb.available) return;
+    const titleId = t.id;
+    void refreshTitleTmdb(db, tmdb, titleId, actor, { fresh: false }).catch((err) => req.log.warn({ err, titleId }, 'Atualização com o TMDB falhou depois de salvar o título'));
+    if (t.kind === 'series' && t.tmdbKind === 'tv')
+      void syncSeasons(db, tmdb, titleId, actor).catch((err) => req.log.warn({ err, titleId }, 'Sincronização com o TMDB falhou depois de salvar o título'));
   };
 
   typed.get(routes.listTitles.path, {
@@ -203,6 +253,7 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
     // gêneros novos nascem fora da transação (ver ensureTags), depois do 404 dos ids
     await checkTitleRefs(db, b);
     if (b.genres) await resolveGenres(db, b.genres);
+    if (b.tags) await ensureTags(db, b.tags);
     const out = await db.$transaction(async (tx) => {
       const id = await insertTitle(tx, b);
       const out = await titleOut(tx, (await getTitleRow(tx, id))!);
@@ -212,7 +263,7 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
       });
       return out;
     });
-    if (out.tmdbId !== null) refreshInBackground(req, out.id, actor);
+    if (out.tmdbId !== null) refreshInBackground(req, out, actor);
     return out;
   });
 
@@ -227,34 +278,9 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
     // 404 do título e das coleções antes de criar qualquer coisa: pedido que falha não deixa tag órfã nem cria ou adota coleção
     const row0 = b.tags || b.genres || b.collections ? await mustTitle(db, req.params.id) : undefined;
     await checkTitleRefs(db, b);
-    for (const ref of b.collections ?? []) {
-      if ('id' in ref) {
-        if (!(await db.collection.findUnique({ where: { id: ref.id }, select: { id: true } }))) throw new AppError('NOT_FOUND', 'Coleção não encontrada', 404);
-      } else if ('tmdbId' in ref) {
-        imageRel(ref.posterPath, 'w500');
-        imageRel(ref.backdropPath, 'w1280');
-      }
-    }
+    if (b.collections) await checkCollectionRefs(db, b.collections);
     // coleções do TMDB e as criadas pelo nome nascem (ou são adotadas) fora da transação, pelo mesmo motivo das tags
-    let collectionRefs: CollectionRef[] | undefined;
-    if (b.collections) {
-      collectionRefs = [];
-      for (const ref of b.collections) {
-        if ('id' in ref) {
-          collectionRefs.push(ref);
-          continue;
-        }
-        if (!('tmdbId' in ref)) {
-          // pelo nome: a de mesmo nome pt-BR, ou uma nova com a imagem do título
-          collectionRefs.push({ id: await findOrCreateManualCollection(db, ref.name, ref.kind ?? 'franchise', row0!.id) });
-          continue;
-        }
-        const { id } = await findOrCreateTmdbCollection(db, ref, b.year === undefined ? row0!.year : b.year);
-        // a sugestão do TMDB respeita a recusa; só a forma { id } (escolha explícita) repõe o título e apaga a recusa
-        const refused = await db.collectionRefusal.findUnique({ where: { collectionId_titleId: { collectionId: id, titleId: row0!.id } }, select: { id: true } });
-        if (!refused) collectionRefs.push({ id });
-      }
-    }
+    const collectionRefs = b.collections ? await resolveCollectionRefs(db, b.collections, row0!.id, b.year === undefined ? row0!.year : b.year) : undefined;
     let linked = false;
     const write = async () => {
       // tags e gêneros novos nascem fora da transação (ver ensureTags)
@@ -298,7 +324,7 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
     for (let attempt = 1; ; attempt++) {
       try {
         const out = await write();
-        if (linked) refreshInBackground(req, out.id, actor);
+        if (linked) refreshInBackground(req, out, actor);
         return out;
       } catch (err) {
         if (!(isUniqueViolation(err) || isForeignKeyViolation(err) || isWriteConflict(err))) throw err;

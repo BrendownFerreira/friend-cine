@@ -1,4 +1,4 @@
-import { routes } from '@friend-cine/shared';
+import { GENRE_MAX, routes } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { recordActivity } from '../activity.js';
@@ -6,19 +6,66 @@ import { requireActor } from '../actor.js';
 import type { Db } from '../db/index.js';
 import { AppError } from '../errors.js';
 import type { TmdbClient } from '../tmdb/client.js';
+import { setTitleCollections } from './collections.js';
 import { orConflict, retryOnConflict } from './conflict.js';
 import { TITLE_INCLUDE } from './mappers.js';
 import { ensureLinked, linksMatch, planLinks, replaceLinks } from './pessoas.js';
-import { imageRel, titleOut } from './titles.js';
+import { ensureTags, setTitleTags } from './tags.js';
+import { fold, imageRel, resolveCollectionRefs, titleOut } from './titles.js';
 
-// o logo guarda o caminho relativo como o pôster; fora do padrão vira "sem logo" em vez de derrubar o refresh
-const logoRel = (path: string | null): string | null => {
+// o caminho do TMDB vira relativo como o pôster; fora do padrão vira "sem imagem" em vez de derrubar o refresh
+const relOrNull = (path: string | null, size: 'w500' | 'w1280'): string | null => {
   try {
-    return imageRel(path, 'w500');
+    return imageRel(path, size);
   } catch {
     return null;
   }
 };
+const logoRel = (path: string | null) => relOrNull(path, 'w500');
+
+/**
+ * Preenche o que está vazio no título com o que o editor traria do TMDB: sinopse, nome original, fundo, duração, tags (as
+ * palavras-chave) e a coleção do filme. Nunca sobrescreve o que já tem valor (vale o que a pessoa escreveu), e uma coleção
+ * que o título recusou não volta. Título sem vínculo com o TMDB não é tocado; sem nada vazio, nem consulta o TMDB.
+ */
+export async function completeTitleFromTmdb(db: Db, tmdb: TmdbClient, titleId: number, actor: string): Promise<void> {
+  type Row = NonNullable<Awaited<ReturnType<typeof read>>>;
+  const read = () => db.title.findUnique({ where: { id: titleId }, include: TITLE_INCLUDE });
+  const empties = (r: Row) => ({
+    overview: !r.overview, originalName: !r.originalName, backdrop: !r.backdropPath, runtime: r.runtime === null,
+    tags: r.tags.length === 0, collection: r.collectionItems.length === 0,
+  });
+  const row = await read();
+  if (!row || row.tmdbId === null || (row.tmdbKind !== 'movie' && row.tmdbKind !== 'tv')) return;
+  if (!Object.values(empties(row)).some(Boolean)) return;
+  const det = await tmdb.details(row.tmdbKind, row.tmdbId, { fresh: false });
+  // tags e coleção nascem fora da transação (ver `ensureTags`)
+  const tagIds = empties(row).tags && det.keywords.length
+    ? await ensureTags(db, det.keywords.filter((k) => k.name.length <= GENRE_MAX).map((k) => ({ tmdbKeywordId: k.tmdbId, name: k.name })))
+    : [];
+  const collectionRefs = empties(row).collection && det.collection ? await resolveCollectionRefs(db, [det.collection], titleId, row.year) : [];
+  await orConflict('Outro pedido mexeu no mesmo item; tente de novo', () => retryOnConflict(() => db.$transaction(async (tx) => {
+    // a pessoa pode ter editado durante a leitura do TMDB: relê e só preenche o que continua vazio
+    const current = await tx.title.findUnique({ where: { id: titleId }, include: TITLE_INCLUDE });
+    if (!current || current.tmdbId !== row.tmdbId || current.tmdbKind !== row.tmdbKind) return;
+    const e = empties(current);
+    const data = {
+      ...(e.overview && det.overview ? { overview: det.overview } : {}),
+      ...(e.originalName && det.originalName ? { originalName: det.originalName, originalNameFold: fold(det.originalName) } : {}),
+      ...(e.backdrop && relOrNull(det.backdropPath, 'w1280') ? { backdropPath: relOrNull(det.backdropPath, 'w1280') } : {}),
+      ...(e.runtime && det.runtime !== null ? { runtime: det.runtime } : {}),
+    };
+    const setTags = e.tags && tagIds.length > 0;
+    const setCollections = e.collection && collectionRefs.length > 0;
+    if (!Object.keys(data).length && !setTags && !setCollections) return;
+    const before = await titleOut(tx, current);
+    await tx.title.update({ where: { id: titleId }, data: { ...data, updatedAt: new Date() } });
+    if (setTags) await setTitleTags(tx, titleId, tagIds);
+    if (setCollections) await setTitleCollections(tx, titleId, collectionRefs);
+    const after = await titleOut(tx, await tx.title.findUniqueOrThrow({ where: { id: titleId }, include: TITLE_INCLUDE }));
+    await recordActivity(tx, { actor, entity: 'title', entityId: titleId, action: 'update', before, after, summary: `Título "${after.name}" completado pelo TMDB` });
+  })));
+}
 
 /**
  * Relê o título no TMDB e grava só o que é de lá: faixa automática, nota, frase, situação, estreia, países e idioma original, mais

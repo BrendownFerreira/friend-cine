@@ -17,7 +17,8 @@ import { originalDestination } from './originals.js';
 import { resolveInside } from './paths.js';
 import { VIDEO_EXT } from './scanner.js';
 import { resolveGenres } from './genres.js';
-import { refreshTitleTmdb } from './tmdb-refresh.js';
+import { ensureTags } from './tags.js';
+import { completeTitleFromTmdb, refreshTitleTmdb } from './tmdb-refresh.js';
 import { safeTorrentPath } from '../torrent/files.js';
 import { settleLeftovers } from '../torrent/leftovers.js';
 import { readTorrentSubtitle } from '../torrent/subtitle-input.js';
@@ -318,6 +319,7 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     // gêneros novos do título novo nascem fora da transação (ver ensureTags), depois do 404 dos ids
     if (b.newTitle) await checkTitleRefs(db, b.newTitle);
     if (b.newTitle?.genres) await resolveGenres(db, b.newTitle.genres);
+    if (b.newTitle?.tags) await ensureTags(db, b.newTitle.tags);
     const { playable, sourceId, usedIn } = await orConflict('Outro pedido mexeu no mesmo item; tente de novo', () => retryOnConflict(classificar));
     try {
       await ctx.hooks.onSourceCreated?.({ id: sourceId, playableId: playable.id, role: 'original', slot: null });
@@ -340,11 +342,17 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     await settle(fromTorrent);
     // série do TMDB: traz as temporadas e episódios que faltam, sem a resposta esperar (o classify já valeu; falha só vira aviso)
     const { titleId } = playable;
-    // título novo vindo do TMDB: faixa, nota e o resto (o editor já pediu os detalhes, então sai do cache)
-    if (b.newTitle?.tmdbId != null && ctx.tmdb.available)
-      void refreshTitleTmdb(db, ctx.tmdb, titleId, actor, { fresh: false }).catch((err) => req.log.warn({ err, titleId }, 'Atualização com o TMDB falhou depois do classify'));
     try {
-      const title = ctx.tmdb.available ? await db.title.findUnique({ where: { id: titleId }, select: { kind: true, tmdbId: true, tmdbKind: true } }) : null;
+      const title = ctx.tmdb.available ? await db.title.findUnique({ where: { id: titleId }, select: { kind: true, tmdbId: true, tmdbKind: true, _count: { select: { credits: true } } } }) : null;
+      // título com TMDB (novo ou já no acervo): completa o que está vazio e, se é novo ou ainda sem elenco, traz faixa, nota, elenco e o resto
+      // (o editor já pediu os detalhes, então sai do cache); um passo que falha só vira aviso e não impede o outro
+      if (title?.tmdbId != null) {
+        const refresh = b.newTitle?.tmdbId != null || title._count.credits === 0;
+        void completeTitleFromTmdb(db, ctx.tmdb, titleId, actor)
+          .catch((err) => req.log.warn({ err, titleId }, 'Completar o título com o TMDB falhou depois do classify'))
+          .then(() => refresh ? refreshTitleTmdb(db, ctx.tmdb, titleId, actor, { fresh: false }) : undefined)
+          .catch((err) => req.log.warn({ err, titleId }, 'Atualização com o TMDB falhou depois do classify'));
+      }
       if (title?.kind === 'series' && title.tmdbKind === 'tv' && title.tmdbId !== null)
         void syncSeasons(db, ctx.tmdb, titleId, actor).catch((err) => req.log.warn({ err, titleId }, 'Sincronização com o TMDB falhou depois do classify'));
     } catch (err) {
