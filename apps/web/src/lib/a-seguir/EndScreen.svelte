@@ -140,7 +140,7 @@
   .end {
     position: absolute;
     inset: 0;
-    z-index: 5;
+    z-index: var(--z-raised);
     overflow-y: auto;
     overscroll-behavior: contain;
     background: color-mix(in srgb, var(--bg) 98%, transparent);
@@ -181,7 +181,7 @@
     align-items: center;
     gap: 8px 12px;
     padding: 8px 12px;
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     background: var(--raised);
   }
   .next {

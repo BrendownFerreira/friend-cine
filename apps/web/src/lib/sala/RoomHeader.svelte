@@ -42,9 +42,12 @@
     {:else if locked}
       <span class="lock">Só o dono controla o vídeo</span>
     {/if}
-    <Button onclick={() => (sharing = true)}>Compartilhar</Button>
-    <Button variant="ghost" onclick={onleave}>Sair</Button>
-    {#if canClose}<Button variant="ghost" onclick={onclose}>Encerrar sala</Button>{/if}
+    <!-- compartilhar e sair juntos; encerrar (vale para todos e pede confirmação) fica à parte, na cor de perigo -->
+    <div class="buttons">
+      <Button onclick={() => (sharing = true)}>Compartilhar</Button>
+      <Button variant="ghost" onclick={onleave}>Sair</Button>
+      {#if canClose}<Button variant="ghost" class="end" onclick={onclose}>Encerrar sala</Button>{/if}
+    </div>
   </div>
   <ShareDialog open={sharing} {roomId} {name} {password} onclose={() => (sharing = false)} />
 </header>
@@ -98,6 +101,31 @@
   .sync {
     margin-right: 8px;
   }
+  .buttons {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .buttons :global(.end) {
+    color: var(--bad);
+  }
+  .buttons :global(.end:hover) {
+    background: color-mix(in srgb, var(--bad) 14%, transparent);
+    color: var(--bad);
+  }
+  /* celular: o nome em cima, o estado numa linha e os botões numa só fileira, com encerrar na ponta */
+  @media (max-width: 899px) {
+    .actions,
+    .buttons {
+      flex: 1 1 100%;
+    }
+    .buttons :global(.btn) {
+      padding-inline: 14px;
+    }
+    .buttons :global(.end) {
+      margin-left: auto;
+    }
+  }
   .switch {
     display: inline-flex;
     align-items: center;
@@ -108,7 +136,7 @@
     border-radius: var(--radius);
     background: none;
     color: var(--text);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
     font-weight: 600;
     cursor: pointer;
   }
@@ -120,7 +148,7 @@
     flex: none;
     width: 38px;
     height: 22px;
-    border-radius: 11px;
+    border-radius: var(--radius-pill);
     background: var(--line);
     transition: background-color 0.2s var(--ease);
   }
@@ -148,7 +176,7 @@
     min-height: 32px;
     padding: 0 12px;
     border: 1px solid var(--line);
-    border-radius: 16px;
+    border-radius: var(--radius-pill);
     color: var(--muted);
     font-size: var(--text-sm);
   }

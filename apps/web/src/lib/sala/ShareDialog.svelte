@@ -71,10 +71,10 @@
     width: min(480px, calc(100vw - 32px));
     padding: 28px;
     border: 1px solid var(--line);
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
     color: var(--text);
-    box-shadow: 0 24px 64px rgb(0 0 0 / 0.55);
+    box-shadow: var(--shadow-modal);
   }
   dialog::backdrop {
     background: rgb(5 8 14 / 0.72);

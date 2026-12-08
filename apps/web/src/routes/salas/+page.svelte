@@ -60,11 +60,12 @@
               {#if r.posterUrl && !broken.includes(r.id)}<img src={r.posterUrl} alt="" loading="lazy" draggable="false" onerror={() => (broken = [...broken, r.id])} />{:else}<Icon name="play" size={24} />{/if}
             </span>
             <span class="info">
-              <span class="name">{#if r.hasPassword}<Icon name="lock" size={16} />{/if}{r.name}{#if r.hasPassword}<span class="visually-hidden">, com senha</span>{/if}</span>
+              <span class="name">{#if r.hasPassword}<Icon name="lock" size={16} />{/if}{r.name}</span>
               <span class="what" title={what}>{what}</span>
-              <span class="who"><span class="live" aria-hidden="true"></span>{people(r.memberCount)}</span>
+              <span class="who"><span class="live" aria-hidden="true"></span>{people(r.memberCount)}{#if r.hasPassword}<span class="pass">Com senha</span>{/if}</span>
             </span>
-            <span class="enter">Entrar</span>
+            <!-- o cartão inteiro é o link; o "Entrar" só sinaliza a ação e acende com o cartão -->
+            <span class="enter" aria-hidden="true"><span class="enter-text">Entrar</span><Icon name="chevron-right" size={20} /></span>
           </a>
         </li>
       {/each}
@@ -113,7 +114,7 @@
     gap: 16px;
     padding: 12px;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     background: var(--surface);
     text-decoration: none;
     transition:
@@ -132,7 +133,7 @@
     place-items: center;
     aspect-ratio: 2 / 3;
     overflow: hidden;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     background: var(--raised);
     color: var(--muted);
   }
@@ -180,23 +181,48 @@
     gap: 6px;
     margin-top: 6px;
   }
+  .pass {
+    margin-left: 6px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    font-size: var(--text-sm);
+  }
+  /* sinal discreto; o âmbar fica para o cartão que está sob o dedo ou o foco */
   .enter {
     display: inline-flex;
     align-items: center;
-    min-height: var(--tap);
-    padding: 0 20px;
-    border-radius: var(--radius);
+    gap: 2px;
+    min-height: 36px;
+    padding: 0 8px 0 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    color: var(--text);
+    font-weight: 700;
+    transition:
+      background-color 0.15s var(--ease),
+      border-color 0.15s var(--ease),
+      color 0.15s var(--ease);
+  }
+  .room:hover .enter,
+  .room:focus-visible .enter {
+    border-color: var(--accent);
     background: var(--accent);
     color: var(--on-accent);
-    font-weight: 700;
   }
   @media (max-width: 479px) {
     .room {
-      grid-template-columns: 72px minmax(0, 1fr);
+      grid-template-columns: 72px minmax(0, 1fr) auto;
+      gap: 12px;
     }
+    /* no celular basta a seta: o cartão todo é o alvo */
     .enter {
-      grid-column: 1 / -1;
-      justify-content: center;
+      padding: 0 6px;
+      border-color: transparent;
+      color: var(--muted);
+    }
+    .enter-text {
+      display: none;
     }
   }
 </style>

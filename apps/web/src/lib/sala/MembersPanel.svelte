@@ -55,7 +55,7 @@
   }
   .tag {
     padding: 2px 8px;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--raised);
     color: var(--muted);
     font-size: var(--text-sm);
