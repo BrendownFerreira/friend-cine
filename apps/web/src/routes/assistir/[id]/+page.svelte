@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { beforeNavigate } from '$app/navigation';
   import { untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../lib/api';
   import { readProgress, resumeFrom } from '../../../lib/assistir/progress';
@@ -37,7 +38,9 @@
     void attempt;
     untrack(() => load(id));
   });
-  // ao sair da página, o progresso fica gravado e a faixa não deixa timer vivo
+  // ao sair por navegação o Player ainda está montado, e a última posição se lê dele; na limpeza do efeito o hls.js
+  // já zerou o vídeo e a gravação seria descartada. A limpeza fica como rede de segurança (fechar a aba é com o pagehide)
+  beforeNavigate(() => resetPlayback());
   $effect(() => resetPlayback);
 
   function resetPlayback() {
