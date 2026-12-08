@@ -153,6 +153,7 @@
     syncState = null;
     suggestions = [];
     playerAdapter = undefined;
+    waitingNickname = false;
     syncError = null;
     askPassword = null;
     typed = '';
@@ -208,10 +209,20 @@
     });
   });
 
+  // quem chega pelo convite ainda não tem apelido: o player fica pronto atrás da janela do apelido, e o servidor recusaria
+  // o join sem ele ("Pedido inválido"); a entrada espera o apelido e acontece sozinha quando ele chega
+  let waitingNickname = $state(false);
+  $effect(() => {
+    if (!waitingNickname || !$nickname) return;
+    waitingNickname = false;
+    untrack(() => playerAdapter && onready(playerAdapter));
+  });
+
   function onready(adapter: PlayerAdapter) {
     if (!room) return;
     sync?.destroy();
     playerAdapter = adapter;
+    if (!$nickname) return void (waitingNickname = true);
     password = room.hasPassword ? passwordOf(room.id) : undefined;
     sync = createRoomSync({ socket: connectSocket('/rooms'), roomId: room.id, nickname: $nickname, player: adapter, ownerKey: ownerKeyOf(room.id), password });
   }
