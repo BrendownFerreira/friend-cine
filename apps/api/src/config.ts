@@ -15,7 +15,11 @@ const ConfigSchema = z.object({
   PORT: z.coerce.number().int().min(0).max(65535).default(4000),
   DATA_DIR: z.string().min(1).default('./data'),
   /** espaço livre que o servidor guarda: envio que não cabe com ele é recusado e a conversão pausa abaixo dele */
-  DISK_RESERVE_GB: z.coerce.number().min(0).default(10),
+  DISK_RESERVE_GB: z.preprocess(
+    // " " seria coagido a 0 e desligaria a reserva em silêncio: só espaço vale como ausente (padrão 10); "0" explícito desliga
+    (v) => (typeof v === 'string' ? v.trim() || undefined : v),
+    z.coerce.number().min(0).default(10),
+  ),
   TMDB_API_KEY: z.string().min(1).optional(),
   TMDB_API_TOKEN: z.string().min(1).optional(),
   /** Transmission (RPC) do torrent; sem a URL a API sobe sem torrent. Usuário e senha nunca vão para log, URL nem resposta */

@@ -1,5 +1,5 @@
 import { GB } from '@friend-cine/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createDiskGate } from '../src/disk/gate.js';
 import { AppError } from '../src/errors.js';
 
@@ -60,5 +60,23 @@ describe('config nos testes', () => {
     const { loadConfig } = await import('../src/config.js');
     expect(loadConfig({}).DISK_RESERVE_GB).toBe(0);
     expect(loadConfig({ DISK_RESERVE_GB: '5' }).DISK_RESERVE_GB).toBe(5);
+  });
+});
+
+describe('DISK_RESERVE_GB do config de verdade (sem o zero do setup-disco.ts)', () => {
+  const real = async () => (await vi.importActual<typeof import('../src/config.js')>('../src/config.js')).loadConfig;
+
+  it('sem a variável vale o padrão de 10 GB', async () => {
+    expect((await real())({}).DISK_RESERVE_GB).toBe(10);
+  });
+
+  it('vazio ou só espaços não desliga a reserva: vale o padrão', async () => {
+    for (const v of ['', ' ', '   ', '\t']) expect((await real())({ DISK_RESERVE_GB: v }).DISK_RESERVE_GB, JSON.stringify(v)).toBe(10);
+  });
+
+  it('valor explícito vale, inclusive 0 (desligar é legítimo) e com espaços em volta', async () => {
+    expect((await real())({ DISK_RESERVE_GB: '5' }).DISK_RESERVE_GB).toBe(5);
+    expect((await real())({ DISK_RESERVE_GB: ' 5 ' }).DISK_RESERVE_GB).toBe(5);
+    expect((await real())({ DISK_RESERVE_GB: '0' }).DISK_RESERVE_GB).toBe(0);
   });
 });
