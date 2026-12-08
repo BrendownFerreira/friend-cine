@@ -586,6 +586,49 @@ describe('leitura do motor tirada antes de a entrega terminar', () => {
   });
 });
 
+describe('janela entre o INSERT e a resposta do create (MariaDB)', () => {
+  it('addMagnet: o tick que vê a linha antes de o create resolver não a dá como perdida', async () => {
+    const s = await setup();
+    let release!: () => void;
+    let inserted!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const insertedP = new Promise<void>((r) => (inserted = r));
+    const real = s.db.torrent;
+    // o create grava a linha e só resolve quando o teste solta, como uma resposta lenta do banco
+    const torrent = new Proxy(real, {
+      get(t, q) {
+        if (q === 'create')
+          return async (arg: Parameters<typeof t.create>[0]) => {
+            const row = await t.create(arg);
+            inserted();
+            await gate;
+            return row;
+          };
+        const v = Reflect.get(t, q, t);
+        return typeof v === 'function' ? v.bind(t) : v;
+      },
+    });
+    const db = new Proxy(s.db, {
+      get(t, q) {
+        if (q === 'torrent') return torrent;
+        const v = Reflect.get(t, q, t);
+        return typeof v === 'function' ? v.bind(t) : v;
+      },
+    });
+    const svc = createTorrentService({ db, dataDir: s.dataDir, engine: s.engine, disk: s.app.disk, log: s.app.log, emit: () => {} });
+    const adding = svc.addMagnet(magnetOf(), ME);
+    await insertedP;
+    expect(await s.db.torrent.count()).toBe(1); // a linha já está no banco, o motor ainda não foi chamado
+    expect(s.calls('fetchMetadata')).toEqual([]);
+    await svc.tick();
+    release();
+    const m = await adding;
+    expect(m.state).toBe('metadata');
+    expect(await s.db.torrent.findUnique({ where: { id: m.id } })).toMatchObject({ state: 'metadata', error: null });
+    expect((await s.engine.status([HASH])).map((x) => x.state)).toEqual(['metadata']);
+  });
+});
+
 describe('conserto da rodada 1', () => {
   it('tick: metadata com erro do motor → failed', async () => {
     const s = await setup();

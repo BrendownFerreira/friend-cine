@@ -56,8 +56,10 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
   const { db, dataDir, engine, disk, emit, log } = opts;
   const deliver = opts.deliver ?? (async () => {});
   const live = new Map<number, Live>();
-  // ids entre a gravação do estado e o fim da chamada ao motor: o motor ainda não tem o hash e o `poll` não pode tomá-lo por perdido
-  const inFlight = new Set<number>();
+  // info hashes entre a gravação do estado e o fim da chamada ao motor: o motor ainda não tem o hash e o `poll` não pode tomá-lo por
+  // perdido. A chave é o hash (não o id) porque no addMagnet ela entra ANTES do `create`: no MariaDB uma leitura em outra conexão
+  // já vê a linha antes de o `create` resolver
+  const inFlight = new Set<string>();
 
   const dirOf = (id: number) => resolveInside(dataDir, `torrents/${id}`);
   const fileOf = (id: number) => resolveInside(dataDir, `torrents/${id}.torrent`);
@@ -138,18 +140,26 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
       if (dup) return dup;
       const now = new Date();
       const name = dn ?? infoHash;
-      const { id } = await db.torrent.create({
-        data: { infoHash, name, origin: 'magnet', state: 'metadata', addedBy: actor, createdAt: now, updatedAt: now },
-      });
-      inFlight.add(id);
+      const held = [infoHash];
+      inFlight.add(infoHash);
+      let id: number;
       try {
-        const hash = (await viaEngine(() => engine.fetchMetadata(sanitizeMagnet(uri), dirOf(id)))).toLowerCase();
-        if (hash !== infoHash) await db.torrent.update({ where: { id }, data: { infoHash: hash } });
-      } catch (err) {
-        await db.torrent.delete({ where: { id } });
-        throw err;
+        ({ id } = await db.torrent.create({
+          data: { infoHash, name, origin: 'magnet', state: 'metadata', addedBy: actor, createdAt: now, updatedAt: now },
+        }));
+        try {
+          const hash = (await viaEngine(() => engine.fetchMetadata(sanitizeMagnet(uri), dirOf(id)))).toLowerCase();
+          if (hash !== infoHash) {
+            inFlight.add(hash); // a linha passa a ter o hash do motor: ele também fica protegido até o fim
+            held.push(hash);
+            await db.torrent.update({ where: { id }, data: { infoHash: hash } });
+          }
+        } catch (err) {
+          await db.torrent.delete({ where: { id } });
+          throw err;
+        }
       } finally {
-        inFlight.delete(id);
+        for (const h of held) inFlight.delete(h);
       }
       await logged(id, name, infoHash, 'magnet', actor);
       changed(id);
@@ -218,7 +228,8 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
       }
     }
 
-    inFlight.add(id);
+    const held = [row.infoHash];
+    inFlight.add(row.infoHash);
     try {
       await db.$transaction(async (tx) => {
         const r = await tx.torrent.updateMany({
@@ -237,14 +248,18 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
         if (metainfo) {
           const mi = metainfo;
           const hash = (await viaEngine(() => engine.addAndStart(mi, dirOf(id), choice))).toLowerCase();
-          if (hash !== row.infoHash) await db.torrent.update({ where: { id }, data: { infoHash: hash } });
+          if (hash !== row.infoHash) {
+            inFlight.add(hash);
+            held.push(hash);
+            await db.torrent.update({ where: { id }, data: { infoHash: hash } });
+          }
         } else await viaEngine(() => engine.startWanted(row.infoHash, choice));
       } catch (err) {
         await fail(id, err instanceof AppError ? err.message : 'Falha ao falar com o Transmission', 'queued');
         throw err;
       }
     } finally {
-      inFlight.delete(id);
+      for (const h of held) inFlight.delete(h);
     }
     changed(id);
     return get(id);
@@ -306,7 +321,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
     }
     const byHash = new Map(statuses.map((s) => [s.hash.toLowerCase(), s]));
     for (const row of rows) {
-      if (flying.has(row.id) || inFlight.has(row.id)) continue; // o motor ainda não tem (ou acabou de receber) este hash
+      if (flying.has(row.infoHash) || inFlight.has(row.infoHash)) continue; // o motor ainda não tem (ou acabou de receber) este hash
       const st = byHash.get(row.infoHash);
       const was = row.state;
       if (!st) {
