@@ -189,11 +189,6 @@ function removePlayable(id: number, deleteOriginals: boolean, name: string) {
   }
 }
 
-// legendas soltas: o contrato já existe, a simulação das telas é da tarefa das legendas
-const naoSimulado = (): never => {
-  throw new Fail('INTERNAL', 'Legenda solta ainda não simulada', 500);
-};
-
 const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite' }),
   getDisk: () => mockDisk(),
@@ -202,9 +197,17 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   addTorrentFile: (c) => addFile(c.body.filename, c.body.content, c.actor),
   startTorrent: (c) => startTorrent(c.params.id, c.body.fileIds),
   controlTorrent: (c) => controlTorrent(c.params.id, c.params.action),
-  getLooseSubtitles: () => ({ items: [] }),
-  deleteLooseSubtitle: naoSimulado,
-  attachLooseSubtitle: naoSimulado,
+  getLooseSubtitles: () => ({ items: structuredClone(fixtures.looseSubtitles) }),
+  deleteLooseSubtitle: (c) => {
+    must(fixtures.looseSubtitles.find((l) => l.id === c.params.id), 'Legenda solta não encontrada');
+    fixtures.looseSubtitles = fixtures.looseSubtitles.filter((l) => l.id !== c.params.id);
+    return ok;
+  },
+  // a solta continua na lista: ela serve a vários vídeos
+  attachLooseSubtitle: (c) => {
+    const loose = must(fixtures.looseSubtitles.find((l) => l.id === c.body.looseId), 'Legenda solta não encontrada');
+    return impl.addSubtitle({ ...c, body: { filename: loose.name, language: c.body.language, label: c.body.label } });
+  },
   // números que variam um pouco a cada leitura, para a tela mostrar a atualização
   metrics: () => {
     const wobble = (base: number, spread: number) => base + (Math.random() - 0.5) * spread;
@@ -505,6 +508,9 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     }
     const detail = buildPlayable({ id: nextId(fixtures.playables.map((p) => ({ id: p.playable.id }))), titleId: title.id, episodeId, state: 'queued' });
     fixtures.playables.push(detail);
+    // as legendas marcadas do torrent viram uma faixa cada (o simulado não grava mais que isso)
+    const chosen = f.torrent?.subtitles.filter((s) => (c.body.subtitleFileIds ?? []).includes(s.fileId)) ?? [];
+    for (const s of chosen) impl.addSubtitle({ ...c, params: { id: detail.sources[0]!.id }, body: { filename: s.name, language: s.language, label: null } });
     const ep = fixtures.episodes.find((e) => e.id === episodeId);
     if (ep) Object.assign(ep, { playableId: detail.playable.id, state: 'queued' });
     fixtures.incoming = fixtures.incoming.filter((i) => i.id !== f.id);

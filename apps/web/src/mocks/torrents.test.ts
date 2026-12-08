@@ -146,6 +146,12 @@ describe('mock do torrent: baixar', () => {
     expect((await list()).items[0]).toMatchObject({ state: 'done', videosInIncoming: 1 });
     expect(fixtures.incoming).toHaveLength(before + 1);
     expect(fixtures.incoming.at(-1)!.filename).toMatch(/\.mkv$/);
+    // o torrent de origem e só a legenda escolhida (a en ficou de fora)
+    expect(fixtures.incoming.at(-1)!.torrent).toEqual({
+      id: t.id,
+      name: 'Nave Sombra (2024)',
+      subtitles: [{ fileId: srtPt!.id, name: 'Nave Sombra (2024).pt-BR.srt', language: 'pt-BR', size: 92_160, paired: true, usedIn: null }],
+    });
     fixtures.incoming.pop(); // o simulado é compartilhado com os outros testes
   });
 });

@@ -5,7 +5,9 @@
   import { genreOptions } from '../catalogo/genre-tree';
   import Button from '../ui/Button.svelte';
   import ChipInput from '../ui/ChipInput.svelte';
+  import { formatBytes } from '../ui/format';
   import Spinner from '../ui/Spinner.svelte';
+  import { languageLabel, subtitleNote } from './subtitle-choice';
   import { applyTmdb, dropTmdb, existingNotice, existingOf, hasEpisode, idsOf, labelsOf, type Catalog, type CatalogState, type ExistingTitle, type Row } from './incoming-view';
   import { detailsOf } from './suggest';
 
@@ -81,6 +83,13 @@
   const named = (ids: number[], names: Map<number, string> | undefined) => (names ? ids.flatMap((id) => (names.has(id) ? [{ id, label: names.get(id)! }] : [])) : []);
   const readOnly = $derived({ cats: named(row.titleCategories, cat?.catLabels), gens: named(row.titleGenres, cat?.genLabels) });
   const notice = $derived(existingNotice(row));
+
+  // legendas do torrent: recolhidas em tela estreita quando são mais de três
+  let subsOpen = $state(untrack(() => (row.torrent?.subtitles.length ?? 0) <= 3 || !globalThis.matchMedia?.('(max-width: 600px)').matches));
+  function setSubtitle(fileId: number, on: boolean) {
+    const all = row.torrent?.subtitles ?? [];
+    row.subtitleIds = all.map((s) => s.fileId).filter((id) => (id === fileId ? on : row.subtitleIds.includes(id)));
+  }
   const chosenName = $derived(row.titleId === null ? '' : (results.find((r) => r.id === row.titleId)?.name ?? row.title));
 </script>
 
@@ -208,6 +217,26 @@
           <input id="{uid}-e" bind:value={row.episode} inputmode="numeric" maxlength="4" autocomplete="off" />
         </div>
       </div>
+    {/if}
+    {#if row.torrent && row.torrent.subtitles.length}
+      {@const subs = row.torrent.subtitles}
+      <details class="subs" bind:open={subsOpen}>
+        <summary>Legendas do torrent: {row.subtitleIds.length} de {subs.length} marcadas</summary>
+        <ul>
+          {#each subs as s (s.fileId)}
+            {@const note = subtitleNote(s)}
+            <li>
+              <label>
+                <input type="checkbox" checked={row.subtitleIds.includes(s.fileId)} onchange={(e) => setSubtitle(s.fileId, e.currentTarget.checked)} />
+                <span class="sn">
+                  <span class="sname">{s.name}</span>
+                  <span class="smeta">{languageLabel(s.language)}, {formatBytes(s.size)}{#if note}. {note}{/if}</span>
+                </span>
+              </label>
+            </li>
+          {/each}
+        </ul>
+      </details>
     {/if}
     <!-- status, não alert: é um estado da linha desde o carregamento (várias linhas não devem interromper a leitura de uma vez); o erro do confirmar, com o mesmo texto, sai como alert acima -->
     {#if notice && !(row.status === 'error' && row.message === notice)}
@@ -367,6 +396,44 @@
     border-left: 4px solid var(--warn);
     border-radius: var(--radius);
     background: var(--raised);
+    font-size: 0.9375rem;
+  }
+  .subs summary {
+    display: flex;
+    align-items: center;
+    min-height: var(--tap);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .subs ul {
+    display: grid;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .subs label {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-height: var(--tap);
+    padding: 8px 0;
+    cursor: pointer;
+  }
+  .subs input {
+    flex: none;
+    margin-top: 1px;
+  }
+  .sn {
+    display: grid;
+    min-width: 0;
+  }
+  .sname {
+    overflow-wrap: anywhere;
+  }
+  .smeta {
+    color: var(--muted);
     font-size: 0.9375rem;
   }
   .fields :global(.chips > label) {

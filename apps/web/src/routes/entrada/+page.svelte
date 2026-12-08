@@ -8,6 +8,7 @@
   import DropZone from '../../lib/entrada/DropZone.svelte';
   import IncomingList from '../../lib/entrada/IncomingList.svelte';
   import { buildCatalog, matchExisting, mergeRows, smoothSpeed, toClassify, toRow, validateRow, type CatalogState, type ExistingTitle, type Row, type UploadItem } from '../../lib/entrada/incoming-view';
+  import LooseSubtitles from '../../lib/entrada/LooseSubtitles.svelte';
   import UploadList from '../../lib/entrada/UploadList.svelte';
   import { jobsSocket } from '../../lib/socket-jobs';
   import TorrentList from '../../lib/torrent/TorrentList.svelte';
@@ -304,6 +305,8 @@
           <UploadList items={uploads} onpause={pause} onresume={begin} oncancel={cancelUpload} ondismiss={dismiss} />
         </section>
       {/if}
+
+      <LooseSubtitles onnotice={(text) => (notice = text)} />
     </div>
 
     <section class="block pending" aria-labelledby="pendentes">
