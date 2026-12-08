@@ -8,6 +8,10 @@ const ConfigSchema = z.object({
   DISK_RESERVE_GB: z.coerce.number().min(0).default(10),
   TMDB_API_KEY: z.string().min(1).optional(),
   TMDB_API_TOKEN: z.string().min(1).optional(),
+  /** Transmission (RPC) do torrent; sem a URL a API sobe sem torrent. Usuário e senha nunca vão para log, URL nem resposta */
+  TRANSMISSION_URL: z.string().min(1).optional(),
+  TRANSMISSION_USER: z.string().min(1).optional(),
+  TRANSMISSION_PASSWORD: z.string().min(1).optional(),
   HW_ENCODER: z.enum(['auto', 'nvenc', 'qsv', 'amf', 'videotoolbox', 'vaapi', 'cpu']).default('auto'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   /** atrás do túnel da Cloudflare: conta os erros de senha pelo CF-Connecting-IP (só de par loopback/privado) */

@@ -25,3 +25,10 @@ export function classifyFile(p: string, size: number): FileClass {
       : { kind: 'subtitle', chosen: true, lockedReason: null };
   return { kind: 'other', chosen: false, lockedReason: 'Não usado pelo Friend Cine' };
 }
+
+/** Caminho repetido: o primeiro fica como está; os demais ganham um sufixo com `\`, que o `safeTorrentPath` trava. */
+export function uniquePath(seen: Set<string>, p: string, index: number): string {
+  if (seen.has(p)) return `${p}\\(repetido ${index})`;
+  seen.add(p);
+  return p;
+}

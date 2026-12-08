@@ -1,4 +1,9 @@
 import { createHash } from 'node:crypto';
+import type { BuildAppOptions } from '../../src/app.js';
+import type { TorrentEngine } from '../../src/torrent/engine.js';
+import { torrentPlugin } from '../../src/torrent/plugin.js';
+import { makeApp, type TestApp } from '../catalog/helpers.js';
+import { FakeEngine } from './fake-engine.js';
 
 export type Bencodable = number | string | Buffer | Bencodable[] | { [k: string]: Bencodable };
 
@@ -40,6 +45,30 @@ export function makeTorrent(spec: TorrentSpec): { buf: Buffer; infoHash: string;
   const infoBuf = encodeBencode(info);
   const buf = encodeBencode({ announce: 'http://t.example/a', info });
   return { buf, info: infoBuf, infoHash: createHash('sha1').update(infoBuf).digest('hex') };
+}
+
+export type TorrentApp = TestApp & { engine: TorrentEngine };
+
+/** App com o catálogo e o torrent ligados ao motor dado (padrão: um FakeEngine); lê o motor a cada `pollMs`. */
+export async function makeTorrentApp(
+  o: { engine?: TorrentEngine; pollMs?: number; appOptions?: Partial<BuildAppOptions> } = {},
+): Promise<TorrentApp> {
+  const t = await makeApp({ scanIntervalMs: 0 }, {}, o.appOptions);
+  const engine = o.engine ?? new FakeEngine();
+  await t.app.register(torrentPlugin, { engine, pollMs: o.pollMs ?? 10 });
+  await t.app.ready();
+  return { ...t, engine };
+}
+
+/** Repete `fn` até ela devolver algo verdadeiro (ou falha em 3 s). */
+export async function waitFor<T>(fn: () => Promise<T | false | null | undefined>): Promise<T> {
+  const until = Date.now() + 3000;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > until) throw new Error('waitFor: a condição não veio a tempo');
+    await new Promise((r) => setTimeout(r, 15));
+  }
 }
 
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';

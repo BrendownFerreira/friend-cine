@@ -7,6 +7,8 @@ import { mediaPlugin } from './media/plugin.js';
 import { createMedia, type MediaOptions, type MediaService } from './media/service.js';
 import { bindRoomSocket, roomsPlugin } from './rooms/index.js';
 import { attachSocket } from './socket.js';
+import { unavailableEngine, type TorrentEngine } from './torrent/engine.js';
+import { torrentPlugin } from './torrent/plugin.js';
 import type { Slot } from '@friend-cine/shared';
 
 export interface ServerOptions {
@@ -17,6 +19,10 @@ export interface ServerOptions {
   encoder?: MediaOptions['encoder'];
   scanIntervalMs?: CatalogOptions['scanIntervalMs'];
   fetch?: CatalogOptions['fetch'];
+  /** motor do torrent; sem ele (sem TRANSMISSION_URL) a API sobe sem torrent */
+  torrentEngine?: TorrentEngine;
+  /** intervalo da leitura do motor (padrão 2 s) */
+  torrentPollMs?: number;
 }
 
 export interface Server {
@@ -57,6 +63,8 @@ export async function createServer(opts: ServerOptions): Promise<Server> {
       },
     },
   });
+
+  await app.register(torrentPlugin, { engine: opts.torrentEngine ?? unavailableEngine, pollMs: opts.torrentPollMs });
 
   await app.ready();
   attachSocket(app.server, app);

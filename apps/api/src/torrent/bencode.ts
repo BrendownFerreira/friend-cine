@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AppError } from '../errors.js';
+import { uniquePath } from './files.js';
 
 export type ParsedTorrent = {
   infoHash: string;
@@ -122,10 +123,7 @@ export function parseTorrentFile(buf: Buffer): ParsedTorrent {
       const parts = comps.map((c) => text(c));
       if (parts.length === 0 || parts.some((p) => p === null)) throw fail('caminho de arquivo mal formado');
       // `/` dentro de um componente viraria subpasta: vira `\`, que o safeTorrentPath recusa
-      let p = [name, ...parts.map((c) => c!.replaceAll('/', '\\'))].join('/');
-      // o primeiro de um caminho repetido fica como está; os demais ficam travados
-      if (seen.has(p)) p += `\\(repetido ${index})`;
-      else seen.add(p);
+      const p = uniquePath(seen, [name, ...parts.map((c) => c!.replaceAll('/', '\\'))].join('/'), index);
       return { index, path: p, size: size(f.length) };
     });
   } else files = [{ index: 0, path: name, size: size(info.length) }];
