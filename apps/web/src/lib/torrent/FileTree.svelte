@@ -104,7 +104,7 @@
   }
   .size {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
     font-variant-numeric: tabular-nums;
   }
   /* travado: sem caixa, nome apagado e o motivo na linha de baixo */

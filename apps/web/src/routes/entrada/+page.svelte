@@ -35,7 +35,7 @@
 
   // torrents: lista ao vivo, disco do servidor (para o "Baixar") e o aviso de quem solta um .torrent
   const torrentStore = createTorrentsStore({ socket: jobsSocket(), load: loadTorrents });
-  const { torrents, available: torrentAvailable } = torrentStore;
+  const { torrents, available: torrentAvailable, error: torrentError } = torrentStore;
   onDestroy(torrentStore.destroy);
   let disk = $state<Disk | null>(null);
   let torrentNotice = $state('');
@@ -228,11 +228,12 @@
     if (document.activeElement === document.body) document.getElementById('conteudo')?.focus({ preventScroll: true });
   }
   // o "Tentar de novo" some com o alerta logo no clique: ao fim da carga o foco vai ao título da seção
-  async function retry(run: () => Promise<void>) {
+  async function retryTo(run: () => Promise<void>, heading: string) {
     await run();
     await tick();
-    if (document.activeElement === document.body) document.getElementById('pendentes')?.focus();
+    if (document.activeElement === document.body) document.getElementById(heading)?.focus();
   }
+  const retry = (run: () => Promise<void>) => retryTo(run, 'pendentes');
 
   // --- classificação em lote e descarte ---
   async function confirmSelected() {
@@ -296,7 +297,17 @@
       {#if $torrents.length}
         <section class="block" aria-labelledby="torrents">
           <h2 id="torrents" tabindex="-1">Torrents</h2>
+          {#if $torrentError}<p class="alert" role="alert">{$torrentError} A lista abaixo pode estar desatualizada.</p>{/if}
           <TorrentList torrents={$torrents} {disk} onchange={torrentStore.reload} onnotice={(text) => (notice = text)} />
+        </section>
+      {:else if $torrentError}
+        <!-- sem a lista, quem tem um download em andamento precisa saber que ela não veio, e não achar que está vazia -->
+        <section class="block" aria-labelledby="torrents">
+          <h2 id="torrents" tabindex="-1">Torrents</h2>
+          <p class="alert" role="alert">
+            Não foi possível carregar os torrents. {$torrentError}
+            <Button variant="ghost" onclick={() => retryTo(torrentStore.reload, 'torrents')}>Tentar de novo</Button>
+          </p>
         </section>
       {/if}
 

@@ -104,7 +104,7 @@
   .lede {
     margin-bottom: 16px;
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   ul {
     display: grid;
@@ -120,7 +120,7 @@
     gap: 12px;
     padding: 10px 12px 10px 16px;
     border: 1px solid var(--line);
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
   }
   .info {
@@ -137,7 +137,7 @@
     gap: 0 14px;
     margin-top: 2px;
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .del {
     flex: none;
@@ -145,7 +145,7 @@
     min-height: var(--tap);
     padding: 0 16px;
     border: 1px solid var(--line);
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     background: transparent;
     color: var(--bad);
     font-weight: 600;
