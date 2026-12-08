@@ -1,7 +1,7 @@
 # API do servidor
 
-Rotas de leitura sobre a própria máquina e o processo da API, sem banco do catálogo. Contratos em `packages/shared` (`routes.health`, `routes.metrics`);
-código em `apps/api/src/routes/` (`health.ts`, `metrics.ts`), registrado direto no `buildApp`.
+As rotas de sistema (`health` e `metrics`) são só de leitura, sobre a própria máquina e o processo da API, sem banco do catálogo. Contratos em `packages/shared` (`routes.health`, `routes.metrics`);
+código em `apps/api/src/routes/` (`health.ts`, `metrics.ts`), registrado direto no `buildApp`. A seção "Salas" abaixo cobre `POST /api/v1/rooms`, que usa o registro de salas em memória e o banco só para ler o vídeo.
 
 ## Política de conteúdo
 
@@ -13,6 +13,7 @@ Toda resposta do servidor (API, arquivos do SPA e 404) leva `Content-Security-Po
 |---|---|
 | `GET /api/v1/health` | `status`, `uptime` do processo, `version`, `tmdbAvailable`, `hwEncoder` e `dbDriver`; nenhuma credencial nem caminho |
 | `GET /api/v1/metrics` | métricas para a tela da fila (abaixo); só `node:os`, `fs.statfs` e duas contagens na tabela `jobs` |
+| `POST /api/v1/rooms` | cria uma sala no registro em memória (pede `x-actor`; lê o vídeo no banco e grava na Atividade); ver "Salas: `POST /api/v1/rooms`" abaixo |
 
 ### `GET /api/v1/metrics`
 
