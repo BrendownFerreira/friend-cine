@@ -1,5 +1,61 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { toWebVtt } from '../../src/media/subtitle-file.js';
+import { assToWebVtt, decodeSubtitleBytes, toWebVtt } from '../../src/media/subtitle-file.js';
+
+const ASS = [
+  '[Script Info]', 'ScriptType: v4.00+', '',
+  '[V4+ Styles]',
+  'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+  'Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1', '',
+  '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+  'Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Olá mundo',
+  'Dialogue: 0,0:00:04.00,0:00:06.00,Default,,0,0,0,,{\\b1}Negrito{\\b0} aqui',
+  'Comment: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,Isto é comentário', '',
+].join('\n');
+const hasFfmpeg = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
+
+describe('decodeSubtitleBytes', () => {
+  it('UTF-8 com BOM sai sem o BOM', () => {
+    expect(decodeSubtitleBytes(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('Olá, ação', 'utf8')]))).toBe('Olá, ação');
+  });
+  it('sem ser UTF-8 válido, lê como windows-1252', () => {
+    expect(decodeSubtitleBytes(Buffer.from([0x63, 0x6f, 0x72, 0x61, 0xe7, 0xe3, 0x6f]))).toBe('coração');
+  });
+});
+
+describe('assToWebVtt', () => {
+  it('com run falso: entrada e saída num diretório temporário, argumentos em vetor, e o temporário some', async () => {
+    let seen: string[] = [];
+    const vtt = await assToWebVtt(ASS, async (args) => {
+      seen = args;
+      expect(readFileSync(args[args.indexOf('-i') + 1]!, 'utf8')).toBe(ASS);
+      writeFileSync(args.at(-1)!, 'WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nOlá mundo\n');
+      return '';
+    });
+    expect(vtt).toContain('Olá mundo');
+    expect(seen.slice(0, 1)).toEqual(['-i']);
+    expect(seen.slice(2, 4)).toEqual(['-f', 'webvtt']);
+    expect(existsSync(path.dirname(seen[1]!))).toBe(false);
+  });
+  it('falha do FFmpeg: propaga o erro e apaga o temporário mesmo assim', async () => {
+    let dir = '';
+    await expect(assToWebVtt(ASS, async (args) => {
+      dir = path.dirname(args[1]!);
+      throw new Error('ffmpeg quebrou');
+    })).rejects.toThrow('ffmpeg quebrou');
+    expect(existsSync(dir)).toBe(false);
+  });
+  it.skipIf(!hasFfmpeg)('com FFmpeg de verdade: duas falas, sem a marcação {\\b1} e sem o Comment', async () => {
+    const vtt = await assToWebVtt(ASS);
+    const { vtt: clean } = toWebVtt(vtt, 'vtt');
+    expect(clean).toContain('Olá mundo');
+    expect(clean).toContain('Negrito');
+    expect(clean).not.toMatch(/\\b1|\{|comentário/);
+    expect(clean.match(/-->/g)).toHaveLength(2);
+  });
+});
 
 describe('toWebVtt', () => {
   it('SRT com BOM, CRLF e numeração vira VTT', () => {

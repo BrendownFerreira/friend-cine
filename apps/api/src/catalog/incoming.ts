@@ -104,7 +104,7 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     const existing = await existingFor(parsed.map((x) => x.suggestion));
     const items = parsed.map(({ r, suggestion }, i) => ({
       id: r.id, filename: r.originalName, size: Number(r.size), suggestedKind: r.suggestedKind as z.infer<typeof IncomingFileSchema>['suggestedKind'], suggestion,
-      existing: existing[i]!, createdAt: r.createdAt.toISOString(),
+      existing: existing[i]!, torrent: null, createdAt: r.createdAt.toISOString(),
     }));
     return { items, total: n };
   });

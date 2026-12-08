@@ -183,7 +183,7 @@ function removePlayable(id: number, deleteOriginals: boolean, name: string) {
   if (!deleteOriginals) {
     fixtures.incoming.push({
       id: nextId(fixtures.incoming), filename: `${name}.mkv`, size: 2_400_000_000, suggestedKind: 'movie', createdAt: now(),
-      suggestion: { title: name, year: null, season: null, episode: null, tmdb: null }, existing: null,
+      suggestion: { title: name, year: null, season: null, episode: null, tmdb: null }, existing: null, torrent: null,
     });
   }
 }
@@ -200,6 +200,9 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   addTorrentFile: naoSimulado,
   startTorrent: naoSimulado,
   controlTorrent: naoSimulado,
+  getLooseSubtitles: () => ({ items: [] }),
+  deleteLooseSubtitle: naoSimulado,
+  attachLooseSubtitle: naoSimulado,
   // números que variam um pouco a cada leitura, para a tela mostrar a atualização
   metrics: () => {
     const wobble = (base: number, spread: number) => base + (Math.random() - 0.5) * spread;

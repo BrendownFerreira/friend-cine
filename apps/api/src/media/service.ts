@@ -21,7 +21,7 @@ import {
 import { detectEncoder, type Encoder } from './encoder.js';
 import { CanceledError, ffprobeJson, runFfmpeg, type RunOptions } from './ffmpeg.js';
 import { avc1, buildMaster, measureHls, mediaUrl } from './hls.js';
-import { toWebVtt } from './subtitle-file.js';
+import { assToWebVtt, toWebVtt } from './subtitle-file.js';
 import { applyProbe, cleanLabel, isVideoContainer, parseProbe, type ParsedProbe, type VideoInfo } from './probe.js';
 import {
   isCopyable, planAudio, planPoster, planPreview, planSubtitle, planThumbs, planVideo, subtitlePlaylist, thumbsVtt,
@@ -303,8 +303,21 @@ export class MediaService {
     if (ext !== 'srt' && ext !== 'vtt') throw new AppError('VALIDATION', 'Envie um arquivo .srt ou .vtt', 400);
     // o Zod conta caracteres UTF-16; o limite é em bytes
     if (Buffer.byteLength(body.content, 'utf8') > SUBTITLE_MAX_BYTES) throw new AppError('VALIDATION', 'A legenda passa de 2 MB', 400);
+    return this.addSubtitleText(sourceId, { name: body.filename, ext, language: body.language, label: body.label, content: body.content }, actor);
+  }
+
+  /**
+   * Legenda já lida do arquivo (.srt/.vtt/.ass/.ssa), sem limite de tamanho aqui: quem chama já o aplicou.
+   * .ass/.ssa passam pelo FFmpeg sem o estilo e o rótulo ganha "(sem estilo)".
+   */
+  async addSubtitleText(
+    sourceId: number, input: { name: string; ext: 'srt' | 'vtt' | 'ass' | 'ssa'; language: string; label: string | null; content: string }, actor: string,
+  ): Promise<SubtitleTrack> {
     const src = await this.source(sourceId);
-    const { vtt, end } = toWebVtt(body.content, ext);
+    const styled = input.ext === 'ass' || input.ext === 'ssa';
+    const { vtt, end } = styled ? toWebVtt(await assToWebVtt(input.content), 'vtt') : toWebVtt(input.content, input.ext as 'srt' | 'vtt');
+    const label = styled ? `${cleanLabel(input.label) ?? ''} (sem estilo)`.trim() : input.label;
+    const body = { filename: input.name, language: input.language, label };
     const name = randomUUID();
     const dir = `${src.playableId}/${UPLOADED_SUBS_DIR}`;
     const rel = `${dir}/${name}.vtt`;

@@ -116,6 +116,26 @@ export const TmdbResultSchema = z.object({
   posterPath: z.string().nullable(),
 });
 
+/** Legenda do mesmo torrent do vídeo; `paired`: casa com este vídeo pelo nome; `usedIn`: onde já foi ligada. */
+export const IncomingSubtitleSchema = z.object({
+  fileId: z.number().int().positive(),
+  name: z.string(),
+  language: z.string(),
+  size: z.number().int().nonnegative(),
+  paired: z.boolean(),
+  usedIn: z.string().nullable(),
+});
+
+/** Legenda de torrent que sobrou sem vídeo; o caminho do servidor não sai. */
+export const LooseSubtitleSchema = z.object({
+  id: z.number().int().positive(),
+  name: z.string(),
+  language: z.string(),
+  size: z.number().int().nonnegative(),
+  torrentName: z.string().nullable(),
+  createdAt: z.string().datetime(),
+});
+
 export const IncomingFileSchema = z.object({
   id: z.number().int().positive(),
   filename: z.string(),
@@ -134,6 +154,8 @@ export const IncomingFileSchema = z.object({
    * `episodeHasFile`: a sugestão traz temporada e episódio e esse episódio já tem fonte original.
    */
   existing: z.object({ titleId: z.number().int(), name: z.string(), kind: TitleKind, episodeHasFile: z.boolean() }).nullable(),
+  /** nulo quando o arquivo não veio de um torrent */
+  torrent: z.object({ id: z.number().int().positive(), name: z.string(), subtitles: z.array(IncomingSubtitleSchema) }).nullable(),
   createdAt: z.string().datetime(),
 });
 
@@ -351,10 +373,20 @@ export const routes = {
       newTitle: TitleInput.optional(),
       seasonNumber: z.number().int().nonnegative().nullable().optional(),
       episodeNumber: z.number().int().nonnegative().nullable().optional(),
+      /** legendas do torrent a ligar: omitido, as do par; `[]`, nenhuma */
+      subtitleFileIds: z.array(id).optional(),
     }).refine((b) => (b.titleId === undefined) !== (b.newTitle === undefined), {
       message: 'Informe titleId ou newTitle (um dos dois)',
     }),
     response: PlayableSchema,
+  },
+  getLooseSubtitles: { method: 'GET', path: `${V1}/loose-subtitles`, response: z.object({ items: z.array(LooseSubtitleSchema) }) },
+  deleteLooseSubtitle: { method: 'DELETE', path: `${V1}/loose-subtitles/:id`, params: idParams, response: ok },
+  /** A legenda solta continua na lista depois de ligada. */
+  attachLooseSubtitle: {
+    method: 'POST', path: `${V1}/sources/:id/loose-subtitle`, params: idParams,
+    body: z.object({ looseId: id, language: LanguageCodeSchema, label: z.string().max(60).nullable() }),
+    response: SubtitleTrackSchema,
   },
   discardIncoming: { method: 'DELETE', path: `${V1}/incoming/:id`, params: idParams, response: ok },
   getPlayable: { method: 'GET', path: `${V1}/playables/:id`, params: idParams, response: PlayableDetailSchema },

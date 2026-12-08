@@ -1,4 +1,5 @@
-import { existsSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { ACTOR_HEADER, encodeActor, SUBTITLE_MAX_BYTES } from '@friend-cine/shared';
 import { afterEach, expect, it } from 'vitest';
@@ -66,6 +67,43 @@ it.each([
 ])('recusa com 400: %s', async (_n, payload) => {
   const { t, sourceId } = await ready();
   expect((await post(t, sourceId, payload)).statusCode).toBe(400);
+});
+
+it('a rota recusa .ass com a mensagem do formato', async () => {
+  const { t, sourceId } = await ready();
+  const res = await post(t, sourceId, { filename: 'a.ass', language: 'por', label: null, content: SRT });
+  expect(res.statusCode).toBe(400);
+  expect(res.json().error.message).toBe('Envie um arquivo .srt ou .vtt');
+});
+
+it('addSubtitleText aceita .srt: faixa pronta sem streamIndex, arquivos no disco e atividade', async () => {
+  const { t, playableId, sourceId } = await ready();
+  const s = await t.media.addSubtitleText(sourceId, { name: 'Filme.pt-BR.srt', ext: 'srt', language: 'pt-BR', label: null, content: SRT }, 'Bruno');
+  expect(s).toMatchObject({ sourceId, streamIndex: null, language: 'pt-BR', label: null, state: 'ready' });
+  expect(s.vttUrl).toMatch(new RegExp(`^/media/${playableId}/legendas/[0-9a-f-]+\\.vtt$`));
+  expect(existsSync(file(t, s.vttUrl!.slice('/media/'.length)))).toBe(true);
+  const act = await t.db.activity.findFirst({ where: { entity: 'subtitle_track', action: 'upload' } });
+  expect(act?.summary).toBe('Enviou a legenda pt-BR (Filme.pt-BR.srt)');
+});
+
+const hasFfmpeg = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
+
+it.skipIf(!hasFfmpeg)('addSubtitleText aceita .ass (FFmpeg real) e grava o rótulo (sem estilo)', async () => {
+  const { t, sourceId } = await ready();
+  const ass = '[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Olá\n';
+  const a = await t.media.addSubtitleText(sourceId, { name: 'a.ass', ext: 'ass', language: 'eng', label: null, content: ass }, 'Bruno');
+  expect(a.label).toBe('(sem estilo)');
+  const b = await t.media.addSubtitleText(sourceId, { name: 'b.ssa', ext: 'ssa', language: 'por', label: 'Português', content: ass }, 'Bruno');
+  expect(b.label).toBe('Português (sem estilo)');
+  const vtt = readFileSync(file(t, a.vttUrl!.slice('/media/'.length)), 'utf8');
+  expect(vtt).toMatch(/^WEBVTT\n\n00:00:01\.000 --> 00:00:03\.000\nOlá\n$/);
+});
+
+it('addSubtitleText: .ass sem falas falha e não deixa arquivo nem linha', async () => {
+  const { t, playableId, sourceId } = await ready();
+  await expect(t.media.addSubtitleText(sourceId, { name: 'a.ass', ext: 'ass', language: 'por', label: null, content: '[Script Info]\n' }, 'Bruno')).rejects.toThrow();
+  expect(await t.db.subtitleTrack.count({ where: { sourceId } })).toBe(0);
+  expect(existsSync(file(t, `${playableId}/legendas`)) ? readdirSync(file(t, `${playableId}/legendas`)) : []).toEqual([]);
 });
 
 it('corpo acima do bodyLimit: 413; fonte inexistente: 404', async () => {

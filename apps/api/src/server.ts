@@ -58,6 +58,7 @@ export async function createServer(opts: ServerOptions): Promise<Server> {
       onSourceCreated: async (s) => {
         await m.sourceAdded(s.id, { reactivate: s.reactivate as Slot[] | undefined });
       },
+      addSubtitleText: (id, input, actor) => m.addSubtitleText(id, input, actor),
       onPlayablesDeleted: (ids) => {
         for (const id of ids) app.rooms.closeByPlayable(id);
       },
