@@ -1,5 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import type { TorrentEngine } from './engine.js';
+import type { CatalogHooks } from '../catalog/plugin.js';
+import { looseSubtitleRoutes } from './loose.js';
 import { torrentRoutes } from './routes.js';
 import { createTorrentService } from './service.js';
 
@@ -9,6 +11,8 @@ export interface TorrentOptions {
   pollMs?: number;
   /** para a Tarefa 7: entrega dos arquivos concluídos */
   deliver?: (id: number) => Promise<void>;
+  /** a mídia grava a legenda solta ligada a uma fonte; sem ela a rota de ligar responde 503 */
+  addSubtitleText?: CatalogHooks['addSubtitleText'];
 }
 
 export const torrentPlugin: FastifyPluginAsync<TorrentOptions> = async (app, opts) => {
@@ -23,6 +27,7 @@ export const torrentPlugin: FastifyPluginAsync<TorrentOptions> = async (app, opt
   });
   app.disk.addCommitment(service.committed);
   torrentRoutes(app, service);
+  looseSubtitleRoutes(app, opts.addSubtitleText);
 
   app.addHook('onReady', async () => {
     await service.reconcile().catch(() => app.log.warn('Falha ao retomar o acompanhamento dos torrents'));

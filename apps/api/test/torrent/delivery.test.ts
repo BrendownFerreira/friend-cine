@@ -249,4 +249,18 @@ describe('limpeza do que sobra do torrent', () => {
     expect(await t.db.looseSubtitle.count({ where: { torrentId: id } })).toBe(1);
     await settleLeftovers(t.db, t.dataDir, 999999); // torrent inexistente: nada acontece
   });
+
+  it('a limpeza não transforma em solta a legenda com used_in e usa o idioma do nome', async () => {
+    const t = await setup();
+    const { id } = await t.finish({
+      name: 'Mix',
+      files: [{ path: ['Mix.2019.mkv'], length: 10 }, { path: ['Usada.pt-BR.srt'], length: 5 }, { path: ['Livre.eng.srt'], length: 5 }],
+    });
+    await t.settled(id);
+    await t.db.torrentFile.updateMany({ where: { torrentId: id, path: { endsWith: 'Usada.pt-BR.srt' } }, data: { usedIn: 'T1:E1' } });
+    await t.db.incomingFile.deleteMany();
+    await settleLeftovers(t.db, t.dataDir, id);
+    const loose = await t.db.looseSubtitle.findMany({ where: { torrentId: id } });
+    expect(loose.map((s) => [s.originalName, s.language])).toEqual([['Livre.eng.srt', 'eng']]);
+  });
 });
