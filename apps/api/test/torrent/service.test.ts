@@ -1,8 +1,9 @@
 import { TORRENT_FILE_MAX_BYTES, type Torrent } from '@friend-cine/shared';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BuildAppOptions } from '../../src/app.js';
+import { MAX_FILES } from '../../src/torrent/files.js';
 import { createTorrentService } from '../../src/torrent/service.js';
 import { closeApps, makeApp } from '../catalog/helpers.js';
 import { FakeEngine } from './fake-engine.js';
@@ -31,6 +32,7 @@ async function setup(appOptions: Partial<BuildAppOptions> = {}) {
       emit: (event, payload) => events.push({ event, payload: payload as Record<string, unknown> }),
     });
   const svc = mk();
+  t.app.disk.addCommitment(svc.committed);
   const calls = (m: string) => engine.calls.filter((c) => c.method === m);
   const dirOf = (id: number) => path.join(t.dataDir, 'torrents', String(id));
   return { ...t, engine, events, deliver, svc, mk, calls, dirOf };
@@ -54,6 +56,7 @@ describe('addMagnet', () => {
     const t = await s.svc.addMagnet(magnetOf(), ME);
     expect(t).toMatchObject({ infoHash: HASH, name: 'Filme', origin: 'magnet', state: 'metadata', addedBy: ME, files: [], rate: 0, peers: 0, etaSeconds: null });
     expect(s.calls('fetchMetadata')).toEqual([{ method: 'fetchMetadata', args: [magnetOf(), s.dirOf(t.id)] }]);
+    expect(s.calls('fetchMetadata')[0]!.args[0]).toBe(`magnet:?xt=urn:btih:${HASH}&dn=Filme&tr=http%3A%2F%2Ft.example%2Fannounce%3Fk%3Dsegredo`);
     const sem = await s.svc.addMagnet(magnetOf('b'.repeat(40), '').replace('&dn=&', '&'), ME);
     expect(sem.name).toBe('b'.repeat(40));
     const act = await s.db.activity.findMany({ where: { entityId: t.id } });
@@ -417,5 +420,173 @@ describe('acompanhamento', () => {
     await row('downloading', 100, 400); // passou do escolhido: não conta negativo
     for (const st of ['metadata', 'choosing', 'delivering', 'done', 'failed', 'canceled']) await row(st, 9999, 0);
     expect(await s.svc.committed()).toBe(1000 + 700 + 400);
+  });
+});
+
+const spin = () => new Promise((r) => setTimeout(r, 20));
+
+describe('concorrência com o motor', () => {
+  it('start: o tick no meio da entrega ao motor não marca o torrent como perdido', async () => {
+    const s = await setup();
+    const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
+    const release = s.engine.holdNext('addAndStart');
+    const starting = s.svc.start(a.id, videoAndSub(a), ME);
+    await vi.waitFor(() => expect(s.calls('addAndStart')).toHaveLength(1));
+    await s.svc.tick();
+    expect((await s.svc.list())[0]).toMatchObject({ state: 'queued', error: null });
+    release();
+    expect(await starting).toMatchObject({ state: 'queued', error: null });
+    await s.svc.tick();
+    expect((await s.svc.list())[0]).toMatchObject({ state: 'queued', error: null });
+  });
+
+  it('addMagnet: o tick no meio da busca de metadados não marca o torrent como perdido', async () => {
+    const s = await setup();
+    const release = s.engine.holdNext('fetchMetadata');
+    const adding = s.svc.addMagnet(magnetOf(), ME);
+    await vi.waitFor(() => expect(s.calls('fetchMetadata')).toHaveLength(1));
+    await s.svc.tick();
+    expect((await s.svc.list())[0]).toMatchObject({ state: 'metadata', error: null });
+    release();
+    await adding;
+    await s.svc.tick();
+    expect((await s.svc.list())[0]).toMatchObject({ state: 'metadata', error: null });
+  });
+
+  it('start × cancel: o cancel espera o start e o motor não fica com download órfão', async () => {
+    const s = await setup();
+    const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
+    const release = s.engine.holdNext('addAndStart');
+    const starting = s.svc.start(a.id, videoAndSub(a), ME);
+    await vi.waitFor(() => expect(s.calls('addAndStart')).toHaveLength(1));
+    const canceling = s.svc.control(a.id, 'cancel', ME);
+    await spin();
+    expect(s.calls('remove')).toEqual([]); // ainda esperando a vez
+    release();
+    await starting;
+    expect((await canceling).state).toBe('canceled');
+    expect(s.calls('remove')).toEqual([{ method: 'remove', args: [fileTorrent().infoHash, true] }]);
+    expect(await s.engine.status([fileTorrent().infoHash])).toEqual([]);
+    expect((await s.db.torrent.findUnique({ where: { id: a.id } }))!.state).toBe('canceled');
+  });
+
+  it('start de magnet que falha não sobrescreve um torrent cancelado', async () => {
+    const s = await setup();
+    const m = await s.svc.addMagnet(magnetOf(), ME);
+    s.engine.setMetadata(HASH, 'Filme', FILM);
+    await s.svc.tick();
+    const [c] = (await s.svc.list()).filter((x) => x.id === m.id);
+    const release = s.engine.holdNext('startWanted');
+    s.engine.failNext('startWanted');
+    const starting = s.svc.start(m.id, c!.files.filter((f) => f.chosen).map((f) => f.id), ME);
+    await vi.waitFor(() => expect(s.calls('startWanted')).toHaveLength(1));
+    const canceling = s.svc.control(m.id, 'cancel', ME);
+    release();
+    await expect(starting).rejects.toMatchObject({ status: 503 });
+    await canceling;
+    expect((await s.db.torrent.findUnique({ where: { id: m.id } }))!.state).toBe('canceled');
+  });
+
+  it('dois start simultâneos de torrents diferentes não passam juntos pelo disco', async () => {
+    const s = await setup({ diskStatfs: async () => ({ bsize: 1, blocks: 1500, bavail: 1500 }) });
+    const a = await s.svc.addFile('a.torrent', b64(fileTorrent('A').buf), ME);
+    const b = await s.svc.addFile('b.torrent', b64(fileTorrent('B').buf), ME);
+    const r = await Promise.allSettled([s.svc.start(a.id, videoAndSub(a), ME), s.svc.start(b.id, videoAndSub(b), ME)]);
+    expect(r.map((x) => x.status)).toEqual(['fulfilled', 'rejected']);
+    expect((r[1] as PromiseRejectedResult).reason).toMatchObject({ status: 507, code: 'INSUFFICIENT_STORAGE' });
+    expect(await s.svc.committed()).toBe(1050);
+  });
+
+  it('tick × cancel: o cancel feito durante a leitura do motor não é desfeito', async () => {
+    const s = await setup();
+    const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
+    await s.svc.start(a.id, videoAndSub(a), ME);
+    const hash = fileTorrent().infoHash;
+    s.engine.advance(hash, 1050);
+    s.engine.complete(hash);
+    s.events.length = 0;
+    const release = s.engine.holdNext('status');
+    const ticking = s.svc.tick();
+    await vi.waitFor(() => expect(s.calls('status')).toHaveLength(1));
+    expect((await s.svc.control(a.id, 'cancel', ME)).state).toBe('canceled');
+    release();
+    await ticking;
+    expect((await s.db.torrent.findUnique({ where: { id: a.id } }))!.state).toBe('canceled');
+    expect(s.deliver).not.toHaveBeenCalled();
+    expect(s.events.filter((e) => e.event === 'torrents:progress')).toEqual([]);
+    expect((await s.svc.list())[0]).toMatchObject({ rate: 0, peers: 0 });
+  });
+
+  it('pause × tick: a pausa já feita pelo tick não vira 409', async () => {
+    const s = await setup();
+    const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
+    await s.svc.start(a.id, videoAndSub(a), ME);
+    // o motor já está em downloading quando o pedido chega com o banco ainda em queued: o tick muda o banco no meio
+    s.engine.advance(fileTorrent().infoHash, 10);
+    const release = s.engine.holdNext('pause');
+    const pausing = s.svc.control(a.id, 'pause', ME);
+    await vi.waitFor(() => expect(s.calls('pause')).toHaveLength(1));
+    await s.svc.tick(); // queued -> downloading no banco
+    release();
+    expect((await pausing).state).toBe('paused');
+  });
+});
+
+describe('conserto da rodada 1', () => {
+  it('tick: metadata com erro do motor → failed', async () => {
+    const s = await setup();
+    await s.svc.addMagnet(magnetOf(), ME);
+    s.engine.fail(HASH, 'Sem rastreador');
+    await s.svc.tick();
+    expect((await s.svc.list())[0]).toMatchObject({ state: 'failed', error: 'Sem rastreador' });
+  });
+
+  it('cancel: erro qualquer do motor não deixa pasta nem .torrent no disco', async () => {
+    const s = await setup();
+    const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
+    mkdirSync(s.dirOf(a.id), { recursive: true });
+    vi.spyOn(s.engine, 'remove').mockRejectedValueOnce(new TypeError('falha qualquer'));
+    expect((await s.svc.control(a.id, 'cancel', ME)).state).toBe('canceled');
+    expect(existsSync(s.dirOf(a.id))).toBe(false);
+    expect(existsSync(`${s.dirOf(a.id)}.torrent`)).toBe(false);
+  });
+
+  it('start: .torrent que sumiu do disco → failed com mensagem própria', async () => {
+    const s = await setup();
+    const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
+    rmSync(`${s.dirOf(a.id)}.torrent`);
+    await expect(s.svc.start(a.id, videoAndSub(a), ME)).rejects.toMatchObject({
+      status: 409, message: 'O arquivo .torrent deste torrent sumiu; adicione de novo',
+    });
+    expect((await s.svc.list())[0]).toMatchObject({ state: 'failed', error: 'O arquivo .torrent deste torrent sumiu; adicione de novo' });
+    expect(s.engine.calls).toEqual([]);
+  });
+
+  it('addFile: 20000 arquivos entram em lotes e em tempo razoável', async () => {
+    const s = await setup();
+    const files = Array.from({ length: MAX_FILES }, (_, i) => ({ path: [`d${i % 50}`, `f${i}.mkv`], length: 1 }));
+    const { buf } = makeTorrent({ name: 'Grande', files });
+    const t0 = Date.now();
+    const t = await s.svc.addFile('g.torrent', b64(buf), ME);
+    console.info(`addFile 20000 arquivos: ${Date.now() - t0} ms`);
+    expect(t.files).toHaveLength(MAX_FILES);
+    expect(await s.db.torrentFile.count({ where: { torrentId: t.id } })).toBe(MAX_FILES);
+  }, 60_000);
+
+  it('tick: lista do motor com arquivos demais → failed, sem linhas e com remove', async () => {
+    const s = await setup();
+    const m = await s.svc.addMagnet(magnetOf(), ME);
+    s.engine.setMetadata(HASH, 'Enorme', Array.from({ length: MAX_FILES + 1 }, (_, i) => ({ index: i, path: `E/f${i}.mkv`, size: 1 })));
+    await s.svc.tick();
+    expect((await s.svc.list())[0]).toMatchObject({ id: m.id, state: 'failed', error: 'Torrent com arquivos demais', files: [] });
+    expect(await s.db.torrentFile.count()).toBe(0);
+    expect(s.calls('remove')).toEqual([{ method: 'remove', args: [HASH, true] }]);
+  });
+
+  it('o motor recebe o magnet sem ws, xs e as', async () => {
+    const s = await setup();
+    const uri = `magnet:?xt=urn:btih:${HASH}&dn=Filme&ws=http%3A%2F%2Finterno%2Fa&xs=http%3A%2F%2Finterno%2Fb&as=http%3A%2F%2Finterno%2Fc&tr=${encodeURIComponent('udp://t.example:80')}`;
+    await s.svc.addMagnet(uri, ME);
+    expect(s.calls('fetchMetadata')[0]!.args[0]).toBe(`magnet:?xt=urn:btih:${HASH}&dn=Filme&tr=udp%3A%2F%2Ft.example%3A80`);
   });
 });

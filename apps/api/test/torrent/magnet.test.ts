@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseMagnet } from '../../src/torrent/magnet.js';
+import { parseMagnet, sanitizeMagnet } from '../../src/torrent/magnet.js';
 import { toBase32 } from './helpers.js';
 
 const HEX = '0123456789abcdef0123456789abcdef01234567';
@@ -38,5 +38,22 @@ describe('parseMagnet', () => {
     erro(`magnet:?xt=urn:sha1:${HEX}`, 'O link magnético não traz o identificador do torrent (xt=urn:btih:…)');
     erro('magnet:?xt=urn:btih:xyz', 'O identificador do torrent no link magnético é inválido');
     erro(`magnet:?xt=urn:btmh:1220${'a'.repeat(10)}`, 'O identificador do torrent no link magnético é inválido');
+  });
+});
+
+describe('sanitizeMagnet', () => {
+  it('fica só com xt, dn e os 10 primeiros tr http, https ou udp', () => {
+    const trs = Array.from({ length: 12 }, (_, i) => `tr=${encodeURIComponent(`udp://t${i}.example:80/announce`)}`);
+    const uri = [
+      `magnet:?xt=urn:btih:${HEX.toUpperCase()}`, 'dn=Meu%20Filme', 'ws=http%3A%2F%2Finterno%2Fx', 'xs=http%3A%2F%2Finterno%2Fy', 'as=http%3A%2F%2Finterno%2Fz',
+      'x.pe=10.0.0.1%3A80', `tr=${encodeURIComponent('file:///x')}`, 'tr=nao-e-url', ...trs,
+    ].join('&');
+    const want = [`magnet:?xt=urn:btih:${HEX.toUpperCase()}`, 'dn=Meu%20Filme', ...trs.slice(0, 10)].join('&');
+    expect(sanitizeMagnet(uri)).toBe(want);
+    expect(sanitizeMagnet(uri)).not.toMatch(/ws=|xs=|as=|x\.pe|file:/);
+  });
+
+  it('sem dn nem tr devolve só o xt', () => {
+    expect(sanitizeMagnet(`magnet:?xt=urn:btmh:1220${'a'.repeat(64)}`)).toBe(`magnet:?xt=urn:btmh:1220${'a'.repeat(64)}`);
   });
 });

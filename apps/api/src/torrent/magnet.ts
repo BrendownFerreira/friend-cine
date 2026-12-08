@@ -38,3 +38,26 @@ export function parseMagnet(uri: string): { infoHash: string; name: string | nul
   const dn = (params.get('dn') ?? '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 255);
   return { infoHash, name: dn || null };
 }
+
+const MAX_TRACKERS = 10;
+
+/**
+ * O magnet que vai ao motor: só `xt`, `dn` e até 10 `tr` http, https ou udp. `ws`, `xs`, `as`, `x.pe` e o resto ficam de fora
+ * (o motor buscaria esses endereços a mando de quem enviou o link). Chame depois de `parseMagnet` aceitar o link.
+ */
+export function sanitizeMagnet(uri: string): string {
+  const params = new URLSearchParams(uri.slice(8));
+  const xt = params.getAll('xt').find((v) => /^urn:(btih|btmh):[A-Za-z0-9]+$/i.test(v));
+  const out = [`xt=${xt}`];
+  const dn = params.get('dn');
+  if (dn) out.push(`dn=${encodeURIComponent(dn)}`);
+  const trackers = params.getAll('tr').filter((t) => {
+    try {
+      return ['http:', 'https:', 'udp:'].includes(new URL(t).protocol);
+    } catch {
+      return false;
+    }
+  });
+  for (const t of trackers.slice(0, MAX_TRACKERS)) out.push(`tr=${encodeURIComponent(t)}`);
+  return `magnet:?${out.join('&')}`;
+}

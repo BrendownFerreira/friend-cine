@@ -18,9 +18,15 @@ export class FakeEngine implements TorrentEngine {
   calls: { method: string; args: unknown[] }[] = [];
   private torrents = new Map<string, Entry>();
   private failing = new Set<string>();
+  private holds = new Map<string, Promise<void>>();
 
-  private enter(method: string, args: unknown[]) {
+  private async enter(method: string, args: unknown[]) {
     this.calls.push({ method, args });
+    const gate = this.holds.get(method);
+    if (gate) {
+      this.holds.delete(method);
+      await gate;
+    }
     if (this.failing.delete(method)) throw new EngineError('Falha simulada do motor');
   }
   private must(hash: string): Entry {
@@ -33,41 +39,43 @@ export class FakeEngine implements TorrentEngine {
   }
 
   async fetchMetadata(magnet: string, downloadDir: string): Promise<string> {
-    this.enter('fetchMetadata', [magnet, downloadDir]);
+    await this.enter('fetchMetadata', [magnet, downloadDir]);
     const hash = /xt=urn:btih:([0-9a-f]{40})/i.exec(magnet)![1]!.toLowerCase();
     this.add(hash, {});
     return hash;
   }
   async addAndStart(metainfo: Buffer, downloadDir: string, choice: FileChoice): Promise<string> {
-    this.enter('addAndStart', [metainfo, downloadDir, choice]);
+    await this.enter('addAndStart', [metainfo, downloadDir, choice]);
     const p = parseTorrentFile(metainfo);
     this.add(p.infoHash, { name: p.name, files: p.files, state: 'queued', choice });
     return p.infoHash;
   }
   async startWanted(hash: string, choice: FileChoice): Promise<void> {
-    this.enter('startWanted', [hash, choice]);
+    await this.enter('startWanted', [hash, choice]);
     const t = this.must(hash);
     t.choice = choice;
     t.state = 'queued';
   }
   async pause(hash: string): Promise<void> {
-    this.enter('pause', [hash]);
+    await this.enter('pause', [hash]);
     this.must(hash).state = 'paused';
   }
   async resume(hash: string): Promise<void> {
-    this.enter('resume', [hash]);
+    await this.enter('resume', [hash]);
     this.must(hash).state = 'queued';
   }
   async remove(hash: string, deleteData: boolean): Promise<void> {
-    this.enter('remove', [hash, deleteData]);
+    await this.enter('remove', [hash, deleteData]);
     this.torrents.delete(hash);
   }
   async status(hashes: string[]): Promise<EngineStatus[]> {
-    this.enter('status', [hashes]);
-    return hashes.flatMap((hash) => {
+    // a leitura é tirada antes de esperar: um `holdNext('status')` devolve o retrato de quando a chamada começou
+    const out = hashes.flatMap((hash) => {
       const t = this.torrents.get(hash);
       return t ? [{ hash, name: t.name, state: t.state, files: t.files, downloaded: t.downloaded, rate: t.rate, peers: t.peers, etaSeconds: null, error: t.error }] : [];
     });
+    await this.enter('status', [hashes]);
+    return out;
   }
 
   /** Os metadados de um magnet chegaram. */
@@ -99,5 +107,11 @@ export class FakeEngine implements TorrentEngine {
   /** A próxima chamada deste método lança EngineError. */
   failNext(method: string) {
     this.failing.add(method);
+  }
+  /** A próxima chamada deste método fica presa até o `release()` devolvido (a chamada já consta em `calls`). */
+  holdNext(method: string): () => void {
+    let release!: () => void;
+    this.holds.set(method, new Promise<void>((r) => (release = r)));
+    return () => release();
   }
 }

@@ -26,6 +26,9 @@ export function classifyFile(p: string, size: number): FileClass {
   return { kind: 'other', chosen: false, lockedReason: 'Não usado pelo Friend Cine' };
 }
 
+/** Teto de arquivos de um torrent, no .torrent e na lista que o motor devolve. */
+export const MAX_FILES = 20000;
+
 /** Caminho repetido: o primeiro fica como está; os demais ganham um sufixo com `\`, que o `safeTorrentPath` trava. */
 export function uniquePath(seen: Set<string>, p: string, index: number): string {
   if (seen.has(p)) return `${p}\\(repetido ${index})`;

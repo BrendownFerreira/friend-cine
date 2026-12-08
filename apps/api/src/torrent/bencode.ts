@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AppError } from '../errors.js';
-import { uniquePath } from './files.js';
+import { MAX_FILES, uniquePath } from './files.js';
 
 export type ParsedTorrent = {
   infoHash: string;
@@ -10,7 +10,6 @@ export type ParsedTorrent = {
 };
 
 const MAX_DEPTH = 32;
-const MAX_FILES = 20000;
 const MAX_NODES = 500_000; // um torrent de 20000 arquivos tem cerca de 150 mil nós
 const MAX_INT_CHARS = 20;
 const fail = (m: string) => new AppError('VALIDATION', `Arquivo .torrent inválido: ${m}`, 400);
