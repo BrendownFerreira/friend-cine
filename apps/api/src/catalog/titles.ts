@@ -269,9 +269,10 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
         }
         const before = await titleOut(tx, row);
         linked = b.tmdbId != null && (b.tmdbId !== row.tmdbId || (b.tmdbKind !== undefined && b.tmdbKind !== row.tmdbKind));
-        // sem vínculo, os dados automáticos do TMDB não têm de onde vir; a faixa manual fica
-        const unlink = b.tmdbId === null ? { ageRating: null, ageRatingSource: null, voteAverage: null, voteCount: null, tagline: null, status: null, releaseDate: null, countries: null, originalLanguage: null, trailerKey: null, logoPath: null } : {};
-        if (b.tmdbId === null) await clearLinks(tx, row.id);
+        // sem vínculo, ou com outro, os dados automáticos do TMDB anterior não valem (o refresh em segundo plano repõe os novos); a faixa manual fica
+        const reset = b.tmdbId === null || linked;
+        const unlink = reset ? { ageRating: null, ageRatingSource: null, voteAverage: null, voteCount: null, tagline: null, status: null, releaseDate: null, countries: null, originalLanguage: null, trailerKey: null, logoPath: null } : {};
+        if (reset) await clearLinks(tx, row.id);
         await tx.title.update({
           where: { id: row.id },
           data: {

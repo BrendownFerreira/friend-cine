@@ -354,6 +354,16 @@ describe('handlers simulados', () => {
     expect((await ok('getTitle', { params: { id: 11 } })).ageRating).toBe('12');
   });
 
+  it('desvincular do TMDB zera os dados automáticos e esvazia créditos e empresas; a faixa manual fica', async () => {
+    const t = (await ok('updateTitle', { params: { id: 10 }, body: { tmdbId: null, tmdbKind: null } })) as never as Record<string, unknown>;
+    expect(t).toMatchObject({ tmdbId: null, ageRating: null, ageRatingSource: null, voteAverage: null, voteCount: null, tagline: null, status: null, releaseDate: null, countries: [], trailerKey: null, logoUrl: null });
+    const d = (await ok('getTitle', { params: { id: 10 } })) as never as { credits: { cast: unknown[] }; companies: { studios: unknown[] } };
+    expect(d.credits.cast).toEqual([]);
+    expect(d.companies.studios).toEqual([]);
+    await ok('updateTitle', { params: { id: 9 }, body: { ageRating: '16' } });
+    expect(rated(await ok('updateTitle', { params: { id: 9 }, body: { tmdbId: null, tmdbKind: null } }))).toMatchObject({ ageRating: '16', ageRatingSource: 'manual', voteCount: null });
+  });
+
   it('atualizar pelo TMDB: preserva a manual, 409 sem vínculo, erro do TMDB no título 7', async () => {
     await ok('updateTitle', { params: { id: 8 }, body: { ageRating: '16' } });
     const before = rated(await ok('getTitle', { params: { id: 8 } }));

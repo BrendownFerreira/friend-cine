@@ -103,4 +103,24 @@ describe('refresh grava trailer e logo', () => {
     expect(await t.db.title.findUniqueOrThrow({ where: { id } })).toMatchObject({ trailerKey: null, logoPath: null });
     expect(r.json()).toMatchObject({ trailerKey: null, logoUrl: null });
   });
+
+  it('religar a outro TMDB limpa trailer, logo, elenco e dados automáticos do vínculo anterior, mesmo com o refresh falhando; a faixa manual fica', async () => {
+    let down = false;
+    const { t, id } = await montar(() => {
+      if (down) throw new Error('TMDB fora');
+      return corpo({ vote_average: 7.5, credits: { cast: [{ id: 5, name: 'Ator', order: 0, character: 'X' }], crew: [] }, production_companies: [{ id: 2, name: 'Estúdio' }] });
+    });
+    await t.app.inject({ method: 'PATCH', url: `/api/v1/titles/${id}`, headers: t.actorHeaders, payload: { ageRating: '12' } });
+    await refresh(t, id);
+    expect((await detalhe(t, id)).credits.cast).toHaveLength(1);
+    down = true;
+    const r = await t.app.inject({ method: 'PATCH', url: `/api/v1/titles/${id}`, headers: t.actorHeaders, payload: { tmdbId: TID + 1, tmdbKind: 'movie' } });
+    expect(r.statusCode).toBe(200);
+    await new Promise((res) => setTimeout(res, 50));
+    expect(await t.db.title.findUniqueOrThrow({ where: { id } })).toMatchObject({ tmdbId: TID + 1, trailerKey: null, logoPath: null, voteAverage: null, ageRatingManual: '12' });
+    const d = await detalhe(t, id);
+    expect(d).toMatchObject({ trailerKey: null, logoUrl: null });
+    expect(d.credits.cast).toHaveLength(0);
+    expect(d.companies.studios).toHaveLength(0);
+  });
 });

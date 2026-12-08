@@ -77,7 +77,7 @@ model TitleCredit {
   id        Int    @id @default(autoincrement())
   titleId   Int    @map("title_id")
   personId  Int    @map("person_id")
-  // cast | director | creator (CHECK na 0006)
+  // cast | director | creator (CHECK na 0007)
   role      String @db.VarChar(16)
   character String? @db.Text
   position  Int
@@ -106,7 +106,7 @@ model TitleCompany {
   id        Int     @id @default(autoincrement())
   titleId   Int     @map("title_id")
   companyId Int     @map("company_id")
-  // studio | network (CHECK na 0006)
+  // studio | network (CHECK na 0007)
   kind      String  @db.VarChar(16)
   position  Int
   title     Title   @relation(fields: [titleId], references: [id], onDelete: Cascade)

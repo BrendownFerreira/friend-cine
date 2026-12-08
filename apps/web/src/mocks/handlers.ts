@@ -234,6 +234,11 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const before = { ...t };
     classify(t, c.body);
     Object.assign(t, patch, { updatedAt: now() });
+    // sem vínculo os dados automáticos do TMDB somem, como na API; a faixa só se não for manual (créditos e empresas saem do detalhe)
+    if (c.body.tmdbId === null) {
+      if (before.ageRatingSource !== 'manual') [t.ageRating, t.ageRatingSource] = [null, null];
+      Object.assign(t, { voteAverage: null, voteCount: null, tagline: null, status: null, releaseDate: null, countries: [], trailerKey: null, logoUrl: null });
+    }
     // faixa à mão grava a origem manual; null volta na hora à automática, sem pedido ao TMDB
     if (c.body.ageRating !== undefined) {
       const auto = autoRatings.get(t.id) ?? null;

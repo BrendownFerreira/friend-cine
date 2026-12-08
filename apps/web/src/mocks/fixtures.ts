@@ -296,8 +296,8 @@ export const titleDetail = (titleId: number) =>
   TitleDetailSchema.parse({
     ...titles.find((t) => t.id === titleId),
     audio: audioOf(titleId),
-    credits: creditsOf(titleId),
-    companies: companiesOf(titleId),
+    credits: titles.find((t) => t.id === titleId)?.tmdbId === null ? creditsOf(0) : creditsOf(titleId),
+    companies: titles.find((t) => t.id === titleId)?.tmdbId === null ? companiesOf(0) : companiesOf(titleId),
     playables: playables
       .filter((p) => p.playable.titleId === titleId)
       .map((p) => {
