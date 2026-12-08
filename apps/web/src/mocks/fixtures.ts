@@ -60,23 +60,26 @@ for (const name of new Set(specs.flatMap((s) => s.tags))) tags.push({ id: tags.l
 
 // dados do TMDB por título, variados para a tela mostrar todos os badges: as seis faixas, a convertida dos EUA (2, 5, 11), a escolhida à mão (6),
 // sem classificação (7, 12); 4K, 1080p, 720p e sem qualidade; áudio d = dublado, l = legendado, 5 = 5.1. `auto`: a faixa que a regra daria (a do 6
-// é nula: sem TMDB, limpar a manual deixa sem classificação). O 6 e o 12 não têm TMDB.
+// é nula: sem TMDB, limpar a manual deixa sem classificação). O 6 e o 12 não têm TMDB. Trailer no 1, 2, 3 e 11; logo no 2, 7 e 11 (o destaque do
+// início); o resto sem nenhum dos dois.
 type Facts = {
   tmdb: number | null; rating: [AgeRating, AgeRatingSource] | null; auto?: [AgeRating, 'br' | 'us'] | null; quality: string | null; audio: string;
   vote?: [number, number]; tagline?: string; status?: string; release?: string; countries?: string[];
+  // trailer: chave de formato válido (o vídeo não existe no YouTube); logo: SVG com o nome, servido pelo handler do mock
+  trailer?: string; logo?: boolean;
 };
 const facts: Record<number, Facts> = {
-  1: { tmdb: 9101, rating: ['12', 'br'], quality: '1080p', audio: 'dl5', vote: [7.4, 1832], tagline: 'Toda casa guarda um último verão.', status: 'Released', release: '2019-08-22', countries: ['BR'] },
-  2: { tmdb: 9102, rating: ['14', 'us'], quality: '4K', audio: 'l', vote: [8.1, 12034], tagline: 'A rota mais longa é a que ninguém escolheu.', status: 'Released', release: '2023-04-13', countries: ['US', 'GB'] },
-  3: { tmdb: 9103, rating: ['16', 'br'], quality: '1080p', audio: 'dl', vote: [7.9, 654], status: 'Returning Series', release: '2021-03-04', countries: ['BR', 'PT'] },
+  1: { tmdb: 9101, rating: ['12', 'br'], quality: '1080p', audio: 'dl5', vote: [7.4, 1832], tagline: 'Toda casa guarda um último verão.', status: 'Released', release: '2019-08-22', countries: ['BR'], trailer: 'SimAcacias1' },
+  2: { tmdb: 9102, rating: ['14', 'us'], quality: '4K', audio: 'l', vote: [8.1, 12034], tagline: 'A rota mais longa é a que ninguém escolheu.', status: 'Released', release: '2023-04-13', countries: ['US', 'GB'], trailer: 'SimNaveMae2', logo: true },
+  3: { tmdb: 9103, rating: ['16', 'br'], quality: '1080p', audio: 'dl', vote: [7.9, 654], status: 'Returning Series', release: '2021-03-04', countries: ['BR', 'PT'], trailer: 'SimCobre_03' },
   4: { tmdb: 9104, rating: ['18', 'br'], quality: '720p', audio: 'l', vote: [6.2, 1411], tagline: 'Não há volta.', status: 'Released', release: '2017-10-05', countries: ['AR', 'BR'] },
   5: { tmdb: 9002, rating: ['L', 'us'], quality: '1080p', audio: 'l', vote: [8.6, 2290], tagline: 'Siga o vento.', status: 'Returning Series', release: '2022-01-09', countries: ['JP'] },
   6: { tmdb: null, rating: ['14', 'manual'], auto: null, quality: '720p', audio: '' },
-  7: { tmdb: 9107, rating: null, quality: null, audio: '', vote: [6.8, 97], status: 'Released', release: '2020-11-12', countries: ['PT'] },
+  7: { tmdb: 9107, rating: null, quality: null, audio: '', vote: [6.8, 97], status: 'Released', release: '2020-11-12', countries: ['PT'], logo: true },
   8: { tmdb: 9108, rating: ['12', 'br'], quality: '1080p', audio: 'd', vote: [5.9, 312], status: 'Released', release: '2015-01-15', countries: ['BR'] },
   9: { tmdb: 9109, rating: ['L', 'br'], quality: '1080p', audio: 'l5', vote: [7.1, 48], status: 'Released', release: '2024-06-05', countries: ['BR', 'PE', 'CO'] },
   10: { tmdb: 9110, rating: ['10', 'br'], quality: '720p', audio: 'dl', vote: [6.5, 803], tagline: 'Previsão: amor com pancadas de chuva.', status: 'Released', release: '2012-02-17', countries: ['BR'] },
-  11: { tmdb: 9111, rating: ['12', 'us'], quality: '1080p', audio: 'l5', vote: [7.7, 1205], status: 'Released', release: '2019-07-19', countries: ['JP'] },
+  11: { tmdb: 9111, rating: ['12', 'us'], quality: '1080p', audio: 'l5', vote: [7.7, 1205], status: 'Released', release: '2019-07-19', countries: ['JP'], trailer: 'SimHoshi-11', logo: true },
   12: { tmdb: null, rating: null, quality: null, audio: '' },
 };
 /** Faixa automática de cada título (a que volta quando o dono limpa a escolha à mão). */
@@ -89,6 +92,7 @@ const tmdbFields = (id: number) => {
     tmdbId: f.tmdb, tmdbKind: f.tmdb === null ? null : specs.find((s) => s.id === id)!.kind === 'series' ? 'tv' : 'movie',
     ageRating: f.rating?.[0] ?? null, ageRatingSource: f.rating?.[1] ?? null, voteAverage: f.vote?.[0] ?? null, voteCount: f.vote?.[1] ?? null,
     tagline: f.tagline ?? null, status: f.status ?? null, releaseDate: f.release ?? null, countries: f.countries ?? [], quality: f.quality,
+    trailerKey: f.trailer ?? null, logoUrl: f.logo ? `${IMAGES_PREFIX}/logo-${id}.svg` : null,
   };
 };
 const audioOf = (id: number) => {

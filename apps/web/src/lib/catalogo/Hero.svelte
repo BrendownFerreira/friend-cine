@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Title } from '@friend-cine/shared';
   import { NO_READY_VERSION } from '../titulo/playable-state';
+  import TitleName from '../titulo/TitleName.svelte';
   import Button from '../ui/Button.svelte';
 
   type Props = { title: Title; ready: boolean };
@@ -17,7 +18,7 @@
   {/if}
   <div class="shade" aria-hidden="true"></div>
   <div class="text page-x">
-    <h2 id="destaque">{title.name}</h2>
+    <h2 id="destaque"><TitleName name={title.name} logoUrl={title.logoUrl} /></h2>
     <p class="meta">
       {#if title.year}<span>{title.year}</span>{/if}
       <span class="kind">{kinds[title.kind]}</span>
@@ -74,6 +75,7 @@
     padding-bottom: 32px;
   }
   h2 {
+    --logo-h: 100px;
     font-size: clamp(var(--text-2xl), 9vw, var(--text-3xl));
     font-weight: 800;
     letter-spacing: -0.035em;
@@ -126,6 +128,8 @@
       padding-bottom: clamp(36px, 4.5vw, 64px);
     }
     h2 {
+      --logo-w: 520px;
+      --logo-h: clamp(110px, 12vw, 170px);
       font-size: clamp(var(--text-3xl), 4.4vw, var(--text-5xl));
     }
   }

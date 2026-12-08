@@ -364,6 +364,16 @@ describe('handlers simulados', () => {
     expect((await call('refreshTitleTmdb', { params: { id: 99999 } })).status).toBe(404);
   });
 
+  it('trailer e logo: o destaque tem os dois, o logo é um SVG com o nome e o título sem logo dá null', async () => {
+    const t = await ok('getTitle', { params: { id: 11 } });
+    expect(t).toMatchObject({ trailerKey: 'SimHoshi-11', logoUrl: '/images/logo-11.svg' });
+    const res = await fetch(new URL(t.logoUrl as string, location.href));
+    expect(res.headers.get('content-type')).toBe('image/svg+xml');
+    expect(await res.text()).toContain('>HOSHI NO KAKERA<');
+    expect((await fetch(new URL('/images/logo-99999.svg', location.href))).status).toBe(404);
+    expect(await ok('getTitle', { params: { id: 4 } })).toMatchObject({ trailerKey: null, logoUrl: null });
+  });
+
   it('detalhes do TMDB trazem classificação, nota, frase, situação, estreia e países', async () => {
     const d = await ok('tmdbDetails', { params: { kind: 'tv', id: 9002 } });
     expect(d).toMatchObject({ ageRating: { value: '12', source: 'us' }, countries: ['JP'], status: 'Returning Series' });
