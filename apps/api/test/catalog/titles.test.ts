@@ -327,6 +327,29 @@ describe('listSeasons / listEpisodes', () => {
     expect((await app.inject('/api/v1/seasons/999/episodes')).statusCode).toBe(404);
     expect((await app.inject(`/api/v1/seasons/${e1.seasonId}/episodes?pageSize=0`)).statusCode).toBe(400);
   });
+
+  it('cada temporada traz quantos episódios têm arquivo: só a fonte original conta', async () => {
+    const { app, db } = await makeApp();
+    const t = new Date();
+    // T1: um episódio sem playable e outro com playable que só tem fonte `custom` (não tem arquivo original)
+    const e1 = await seedEpisode(db, { season: 1, episode: 1, withPlayable: false });
+    const e2 = await seedEpisode(db, { titleId: e1.titleId, season: 1, episode: 2, withPlayable: false });
+    const { id: playableId } = await db.playable.create({ data: { titleId: e1.titleId, episodeId: e2.episodeId, createdAt: t, updatedAt: t } });
+    await db.source.create({ data: { playableId, role: 'custom', slot: '720p', path: `originals/${playableId}/2.mp4`, size: 1n, createdAt: t, updatedAt: t } });
+    // T2: temporada sem episódios
+    await db.season.create({ data: { titleId: e1.titleId, number: 2, createdAt: t, updatedAt: t } });
+    // T3 (o par positivo): dois episódios com original e um sem playable
+    await seedEpisode(db, { titleId: e1.titleId, season: 3, episode: 1 });
+    await seedEpisode(db, { titleId: e1.titleId, season: 3, episode: 2, state: 'ready' });
+    await seedEpisode(db, { titleId: e1.titleId, season: 3, episode: 3, withPlayable: false });
+    // outro título: as contagens não vazam entre títulos
+    await seedEpisode(db, { name: 'Outra', season: 1, episode: 1 });
+
+    const { items } = (await app.inject(`${T}/${e1.titleId}/seasons`)).json();
+    expect(items.map((s: { number: number; episodesWithFile: number }) => [s.number, s.episodesWithFile])).toEqual([[1, 0], [2, 0], [3, 2]]);
+    // a contagem vem na página pedida, não só na primeira
+    expect((await app.inject(`${T}/${e1.titleId}/seasons?page=3&pageSize=1`)).json().items[0]).toMatchObject({ number: 3, episodesWithFile: 2 });
+  });
 });
 
 describe('updateEpisode', () => {

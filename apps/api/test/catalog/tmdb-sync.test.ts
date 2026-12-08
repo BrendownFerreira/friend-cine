@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../src/db/index.js';
+import { retryOnConflict } from '../../src/catalog/conflict.js';
 import { syncSeasons } from '../../src/catalog/tmdb-sync.js';
 import { createTmdbClient } from '../../src/tmdb/client.js';
 import { closeApps, makeApp, seedEpisode, seedMovie } from './helpers.js';
@@ -76,6 +77,59 @@ describe('POST /titles/:id/tmdb-sync', () => {
     expect(f.calls.every((c) => !c.endsWith('@en'))).toBe(true); // nada vazio, nenhuma chamada em inglês
   });
 
+  it('a segunda sincronização com os mesmos dados não conta nem grava nada', async () => {
+    const { app } = await montar({
+      [`/tv/${TMDB_ID}`]: tv(1),
+      [`/tv/${TMDB_ID}/season/1`]: temporada([ep(1), ep(2)]),
+    });
+    const { app: server, db, actorHeaders } = await app;
+    const s = await serie(db);
+    const post = () => server.inject({ method: 'POST', url: SYNC(s.titleId), headers: actorHeaders });
+    expect((await post()).json()).toEqual({ seasonsCreated: 0, seasonsUpdated: 1, episodesCreated: 1, episodesUpdated: 1 });
+    const linhas = async () => ({ seasons: await db.season.findMany({ orderBy: { id: 'asc' } }), episodes: await db.episode.findMany({ orderBy: { id: 'asc' } }) });
+    const antes = await linhas();
+    expect(await atividades(db)).toHaveLength(1);
+
+    await new Promise((r) => setTimeout(r, 5)); // o updatedAt regravado seria diferente
+    expect((await post()).json()).toEqual({ seasonsCreated: 0, seasonsUpdated: 0, episodesCreated: 0, episodesUpdated: 0 });
+    expect(await linhas()).toEqual(antes); // inclusive o updatedAt
+    expect(await atividades(db)).toHaveLength(1); // nenhuma atividade nova
+  });
+
+  it('mudar só o nome de um episódio no TMDB conta um atualizado e grava só ele', async () => {
+    let nome = 'Ep 2';
+    const { app } = await montar({
+      [`/tv/${TMDB_ID}`]: tv(1),
+      [`/tv/${TMDB_ID}/season/1`]: () => new Response(JSON.stringify(temporada([ep(1), ep(2, { name: nome })]))),
+    });
+    const { app: server, db, actorHeaders } = await app;
+    const s = await serie(db);
+    const post = () => server.inject({ method: 'POST', url: SYNC(s.titleId), headers: actorHeaders });
+    await post();
+    const antes = await db.episode.findMany({ orderBy: { number: 'asc' } });
+
+    nome = 'Ep 2 renomeado';
+    await new Promise((r) => setTimeout(r, 5));
+    expect((await post()).json()).toEqual({ seasonsCreated: 0, seasonsUpdated: 0, episodesCreated: 0, episodesUpdated: 1 });
+    const depois = await db.episode.findMany({ orderBy: { number: 'asc' } });
+    expect(depois[0]).toEqual(antes[0]); // o episódio 1 ficou intocado
+    expect(depois[1]).toMatchObject({ name: 'Ep 2 renomeado' });
+    expect(depois[1]!.updatedAt.getTime()).toBeGreaterThan(antes[1]!.updatedAt.getTime());
+    expect(await atividades(db)).toHaveLength(2); // a primeira e a da mudança
+  });
+
+  it('o TMDB sem texto não conta como mudança quando o local já tem texto', async () => {
+    const vazia = () => new Response(JSON.stringify(temporada([ep(1, { name: '', overview: '' })], { name: '', overview: '' })));
+    const { app } = await montar({ [`/tv/${TMDB_ID}`]: tv(1), [`/tv/${TMDB_ID}/season/1`]: vazia, [`/tv/${TMDB_ID}/season/1@en`]: vazia });
+    const { app: server, db, actorHeaders } = await app;
+    const s = await serie(db, { name: 'meu nome' });
+    await db.episode.update({ where: { id: s.episodeId }, data: { overview: 'minha sinopse', stillPath: 'tmdb/w500/e.jpg', airDate: '2024-05-01' } });
+    await db.season.update({ where: { id: s.seasonId }, data: { name: 'Minha', overview: 'Minha sinopse', posterPath: 'tmdb/w500/p.jpg' } });
+    const res = await server.inject({ method: 'POST', url: SYNC(s.titleId), headers: actorHeaders });
+    expect(res.json()).toEqual({ seasonsCreated: 0, seasonsUpdated: 0, episodesCreated: 0, episodesUpdated: 0 });
+    expect(await atividades(db)).toHaveLength(0);
+  });
+
   it('temporada e episódio que o TMDB não tem ficam como estão', async () => {
     const { app } = await montar({ [`/tv/${TMDB_ID}`]: tv(1), [`/tv/${TMDB_ID}/season/1`]: temporada([ep(1)]) });
     const { app: server, db, actorHeaders } = await app;
@@ -102,7 +156,8 @@ describe('POST /titles/:id/tmdb-sync', () => {
 
     await seedEpisode(db, { titleId: s.titleId, season: 0, episode: 1, withPlayable: false });
     const second = await server.inject({ method: 'POST', url: SYNC(s.titleId), headers: actorHeaders });
-    expect(second.json()).toEqual({ seasonsCreated: 0, seasonsUpdated: 2, episodesCreated: 0, episodesUpdated: 2 });
+    // a temporada 1 e o episódio 1 já estavam iguais ao TMDB desde a primeira: só o que veio da temporada 0 conta
+    expect(second.json()).toEqual({ seasonsCreated: 0, seasonsUpdated: 1, episodesCreated: 0, episodesUpdated: 1 });
     expect(await db.season.findFirstOrThrow({ where: { titleId: s.titleId, number: 0 } })).toMatchObject({ name: 'Especiais' });
   });
 
@@ -271,7 +326,7 @@ describe('syncSeasons: concorrência', () => {
 
     const c = await syncSeasons(db, tmdb, s.titleId, 'Ana'); // a guarda soltou: lê de novo
     expect(tvCalls(f.calls)).toBe(2);
-    expect(c).toEqual({ seasonsCreated: 0, seasonsUpdated: 1, episodesCreated: 0, episodesUpdated: 2 });
+    expect(c).toEqual({ seasonsCreated: 0, seasonsUpdated: 0, episodesCreated: 0, episodesUpdated: 0 }); // nada mudou desde a primeira
   });
 
   it('a guarda também é liberada quando a sincronização falha', async () => {
@@ -296,7 +351,7 @@ describe('syncSeasons: concorrência', () => {
     return { proxy, tx };
   };
 
-  it.each(['P2002', 'P2034'])('conflito %s na transação: repete uma vez e dá certo', async (codigo) => {
+  it.each(['P2002', 'P2034'])('conflito %s na transação: repete e dá certo', async (codigo) => {
     const { tmdb } = base({ [`/tv/${TMDB_ID}`]: tv(1), [`/tv/${TMDB_ID}/season/1`]: temporada([ep(1)]) });
     const { db } = await makeApp({ scanIntervalMs: 0 });
     const s = await serie(db);
@@ -305,12 +360,49 @@ describe('syncSeasons: concorrência', () => {
     expect(tx).toHaveBeenCalledTimes(2);
   });
 
-  it('conflito que persiste vira 409, nunca 500', async () => {
+  it('duas falhas seguidas e depois sucesso: dá certo na terceira tentativa', async () => {
+    const { tmdb } = base({ [`/tv/${TMDB_ID}`]: tv(1), [`/tv/${TMDB_ID}/season/1`]: temporada([ep(1)]) });
+    const { db } = await makeApp({ scanIntervalMs: 0 });
+    const s = await serie(db);
+    const { proxy, tx } = comFalhas(db, 'P2002', 2);
+    expect(await syncSeasons(proxy, tmdb, s.titleId, 'Ana')).toMatchObject({ seasonsUpdated: 1, episodesUpdated: 1 });
+    expect(tx).toHaveBeenCalledTimes(3);
+  });
+
+  it('conflito que persiste vira 409, nunca 500, depois de três tentativas', async () => {
     const { tmdb } = base({ [`/tv/${TMDB_ID}`]: tv(1), [`/tv/${TMDB_ID}/season/1`]: temporada([ep(1)]) });
     const { db } = await makeApp({ scanIntervalMs: 0 });
     const s = await serie(db);
     const { proxy, tx } = comFalhas(db, 'P2002', 5);
     await expect(syncSeasons(proxy, tmdb, s.titleId, 'Ana')).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
-    expect(tx).toHaveBeenCalledTimes(2); // uma repetição, não um laço
+    expect(tx).toHaveBeenCalledTimes(3); // duas repetições, não um laço
+  });
+
+  it('erro que não é conflito não repete', async () => {
+    const { tmdb } = base({ [`/tv/${TMDB_ID}`]: tv(1), [`/tv/${TMDB_ID}/season/1`]: temporada([ep(1)]) });
+    const { db } = await makeApp({ scanIntervalMs: 0 });
+    const s = await serie(db);
+    const { proxy, tx } = comFalhas(db, 'P2003', 5);
+    await expect(syncSeasons(proxy, tmdb, s.titleId, 'Ana')).rejects.toMatchObject({ code: 'P2003' });
+    expect(tx).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('retryOnConflict', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('espera 50 ms vezes o número da tentativa antes de cada repetição', async () => {
+    vi.useFakeTimers();
+    const inicio = Date.now();
+    const quando: number[] = [];
+    const fn = vi.fn(async () => {
+      quando.push(Date.now() - inicio);
+      if (quando.length < 3) throw Object.assign(new Error('x'), { code: 'P2034' });
+      return 'ok';
+    });
+    const resultado = retryOnConflict(fn);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(await resultado).toBe('ok');
+    expect(quando).toEqual([0, 50, 150]);
   });
 });

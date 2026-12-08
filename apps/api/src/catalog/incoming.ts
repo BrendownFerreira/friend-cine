@@ -9,7 +9,7 @@ import type { Prisma } from '../generated/mysql/client.js';
 import { recordActivity } from '../activity.js';
 import { requireActor } from '../actor.js';
 import { AppError } from '../errors.js';
-import { isUniqueViolation, isWriteConflict, orConflict } from './conflict.js';
+import { orConflict, retryOnConflict } from './conflict.js';
 import { toPlayable } from './mappers.js';
 import type { CatalogContext } from './plugin.js';
 import { originalDestination } from './originals.js';
@@ -206,13 +206,12 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
       }
       throw err;
     });
-    // dois arquivos na mesma temporada nova ao mesmo tempo: no MariaDB o segundo esbarra na unicidade da temporada (P2002)
-    // ou num deadlock (P2034) e a transação volta inteira; repetir uma vez já enxerga a temporada que o primeiro criou
+    // dois arquivos na mesma temporada nova ao mesmo tempo (ou o classify junto com a sincronização do título): no MariaDB o
+    // segundo esbarra na unicidade (P2002) ou num deadlock (P2034) e a transação volta inteira; repetir, com espera, já enxerga o que o primeiro criou
     // gêneros novos do título novo nascem fora da transação (ver ensureTags), depois do 404 dos ids
     if (b.newTitle) await checkTitleRefs(db, b.newTitle);
     if (b.newTitle?.genres) await resolveGenres(db, b.newTitle.genres);
-    const { playable, sourceId } = await orConflict('Outro pedido mexeu no mesmo item; tente de novo', () =>
-      classificar().catch((err: unknown) => (isUniqueViolation(err) || isWriteConflict(err) ? classificar() : Promise.reject(err))));
+    const { playable, sourceId } = await orConflict('Outro pedido mexeu no mesmo item; tente de novo', () => retryOnConflict(classificar));
     try {
       await ctx.hooks.onSourceCreated?.({ id: sourceId, playableId: playable.id, role: 'original', slot: null });
     } catch (err) {

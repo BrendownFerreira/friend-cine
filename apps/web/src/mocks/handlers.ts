@@ -2,7 +2,7 @@
 import { ACTOR_HEADER, MEDIA_PREFIX, decodeActor, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
 import { delay, http, HttpResponse } from 'msw';
 import {
-  buildPlayable, categoryRef, fixtures, genreRef, pick, stamp, syncTitles, tagRef, titleDetail, type CollectionItemRow, type MockCollection,
+  buildPlayable, categoryRef, fixtures, genreRef, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, type CollectionItemRow, type MockCollection,
 } from './fixtures';
 import { mockRoomPasswords } from './room-passwords';
 
@@ -245,7 +245,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     log(c, 'title', t.id, 'delete', `Título "${t.name}" apagado`, t, null);
     return ok;
   },
-  listSeasons: ({ params, query }) => (titleOf(params.id), page(fixtures.seasons.filter((s) => s.titleId === params.id).sort((a, b) => a.number - b.number), query)),
+  listSeasons: ({ params, query }) => (titleOf(params.id), page(fixtures.seasons.filter((s) => s.titleId === params.id).sort((a, b) => a.number - b.number).map(seasonListItem), query)),
   listEpisodes: ({ params, query }) => {
     must(fixtures.seasons.find((s) => s.id === params.id), 'Temporada não encontrada');
     return page(fixtures.episodes.filter((e) => e.seasonId === params.id).sort((a, b) => a.number - b.number), query);

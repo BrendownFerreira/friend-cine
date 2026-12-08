@@ -324,6 +324,45 @@ describe('classifyIncoming', () => {
     expect(await db.version.findFirst({ where: { slot: 'original' }, select: { state: true, sourceId: true } })).toEqual({ state: 'queued', sourceId: src.id });
     expect(await db.version.count()).toBe(5);
   });
+  describe('conflito de gravação (P2002/P2034)', () => {
+    // dublê: só o $transaction falha `vezes` vezes; depois chama o de verdade
+    const comFalhas = (db: Db, codigo: string, vezes: number) => {
+      const real = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
+      let n = 0;
+      return vi.spyOn(db, '$transaction').mockImplementation(((...a: unknown[]) =>
+        n++ < vezes ? Promise.reject(Object.assign(new Error('conflito simulado'), { code: codigo })) : real(...a)) as never);
+    };
+    const novo = { newTitle: { kind: 'movie', name: 'X' } };
+
+    it('duas falhas seguidas e depois sucesso: 200 na terceira tentativa, com o arquivo movido', async () => {
+      const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+      const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+      const tx = comFalhas(db, 'P2034', 2);
+      const res = await classify(app, id, novo, actorHeaders);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(tx).toHaveBeenCalledTimes(3);
+      expect(await db.incomingFile.count()).toBe(0);
+      expect(existsSync(path.join(dataDir, 'importar/a.mkv'))).toBe(false);
+    });
+    it('três falhas: 409 e o arquivo continua na entrada', async () => {
+      const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+      const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+      const tx = comFalhas(db, 'P2002', 3);
+      const res = await classify(app, id, novo, actorHeaders);
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error.message).toBe('Outro pedido mexeu no mesmo item; tente de novo');
+      expect(tx).toHaveBeenCalledTimes(3);
+      expect(await db.incomingFile.count()).toBe(1);
+      expect(existsSync(path.join(dataDir, 'importar/a.mkv'))).toBe(true);
+    });
+    it('erro que não é P2002/P2034 não repete', async () => {
+      const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+      const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+      const tx = comFalhas(db, 'P2003', 5);
+      expect((await classify(app, id, novo, actorHeaders)).statusCode).toBe(500);
+      expect(tx).toHaveBeenCalledTimes(1);
+    });
+  });
   it('gancho onSourceCreated que lança não derruba o classify; atividade sem caminho de disco', async () => {
     const { app, db, dataDir, actorHeaders } = await mkApp({ hooks: { onSourceCreated: () => { throw new Error('x'); } } });
     const id = await addIncoming(db, dataDir, 'importar/a.mkv');

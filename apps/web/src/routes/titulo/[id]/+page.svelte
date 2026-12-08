@@ -1,12 +1,12 @@
 <script lang="ts">
-  import type { EpisodeListItem, Season, TitleDetail, TitleListItem, Version } from '@friend-cine/shared';
+  import type { EpisodeListItem, SeasonListItem, TitleDetail, TitleListItem, Version } from '@friend-cine/shared';
   import { untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../lib/api';
   import { DEFAULT_FILTERS, toQuery } from '../../../lib/catalogo/filters';
   import { roleNote } from '../../../lib/catalogo/roles';
   import TitleRail from '../../../lib/catalogo/TitleRail.svelte';
   import EpisodeList from '../../../lib/titulo/EpisodeList.svelte';
-  import { versionLabel, watchState } from '../../../lib/titulo/playable-state';
+  import { openingSeasonId, seasonWhy, versionLabel, watchState } from '../../../lib/titulo/playable-state';
   import SeasonPicker from '../../../lib/titulo/SeasonPicker.svelte';
   import WatchTogether from '../../../lib/titulo/WatchTogether.svelte';
   import Button from '../../../lib/ui/Button.svelte';
@@ -24,7 +24,7 @@
   let errorText = $state('');
   let title = $state<TitleDetail | null>(null);
   let versions = $state<Version[] | null>(null); // só filme: versões em detalhe
-  let seasons = $state<Season[]>([]);
+  let seasons = $state<SeasonListItem[]>([]);
   let seasonId = $state(0);
   let attempt = $state(0);
   let similar = $state<TitleListItem[]>([]);
@@ -79,7 +79,7 @@
       title = t;
       versions = p?.versions ?? null;
       seasons = [...s].sort((a, b) => a.number - b.number);
-      seasonId = seasons[0]?.id ?? 0;
+      seasonId = openingSeasonId(seasons); // a primeira com arquivo: o sync cria todas as temporadas do TMDB, e a T1 pode estar vazia
       status = 'ready';
       void loadCollections(t, mine);
       void loadSimilar(t, mine);
@@ -128,8 +128,7 @@
   // ação principal da série: o primeiro episódio da temporada aberta que já dá para assistir
   const firstWatchable = $derived(episodes.find((e) => e.playableId && watchState({ originalState: e.state }).canWatch) ?? null);
   const startEpisode = (opener: HTMLElement) => firstWatchable && watchEpisode(firstWatchable, opener);
-  // temporada só de episódios do TMDB sem arquivo não está "em preparo": ainda não há nada para preparar
-  const serieWhy = $derived(episodes.some((e) => e.playableId) ? 'Versões em preparo' : 'Nenhum episódio desta temporada tem arquivo ainda');
+  const serieWhy = $derived(seasonWhy(episodes));
 
   let backdropOk = $state(false);
   let backdropBroken = $state(false);

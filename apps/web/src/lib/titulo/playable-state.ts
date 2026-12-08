@@ -3,6 +3,7 @@ import type { Slot, VersionState } from '@friend-cine/shared';
 type Input = { originalState: VersionState | null; versions?: { state: VersionState }[] };
 
 export const NO_READY_VERSION = 'Nenhuma versão pronta';
+const IN_PREPARATION = 'Versões em preparo';
 /** Rótulos de estado de versão, os mesmos no editor e na fila. */
 export const versionStateText: Record<VersionState, string> = { off: 'Desligada', queued: 'Na fila', processing: 'Processando', ready: 'Pronta', failed: 'Falhou' };
 
@@ -10,8 +11,21 @@ export const versionStateText: Record<VersionState, string> = { off: 'Desligada'
 export function watchState({ originalState, versions = [] }: Input): { canWatch: boolean; reason: string | null } {
   const states = [originalState, ...versions.map((v) => v.state)];
   if (states.includes('ready')) return { canWatch: true, reason: null };
-  if (states.some((s) => s === 'queued' || s === 'processing')) return { canWatch: false, reason: 'Versões em preparo' };
+  if (states.some((s) => s === 'queued' || s === 'processing')) return { canWatch: false, reason: IN_PREPARATION };
   return { canWatch: false, reason: NO_READY_VERSION };
+}
+
+/** Temporada que a série e o editor abrem: a de menor número com algum episódio com arquivo; nenhuma tem, a primeira (0 sem temporadas). */
+export function openingSeasonId(seasons: { id: number; number: number; episodesWithFile: number }[]): number {
+  const byNumber = seasons.toSorted((a, b) => a.number - b.number);
+  return (byNumber.find((s) => s.episodesWithFile > 0) ?? byNumber[0])?.id ?? 0;
+}
+
+/** Por que "Assistir junto" está desligado na temporada aberta, pelo estado real dos episódios dela. */
+export function seasonWhy(episodes: { playableId: number | null; state: VersionState | null }[]): string {
+  const withFile = episodes.filter((e) => e.playableId !== null);
+  if (withFile.some((e) => e.state === 'queued' || e.state === 'processing')) return IN_PREPARATION;
+  return withFile.length ? NO_READY_VERSION : 'Nenhum episódio desta temporada tem arquivo ainda';
 }
 
 const premiere = new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' }); // UTC: 'AAAA-MM-DD' é meia-noite UTC, e em fuso negativo mostraria o dia anterior

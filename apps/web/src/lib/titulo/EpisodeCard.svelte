@@ -1,9 +1,8 @@
 <script lang="ts">
   import type { EpisodeListItem } from '@friend-cine/shared';
   import Icon from '../ui/Icon.svelte';
-  import { formatDuration } from '../ui/format';
+  import { formatDuration, localToday } from '../ui/format';
   import { HoverPreview, releaseVideo } from '../ui/hover-preview.svelte';
-  import { localToday } from '../ui/format';
   import { missingEpisodeLabel, watchState } from './playable-state';
 
   // shortcut: o contrato não traz duração por episódio; usa a duração do título (em minutos) como estimativa

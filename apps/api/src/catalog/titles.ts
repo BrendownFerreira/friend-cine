@@ -291,7 +291,12 @@ export function titleRoutes(app: FastifyInstance) {
       db.season.count({ where }),
       db.season.findMany({ where, orderBy: { number: 'asc' }, take: pageSize, skip: (page - 1) * pageSize }),
     ]);
-    return { items: rows.map(toSeason), total };
+    // episódios com arquivo (playable com fonte original, a mesma regra do `existing` da Entrada e do 409 do classify): uma consulta agrupada para a página toda
+    const withFile = await db.episode.groupBy({
+      by: ['seasonId'], where: { seasonId: { in: rows.map((s) => s.id) }, playables: { some: { sources: { some: { role: 'original' } } } } }, _count: { _all: true },
+    });
+    const counts = new Map(withFile.map((g) => [g.seasonId, g._count._all]));
+    return { items: rows.map((s) => ({ ...toSeason(s), episodesWithFile: counts.get(s.id) ?? 0 })), total };
   });
 
   typed.get(routes.listEpisodes.path, {

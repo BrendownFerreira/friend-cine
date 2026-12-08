@@ -2,7 +2,7 @@
 import {
   ActivitySchema, AudioTrackSchema, CollectionSchema, EpisodeListItemSchema, IMAGES_PREFIX, IncomingFileSchema, JobSchema, MEDIA_PREFIX, PlayableDetailSchema,
   RoomSchema, SeasonSchema, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema,
-  type Activity, type CollectionRole, type EpisodeListItem, type Job, type Room, type Season, type Slot, type TitleKind, type VersionState,
+  type Activity, type CollectionRole, type EpisodeListItem, type Job, type Room, type Season, type SeasonListItem, type Slot, type TitleKind, type VersionState,
 } from '@friend-cine/shared';
 import type { z } from 'zod';
 import { localToday } from '../lib/ui/format';
@@ -284,3 +284,8 @@ export const fixtures = {
   rooms,
 };
 export type Fixtures = typeof fixtures;
+
+/** A temporada como a listagem a devolve: o número de episódios com arquivo é contado na hora (as rotas simuladas mexem nos episódios). */
+export const seasonListItem = (s: Season): SeasonListItem => ({
+  ...s, episodesWithFile: fixtures.episodes.filter((e) => e.seasonId === s.id && e.playableId !== null).length,
+});

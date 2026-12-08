@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { EpisodeListItem, Season, Title, TitleDetail } from '@friend-cine/shared';
+  import type { EpisodeListItem, SeasonListItem, Title, TitleDetail } from '@friend-cine/shared';
   import { beforeNavigate, goto } from '$app/navigation';
   import { untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../../lib/api';
@@ -9,6 +9,7 @@
   import RemoveTitle from '../../../../lib/editor/RemoveTitle.svelte';
   import Section from '../../../../lib/editor/Section.svelte';
   import TmdbEpisodesSync from '../../../../lib/editor/TmdbEpisodesSync.svelte';
+  import { openingSeasonId } from '../../../../lib/titulo/playable-state';
   import SeasonPicker from '../../../../lib/titulo/SeasonPicker.svelte';
   import Button from '../../../../lib/ui/Button.svelte';
   import EmptyState from '../../../../lib/ui/EmptyState.svelte';
@@ -22,7 +23,7 @@
   let status = $state<'loading' | 'ready' | 'missing' | 'error'>('loading');
   let errorText = $state('');
   let title = $state<TitleDetail | null>(null);
-  let seasons = $state<Season[]>([]);
+  let seasons = $state<SeasonListItem[]>([]);
   let seasonId = $state(0);
   let episodes = $state<EpisodeListItem[]>([]);
   let playableId = $state<number | null>(null);
@@ -54,7 +55,7 @@
       if (mine !== seq) return;
       title = t;
       seasons = [...s].sort((a, b) => a.number - b.number);
-      seasonId = seasons[0]?.id ?? 0;
+      seasonId = openingSeasonId(seasons); // a primeira com arquivo, como na página da série
       playableId = movie?.id ?? t.playables[0]?.id ?? null;
       status = 'ready';
     } catch (e) {
@@ -96,7 +97,7 @@
     if (title?.id !== id) return;
     seasons = items;
     if (items.some((s) => s.id === seasonId)) await loadEpisodes(seasonId, true);
-    else seasonId = items[0]?.id ?? 0; // a escolhida deixou de existir: o efeito carrega a primeira
+    else seasonId = openingSeasonId(items); // a escolhida deixou de existir: o efeito carrega a de abertura
   }
 
   const onsaved = (t: Title) => title && (title = { ...title, ...t });

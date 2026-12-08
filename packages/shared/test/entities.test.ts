@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   TitleSchema, VersionSchema, Slot, SourceSchema, TmdbKind, JobSchema, TitleDetailSchema, EpisodeListItemSchema,
   TitleListItemSchema, SubtitleTrackSchema, AudioTrackSchema, ActivitySchema, JobTargetType, ActivityEntity, ActivityAction,
-  SeasonSchema, EpisodeSchema, RoomSchema, TitleKind, CollectionItemSchema, CollectionKind, CollectionRole,
+  SeasonSchema, SeasonListItemSchema, EpisodeSchema, RoomSchema, TitleKind, CollectionItemSchema, CollectionKind, CollectionRole,
 } from '../src/index.js';
 
 describe('entidades', () => {
@@ -52,6 +52,13 @@ describe('revisão: entidades', () => {
     expect(TitleDetailSchema.safeParse({ ...t, playables: [p], collectionPaths: [[{ id: 1, name: 'Marvel' }, { id: 2, name: 'Homem-Aranha' }]] }).success).toBe(true);
     expect(TitleDetailSchema.safeParse({ ...t, playables: [p] }).success).toBe(false);
     expect(TitleDetailSchema.safeParse(t).success).toBe(false);
+  });
+  it('temporada da lista traz quantos episódios têm arquivo', () => {
+    const s = { id: 1, titleId: 1, number: 3, name: null, overview: null, posterUrl: null, createdAt: now, updatedAt: now };
+    expect(SeasonListItemSchema.safeParse({ ...s, episodesWithFile: 0 }).success).toBe(true);
+    expect(SeasonListItemSchema.safeParse(s).success).toBe(false);
+    expect(SeasonListItemSchema.safeParse({ ...s, episodesWithFile: -1 }).success).toBe(false);
+    expect(SeasonSchema.safeParse(s).success).toBe(true); // a temporada pura segue sem o campo
   });
   it('episódio da lista liga ao playable', () => {
     const e = { id: 1, seasonId: 1, number: 1, name: null, overview: null, stillUrl: null, airDate: null,

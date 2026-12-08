@@ -1,7 +1,7 @@
 import { IMAGES_PREFIX, MEDIA_PREFIX, routes } from '@friend-cine/shared';
 import { describe, expect, it } from 'vitest';
 import { localToday } from '../lib/ui/format';
-import { fixtures } from './fixtures';
+import { fixtures, seasonListItem } from './fixtures';
 
 const list = <T>(items: T[]) => ({ items, total: items.length });
 
@@ -9,7 +9,7 @@ describe('fixtures simuladas', () => {
   it('cada coleção passa no schema de resposta da rota', () => {
     expect(() => routes.listTitles.response.parse(list(fixtures.titles))).not.toThrow();
     for (const d of fixtures.titleDetails) routes.getTitle.response.parse(d);
-    expect(() => routes.listSeasons.response.parse(list(fixtures.seasons))).not.toThrow();
+    expect(() => routes.listSeasons.response.parse(list(fixtures.seasons.map(seasonListItem)))).not.toThrow();
     expect(() => routes.listEpisodes.response.parse(list(fixtures.episodes))).not.toThrow();
     for (const p of fixtures.playables) routes.getPlayable.response.parse(p);
     expect(() => routes.listIncoming.response.parse(list(fixtures.incoming))).not.toThrow();

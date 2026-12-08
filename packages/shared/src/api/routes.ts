@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   ActivitySchema, AudioTrackSchema, CategorySchema, CollectionDetailSchema, CollectionSchema, EpisodeListItemSchema, EpisodeSchema, GenreSchema, JobSchema,
-  PlayableSchema, SeasonSchema, SourceBase, SubtitleTrackSchema, TagSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema, sourceRoleRule,
+  PlayableSchema, SeasonListItemSchema, SourceBase, SubtitleTrackSchema, TagSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema, sourceRoleRule,
 } from '../domain/entities.js';
 import { ActivityEntity, CollectionKind, CollectionRole, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
 import { CreatedRoomSchema, RoomPassword, RoomSchema } from '../domain/room.js';
@@ -216,7 +216,7 @@ export const routes = {
   deleteTitle: { method: 'DELETE', path: `${V1}/titles/:id`, params: idParams, query: deleteQuery, response: ok },
   listSeasons: {
     method: 'GET', path: `${V1}/titles/:id/seasons`, params: idParams, query: paginationQuery,
-    response: paginated(SeasonSchema),
+    response: paginated(SeasonListItemSchema),
   },
   listEpisodes: {
     method: 'GET', path: `${V1}/seasons/:id/episodes`, params: idParams, query: paginationQuery,
@@ -227,7 +227,11 @@ export const routes = {
     body: z.object({ name: z.string().nullable(), overview: z.string().nullable(), number: z.number().int().nonnegative() }).partial(),
     response: EpisodeSchema,
   },
-  /** Traz do TMDB todas as temporadas e episódios da série; o que veio do TMDB troca o que foi escrito à mão. Nunca apaga. */
+  /**
+   * Traz do TMDB todas as temporadas e episódios da série; o que veio do TMDB troca o que foi escrito à mão. Nunca apaga.
+   * `*Updated` conta só a linha que já existia e mudou de valor; sem nenhuma criação nem mudança (as quatro contagens em zero),
+   * nada é gravado, nem a atividade.
+   */
   syncTitleTmdb: {
     method: 'POST', path: `${V1}/titles/:id/tmdb-sync`, params: idParams,
     response: z.object({ seasonsCreated: z.number().int(), seasonsUpdated: z.number().int(), episodesCreated: z.number().int(), episodesUpdated: z.number().int() }),

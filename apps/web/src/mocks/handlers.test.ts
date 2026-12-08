@@ -54,6 +54,16 @@ describe('handlers simulados', () => {
     await ok('getSimilar', { params: { id: 1 } });
   });
 
+  it('listar temporadas traz quantos episódios têm arquivo, contados na hora', async () => {
+    const counts = async (id: number) => (await ok('listSeasons', { params: { id } })).items.map((s) => [s.number, s.episodesWithFile]);
+    expect(await counts(3)).toEqual([[1, 4], [2, 2]]); // a T2 tem um episódio sem arquivo
+    expect(await counts(6)).toEqual([[1, 3]]);
+    // arquivo classificado num episódio novo de uma temporada nova passa a contar
+    const nova = (await ok('classifyIncoming', { params: { id: 1 }, body: { titleId: 3, seasonNumber: 7, episodeNumber: 1 } })) as never as { id: number };
+    expect(nova.id).toBeGreaterThan(0);
+    expect(await counts(3)).toEqual([[1, 4], [2, 2], [7, 1]]);
+  });
+
   it('editar o título grava as tags com id, achando a existente pelo nome', async () => {
     const t = (await ok('updateTitle', { params: { id: 1 }, body: { tags: [{ name: 'Distopia' }, { name: 'memória' }] } })) as never as { tags: { id: number; name: string }[] };
     expect(t.tags.map((x) => x.name)).toEqual(['Distopia', 'Memória']);
