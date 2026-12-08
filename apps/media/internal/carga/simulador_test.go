@@ -124,3 +124,12 @@ func TestParsePlaylist(t *testing.T) {
 		t.Fatalf("%+v", pl)
 	}
 }
+
+func TestSemToken(t *testing.T) {
+	if got := semToken("http://127.0.0.1:1/s/abc.def"); got != "http://127.0.0.1:1/s/<oculto>" {
+		t.Fatal(got)
+	}
+	if got := semToken("http://127.0.0.1:1"); got != "http://127.0.0.1:1" {
+		t.Fatal(got)
+	}
+}

@@ -17,7 +17,6 @@ func Referencia(raiz string) http.Handler {
 				r.URL.Path = "/" + resto
 			}
 		}
-		w.Header().Set("Access-Control-Allow-Origin", "*")
 		fs.ServeHTTP(w, r)
 	})
 }

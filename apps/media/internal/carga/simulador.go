@@ -71,7 +71,7 @@ func Rodar(ctx context.Context, cfg Config) (*Relatorio, error) {
 	// cada pessoa baixa a sua de novo, já medida.
 	pl, err := lerPlaylist(ctx, cli, base, cfg.Playlist)
 	if err != nil {
-		return nil, fmt.Errorf("playlist inicial: %w", err)
+		return nil, fmt.Errorf("playlist inicial em %s: %w", semToken(base), err)
 	}
 	n := len(pl.pedacos)
 	if cfg.Pedacos > 0 && cfg.Pedacos < n {
@@ -147,7 +147,7 @@ func Rodar(ctx context.Context, cfg Config) (*Relatorio, error) {
 			mediaAtraso.Round(time.Microsecond), time.Duration(atrasoMax.Load()).Round(time.Millisecond))
 	}
 	r.Cenario = map[string]any{
-		"base": base, "playlist": cfg.Playlist, "salas": cfg.Salas, "pessoas_por_sala": cfg.Pessoas,
+		"base": semToken(base), "playlist": cfg.Playlist, "salas": cfg.Salas, "pessoas_por_sala": cfg.Pessoas,
 		"pedacos_por_pessoa": n, "tempo_real": cfg.TempoReal, "salto_pct": cfg.SaltoPct,
 		"lentos_pct": cfg.LentosPct, "entrada_pessoas": cfg.EntradaPessoas.String(),
 		"entrada_salas": cfg.EntradaSalas.String(), "atraso_cliente_medio": mediaAtraso.String(),
@@ -318,4 +318,12 @@ func lerLento(ctx context.Context, r io.Reader, buf []byte, bps int) (int64, err
 			return total, ctx.Err()
 		}
 	}
+}
+
+// semToken troca o token de /s/<token> por <oculto>: o relatório vai para arquivos e terminais.
+func semToken(base string) string {
+	if i := strings.Index(base, "/s/"); i >= 0 {
+		return base[:i] + "/s/<oculto>"
+	}
+	return base
 }
