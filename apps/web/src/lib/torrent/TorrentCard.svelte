@@ -44,16 +44,21 @@
   const block = $derived(picked.size === 0 ? 'Marque ao menos um arquivo para baixar.' : startBlock(disk, total));
   const pct = $derived(t.chosenSize ? Math.min(100, Math.round((t.downloaded / t.chosenSize) * 100)) : 0);
   const label = $derived(stateLabel(t, now));
+  const progressing = $derived(t.state === 'queued' || t.state === 'downloading' || t.state === 'paused');
   const final = $derived(t.state === 'done' || t.state === 'failed' || t.state === 'canceled');
 
   // desabilitado por aria-disabled: o botão segue focável e o motivo, lido
   const start = () => !block && onstart([...picked]);
 </script>
 
-<article class="card" class:bad={t.state === 'failed' || !!error} data-torrent={t.id} aria-label={t.name}>
+<article class="card" class:bad={t.state === 'failed' || !!error} class:ask={t.state === 'choosing'} data-torrent={t.id} aria-label={t.name}>
   <header>
     <h3 title={t.name}>{t.name}</h3>
-    <span class="origin">{t.origin === 'magnet' ? 'Link magnético' : 'Arquivo .torrent'}</span>
+    {#if progressing}
+      <span class="pct" aria-hidden="true">{pct}%</span>
+    {:else}
+      <span class="origin">{t.origin === 'magnet' ? 'Link magnético' : 'Arquivo .torrent'}</span>
+    {/if}
   </header>
 
   <p class="state" role="status">
@@ -75,7 +80,7 @@
       </div>
     </div>
     {#if block}<p id="{uid}-why" class="why" class:bad={picked.size > 0}>{block}</p>{/if}
-  {:else if t.state === 'queued' || t.state === 'downloading' || t.state === 'paused'}
+  {:else if progressing}
     <progress max="100" value={pct} aria-label={`Download de ${t.name}, ${pct}%`}></progress>
     <div class="foot">
       <p class="meta">
@@ -119,6 +124,10 @@
     border-radius: var(--radius-lg);
     background: var(--surface);
   }
+  /* esperando a escolha dos arquivos: a única decisão do cartão, por isso o tom de destaque */
+  .card.ask {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  }
   .card.bad {
     border-color: color-mix(in srgb, var(--bad) 50%, var(--line));
   }
@@ -144,6 +153,13 @@
   }
   .origin {
     flex: none;
+  }
+  .pct {
+    flex: none;
+    font-size: var(--text-xl);
+    font-weight: 800;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
   }
   .state {
     display: flex;

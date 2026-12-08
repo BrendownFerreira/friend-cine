@@ -52,6 +52,7 @@
 <style>
   .uploads {
     display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
     gap: 12px;
     margin: 0;
     padding: 0;

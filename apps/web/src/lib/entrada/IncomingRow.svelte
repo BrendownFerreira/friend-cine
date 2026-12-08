@@ -9,11 +9,11 @@
   import { formatBytes } from '../ui/format';
   import Spinner from '../ui/Spinner.svelte';
   import { languageLabel, subtitleNote } from './subtitle-choice';
-  import { applyTmdb, dropTmdb, existingNotice, existingOf, hasEpisode, idsOf, labelsOf, type Catalog, type CatalogState, type ExistingTitle, type Row } from './incoming-view';
+  import { applyTmdb, destinationOf, dropTmdb, existingOf, hasEpisode, idsOf, labelsOf, rowState, type Catalog, type CatalogState, type ExistingTitle, type Row } from './incoming-view';
   import { detailsOf } from './suggest';
 
-  type Props = { row: Row; catalog: CatalogState; disabled: boolean };
-  let { row = $bindable(), catalog, disabled }: Props = $props();
+  type Props = { row: Row; catalog: CatalogState; disabled: boolean; hidden?: boolean; onconfirm: (id: number) => void };
+  let { row = $bindable(), catalog, disabled, hidden = false, onconfirm }: Props = $props();
 
   const uid = $props.id();
   const kinds: { value: TitleKind; label: string }[] = [
@@ -83,7 +83,6 @@
   const genOptions = $derived(cat ? genreOptions(cat.genres, row.categories).map((g) => ({ label: cat.genLabels.get(g.id)! })) : []);
   const named = (ids: number[], names: Map<number, string> | undefined) => (names ? ids.flatMap((id) => (names.has(id) ? [{ id, label: names.get(id)! }] : [])) : []);
   const readOnly = $derived({ cats: named(row.titleCategories, cat?.catLabels), gens: named(row.titleGenres, cat?.genLabels) });
-  const notice = $derived(existingNotice(row));
 
   // legendas do torrent: recolhidas em tela estreita quando são mais de três
   let subsOpen = $state(untrack(() => (row.torrent?.subtitles.length ?? 0) <= 3 || !globalThis.matchMedia?.('(max-width: 600px)').matches));
@@ -93,46 +92,48 @@
   }
   const chosenName = $derived(row.titleId === null ? '' : (results.find((r) => r.id === row.titleId)?.name ?? row.title));
 
-  // em coluna estreita, a linha que já chegou com título escolhido mostra só o resumo; o formulário segue montado (só escondido), então nada se perde
-  const hasChoice = $derived(row.mode === 'existing' && row.titleId !== null);
-  let foldWanted = $state(untrack(() => row.mode === 'existing' && row.titleId !== null));
-  const folded = $derived(foldWanted && hasChoice && row.status !== 'error');
-  const epText = $derived(`${row.season.trim() ? `Temporada ${row.season.trim()}` : 'Sem temporada'}, ${row.episode.trim() ? `episódio ${row.episode.trim()}` : 'sem episódio'}`);
-  async function unfold() {
-    foldWanted = false;
-    await tick(); // o botão sumiu com o resumo: o foco vai à busca, que é o que o "Alterar" muda
-    document.getElementById(`${uid}-q`)?.focus();
+  // a linha é um resumo da decisão; "Revisar" abre o formulário ali mesmo (só escondido quando fechado, então nada se perde)
+  const view = $derived(rowState(row));
+  const dest = $derived(destinationOf(row));
+  let open = $state(false);
+  async function toggle() {
+    open = !open;
+    if (!open) return;
+    await tick(); // o campo que a revisão costuma mudar recebe o foco: a busca no existente, o nome no novo
+    document.getElementById(row.mode === 'existing' ? `${uid}-q` : `${uid}-t`)?.focus();
   }
 </script>
 
-<li class="row" class:selected={row.selected} class:folded data-incoming-row>
+<li class="row tone-{view.tone}" class:selected={row.selected} class:open {hidden} data-incoming-row>
   <label class="check">
     <input type="checkbox" bind:checked={row.selected} disabled={locked} aria-label={`Selecionar ${row.filename}`} />
   </label>
 
-  <div class="file">
-    <p class="name" title={row.filename}>{row.filename}</p>
-    <p class="size">{row.sizeLabel}</p>
-    {#if row.status === 'busy'}
-      <p class="state"><Spinner size={16} /> Classificando</p>
-    {:else if row.status === 'error'}
-      <p class="state bad" role="alert">{row.message}</p>
-    {/if}
+  <div class="main">
+    <p class="dest">
+      {#if dest.name}<strong class="dname">{dest.name}</strong>{:else}<strong class="dname missing">Sem título escolhido</strong>{/if}
+      {#if dest.episode}<span class="ep">{dest.episode}</span>{/if}
+    </p>
+    <p class="meta">
+      <span class="where" class:known={dest.existing}>{dest.existing ? 'Já no catálogo' : `Título novo, ${kindLabel(dest.kind).toLowerCase()}`}</span>
+      {#if row.torrent?.subtitles.length}<span>{row.subtitleIds.length} de {row.torrent.subtitles.length} legendas</span>{/if}
+    </p>
+    <p class="file"><span class="fname" title={row.filename}>{row.filename}</span> <span class="size">{row.sizeLabel}</span></p>
   </div>
 
-  {#if folded}
-    <div class="sum">
-      <p>Título escolhido: <strong>{chosenName}</strong>{row.titleKind ? ` (${kindLabel(row.titleKind)})` : ''}</p>
-      {#if hasEpisode(row)}<p class="sum-meta">{epText}</p>{/if}
-      {#if row.torrent?.subtitles.length}<p class="sum-meta">Legendas do torrent: {row.subtitleIds.length} de {row.torrent.subtitles.length} marcadas</p>{/if}
-      {#if notice && !(row.status === 'error' && row.message === notice)}
-        <p class="notice" role="status"><span class="notice-icon"><Icon name="alert" size={18} /></span><span><strong>Atenção:</strong> {notice}</span></p>
-      {/if}
-      <div><Button variant="secondary" disabled={locked} aria-label={`Alterar a classificação de ${row.filename}`} onclick={unfold}>Alterar</Button></div>
-    </div>
-  {/if}
+  <p class="state" role={view.tone === 'error' ? 'alert' : undefined}>
+    {#if view.tone === 'busy'}<Spinner size={16} />{:else}<span class="state-icon"><Icon name={view.tone === 'ready' ? 'check' : 'alert'} size={16} /></span>{/if}
+    <span>{view.text}</span>
+  </p>
 
-  <fieldset class="fields" disabled={locked}>
+  <div class="acts">
+    {#if view.tone === 'ready'}
+      <Button variant="ghost" icon="check" disabled={locked} aria-label={`Confirmar ${row.filename}`} onclick={() => onconfirm(row.id)}>Confirmar</Button>
+    {/if}
+    <Button variant="secondary" disabled={row.status === 'busy'} aria-expanded={open} aria-controls="{uid}-form" aria-label={`${open ? 'Fechar a revisão de' : 'Revisar'} ${row.filename}`} onclick={toggle}>{open ? 'Fechar' : 'Revisar'}</Button>
+  </div>
+
+  <fieldset id="{uid}-form" class="fields" hidden={!open} disabled={locked}>
     <legend class="visually-hidden">Classificação de {row.filename}</legend>
 
     <div class="modes" role="radiogroup" aria-label="Destino">
@@ -231,7 +232,7 @@
     {/if}
 
     {#if hasEpisode(row)}
-      <div class="ep">
+      <div class="ep-f">
         <div class="field">
           <label for="{uid}-s">Temporada</label>
           <input id="{uid}-s" bind:value={row.season} inputmode="numeric" maxlength="3" autocomplete="off" />
@@ -262,61 +263,127 @@
         </ul>
       </details>
     {/if}
-    <!-- status, não alert: é um estado da linha desde o carregamento (várias linhas não devem interromper a leitura de uma vez); o erro do confirmar, com o mesmo texto, sai como alert acima -->
-    {#if notice && !(row.status === 'error' && row.message === notice)}
-      <p class="notice" role="status"><span class="notice-icon"><Icon name="alert" size={18} /></span><span><strong>Atenção:</strong> {notice}</span></p>
-    {/if}
   </fieldset>
 </li>
 
 <style>
+  /* linha da triagem: resumo numa faixa; o formulário abre embaixo, alinhado ao texto */
   .row {
     display: grid;
     grid-template-columns: 44px minmax(0, 1fr);
-    gap: 4px 8px;
-    padding: 20px 16px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--surface);
+    gap: 6px 12px;
+    padding: 14px 16px 14px 8px;
+  }
+  .row[hidden] {
+    display: none;
+  }
+  /* divisória entre as linhas visíveis, nunca acima da primeira */
+  :global([data-incoming-row]:not([hidden]) ~ [data-incoming-row]:not([hidden])) {
+    border-top: 1px solid var(--line);
   }
   .row.selected {
-    border-color: color-mix(in srgb, var(--text) 45%, var(--line));
+    background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  }
+  .row.open {
+    background: var(--raised);
   }
   .check {
     display: grid;
-    place-items: start center;
+    place-items: center;
     width: 44px;
     height: 44px;
     cursor: pointer;
-  }
-  .check input {
-    align-self: center;
   }
   /* a caixa desenhada fica em 20 px; o alvo de toque é o rótulo em volta (44 px ou a linha inteira) */
   input[type='checkbox'],
   input[type='radio'] {
     width: 20px;
     height: 20px;
-    accent-color: var(--text);
+    accent-color: var(--accent);
   }
-  .name {
+  .main {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+    padding-top: 2px;
+  }
+  .dest {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    min-width: 0;
+  }
+  .dname {
     overflow-wrap: anywhere;
+    font-size: var(--text-md);
     font-weight: 700;
     line-height: 1.3;
   }
-  .size {
-    margin-top: 2px;
+  .dname.missing {
     color: var(--muted);
-    font-size: var(--text-ui);
+    font-weight: 600;
+  }
+  .ep {
+    flex: none;
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
-  .state {
+  .meta {
     display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: 6px;
+    flex-wrap: wrap;
+    gap: 0 14px;
     color: var(--muted);
     font-size: var(--text-ui);
+  }
+  .where.known {
+    color: var(--text);
+  }
+  .file {
+    min-width: 0;
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  .fname {
+    overflow-wrap: anywhere;
+  }
+  .size {
+    margin-left: 6px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  /* o texto carrega o estado; o ícone e a cor só reforçam */
+  .state {
+    display: flex;
+    grid-column: 2;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+    font-size: var(--text-ui);
+    font-weight: 600;
+  }
+  .state-icon {
+    display: flex;
+    flex: none;
+    margin-top: 2px;
+  }
+  .tone-ready .state {
+    color: var(--ok);
+  }
+  .tone-review .state {
+    color: var(--warn);
+  }
+  .tone-error .state {
+    color: var(--bad);
+  }
+  .tone-busy .state {
+    color: var(--muted);
+  }
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    grid-column: 2;
+    gap: 6px;
   }
   .bad {
     color: var(--bad);
@@ -326,9 +393,13 @@
     grid-column: 1 / -1;
     gap: 14px;
     min-width: 0;
-    margin: 12px 0 0;
-    padding: 0;
+    max-width: 760px;
+    margin: 10px 0 6px;
+    padding: 0 0 0 8px;
     border: 0;
+  }
+  .fields[hidden] {
+    display: none;
   }
   .modes {
     display: flex;
@@ -349,13 +420,14 @@
     gap: 10px;
   }
   .grid,
-  .ep {
+  .ep-f {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
-  .ep {
+  .ep-f {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-width: 320px;
   }
   .field {
     display: grid;
@@ -374,7 +446,7 @@
     padding: 0 14px;
     border: 1px solid var(--line);
     border-radius: var(--radius);
-    background: var(--raised);
+    background: var(--bg);
   }
   .field input:focus-visible {
     outline-offset: 0;
@@ -397,7 +469,7 @@
     padding: 0 16px;
     border: 1px solid var(--line);
     border-radius: var(--radius-pill);
-    background: var(--raised);
+    background: var(--bg);
     color: var(--text);
     cursor: pointer;
   }
@@ -414,39 +486,6 @@
   .hint {
     color: var(--muted);
     font-size: var(--text-sm);
-  }
-  /* o texto carrega o aviso; o ícone e o tom só reforçam */
-  .notice {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 10px 14px;
-    border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
-    border-radius: var(--radius);
-    background: color-mix(in srgb, var(--warn) 9%, var(--surface));
-    font-size: var(--text-ui);
-  }
-  .notice-icon {
-    flex: none;
-    display: flex;
-    margin-top: 1px;
-    color: var(--warn);
-  }
-  .sum {
-    display: grid;
-    grid-column: 1 / -1;
-    gap: 8px;
-    margin-top: 12px;
-  }
-  .sum > p:first-child {
-    color: var(--ok);
-  }
-  .sum-meta {
-    color: var(--muted);
-    font-size: var(--text-ui);
-  }
-  .folded .fields {
-    display: none;
   }
   .subs summary {
     display: flex;
@@ -503,7 +542,7 @@
     margin: 0;
     padding: 12px 14px;
     border-radius: var(--radius);
-    background: var(--raised);
+    background: var(--bg);
   }
   .was > div {
     display: grid;
@@ -548,7 +587,7 @@
     padding: 6px 14px;
     border: 1px solid var(--line);
     border-radius: var(--radius);
-    background: var(--raised);
+    background: var(--bg);
     color: var(--text);
     text-align: left;
     cursor: pointer;
@@ -563,31 +602,32 @@
     color: var(--muted);
     font-size: var(--text-ui);
   }
-  @container (min-width: 760px) {
+  /* lista larga: estado e ações na mesma faixa do resumo, em colunas que alinham de linha a linha */
+  @container (min-width: 720px) {
     .row {
-      grid-template-columns: 44px minmax(220px, 1fr) minmax(0, 2fr);
-      gap: 8px 20px;
-      padding: 20px 24px;
+      grid-template-columns: 44px minmax(0, 1fr) minmax(0, 15rem) auto;
+      align-items: start;
+      gap: 6px 20px;
+      padding: 12px 20px 12px 8px;
+    }
+    .state {
+      grid-column: auto;
+      padding-top: 11px;
+    }
+    .acts {
+      grid-column: auto;
+      flex-wrap: nowrap;
+      justify-content: flex-end;
     }
     .fields {
-      grid-column: auto;
-      margin-top: 0;
-    }
-    /* coluna larga: o formulário cabe ao lado do arquivo, então sempre aberto */
-    .sum {
-      display: none;
-    }
-    .folded .fields {
-      display: grid;
+      grid-column: 2 / -1;
+      padding-left: 0;
     }
     .grid {
       grid-template-columns: minmax(0, 1fr) 96px;
     }
     .kind-f {
       grid-column: 1 / -1;
-    }
-    .ep {
-      max-width: 320px;
     }
   }
 </style>

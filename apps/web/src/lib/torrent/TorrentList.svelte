@@ -10,11 +10,16 @@
   type Props = { torrents: Torrent[]; disk: Disk | null; onchange: () => Promise<void>; onnotice: (text: string) => void };
   let { torrents, disk, onchange, onnotice }: Props = $props();
 
+  // quem espera a escolha dos arquivos é uma decisão pendente: vem primeiro e ocupa a linha inteira
+  const ordered = $derived([...torrents].sort((a, b) => Number(b.state === 'choosing') - Number(a.state === 'choosing')));
   const busy = new SvelteSet<number>();
   let errors = $state<Record<number, string>>({});
   let asking = $state<Torrent | null>(null);
 
   async function run(t: Torrent, job: () => Promise<unknown>, done?: string) {
+    const card = () => document.querySelector<HTMLElement>(`[data-torrent="${t.id}"]`);
+    // o foco estava no cartão (o botão que some ao trocar de estado): ele volta para o cartão, e não para onde a recuperação global o pôs
+    const owned = card()?.contains(document.activeElement) ?? false;
     busy.add(t.id);
     errors[t.id] = '';
     try {
@@ -26,9 +31,11 @@
     } finally {
       busy.delete(t.id);
     }
-    // o card pode ter saído da lista (cancelado ou dispensado): o foco só se move se se perdeu para o body
     await tick();
-    if (document.activeElement === document.body) document.getElementById('torrents')?.focus({ preventScroll: true });
+    const c = card();
+    if (owned && c && !c.contains(document.activeElement)) c.querySelector<HTMLElement>('button:not([disabled])')?.focus();
+    // o cartão pode ter saído da lista (cancelado ou dispensado): o foco só se move se se perdeu para o body
+    else if (document.activeElement === document.body) document.getElementById('chegando')?.focus({ preventScroll: true });
   }
   const control = (t: Torrent, action: 'pause' | 'resume' | 'cancel' | 'dismiss', done?: string) => run(t, () => apiCall('controlTorrent', { params: { id: t.id, action } }), done);
 
@@ -45,8 +52,8 @@
 </script>
 
 <ul class="list" aria-label="Torrents">
-  {#each torrents as t (t.id)}
-    <li>
+  {#each ordered as t (t.id)}
+    <li class:wide={t.state === 'choosing'}>
       <TorrentCard
         torrent={t}
         {disk}
@@ -73,9 +80,13 @@
 <style>
   .list {
     display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
     gap: 12px;
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+  .wide {
+    grid-column: 1 / -1;
   }
 </style>

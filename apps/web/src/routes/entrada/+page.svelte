@@ -7,14 +7,13 @@
   import Confirm from '../../lib/editor/Confirm.svelte';
   import DropZone from '../../lib/entrada/DropZone.svelte';
   import IncomingList from '../../lib/entrada/IncomingList.svelte';
-  import { buildCatalog, matchExisting, mergeRows, smoothSpeed, toClassify, toRow, validateRow, type CatalogState, type ExistingTitle, type Row, type UploadItem } from '../../lib/entrada/incoming-view';
+  import { buildCatalog, matchExisting, mergeRows, smoothSpeed, tallyText, toClassify, toRow, validateRow, type CatalogState, type ExistingTitle, type Row, type UploadItem } from '../../lib/entrada/incoming-view';
   import LooseSubtitles from '../../lib/entrada/LooseSubtitles.svelte';
   import UploadList from '../../lib/entrada/UploadList.svelte';
   import { jobsSocket } from '../../lib/socket-jobs';
   import TorrentList from '../../lib/torrent/TorrentList.svelte';
   import { isTorrentFile, magnetNotice, type Disk } from '../../lib/torrent/torrent-view';
   import { createTorrentsStore, loadTorrents } from '../../lib/torrent/torrents-store';
-  import EmptyState from '../../lib/ui/EmptyState.svelte';
   import ErrorState from '../../lib/ui/ErrorState.svelte';
   import InlineError from '../../lib/ui/InlineError.svelte';
   import Skeleton from '../../lib/ui/Skeleton.svelte';
@@ -236,9 +235,8 @@
   const retry = (run: () => Promise<void>) => retryTo(run, 'pendentes');
 
   // --- classificação em lote e descarte ---
-  async function confirmSelected() {
+  async function confirmRows(chosen: Row[]) {
     working = true;
-    const chosen = rows.filter((r) => r.selected);
     let done = 0;
     for (const r of chosen) {
       const problem = validateRow(r);
@@ -280,63 +278,68 @@
     working = false;
     await settleFocus();
   }
+  const confirmSelected = () => confirmRows(rows.filter((r) => r.selected));
+  const confirmOne = (id: number) => confirmRows(rows.filter((r) => r.id === id));
   const selectedCount = $derived(rows.filter((r) => r.selected).length);
+
+  const tally = $derived(tallyText(rows));
+  const arriving = $derived($torrents.length > 0 || uploads.length > 0 || !!$torrentError);
+  // nada esperando nem chegando: a lista vira o convite, com a área de soltar grande
+  const inviting = $derived(!loading && !loadError && rows.length === 0 && !arriving);
 </script>
 
 <svelte:head><title>Entrada | Friend Cine</title></svelte:head>
 
 <div class="page-top page-x wrap">
-  <h1>Entrada</h1>
-  <p class="lede">Envie os vídeos e diga o que cada um é. Eles entram no catálogo depois de classificados.</p>
+  <header class="head">
+    <div class="title">
+      <h1>Entrada</h1>
+      <p class="lede">{tally || 'Envie vídeos e diga o que cada um é. Eles entram no catálogo depois de classificados.'}</p>
+    </div>
+    {#if !inviting}
+      <div class="intake"><DropZone onfiles={add} torrent={$torrentAvailable} onmagnet={addMagnet} /></div>
+    {/if}
+  </header>
+  {#if torrentNotice}<p class="alert notice" role="alert">{torrentNotice}</p>{/if}
 
-  <div class="layout">
-    <div class="send">
-      <DropZone onfiles={add} torrent={$torrentAvailable} onmagnet={addMagnet} />
-      {#if torrentNotice}<p class="alert notice" role="alert">{torrentNotice}</p>{/if}
-
+  {#if arriving}
+    <section class="block arriving" aria-labelledby="chegando">
+      <h2 id="chegando" tabindex="-1">Chegando</h2>
       {#if $torrents.length}
-        <section class="block" aria-labelledby="torrents">
-          <h2 id="torrents" tabindex="-1">Torrents</h2>
-          {#if $torrentError}<p class="alert" role="alert">{$torrentError} A lista abaixo pode estar desatualizada.</p>{/if}
-          <TorrentList torrents={$torrents} {disk} onchange={torrentStore.reload} onnotice={(text) => (notice = text)} />
-        </section>
+        {#if $torrentError}<p class="alert" role="alert">{$torrentError} A lista de torrents pode estar desatualizada.</p>{/if}
+        <TorrentList torrents={$torrents} {disk} onchange={torrentStore.reload} onnotice={(text) => (notice = text)} />
       {:else if $torrentError}
         <!-- sem a lista, quem tem um download em andamento precisa saber que ela não veio, e não achar que está vazia -->
-        <section class="block" aria-labelledby="torrents">
-          <h2 id="torrents" tabindex="-1">Torrents</h2>
-          <InlineError title="Não foi possível carregar os torrents." detail={$torrentError} onretry={() => retryTo(torrentStore.reload, 'torrents')} />
-        </section>
+        <InlineError title="Não foi possível carregar os torrents." detail={$torrentError} onretry={() => retryTo(torrentStore.reload, 'chegando')} />
       {/if}
-
       {#if uploads.length}
-        <section class="block" aria-labelledby="envios">
-          <h2 id="envios">Envios</h2>
-          <UploadList items={uploads} onpause={pause} onresume={begin} oncancel={cancelUpload} ondismiss={dismiss} />
-        </section>
-      {/if}
-
-      <LooseSubtitles onnotice={(text) => (notice = text)} />
-    </div>
-
-    <section class="block pending" aria-labelledby="pendentes">
-      <h2 id="pendentes" tabindex="-1">Esperando classificação</h2>
-      {#if loading}
-        <div class="skeletons" aria-busy="true" aria-label="Carregando a entrada">
-          {#each [0, 1, 2] as i (i)}<Skeleton height="120px" />{/each}
-        </div>
-      {:else if loadError && rows.length === 0}
-        <ErrorState message={loadError} onretry={() => retry(load)} />
-      {:else if rows.length === 0}
-        <EmptyState icon="inbox" title="Nada esperando classificação." text="Arraste arquivos aqui." />
-      {:else}
-        {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
-        {#if catalog === 'falhou'}
-          <InlineError title="Categorias e gêneros indisponíveis." detail="Os arquivos ainda podem ser classificados, mas sem eles." onretry={() => retry(loadCatalog)} />
-        {/if}
-        <IncomingList bind:rows {catalog} {working} onconfirm={confirmSelected} ondiscard={() => (asking = true)} />
+        <div class="uploads"><UploadList items={uploads} onpause={pause} onresume={begin} oncancel={cancelUpload} ondismiss={dismiss} /></div>
       {/if}
     </section>
-  </div>
+  {/if}
+
+  <section class="block pending" aria-labelledby="pendentes">
+    <h2 id="pendentes" tabindex="-1" class:visually-hidden={inviting}>Para classificar</h2>
+    {#if loading}
+      <div class="skeletons" aria-busy="true" aria-label="Carregando a entrada">
+        {#each [0, 1, 2, 3] as i (i)}<Skeleton height="76px" />{/each}
+      </div>
+    {:else if loadError && rows.length === 0}
+      <ErrorState message={loadError} onretry={() => retry(load)} />
+    {:else if inviting}
+      <DropZone variant="full" onfiles={add} torrent={$torrentAvailable} onmagnet={addMagnet} onrefresh={load} />
+    {:else if rows.length === 0}
+      <p class="quiet">Nada esperando classificação ainda. O que está chegando aparece aqui quando terminar.</p>
+    {:else}
+      {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
+      {#if catalog === 'falhou'}
+        <InlineError title="Categorias e gêneros indisponíveis." detail="Os arquivos ainda podem ser classificados, mas sem eles." onretry={() => retry(loadCatalog)} />
+      {/if}
+      <IncomingList bind:rows {catalog} {working} onconfirm={confirmSelected} onconfirmone={confirmOne} ondiscard={() => (asking = true)} />
+    {/if}
+  </section>
+
+  <LooseSubtitles onnotice={(text) => (notice = text)} />
 </div>
 
 <p class="visually-hidden" role="status">{notice}</p>
@@ -355,42 +358,59 @@
   .wrap {
     padding-bottom: 96px;
   }
-  /* a área de soltar e a linha da entrada se arranjam pela largura da coluna, não da janela */
-  .send,
-  .pending {
+  /* a área de soltar, a grade do que chega e a linha da triagem se arranjam pela largura da coluna, não da janela */
+  .wrap,
+  .pending,
+  .arriving {
     container-type: inline-size;
   }
-  /* tela larga: enviar fica à mão numa coluna fixa, e a lista a classificar ganha o resto */
-  @media (min-width: 1440px) {
-    .layout {
-      display: grid;
-      grid-template-columns: minmax(320px, 400px) minmax(0, 1fr);
-      gap: 40px;
-      align-items: start;
-    }
-    .send {
-      position: sticky;
-      top: calc(var(--header-h) + 24px);
-    }
-    .pending {
-      margin-top: 0;
-    }
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px 40px;
+  }
+  .title {
+    min-width: min(100%, 22rem);
   }
   .lede {
-    margin: 8px 0 28px;
+    margin-top: 6px;
     color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .intake {
+    max-width: 100%;
+  }
+  @container (min-width: 900px) {
+    .intake {
+      max-width: 34rem;
+    }
+    .intake :global(.compact) {
+      justify-content: flex-end;
+      text-align: right;
+    }
   }
   .block {
     margin-top: 40px;
   }
   .block h2 {
-    margin-bottom: 16px;
+    margin-bottom: 14px;
     font-size: var(--text-lg);
     font-weight: 800;
   }
+  .uploads:not(:first-child) {
+    margin-top: 12px;
+  }
   .skeletons {
     display: grid;
-    gap: 12px;
+    gap: 2px;
+  }
+  .quiet {
+    padding: 20px;
+    border: 1px dashed var(--line);
+    border-radius: var(--radius-lg);
+    color: var(--muted);
   }
   .notice {
     margin: 12px 0 0;
