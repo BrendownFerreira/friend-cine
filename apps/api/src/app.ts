@@ -50,6 +50,11 @@ export async function buildApp({ config, db, webDir, hwEncoder }: BuildAppOption
     await app.io?.close();
   });
 
+  // só o quadro do YouTube sem cookies; uma diretiva só não restringe script, estilo nem imagem; antes do swagger, que copia os hooks ao ser registrado
+  app.addHook('onRequest', async (_req, reply) => {
+    reply.header('Content-Security-Policy', 'frame-src https://www.youtube-nocookie.com');
+  });
+
   await app.register(swagger, {
     openapi: { info: { title: 'Friend Cine', version: '3.0.0' } },
     transform: jsonSchemaTransform,
@@ -58,11 +63,6 @@ export async function buildApp({ config, db, webDir, hwEncoder }: BuildAppOption
 
   // o @fastify/static resolve cada pedido dentro de webDir (recusa .. e caminhos fora da raiz)
   if (webDir) await app.register(fastifyStatic, { root: webDir });
-
-  // só o quadro do YouTube sem cookies; uma diretiva só não restringe script, estilo nem imagem
-  app.addHook('onRequest', async (_req, reply) => {
-    reply.header('Content-Security-Policy', 'frame-src https://www.youtube-nocookie.com');
-  });
 
   app.setNotFoundHandler((req, reply) => {
     const spaPath = req.method === 'GET' && !isBackendPath(req.url);
