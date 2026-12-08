@@ -114,12 +114,24 @@ describe('addMagnet', () => {
     expect(await s.db.activity.count({ where: { entity: 'torrent' } })).toBe(0);
   });
 
-  it('motor que estoura o prazo do add: a linha some, a resposta é a de sempre e o torrent que pode ter ficado no motor é removido com os dados', async () => {
+  it('motor que estoura o prazo do add: a linha some, a resposta é a de sempre e o torrent que pode ter ficado no motor sai sem os dados', async () => {
     const s = await setup();
     s.engine.failNext('fetchMetadata');
     await expect(s.svc.addMagnet(magnetOf(), ME)).rejects.toMatchObject({ status: 503, code: 'TORRENT_UNAVAILABLE', message: 'Falha simulada do motor' });
     expect(await s.db.torrent.count()).toBe(0);
-    expect(s.calls('remove')).toEqual([{ method: 'remove', args: [HASH, true] }]);
+    expect(s.calls('remove')).toEqual([{ method: 'remove', args: [HASH, false] }]);
+  });
+
+  it('o add que estoura com o mesmo hash de um torrent já entregue não apaga os arquivos dele', async () => {
+    const s = await setup();
+    const old = await seedTorrent(s.db, s.dataDir, { name: 'Velho', videos: ['Velho.2020.mkv'] });
+    await s.db.torrent.update({ where: { id: old.id }, data: { infoHash: HASH } }); // a parada da entrega falhou: o motor ainda o tem
+    const video = path.join(s.dirOf(old.id), 'Velho', 'Velho.2020.mkv');
+    s.engine.failNext('fetchMetadata');
+    await expect(s.svc.addMagnet(magnetOf(), ME)).rejects.toMatchObject({ status: 503 });
+    expect(s.calls('remove')).toEqual([{ method: 'remove', args: [HASH, false] }]);
+    expect(existsSync(video)).toBe(true);
+    expect(await s.db.torrent.count()).toBe(1);
   });
 
   it('motor que estoura o prazo do add com outra linha ativa do mesmo hash: o motor não é tocado', async () => {

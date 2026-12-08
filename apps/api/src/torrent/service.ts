@@ -50,8 +50,10 @@ const WATCHED = ['metadata', 'queued', 'downloading', 'paused'];
 const COMMITTED = ['queued', 'downloading', 'paused'];
 const LOST = 'O Transmission perdeu este torrent; adicione de novo';
 const NO_FILE = 'O arquivo .torrent deste torrent sumiu; adicione de novo';
-// lotes pequenos: o SQLite limita as variáveis por instrução
-const BATCH = 200;
+// 9 colunas × 1000 linhas = 9000 variáveis, abaixo do limite do SQLite (32766) e do MariaDB (65535)
+const BATCH = 1000;
+// a transação que grava a lista de arquivos: 20000 linhas num disco lento passam do prazo padrão de 15 s
+const FILES_TX = { timeout: 120_000 };
 const unavailable = (message: string) => new AppError('TORRENT_UNAVAILABLE', message, 503);
 const int = (n: number) => Math.max(0, Math.round(n));
 const sizeText = (n: number) => {
@@ -170,8 +172,9 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
           }
         } catch (err) {
           await db.torrent.delete({ where: { id } });
-          // o `torrent-add` pode ter estourado o prazo depois de o motor já ter o torrent: sem isto ele ficaria lá, sem o limite de 1 KB/s
-          await removeFromEngine(id, infoHash).catch(() => {});
+          // o `torrent-add` pode ter estourado o prazo depois de o motor já ter o torrent: sem isto ele ficaria lá, sem o limite de 1 KB/s.
+          // Sem os dados: o hash pode ser de um torrent já entregue cuja parada falhou, e o motor apagaria a pasta dele; sai só a pasta desta linha.
+          await removeOrphan(id, infoHash).catch(() => {});
           throw err;
         }
       } finally {
@@ -209,7 +212,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
           }),
         );
         return row;
-      });
+      }, FILES_TX);
       try {
         await mkdir(path.dirname(fileOf(id)), { recursive: true });
         await writeFile(fileOf(id), buf, { mode: 0o600 });
@@ -288,6 +291,13 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
   const removeFromEngine = async (id: number, infoHash: string) => {
     const twins = await db.torrent.count({ where: { infoHash, id: { not: id }, state: { in: ACTIVE } } });
     if (twins === 0) await engine.remove(infoHash, true).catch(() => log.warn('Falha ao remover o torrent do motor'));
+  };
+
+  /** O torrent que o add deixou no motor sai sem os dados (salvo se outra linha ativa tem o hash); a pasta da linha nova sai à mão. */
+  const removeOrphan = async (id: number, infoHash: string) => {
+    const twins = await db.torrent.count({ where: { infoHash, id: { not: id }, state: { in: ACTIVE } } });
+    if (twins === 0) await engine.remove(infoHash, false).catch(() => log.warn('Falha ao remover o torrent do motor'));
+    await rm(dirOf(id), { recursive: true, force: true });
   };
 
   /** O que um torrent encerrado deixa: o motor (se `fromEngine`), a pasta `torrents/<id>` e o `.torrent`. Qualquer falha do motor é só aviso; as pastas saem sempre. */
@@ -480,7 +490,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
       if (r.count === 0) return false;
       if ((await tx.torrentFile.count({ where: { torrentId: row.id } })) === 0) await insertFiles(tx, files);
       return true;
-    });
+    }, FILES_TX);
     // melhor esforço: sem pausa o motor só gasta o 1 KB/s do limite; o "Baixar" escolhe os arquivos de qualquer forma
     if (moved) await engine.pause(row.infoHash).catch(() => {});
     return moved;

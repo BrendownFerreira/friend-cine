@@ -40,6 +40,8 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ### Corrigido
 
+- Torrent com milhares de arquivos: a lista grava em lotes de 1000 numa transação com prazo de 120 s; com 20.000 arquivos ela passava dos 15 s padrão e o envio falhava.
+- Magnet que falha ao entrar não apaga mais os arquivos de um torrent já entregue com o mesmo hash: o que sobrou no Transmission sai sem os dados e só a pasta da tentativa é apagada.
 - No MariaDB 11.6+, dois pedidos que gravam o mesmo item ao mesmo tempo (dois "Atualizar dados do TMDB" no mesmo título, por exemplo) não dão mais erro 500: o erro 1020 do banco ("a linha mudou depois do retrato da transação") conta como conflito de escrita, igual ao P2034, e é repetido até 3 vezes antes de virar 409.
 
 ### Removido
