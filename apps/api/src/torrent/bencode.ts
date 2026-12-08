@@ -10,7 +10,10 @@ export type ParsedTorrent = {
 };
 
 const MAX_DEPTH = 32;
-const MAX_NODES = 500_000; // um torrent de 20000 arquivos tem cerca de 150 mil nós
+// Teto de trabalho da leitura: conta cada valor e cada chave de dicionário do arquivo inteiro. Um arquivo com 1 componente de caminho
+// custa uns 6 nós (20000 arquivos ≈ 120 mil), mas `path.utf-8`, `attr`, `sha1` e caminhos fundos somam mais: com uns 27 nós por
+// arquivo (ex.: 8 componentes) 20000 arquivos passam de 500 mil e o .torrent é recusado, mesmo abaixo de MAX_FILES.
+const MAX_NODES = 500_000;
 const MAX_INT_CHARS = 20;
 const fail = (m: string) => new AppError('VALIDATION', `Arquivo .torrent inválido: ${m}`, 400);
 
