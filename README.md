@@ -174,6 +174,7 @@ More documentation (in Portuguese):
 - [Server API (health and metrics)](docs/features/api-servidor.md)
 - [Media pipeline and job queue](docs/midia.md)
 - [Screens and player](docs/features/web-telas.md)
+- [Backlog](docs/backlog.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## Contributing
