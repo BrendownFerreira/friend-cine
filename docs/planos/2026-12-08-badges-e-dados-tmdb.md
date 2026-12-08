@@ -30,7 +30,7 @@ Migração `0005_dados_tmdb` (MySQL e SQLite): colunas novas em `titles`.
 | 1.3 Banco e catálogo | `schema.prisma`, migrações 0005, `mappers.ts`, `titles.ts` (faixa manual no PATCH, qualidade na lista, qualidade e áudio no detalhe), rota de refresh, gancho no create/update/classify | refresh não troca manual, nem nome e sinopse; limpar a manual volta à automática; qualidade pela melhor versão pronta; áudio dublado/legendado/5.1 |
 | 1.4 Telas | `RatingBadge`/`QualityBadge` em `lib/ui`, `PosterCard` (badges sobre o pôster, somem com a prévia), página do título (badges ao lado do formato, nota, frase, situação, países, botão "Atualizar dados do TMDB"), editor (escolha da faixa), lote na tela de organização, mocks | contraste das cores, regra de áudio e de rótulo da situação, mocks com as formas novas |
 
-1.2 e 1.4 correm em paralelo (arquivos separados); 1.3 depois de 1.2 no mesmo agente da API. Revisão da parte inteira no fim.
+1.2 e 1.4 correm em paralelo (arquivos separados); 1.3 depois de 1.2, na mesma frente da API. Revisão da parte inteira no fim.
 
 ## Parte 2: elenco, direção, criação e empresas
 

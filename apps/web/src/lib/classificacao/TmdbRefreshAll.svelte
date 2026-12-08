@@ -38,7 +38,7 @@
       });
       text =
         r.total === 0 ? 'Nenhum título com vínculo no TMDB.'
-        : r.stopped ? `Interrompido: ${r.done} de ${r.total} atualizados${failures(r.failed)}.`
+        : r.stopped ? `Interrompido: ${r.done - r.failed} de ${r.total} atualizados${failures(r.failed)}.`
         : `${titles(r.done - r.failed)} ${r.done - r.failed === 1 ? 'atualizado' : 'atualizados'}${failures(r.failed)}.`;
     } catch (e) {
       text = '';
