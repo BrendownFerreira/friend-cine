@@ -14,11 +14,10 @@ let pasta: string;
 const abertos: Db[] = [];
 const config = (arquivo: string) => loadConfig({ DB_DRIVER: 'sqlite', DB_FILE: arquivo });
 
-// o `migrar` abre o CLI do Prisma: na suíte inteira (um worker por arquivo) passa dos 15 s do padrão com a máquina ocupada; sozinho leva ~4 s
 beforeAll(async () => {
   pasta = mkdtempSync(path.join(tmpdir(), 'fcine-clonar-'));
   await migrar(config(path.join(pasta, 'modelo.db')));
-}, 60_000);
+});
 afterAll(() => rmSync(pasta, { recursive: true, force: true, maxRetries: 5 }));
 afterEach(async () => {
   for (const db of abertos.splice(0)) await db.$disconnect();
