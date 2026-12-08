@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, formatDuration, formatRelative, localToday } from './format';
+import { formatBytes, formatClock, formatDuration, formatRelative, localToday } from './format';
 
 describe('format', () => {
+  it('formata o relógio (posição de vídeo)', () => {
+    expect([0, 5, 125, 3599, 4360, 36_000].map(formatClock)).toEqual(['0:00', '0:05', '2:05', '59:59', '1:12:40', '10:00:00']);
+  });
+
   it('formata duração', () => {
     expect(formatDuration(5400)).toBe('1 h 30 min');
     expect(formatDuration(7200)).toBe('2 h');

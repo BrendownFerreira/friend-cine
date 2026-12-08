@@ -6,8 +6,8 @@
   import { missingEpisodeLabel, watchState } from './playable-state';
 
   // shortcut: o contrato não traz duração por episódio; usa a duração do título (em minutos) como estimativa
-  type Props = { episode: EpisodeListItem; runtime: number | null; onwatch: (episode: EpisodeListItem, trigger: HTMLElement) => void };
-  let { episode: e, runtime, onwatch }: Props = $props();
+  type Props = { episode: EpisodeListItem; runtime: number | null };
+  let { episode: e, runtime }: Props = $props();
 
   const states = {
     ready: { text: 'Pronto', tone: 'ok' },
@@ -26,22 +26,10 @@
   const thumb = $derived(e.stillUrl ?? e.posterUrl);
   let broken = $state<string | null>(null);
   const preview = new HoverPreview(() => (watch.canWatch ? e.previewUrl : null));
-
-  function onclick(ev: MouseEvent) {
-    if (preview.takeClick(ev)) onwatch(e, ev.currentTarget as HTMLElement);
-  }
+  const describedby = $derived(missing ? `missing-${e.id}` : watch.reason ? `why-${e.id}` : undefined);
 </script>
 
-<li class="item">
-  <button
-    type="button"
-    class="card"
-    disabled={!watch.canWatch}
-    aria-label={`Assistir junto: episódio ${e.number}, ${name}`}
-    aria-describedby={missing ? `missing-${e.id}` : watch.reason ? `why-${e.id}` : undefined}
-    {...preview.handlers}
-    {onclick}
-  >
+{#snippet body()}
     <span class="thumb">
       {#if thumb && broken !== thumb}
         <img src={thumb} alt="" loading="lazy" draggable="false" onerror={() => (broken = thumb)} />
@@ -65,7 +53,20 @@
       </span>
       {#if e.overview}<span class="overview">{e.overview}</span>{/if}
     </span>
-  </button>
+{/snippet}
+
+<li class="item">
+  {#if watch.canWatch}
+    <!-- soltar depois de segurar para ver a prévia não abre o vídeo -->
+    <a class="card" href={`/assistir/${e.playableId}`} draggable="false" aria-label={`Assistir: episódio ${e.number}, ${name}`} aria-describedby={describedby} {...preview.handlers} onclick={(ev) => preview.takeClick(ev)}>
+      {@render body()}
+    </a>
+  {:else}
+    <!-- sem arquivo pronto: nada para tocar, então sem link, fora da ordem de tabulação e sem prévia -->
+    <div class="card" role="group" aria-disabled="true" aria-label={`Episódio ${e.number}, ${name}`} aria-describedby={describedby}>
+      {@render body()}
+    </div>
+  {/if}
   {#if watch.reason && !missing}<p class="why" id={`why-${e.id}`}>{watch.reason}</p>{/if}
 </li>
 
@@ -81,14 +82,9 @@
     align-content: start;
     gap: 10px;
     width: 100%;
-    padding: 0;
-    border: 0;
     border-radius: var(--radius);
-    background: transparent;
     color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
+    text-decoration: none;
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
@@ -98,10 +94,7 @@
     outline: 3px solid var(--accent);
     outline-offset: 4px;
   }
-  .card:disabled {
-    cursor: default;
-  }
-  .card:disabled .thumb {
+  .card[aria-disabled='true'] .thumb {
     opacity: 0.55;
   }
   .thumb {
@@ -124,7 +117,7 @@
   img {
     transition: filter 0.18s var(--ease);
   }
-  .card:hover:not(:disabled) img,
+  a.card:hover img,
   .card:focus-visible img {
     filter: brightness(0.8);
   }

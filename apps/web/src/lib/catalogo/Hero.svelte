@@ -25,9 +25,9 @@
     {#if title.overview}<p class="overview">{title.overview}</p>{/if}
     <div class="actions">
       {#if ready}
-        <Button variant="primary" icon="play" href={`/titulo/${title.id}`}>Assistir junto</Button>
+        <Button variant="primary" icon="play" href={`/titulo/${title.id}`}>Assistir</Button>
       {:else}
-        <Button variant="primary" icon="play" class="off" aria-disabled="true" aria-describedby="hero-why" onclick={(e) => e.preventDefault()}>Assistir junto</Button>
+        <Button variant="primary" icon="play" class="off" aria-disabled="true" aria-describedby="hero-why" onclick={(e) => e.preventDefault()}>Assistir</Button>
       {/if}
       <Button href={`/titulo/${title.id}`}>Detalhes</Button>
     </div>

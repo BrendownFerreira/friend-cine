@@ -3,10 +3,12 @@
   import { untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../lib/api';
   import { DEFAULT_FILTERS, toQuery } from '../../../lib/catalogo/filters';
+  import { mainAction, usableProgress } from '../../../lib/assistir/main-action';
+  import { type Progress, readProgress } from '../../../lib/assistir/progress';
   import { roleNote } from '../../../lib/catalogo/roles';
   import TitleRail from '../../../lib/catalogo/TitleRail.svelte';
   import EpisodeList from '../../../lib/titulo/EpisodeList.svelte';
-  import { openingSeasonId, seasonWhy, versionLabel, watchState } from '../../../lib/titulo/playable-state';
+  import { episodeLabel, openingSeasonId, seasonWhy, versionLabel, watchState } from '../../../lib/titulo/playable-state';
   import SeasonPicker from '../../../lib/titulo/SeasonPicker.svelte';
   import WatchTogether from '../../../lib/titulo/WatchTogether.svelte';
   import Button from '../../../lib/ui/Button.svelte';
@@ -26,6 +28,8 @@
   let versions = $state<Version[] | null>(null); // só filme: versões em detalhe
   let seasons = $state<SeasonListItem[]>([]);
   let seasonId = $state(0);
+  let progress = $state<Progress | null>(null); // lido uma vez por título aberto; só vale se o vídeo ainda está no título
+  let progressCode = $state<string | null>(null); // "T1:E3" do episódio do registro (série)
   let attempt = $state(0);
   let similar = $state<TitleListItem[]>([]);
   type RailTitle = TitleListItem & { note: string | null; current: boolean };
@@ -63,7 +67,7 @@
   }
   async function load(id: number | null) {
     const mine = ++seq;
-    title = versions = null;
+    title = versions = progress = progressCode = null;
     seasons = [];
     seasonId = 0;
     if (id === null) return void (status = 'missing');
@@ -71,12 +75,20 @@
     try {
       const t = await apiCall('getTitle', { params: { id } });
       const movie = t.playables.find((p) => p.episodeId === null);
-      const [p, s] = await Promise.all([
+      const saved = readProgress(t.id);
+      const usable = usableProgress(saved, t.playables); // vídeo que sumiu ou episódio que não está pronto: ignora, sem apagar
+      const [p, s, code] = await Promise.all([
         movie ? apiCall('getPlayable', { params: { id: movie.id } }).catch(() => null) : null, // sem o detalhe, o estado do original basta
         !movie && t.kind === 'series' ? apiCall('listSeasons', { params: { id }, query: { pageSize: 100 } }).then((r) => r.items) : [],
+        // série com registro não visto: o episódio dele dá o "T1:E3" do botão; sem isso o botão cai para o primeiro episódio
+        usable && !usable.finished && !movie && t.kind === 'series'
+          ? apiCall('getPlayable', { params: { id: usable.playableId } }).then((r) => (r.episode ? episodeLabel(r.episode.seasonNumber, r.episode.number) : null), () => null)
+          : null,
       ]);
       if (mine !== seq) return;
       title = t;
+      progress = usable;
+      progressCode = code;
       versions = p?.versions ?? null;
       seasons = [...s].sort((a, b) => a.number - b.number);
       seasonId = openingSeasonId(seasons); // a primeira com arquivo: o sync cria todas as temporadas do TMDB, e a T1 pode estar vazia
@@ -121,14 +133,22 @@
   const season = $derived(seasons.find((s) => s.id === seasonId));
 
   let target = $state<{ playableId: number; label: string; opener: HTMLElement | null } | null>(null);
-  const watchMovie = (opener: HTMLElement) => moviePlayable && (target = { playableId: moviePlayable.id, label: title?.name ?? '', opener });
-  const watchEpisode = (e: EpisodeListItem, opener: HTMLElement) =>
-    e.playableId && (target = { playableId: e.playableId, label: `${title?.name}, T${season?.number}:E${e.number}`, opener });
 
-  // ação principal da série: o primeiro episódio da temporada aberta que já dá para assistir
+  // início da série: o primeiro episódio da temporada aberta que já dá para assistir
   const firstWatchable = $derived(episodes.find((e) => e.playableId && watchState({ originalState: e.state }).canWatch) ?? null);
-  const startEpisode = (opener: HTMLElement) => firstWatchable && watchEpisode(firstWatchable, opener);
   const serieWhy = $derived(seasonWhy(episodes));
+
+  // botão principal ("Assistir", "Continuar", "Assistir de novo"); sem ele o motivo aparece ao lado
+  const start = $derived(
+    isEpisodic
+      ? firstWatchable?.playableId ? { playableId: firstWatchable.playableId, code: episodeLabel(season?.number ?? 0, firstWatchable.number) } : null
+      : moviePlayable && movieWatch.canWatch ? { playableId: moviePlayable.id, code: null } : null,
+  );
+  const action = $derived(mainAction({ kind: isEpisodic ? 'series' : 'movie', progress, start, progressCode }));
+  const whyNot = $derived(isEpisodic ? (epStatus === 'ready' ? serieWhy : null) : movieWatch.reason);
+  // "Assistir junto" abre a sala para o mesmo vídeo do botão principal, do início
+  const watchTogether = (opener: HTMLElement) =>
+    action && (target = { playableId: action.playableId, label: action.code ? `${title?.name}, ${action.code}` : (title?.name ?? ''), opener });
 
   let backdropOk = $state(false);
   let backdropBroken = $state(false);
@@ -200,26 +220,22 @@
       </div>
       <div class="body">
         {#if title.overview}<p class="overview">{title.overview}</p>{/if}
-        {#if !isEpisodic && (moviePlayable || title.kind === 'movie' || title.kind === 'other')}
+        {#if isEpisodic || moviePlayable || title.kind === 'movie' || title.kind === 'other'}
           <div class="actions">
-            <Button variant="primary" icon="play" disabled={!movieWatch.canWatch} onclick={(e) => watchMovie(e.currentTarget as HTMLElement)}>Assistir junto</Button>
-            {#if movieWatch.reason}<p class="why" role="status">{movieWatch.reason}</p>{/if}
+            {#if action}
+              <Button variant="primary" icon="play" href={`/assistir/${action.playableId}`}>{action.label}</Button>
+              <Button onclick={(e) => watchTogether(e.currentTarget as HTMLElement)}>Assistir junto</Button>
+            {:else}
+              <Button variant="primary" icon="play" aria-disabled="true" aria-describedby={whyNot ? 'play-why' : undefined} onclick={(e) => e.preventDefault()}>Assistir</Button>
+              <Button disabled>Assistir junto</Button>
+              {#if whyNot}<p class="why" id="play-why" role="status">{whyNot}</p>{/if}
+            {/if}
           </div>
-          {#if versionChips.length}
+          {#if !isEpisodic && versionChips.length}
             <ul class="versions" aria-label="Versões">
               {#each versionChips as chip (chip)}<li>{chip}</li>{/each}
             </ul>
           {/if}
-        {/if}
-        {#if isEpisodic}
-          <div class="actions">
-            {#if firstWatchable}
-              <Button variant="primary" icon="play" onclick={(e) => startEpisode(e.currentTarget as HTMLElement)}>Assistir junto, T{season?.number}:E{firstWatchable.number}</Button>
-            {:else}
-              <Button variant="primary" icon="play" aria-disabled="true" aria-describedby="serie-why" onclick={(e) => e.preventDefault()}>Assistir junto</Button>
-              {#if epStatus === 'ready'}<p class="why" id="serie-why">{serieWhy}</p>{/if}
-            {/if}
-          </div>
         {/if}
         <a class="edit" href={`/titulo/${title.id}/editar`}>Editar</a>
       </div>
@@ -238,7 +254,7 @@
         {:else if episodes.length === 0}
           <EmptyState title="Nenhum episódio nesta temporada" icon="play" />
         {:else}
-          <EpisodeList {episodes} runtime={title.runtime} onwatch={watchEpisode} />
+          <EpisodeList {episodes} runtime={title.runtime} />
         {/if}
       </div>
     </section>

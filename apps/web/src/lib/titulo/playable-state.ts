@@ -2,6 +2,9 @@ import type { Slot, VersionState } from '@friend-cine/shared';
 
 type Input = { originalState: VersionState | null; versions?: { state: VersionState }[] };
 
+/** "T2:E3" */
+export const episodeLabel = (seasonNumber: number, number: number): string => `T${seasonNumber}:E${number}`;
+
 export const NO_READY_VERSION = 'Nenhuma versão pronta';
 const IN_PREPARATION = 'Versões em preparo';
 /** Rótulos de estado de versão, os mesmos no editor e na fila. */
@@ -21,7 +24,7 @@ export function openingSeasonId(seasons: { id: number; number: number; episodesW
   return (byNumber.find((s) => s.episodesWithFile > 0) ?? byNumber[0])?.id ?? 0;
 }
 
-/** Por que "Assistir junto" está desligado na temporada aberta, pelo estado real dos episódios dela. */
+/** Por que o botão principal está desligado na temporada aberta, pelo estado real dos episódios dela. */
 export function seasonWhy(episodes: { playableId: number | null; state: VersionState | null }[]): string {
   const withFile = episodes.filter((e) => e.playableId !== null);
   if (withFile.some((e) => e.state === 'queued' || e.state === 'processing')) return IN_PREPARATION;

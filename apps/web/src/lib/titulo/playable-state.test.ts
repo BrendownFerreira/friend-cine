@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { VersionState } from '@friend-cine/shared';
-import { NO_READY_VERSION, missingEpisodeLabel, openingSeasonId, pickRoomSource, qualityName, seasonWhy, slotName, versionLabel, watchState } from './playable-state';
+import { NO_READY_VERSION, episodeLabel, missingEpisodeLabel, openingSeasonId, pickRoomSource, qualityName, seasonWhy, slotName, versionLabel, watchState } from './playable-state';
 
 describe('watchState', () => {
   it('sem nenhuma versão pronta não deixa assistir', () => {
@@ -114,5 +114,12 @@ describe('pickRoomSource', () => {
   it('sem nenhum master não há o que tocar', () => {
     expect(pickRoomSource([{ role: 'original', masterUrl: null }])).toBeNull();
     expect(pickRoomSource([])).toBeNull();
+  });
+});
+
+describe('episodeLabel', () => {
+  it('monta T<temporada>:E<número>', () => {
+    expect(episodeLabel(2, 3)).toBe('T2:E3');
+    expect(episodeLabel(0, 1)).toBe('T0:E1');
   });
 });
