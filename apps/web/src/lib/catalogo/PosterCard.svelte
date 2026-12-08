@@ -1,107 +1,24 @@
-<script lang="ts" module>
-  // só uma prévia toca por vez: o cartão ativo se desarma quando outro começa
-  let active: (() => void) | null = null;
-</script>
-
 <script lang="ts">
+  import { HoverPreview, releaseVideo } from '../ui/hover-preview.svelte';
+
   // `note`: linha curta sob o nome (o papel na coleção); `current`: é o título da página onde a prateleira está
   type Props = { href: string; name: string; posterUrl: string | null; previewUrl?: string | null; note?: string | null; current?: boolean };
   let { href, name, posterUrl, previewUrl = null, note = null, current = false }: Props = $props();
 
-  const HOLD_MS = 400;
-  let previewing = $state(false);
-  let playing = $state(false);
   let broken = $state(false);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let heldByTouch = false;
-  let suppressClick = false;
-
-  // lido na hora: quem liga "reduzir movimento" no meio da sessão vale já
-  const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-  function arm() {
-    if (!previewUrl || reduced()) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (active !== disarm) active?.();
-      active = disarm;
-      previewing = true;
-      suppressClick = heldByTouch;
-    }, HOLD_MS);
-  }
-  function disarm() {
-    if (active === disarm) active = null;
-    clearTimeout(timer);
-    previewing = false;
-    playing = false;
-  }
-  // solta o arquivo ao sair: sem src o navegador para de baixar
-  function release(video: HTMLVideoElement) {
-    return {
-      destroy() {
-        video.pause();
-        video.removeAttribute('src');
-        video.load();
-      },
-    };
-  }
-  function onpointerenter(e: PointerEvent) {
-    if (e.pointerType === 'mouse') {
-      heldByTouch = false;
-      arm();
-    }
-  }
-  function onpointerdown(e: PointerEvent) {
-    suppressClick = false;
-    if (e.pointerType !== 'mouse') {
-      heldByTouch = true;
-      arm();
-    }
-  }
-  // sem toque pendente não haverá clique a suprimir (no toque, o "leave" vem antes do clique)
-  function onpointerleave(e: PointerEvent) {
-    if (e.pointerType === 'mouse') suppressClick = false;
-    disarm();
-  }
-  function onpointercancel() {
-    suppressClick = false;
-    disarm();
-  }
-  function onpointerup() {
-    if (heldByTouch) disarm();
-  }
-  function onclick(e: MouseEvent) {
-    // soltar depois de segurar para ver a prévia não deve abrir o título
-    if (suppressClick) e.preventDefault();
-    suppressClick = false;
-    heldByTouch = false;
-  }
-  function onfocus(e: FocusEvent) {
-    if ((e.currentTarget as HTMLElement).matches(':focus-visible')) arm();
-  }
+  const preview = new HoverPreview(() => previewUrl);
 </script>
 
-<a
-  class="card"
-  {href}
-  aria-current={current ? 'page' : undefined}
-  {onpointerenter}
-  {onpointerleave}
-  {onpointerdown}
-  {onpointerup}
-  {onpointercancel}
-  {onclick}
-  {onfocus}
-  onblur={disarm}
-  oncontextmenu={(e) => heldByTouch && e.preventDefault()}
->
+<!-- soltar depois de segurar para ver a prévia não abre o título -->
+<a class="card" {href} aria-current={current ? 'page' : undefined} {...preview.handlers} onclick={(e) => preview.takeClick(e)}>
   <span class="poster">
     {#if posterUrl && !broken}
       <img src={posterUrl} alt="" loading="lazy" draggable="false" onerror={() => (broken = true)} />
     {:else}
       <span class="fallback" aria-hidden="true">{name}</span>
     {/if}
-    {#if previewing && previewUrl}
-      <video class:on={playing} src={previewUrl} muted loop autoplay playsinline disablepictureinpicture onplaying={() => (playing = true)} use:release></video>
+    {#if preview.previewing && previewUrl}
+      <video class:on={preview.playing} src={previewUrl} muted loop autoplay playsinline disablepictureinpicture onplaying={() => (preview.playing = true)} use:releaseVideo></video>
     {/if}
   </span>
   <span class="name">{name}</span>
