@@ -189,6 +189,11 @@ function removePlayable(id: number, deleteOriginals: boolean, name: string) {
   }
 }
 
+// legendas soltas: o contrato já existe, a simulação das telas é da tarefa das legendas
+const naoSimulado = (): never => {
+  throw new Fail('INTERNAL', 'Legenda solta ainda não simulada', 500);
+};
+
 const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite' }),
   getDisk: () => mockDisk(),
