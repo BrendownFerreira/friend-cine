@@ -4,6 +4,7 @@ import { rm } from 'node:fs/promises';
 import { resolveInside } from '../catalog/paths.js';
 import type { Db } from '../db/index.js';
 import { safeTorrentPath } from './files.js';
+import { languageFromName } from './subtitles.js';
 
 /**
  * Põe em dia o que sobra de um torrent concluído: (1) com nenhum vídeo esperando na Entrada, as legendas escolhidas e nunca usadas
@@ -23,11 +24,9 @@ export async function settleLeftovers(db: Db, dataDir: string, torrentId: number
       const rel = `torrents/${torrentId}/${f.path}`;
       const abs = resolveInside(dir, f.path); // estritamente dentro da pasta do torrent
       if (!existsSync(abs) || (await db.looseSubtitle.findUnique({ where: { path: rel }, select: { id: true } }))) continue;
-      // 'und' até a Tarefa 8 trocar por languageFromName
+      const originalName = f.path.slice(f.path.lastIndexOf('/') + 1);
       await db.looseSubtitle.create({
-        data: {
-          torrentId, path: rel, originalName: f.path.slice(f.path.lastIndexOf('/') + 1), language: 'und', size: Number(f.size), createdAt: new Date(),
-        },
+        data: { torrentId, path: rel, originalName, language: languageFromName(originalName), size: Number(f.size), createdAt: new Date() },
       });
     }
 

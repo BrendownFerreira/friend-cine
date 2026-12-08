@@ -68,7 +68,7 @@ export async function createServer(opts: ServerOptions): Promise<Server> {
 
   const { TRANSMISSION_URL: url, TRANSMISSION_USER: user, TRANSMISSION_PASSWORD: password } = opts.config;
   const engine = opts.torrentEngine ?? (url ? createTransmissionEngine({ url, user, password }) : unavailableEngine);
-  await app.register(torrentPlugin, { engine, pollMs: opts.torrentPollMs });
+  await app.register(torrentPlugin, { engine, pollMs: opts.torrentPollMs, addSubtitleText: (id, input, actor) => m.addSubtitleText(id, input, actor) });
 
   await app.ready();
   attachSocket(app.server, app);

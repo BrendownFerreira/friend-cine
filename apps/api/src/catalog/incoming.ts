@@ -1,4 +1,4 @@
-import { routes, type IncomingFileSchema } from '@friend-cine/shared';
+import { routes, SUBTITLE_MAX_BYTES, type IncomingFileSchema } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { mkdirSync, renameSync } from 'node:fs';
@@ -16,7 +16,10 @@ import { originalDestination } from './originals.js';
 import { resolveInside } from './paths.js';
 import { VIDEO_EXT } from './scanner.js';
 import { resolveGenres } from './genres.js';
+import { safeTorrentPath } from '../torrent/files.js';
 import { settleLeftovers } from '../torrent/leftovers.js';
+import { readTorrentSubtitle } from '../torrent/subtitle-input.js';
+import { languageFromName, pairSubtitles } from '../torrent/subtitles.js';
 import { syncSeasons } from './tmdb-sync.js';
 import { checkTitleRefs, insertTitle } from './titles.js';
 
@@ -32,9 +35,36 @@ type Existing = Incoming['existing'];
 export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
   const { db, dataDir } = ctx;
   const typed = app.withTypeProvider<ZodTypeProvider>();
-  /** O torrent de onde veio o arquivo; tem de ser lido ANTES de apagar a linha (o `incoming_id` vira nulo junto). */
-  const torrentOf = async (incomingId: number) =>
-    (await db.torrentFile.findFirst({ where: { incomingId }, select: { torrentId: true } }))?.torrentId ?? null;
+  /** O arquivo de torrent ligado ao item da Entrada; tem de ser lido ANTES de apagar a linha (o `incoming_id` vira nulo junto). */
+  const torrentFileOf = (incomingId: number) => db.torrentFile.findFirst({ where: { incomingId }, select: { id: true, torrentId: true } });
+  const torrentOf = async (incomingId: number) => (await torrentFileOf(incomingId))?.torrentId ?? null;
+  /** Legendas que valem para ligar: escolhidas, destravadas, até 2 MB e com nome seguro. */
+  const usableSubtitle = (f: { kind: string; chosen: number; lockedReason: string | null; size: bigint; path: string }) =>
+    f.kind === 'subtitle' && f.chosen !== 0 && f.lockedReason === null && f.size <= BigInt(SUBTITLE_MAX_BYTES) && safeTorrentPath(f.path);
+  const baseName = (p: string) => p.slice(p.lastIndexOf('/') + 1);
+  /** As legendas do torrent a ligar no classify: as do par (ids omitidos) ou exatamente as pedidas (sem repetir). */
+  const pickSubtitles = async (link: { id: number; torrentId: number } | null, wanted: number[] | undefined) => {
+    const notFromHere = () => new AppError('VALIDATION', 'Legenda que não é deste torrent', 400);
+    const ids = wanted && [...new Set(wanted)];
+    if (!link) {
+      if (ids?.length) throw notFromHere();
+      return [];
+    }
+    if (ids?.length === 0) return [];
+    const files = await db.torrentFile.findMany({
+      where: { torrentId: link.torrentId, kind: { in: ['video', 'subtitle'] }, chosen: { not: 0 } },
+      select: { id: true, path: true, size: true, kind: true, chosen: true, lockedReason: true },
+      orderBy: { fileIndex: 'asc' },
+    });
+    const subs = files.filter(usableSubtitle);
+    if (ids) {
+      const byId = new Map(subs.map((s) => [s.id, s]));
+      return ids.map((id) => byId.get(id) ?? (() => { throw notFromHere(); })());
+    }
+    const videos = files.filter((f) => f.kind === 'video');
+    const paired = new Set(pairSubtitles(videos.map((v) => ({ id: v.id, name: v.path })), subs.map((s) => ({ id: s.id, name: s.path }))).get(link.id) ?? []);
+    return subs.filter((s) => paired.has(s.id));
+  };
   /** Depois do descarte/classify: limpa a pasta do torrent se nada mais espera nela (nunca lança). */
   const settle = (torrentId: number | null) => (torrentId === null ? undefined : settleLeftovers(db, dataDir, torrentId, app.log));
   const mustIncoming = async (id: number) => {
@@ -73,6 +103,42 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     });
   };
 
+  /**
+   * O torrent de cada item (quando veio de um) e as legendas escolhidas dele. Em lote: uma consulta de torrents, com só os
+   * vídeos e as legendas escolhidos de cada um; o pareamento é feito em memória, uma vez por torrent.
+   */
+  const torrentsFor = async (incomingIds: number[]): Promise<Map<number, Incoming['torrent']>> => {
+    const out = new Map<number, Incoming['torrent']>();
+    if (!incomingIds.length) return out;
+    const torrents = await db.torrent.findMany({
+      where: { files: { some: { incomingId: { in: incomingIds } } } },
+      select: {
+        id: true, name: true,
+        files: {
+          where: { kind: { in: ['video', 'subtitle'] }, chosen: { not: 0 } },
+          select: { id: true, path: true, size: true, kind: true, chosen: true, lockedReason: true, usedIn: true, incomingId: true },
+          orderBy: { fileIndex: 'asc' },
+        },
+      },
+    });
+    for (const t of torrents) {
+      const videos = t.files.filter((f) => f.kind === 'video');
+      const subs = t.files.filter(usableSubtitle);
+      const pairs = pairSubtitles(videos.map((v) => ({ id: v.id, name: v.path })), subs.map((s) => ({ id: s.id, name: s.path })));
+      for (const v of videos) {
+        if (v.incomingId === null) continue;
+        const paired = new Set(pairs.get(v.id) ?? []);
+        out.set(v.incomingId, {
+          id: t.id, name: t.name,
+          subtitles: subs.map((s) => ({
+            fileId: s.id, name: baseName(s.path), language: languageFromName(s.path), size: Number(s.size), paired: paired.has(s.id), usedIn: s.usedIn,
+          })),
+        });
+      }
+    }
+    return out;
+  };
+
   typed.get(routes.listIncoming.path, {
     schema: { querystring: routes.listIncoming.query, response: { 200: routes.listIncoming.response } },
   }, async (req) => {
@@ -108,9 +174,10 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     };
     await Promise.all(Array.from({ length: Math.min(4, pending.length) }, worker));
     const existing = await existingFor(parsed.map((x) => x.suggestion));
+    const torrents = await torrentsFor(rows.map((r) => r.id));
     const items = parsed.map(({ r, suggestion }, i) => ({
       id: r.id, filename: r.originalName, size: Number(r.size), suggestedKind: r.suggestedKind as z.infer<typeof IncomingFileSchema>['suggestedKind'], suggestion,
-      existing: existing[i]!, torrent: null, createdAt: r.createdAt.toISOString(),
+      existing: existing[i]!, torrent: torrents.get(r.id) ?? null, createdAt: r.createdAt.toISOString(),
     }));
     return { items, total: n };
   });
@@ -121,7 +188,9 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     const actor = requireActor(req);
     const b = req.body;
     const row = await mustIncoming(req.params.id);
-    const fromTorrent = await torrentOf(row.id);
+    const link = await torrentFileOf(row.id);
+    const fromTorrent = link?.torrentId ?? null;
+    const subtitles = await pickSubtitles(link, b.subtitleFileIds); // antes de mexer em qualquer coisa: o 400 não deixa rastro
     // o arquivo é movido dentro da transação; se ela falhar depois (commit), o arquivo volta para a entrada
     let moved = null as { from: string; to: string } | null;
     const classificar = () => db.$transaction(async (tx) => {
@@ -205,7 +274,7 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
         if (code === 'EXDEV') throw new AppError('CONFLICT', 'A pasta de entrada está em outro disco; mova o arquivo para dentro de DATA_DIR', 409);
         throw err;
       }
-      return { playable, sourceId };
+      return { playable, sourceId, usedIn: episodic ? `T${b.seasonNumber}:E${b.episodeNumber}` : titleName.slice(0, 255) };
     }).catch((err) => {
       if (moved) {
         try { renameSync(moved.to, moved.from); } catch (e) { req.log.warn({ err: e, path: row.path }, 'Não foi possível devolver o arquivo à entrada após a falha'); }
@@ -218,13 +287,26 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     // gêneros novos do título novo nascem fora da transação (ver ensureTags), depois do 404 dos ids
     if (b.newTitle) await checkTitleRefs(db, b.newTitle);
     if (b.newTitle?.genres) await resolveGenres(db, b.newTitle.genres);
-    const { playable, sourceId } = await orConflict('Outro pedido mexeu no mesmo item; tente de novo', () => retryOnConflict(classificar));
-    await settle(fromTorrent);
+    const { playable, sourceId, usedIn } = await orConflict('Outro pedido mexeu no mesmo item; tente de novo', () => retryOnConflict(classificar));
     try {
       await ctx.hooks.onSourceCreated?.({ id: sourceId, playableId: playable.id, role: 'original', slot: null });
     } catch (err) {
       req.log.warn({ err, sourceId }, 'Gancho onSourceCreated falhou');
     }
+    // legendas do torrent: o classify já valeu, então uma que falha só vira aviso (texto fixo e a mensagem; nunca o erro inteiro,
+    // cujo `stderrTail` do FFmpeg traz caminho e trecho do conteúdo)
+    if (fromTorrent !== null && ctx.hooks.addSubtitleText) {
+      for (const s of subtitles) {
+        try {
+          const input = await readTorrentSubtitle(resolveInside(dataDir, `torrents/${fromTorrent}`), s.path);
+          await ctx.hooks.addSubtitleText(sourceId, input, actor);
+          await db.torrentFile.updateMany({ where: { id: s.id }, data: { usedIn } });
+        } catch (err) {
+          req.log.warn({ torrentId: fromTorrent, fileId: s.id, reason: err instanceof Error ? err.message : 'erro' }, 'Legenda do torrent não ligada');
+        }
+      }
+    }
+    await settle(fromTorrent);
     // série do TMDB: traz as temporadas e episódios que faltam, sem a resposta esperar (o classify já valeu; falha só vira aviso)
     const { titleId } = playable;
     try {
