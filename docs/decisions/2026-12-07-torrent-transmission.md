@@ -9,7 +9,7 @@ O dono quer trazer um filme para o Friend Cine por `.torrent` ou link magnético
 
 ## Decisão
 
-1. **Transmission no servidor, comandado pela API por RPC.** Um cliente de torrent maduro roda como processo à parte (RPC só em `127.0.0.1`, porta de entrada fechada, sem semear). A API fala com ele pelo RPC JSON com o `fetch` do Node, sem dependência npm nova. Atrás da interface `TorrentEngine`: há a implementação do Transmission, a indisponível (sem `TRANSMISSION_URL` a API sobe sem torrent) e uma falsa para testes.
+1. **Transmission no servidor, comandado pela API por RPC.** Um cliente de torrent maduro roda como processo à parte (RPC só em `127.0.0.1`; a porta de pares, 51413, escuta no servidor e só não é aberta no roteador; sem semear). A API fala com ele pelo RPC JSON com o `fetch` do Node, sem dependência npm nova. Atrás da interface `TorrentEngine`: há a implementação do Transmission, a indisponível (sem `TRANSMISSION_URL` a API sobe sem torrent) e uma falsa para testes.
 2. **Leitor de bencode próprio** (`apps/api/src/torrent/bencode.ts`) para o `.torrent`, com limites de profundidade, nós, tamanho de inteiro e arquivos. A API lê o `.torrent` e calcula o info hash sozinha, o que permite mostrar os arquivos e deixar escolher sem o Transmission ter gravado nada.
 3. **Fila serial dentro do serviço** para tudo que muda estado e fala com o motor (adicionar, baixar, pausar, retomar, cancelar, dispensar). Sem índice único no info hash: a conferência de duplicado e a checagem de disco do "Baixar" ficam sob a mesma fila.
 4. **Reserva de disco de 10 GB** (`DISK_RESERVE_GB`), numa única regra para envio, torrent e conversão: cabe quando `livre − compromisso − tamanho novo ≥ reserva`. O compromisso soma o que falta dos envios (tamanho declarado menos o recebido) e dos torrents (`chosen_size − downloaded`). Envio e "Baixar" que não cabem voltam 507 `INSUFFICIENT_STORAGE`; com `livre` abaixo da reserva a fila de conversão só começa jobs `probe`.
@@ -33,19 +33,19 @@ O dono quer trazer um filme para o Friend Cine por `.torrent` ou link magnético
 - O Transmission passa a gravar em `DATA_DIR/torrents/`; a API precisa mover e apagar o que ele grava.
 - Três tabelas novas (`torrents`, `torrent_files`, `loose_subtitles`) e uma rota nova de disco (`GET /api/v1/disk`).
 - O progresso chega pelo canal de tempo real da Fila (`/jobs`), com a API lendo o motor a cada 2 s e só com torrent em andamento.
-- O `.torrent` fica em `torrents/<id>.torrent` e só vai ao Transmission no "Baixar": nada é baixado antes da escolha. No magnet a API usa o Transmission só para buscar os metadados, com 1 KB/s, e o pausa ao chegarem.
+- O `.torrent` fica em `torrents/<id>.torrent` e só vai ao Transmission no "Baixar": com ele nada é baixado antes da escolha. No magnet a API usa o Transmission para buscar os metadados: o `torrent-add` vai em andamento, com todos os arquivos marcados, e só depois ganha o limite de 1 KB/s; a API o pausa ao chegarem os metadados, então pode haver um pouco de dado gravado antes da escolha.
 
 ## Trade-offs
 
 - **Processo à parte contra processo único:** ganha-se isolamento e a retomada do Transmission; paga-se um serviço a mais para instalar e vigiar.
-- **Leitor próprio contra biblioteca:** ganha-se controle dos limites e nenhuma dependência; paga-se manter o leitor. A versão 2 do formato só entra por magnet.
+- **Leitor próprio contra biblioteca:** ganha-se controle dos limites e nenhuma dependência; paga-se manter o leitor. Torrent só da versão 2 não entra (nem `.torrent` nem magnet só com `btmh`); o híbrido entra pelo `btih`.
 - **Fila serial contra índice único:** simples e correto com uma API por banco; não serve a duas APIs no mesmo banco.
 - **Reserva como folga contra cota:** a checagem acontece na criação do envio e no "Baixar", não durante o crescimento; dois envios criados no mesmo instante passam pela mesma checagem. A folga de 10 GB absorve a diferença.
 - **Torrent aberto a todos:** coerente com o envio e sem login, mas o Transmission faz buscas de saída a mando de quem envia o link (ver os limites em [torrent](../features/torrent.md#limites-e-riscos-conhecidos)); o mitigador é um firewall de saída no servidor.
 
 ## Impacto de migração
 
-Migração `0006_torrent` (MariaDB e SQLite, escrita à mão): cria as três tabelas e estende o que a Atividade aceita (`torrent`, `download`); nenhum dado existente muda. Na `main` a `0005` é outra migração, então a ordem final se confere na junção. A volta é restaurar a cópia do banco gravada pelo `update` e voltar o clone ao commit anterior.
+Migração `0006_torrent` (MariaDB e SQLite, escrita à mão): cria as três tabelas e estende o que a Atividade aceita (`torrent`, `download`); nenhum dado existente muda. Na `main` a `0005` é outra migração, então a ordem final se confere na junção. A volta é restaurar a cópia do banco gravada pelo `update` e voltar o clone ao commit anterior. No SQLite, trocar o arquivo resolve. No MariaDB a restauração sozinha não basta: o dump não derruba as tabelas novas, e um novo deploy daria 1050 (`Table 'torrents' already exists`); é preciso `DROP TABLE torrent_files, loose_subtitles, torrents;` (nessa ordem, por causa das chaves estrangeiras) antes de restaurar. A `0006` não é reaplicável no MariaDB (DDL fora de transação): se falhar no meio, restaurar a cópia; `migrate resolve` só à mão. O passo a passo está em [torrent](../features/torrent.md#volta-rollback).
 
 ## Implicações futuras
 

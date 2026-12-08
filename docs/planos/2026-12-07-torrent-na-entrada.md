@@ -29,7 +29,7 @@ Para quem executa: as tarefas vão na ordem, e os passos usam `- [ ]`.
 - Arquivo do torrent nunca escapa da pasta de dados: todo caminho de `torrents/<id>/…` passa por `resolveInside`; nome com `..`, `/` no meio de um componente, `\`, NUL ou controle vira arquivo travado ("Nome de arquivo inválido").
 - As credenciais do Transmission (`TRANSMISSION_URL`, `TRANSMISSION_USER`, `TRANSMISSION_PASSWORD`) nunca vão para log, URL, mensagem de erro nem resposta. O link magnético inteiro não é gravado nem vai para a Atividade (traz rastreadores): vai o info hash.
 - Sem `TRANSMISSION_URL`, a API sobe sem torrent: `GET /api/v1/torrents` responde `available: false` e as rotas que mexem em torrent respondem 503 `TORRENT_UNAVAILABLE`.
-- Tabela nova: migração 0006 escrita à mão para MariaDB e SQLite, no estilo da 0002. Nunca `db:migracao`. Nunca subir a API (`npm run dev`, `npm start`): o `.env` do checkout aponta para a produção. Testes de banco no SQLite temporário; MySQL só com `TEST_DB_DRIVER=mysql` e as `DB_TEST_*` locais; nunca o MariaDB 192.168.2.21.
+- Tabela nova: migração 0006 escrita à mão para MariaDB e SQLite, no estilo da 0002. Nunca `db:migracao`. Nunca subir a API (`npm run dev`, `npm start`): o `.env` do checkout aponta para a produção. Testes de banco no SQLite temporário; MySQL só com `TEST_DB_DRIVER=mysql` e as `DB_TEST_*` locais; nunca o MariaDB do servidor da produção.
 - Nenhum pacote npm novo, nenhum software instalado. Nada rodado contra o servidor, sem SSH, sem push, merge ou deploy.
 - Checkout em CRLF na árvore e LF no índice: preservar o fim de linha de cada arquivo editado; arquivo novo em LF. `npm run check` verde antes de cada commit.
 - Commits em português e sem linha `Co-Authored-By`. Nunca versionar o que o `.git/info/exclude` lista (arquivos de instrução e pastas de ferramenta locais): o repositório é público. `git add` sempre com caminhos nomeados, nunca `git add -A` na raiz.
@@ -375,7 +375,7 @@ Comportamento de `scripts/friend-cine.sh torrent`:
 - Modify: `README.md` (feature e a tabela de configuração), `CHANGELOG.md` (Adicionado), `docs/features/api-catalogo.md` (listagem da Entrada com `torrent`, `classify` com `subtitleFileIds`, descarte de `torrents/`), `docs/features/web-telas.md` (se algo faltou), `docs/backlog.md` (itens que ficaram); o desenho não está neste ramo e não é editado: a seção "O que mudou ao implementar" vai em `docs/features/torrent.md`
 
 - [ ] **Step 1: `docs/features/torrent.md`**: fluxo (diagrama Mermaid de sequência: Entrada → API → Transmission → Entrada), tabelas, estados do torrent (diagrama de estados), rotas, regra de disco, o que o Transmission faz e o que a API faz, a lista "conferir no servidor real" (abaixo), e o que ficou de fora (v2 só, semear, busca). Atualizar `README.md`, `CHANGELOG.md`, `docs/features/api-catalogo.md` e fechar `docs/features/torrent.md` com a seção "O que mudou ao implementar" em relação ao desenho (a "janela de classificar" é a linha da Entrada; a legenda solta continua depois de ligada; o magnet não é gravado; o compromisso usa `chosen_size − downloaded`).
-- [ ] **Step 2: Verificação final.** `npm run check` — Expected: tsc, svelte-check, eslint e vitest sem falhas. `npx vitest run` — Expected: tudo verde (anotar as linhas `Test Files` e `Tests`). `npm run test:mysql` — Expected: a suíte da API verde no MariaDB local de teste (anotar as linhas; sem `DB_TEST_*`, dizer que não rodou e por quê). Nunca contra o 192.168.2.21.
+- [ ] **Step 2: Verificação final.** `npm run check` — Expected: tsc, svelte-check, eslint e vitest sem falhas. `npx vitest run` — Expected: tudo verde (anotar as linhas `Test Files` e `Tests`). `npm run test:mysql` — Expected: a suíte da API verde no MariaDB local de teste (anotar as linhas; sem `DB_TEST_*`, dizer que não rodou e por quê). Nunca contra o servidor da produção.
 - [ ] **Step 3: Capturas.** No `web-mock` (porta 5174), 1280 e 390 px: card do torrent em `metadata`, `choosing` (com arquivos travados e o rodapé), `downloading`, `done`; campo do magnet; "Legendas soltas"; a linha da Entrada com as legendas do torrent; a Fila com e sem a faixa de disco; o editor com "Usar uma legenda solta". Todas olhadas, e o que estiver fora do sistema visual volta à tarefa dona.
 - [ ] **Step 4: Commit** `docs: torrent na Entrada e reserva de disco`.
 
@@ -383,8 +383,8 @@ Comportamento de `scripts/friend-cine.sh torrent`:
 
 Nada disto roda nesta execução (sem SSH, sem tocar no servidor). É o roteiro para o dono e a lista do que só o servidor real mostra.
 
-1. Anotar o commit em execução e a revisão em que o banco está (linha de log do boot: `Preparando o banco de dados…`/`migrar`); o `friend-cine.sh update` já grava a cópia do banco em `DATA_DIR/backups/` antes de mudar o código.
-2. `scripts/friend-cine.sh update`: aplica a 0006 no boot (três tabelas novas; nenhum dado existente muda). Esperado no log: a migração de `<revisão anotada>` para `0006_torrent`.
+1. Anotar o commit em execução e a revisão em que o banco está (`SELECT migration_name, finished_at FROM _prisma_migrations ORDER BY started_at;`, só leitura: o `migrar` não imprime a revisão); o `friend-cine.sh update` já grava a cópia do banco em `DATA_DIR/backups/` antes de mudar o código.
+2. `scripts/friend-cine.sh update`: aplica a 0006 no boot (três tabelas novas; nenhum dado existente muda). Depois, o mesmo `SELECT`: a última linha deve ser `0006_torrent`, com `finished_at` preenchido.
 3. `scripts/friend-cine.sh torrent`, depois `scripts/friend-cine.sh restart`.
 4. **Volta:** parar o serviço, restaurar a cópia do banco gravada no passo 1 e voltar o clone ao commit anotado; as tabelas novas somem com a restauração. O caminho não foi ensaiado aqui.
 

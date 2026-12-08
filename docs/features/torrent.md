@@ -8,7 +8,7 @@ Para pôr um filme no Friend Cine era preciso ter o arquivo e enviá-lo pela Ent
 
 Requisitos funcionais:
 
-- Aceitar `.torrent` (até 10 MB) e link magnético (`magnet:?` com `xt=urn:btih:` ou `xt=urn:btmh:`).
+- Aceitar `.torrent` (até 10 MB) e link magnético (`magnet:?` com `xt=urn:btih:`; um magnet só com `xt=urn:btmh:`, sem `btih`, é recusado, e quando os dois vêm juntos o `btih` vale).
 - Mostrar o conteúdo e deixar escolher antes de baixar. Por padrão vêm marcados os vídeos conhecidos (`VIDEO_EXT`) e as legendas (`.srt`, `.ass`, `.ssa`, `.vtt`); vídeo com `sample` no nome vem desmarcado.
 - Entregar cada vídeo baixado à Entrada e ligar as legendas ao vídeo (par automático) ou guardá-las como soltas.
 - Recusar qualquer gravação que passe da reserva de disco (10 GB, `DISK_RESERVE_GB`).
@@ -75,9 +75,11 @@ stateDiagram-v2
     choosing --> failed: .torrent sumiu do disco
     queued --> downloading: motor começou
     downloading --> queued: motor enfileirou
-    queued --> paused: Pausar
-    downloading --> paused: Pausar
-    paused --> queued: Retomar
+    queued --> paused: Pausar ou o motor parou o torrent
+    downloading --> paused: Pausar ou o motor parou o torrent
+    paused --> queued: Retomar ou o motor enfileirou
+    paused --> downloading: o motor voltou a baixar
+    paused --> delivering: concluído com o motor parado
     downloading --> delivering: download completo
     queued --> delivering: já estava completo
     delivering --> done: vídeos na Entrada
@@ -105,10 +107,19 @@ stateDiagram-v2
 | `paused` | pausado | Retomar, Cancelar |
 | `delivering` | baixado, entregando os vídeos à Entrada (transitório, sem ação) | nenhuma |
 | `done` | vídeos entregues | Dispensar |
-| `failed` | erro, com mensagem | Cancelar (apaga o que sobrou), Dispensar |
+| `failed` | erro, com mensagem | Dispensar (apaga o que já foi baixado); o card mostra só esta ação, com a frase "Dispensar apaga o que já foi baixado." A rota `cancel` também aceita `failed`, mas a tela não a oferece |
 | `canceled` | cancelado, pasta apagada | Dispensar |
 
-"Dispensar" não muda o estado: grava `dismissed_at` e o card some da lista para todos. A linha nunca é apagada, porque liga arquivos, legendas soltas, limpeza da pasta e Atividade.
+"Dispensar" não muda o estado: grava `dismissed_at` e o card some da lista para todos. Em `failed` (e em `canceled` que ainda tenha pasta) também faz a limpeza do `cancel`: apaga `torrents/<id>/` e `torrents/<id>.torrent` e tira o torrent do motor, em melhor esforço (falha do motor vira aviso no log, e as pastas saem do mesmo jeito). Em `done` não apaga nada: os vídeos já são da Entrada. A linha nunca é apagada, porque liga arquivos, legendas soltas, limpeza da pasta e Atividade.
+
+### O que a leitura do motor decide
+
+A leitura do motor (`poll`) traduz o estado do Transmission para o do card:
+
+- Só o `error` 3 do RPC (erro local do torrent, como disco cheio ou arquivo sem permissão) leva o card a `failed`. Aviso ou erro de rastreador (`error` 1 e 2) não derruba o torrent, que segue baixando. O texto do erro local sai com os caminhos absolutos trocados por `…` e com no máximo 200 caracteres.
+- Torrent concluído vira `done`, mesmo que o Transmission o tenha parado: com `ratio-limit` 0 ele para o torrent ao concluir, e `status` 0 com `leftUntilDone` 0 e `sizeWhenDone` maior que 0 é concluído (vai para `delivering`). Sem essa regra o card ficaria "Pausado" a 100%. Torrent parado com bytes faltando continua `paused`.
+- Por isso o card também muda sem ação da pessoa: `queued` ou `downloading` para `paused` quando o motor parou o torrent, e `paused` para `queued`, `downloading` ou `delivering` quando o motor o retoma ou o conclui.
+- Resposta torta do daemon (campo ausente ou de outro tipo) é normalizada e não derruba a passada de leitura.
 
 ## Dados
 
@@ -119,7 +130,7 @@ Migração `0006_torrent` (MariaDB e SQLite, escrita à mão): três tabelas nov
 | Coluna | O que guarda |
 |---|---|
 | `id` | chave |
-| `info_hash` | hash em minúsculas (40 hex; no btmh, os 64 hex do SHA-256). Índice, não único: o mesmo hash volta a ser adicionado depois de concluído, cancelado ou com erro |
+| `info_hash` | hash em minúsculas (40 hex, o do `btih`). Índice, não único: o mesmo hash volta a ser adicionado depois de concluído, cancelado ou com erro |
 | `name` | nome do torrent (o `dn` do magnet até os metadados chegarem; sem `dn`, o próprio hash) |
 | `origin` | `magnet` ou `file` |
 | `state` | um dos nove estados acima |
@@ -139,7 +150,7 @@ Migração `0006_torrent` (MariaDB e SQLite, escrita à mão): três tabelas nov
 | `size` | bytes |
 | `kind` | `video`, `subtitle` ou `other` |
 | `chosen` | 0 ou 1 |
-| `locked_reason` | por que não pode ser escolhido ("Não usado pelo Friend Cine", "Maior que 2 MB", "Nome de arquivo inválido"); nulo quando pode |
+| `locked_reason` | por que não pode ser escolhido ("Não usado pelo Friend Cine", "Maior que 2 MB", "Nome de arquivo inválido", "Caminho longo demais" para caminho de mais de 740 caracteres no torrent); nulo quando pode |
 | `incoming_id` | a linha da Entrada em que o vídeo virou (nulo antes da entrega; volta a nulo se a linha da Entrada some) |
 | `used_in` | onde a legenda já foi ligada (`T1:E1` ou o nome do título); nulo se nunca foi usada |
 
@@ -164,18 +175,18 @@ Contrato em `packages/shared/src/api/routes.ts` (o contrato tem hoje 61 rotas). 
 |---|---|---|---|
 | `GET /api/v1/disk` | | `{ free, total, reserve, committed }` em bytes (`free` e `total` nulos sem leitura do disco) | |
 | `GET /api/v1/torrents` | | `{ available, items }`: os torrents não dispensados, do mais novo para o mais velho, com os arquivos. `available` falso: a API subiu sem `TRANSMISSION_URL` | |
-| `POST /api/v1/torrents/magnet` | `{ magnet }` (1 a 8192 caracteres) | o torrent (em `metadata`; o já em andamento com o mesmo hash volta o mesmo card) | 400 magnet inválido (não é `magnet:?`, sem `xt`, hash malformado); 503 `TORRENT_UNAVAILABLE` |
+| `POST /api/v1/torrents/magnet` | `{ magnet }` (1 a 8192 caracteres) | o torrent (em `metadata`; o já em andamento com o mesmo hash volta o mesmo card) | 400 magnet inválido (não é `magnet:?`, sem `xt`, hash malformado, só `btmh`); 503 `TORRENT_UNAVAILABLE` |
 | `POST /api/v1/torrents/file` | `{ filename, content }`, `content` em base64 (corpo até 14 MiB) | o torrent (em `choosing`) | 400 base64 inválido, acima de 10 MB, bencode inválido, `.torrent` só da versão 2, mais de 20000 arquivos; 503 |
-| `POST /api/v1/torrents/:id/start` | `{ fileIds }` (ids de `torrent_files`, ao menos um) | o torrent (em `queued`) | 404; 409 fora de `choosing`; 400 id repetido, inexistente ou travado; 507 `INSUFFICIENT_STORAGE`; 503 |
+| `POST /api/v1/torrents/:id/start` | `{ fileIds }` (ids de `torrent_files`, ao menos um) | o torrent (em `queued`) | 404; 409 fora de `choosing`; 400 id inexistente ou travado (id repetido é aceito: a lista é deduplicada, `[5,5]` vale como `[5]`); 507 `INSUFFICIENT_STORAGE`; 503 |
 | `POST /api/v1/torrents/:id/pause` | | o torrent (em `paused`) | 404; 409 se não está em `queued` ou `downloading`; 503 |
 | `POST /api/v1/torrents/:id/resume` | | o torrent (em `queued`) | 404; 409 se não está em `paused`; 503 |
 | `POST /api/v1/torrents/:id/cancel` | | o torrent (em `canceled`) | 404; 409 em `delivering`, `done` ou `canceled` |
-| `POST /api/v1/torrents/:id/dismiss` | | o torrent | 404; 409 fora de `done`, `canceled` e `failed` |
+| `POST /api/v1/torrents/:id/dismiss` | | o torrent (em `failed`, ou `canceled` com pasta, também apaga `torrents/<id>/` e `torrents/<id>.torrent` e tira o torrent do motor, como o `cancel`; `done` só some da lista) | 404; 409 fora de `done`, `canceled` e `failed` |
 | `GET /api/v1/loose-subtitles` | | `{ items }`: `id`, `name`, `language`, `size`, `torrentName`, `createdAt` | |
 | `DELETE /api/v1/loose-subtitles/:id` | | `{ ok: true }` (apaga a linha e o arquivo; apaga a pasta do torrent se nada mais espera nela) | 404 |
 | `POST /api/v1/sources/:id/loose-subtitle` | `{ looseId, language, label }` | a faixa nova (`SubtitleTrack`); a solta continua na lista | 404 solta ou fonte; 409 caminho inválido ou arquivo sumiu; 400 formato, mais de 2 MB, conversão falhou; 503 |
 
-Sem `TRANSMISSION_URL`, só o `GET /torrents` responde; o magnet e o `.torrent` válidos viram 503 `TORRENT_UNAVAILABLE`.
+Sem `TRANSMISSION_URL` (motor indisponível), rota por rota: `GET /torrents` responde `available: false`; `cancel` e `dismiss` respondem 200 (tirar o torrent do motor é melhor esforço, a falha vira aviso no log e as pastas saem do mesmo jeito); `magnet`, `file` e `start` dão 503 `TORRENT_UNAVAILABLE`; `pause` e `resume` conferem antes o torrent e o estado (404, 409) e só então dão 503.
 
 ### Entrada e classify
 
@@ -206,7 +217,7 @@ Na Fila, com `livre` abaixo da reserva, uma faixa diz "Conversões paradas: pouc
 
 | Transmission (processo à parte, RPC só em `127.0.0.1`) | API (`apps/api/src/torrent/`) |
 |---|---|
-| fala com rastreadores e pares, só conexões de saída (sem UPnP nem NAT-PMP) | lê o `.torrent` (bencode próprio), calcula o info hash e classifica os arquivos, sem o Transmission |
+| fala com rastreadores e pares; escuta a porta de pares (51413, TCP e UDP) no servidor, sem pedir ao roteador que a abra (sem UPnP nem NAT-PMP) | lê o `.torrent` (bencode próprio), calcula o info hash e classifica os arquivos, sem o Transmission |
 | baixa os arquivos escolhidos em `DATA_DIR/torrents/<id>/`, com `.part` nos incompletos | grava o `.torrent` em `torrents/<id>.torrent`; o `.torrent` só vai ao Transmission no "Baixar" |
 | mantém 2 downloads ao mesmo tempo e enfileira o resto | confere a reserva de disco e decide quando o torrent pode começar |
 | guarda o próprio estado e o retoma ao reiniciar | casa os torrents do banco com os do Transmission pelo info hash ao subir (`reconcile`) e lê o motor a cada 2 s, só com torrent em andamento (`poll`) |
@@ -224,7 +235,7 @@ Concorrência: tudo que muda estado e fala com o motor (adicionar, baixar, pausa
 |---|---|---|
 | `TRANSMISSION_URL` | vazio | endereço do RPC (`http://127.0.0.1:9091/transmission/rpc`); `http` ou `https`, sem usuário nem senha na URL; vazio: a API sobe sem torrent |
 | `TRANSMISSION_USER`, `TRANSMISSION_PASSWORD` | vazio | login do RPC |
-| `DISK_RESERVE_GB` | `10` | reserva de disco |
+| `DISK_RESERVE_GB` | `10` | reserva de disco (vazio ou só espaços vale o padrão) |
 
 `scripts/friend-cine.sh torrent` instala e configura o Transmission no Alpine e grava as três chaves de torrent no `.env`; ver [instalação](../instalacao.md#torrent).
 
@@ -249,7 +260,7 @@ Atividade: entidade `torrent` com as ações `create` (adicionado, com o info ha
 - O descarte da Entrada só apaga dentro de `importar/`, `incoming/`, `originals/` e `torrents/`; a limpeza de pasta só apaga `torrents/<id>/` e `torrents/<id>.torrent` com `id` inteiro vindo do banco.
 - A leitura e o DELETE das legendas soltas e a leitura das legendas do torrent conferem também o caminho real (`realpath`) dentro de `torrents/<id>/` (`real-inside.ts`).
 - FFmpeg só entra para converter `.ass` e `.ssa`, com o demuxer fixo (`-f ass`) e só o protocolo `file`, num diretório temporário de nome gerado, sem shell. Erro do FFmpeg (que traz trecho do arquivo e caminho) nunca sai: vira "Não foi possível converter a legenda".
-- A porta de entrada do Transmission não abre (`port-forwarding-enabled` falso) e o RPC escuta só em `127.0.0.1`, com usuário e senha.
+- O RPC escuta só em `127.0.0.1`, com usuário e senha. A porta de pares (51413, TCP e UDP) escuta no servidor: `port-forwarding-enabled` falso só desliga UPnP e NAT-PMP, ou seja, o Transmission não a abre no roteador. Para fechá-la de verdade, use o firewall do host (bloquear a entrada nessa porta; as conexões de saída, com que o download funciona, continuam).
 - As respostas de torrent e de legendas soltas não trazem o caminho do servidor.
 
 ## Desempenho e limites
@@ -267,13 +278,15 @@ Atividade: entidade `torrent` com as ações `create` (adicionado, com o info ha
 
 ## Critérios de aceite
 
-- Colar um magnet válido mostra um card em "Buscando o conteúdo"; ao chegarem os metadados, a lista de arquivos; nada é gravado de arquivo antes do "Baixar".
+- Colar um magnet válido mostra um card em "Buscando o conteúdo"; ao chegarem os metadados, a lista de arquivos. O `.torrent` solto não vai ao Transmission antes do "Baixar"; o magnet vai antes, já em andamento (`paused: false`, todos os arquivos marcados) e limitado a 1 KB/s, até a API ler o motor e mandar o `torrent-stop` com os metadados, então pode gravar um pouco de dado antes da escolha.
 - Soltar um `.torrent` mostra a lista de arquivos na hora, sem o Transmission.
 - "Baixar" mostra progresso, velocidade, tempo restante e pares; Pausar, Retomar e Cancelar funcionam (cancelar apaga o que já veio).
 - Concluído, cada vídeo escolhido está na Entrada com a sugestão pelo nome do arquivo; o card diz quantos.
 - Classificar liga as legendas do par; a pessoa pode marcar e desmarcar; as nunca usadas viram soltas quando o último vídeo do torrent sai da Entrada.
 - Envio ou torrent que não cabe com a reserva volta 507 com a mensagem; abaixo da reserva só roda `probe`.
 - Sem `TRANSMISSION_URL`, o resto do site funciona e o torrent aparece como indisponível.
+- Torrent concluído vira `done` (entregue), nunca "Pausado" a 100%, mesmo com o Transmission parando ao concluir.
+- Dispensar um torrent com erro apaga o que já foi baixado e o `.torrent`.
 
 ## Casos de borda
 
@@ -281,21 +294,36 @@ Atividade: entidade `torrent` com as ações `create` (adicionado, com o info ha
 - O Transmission perde o torrent: o card vira `failed` ("O Transmission perdeu este torrent; adicione de novo"). Torrent ainda em `metadata` perdido também, porque o magnet não é gravado.
 - A API reinicia no meio de um download: ao subir, o `reconcile` casa pelo info hash e o card volta a andar; um torrent em `delivering` é reentregue.
 - A entrega é idempotente e atômica: só age em `delivering`, pula vídeo já ligado a uma linha da Entrada e grava as linhas da Entrada, `incoming_id`, as atividades e o estado `done` numa transação. Arquivo ausente: `failed` com "Arquivo ausente: <nome>".
-- `.torrent` só da versão 2: recusado com a orientação de usar o link magnético.
+- `.torrent` só da versão 2 e magnet só com `btmh`: recusados (o Friend Cine só segue o `btih`, o hash da versão 1; o torrent híbrido entra pelo `btih`).
 - Torrent só com legendas escolhidas: viram soltas na entrega.
 - Legenda cujo arquivo sumiu: o classify segue (200) e a faixa não nasce, com aviso no log.
 - Legenda em windows-1252, com BOM ou `.ass` com estilo: lida (UTF-8 estrito, senão windows-1252), convertida; acima de 2 MB: travada.
 - A mesma legenda serve a mais de um vídeo do torrent; a solta continua na lista depois de ligada.
+- Arquivo cujo caminho no torrent passa de 740 caracteres: travado ("Caminho longo demais"); o resto do torrent segue.
+- Aviso ou erro de rastreador (`error` 1 e 2 do RPC) não derruba o torrent; só o erro local (`error` 3) o leva a `failed`.
 
 ## Volta (rollback)
 
-Parar o serviço, restaurar a cópia do banco gravada pelo `friend-cine.sh update` em `DATA_DIR/backups/` e voltar o clone ao commit anterior; as três tabelas somem com a restauração. Sem `TRANSMISSION_URL` no `.env`, o torrent fica desligado sem mexer em código. O caminho de volta não foi ensaiado.
+Parar o serviço (`scripts/friend-cine.sh stop`), restaurar a cópia do banco gravada pelo `friend-cine.sh update` em `DATA_DIR/backups/` e voltar o clone ao commit anterior. A restauração depende do banco:
+
+- **SQLite:** trocar o arquivo do banco pela cópia `fcine-AAAAMMDD-HHMMSS.db` resolve; a cópia não tem as três tabelas novas.
+- **MariaDB:** restaurar o `.sql` **não basta**. A cópia sai de `mariadb-dump --single-transaction` sem apagar o banco, então a restauração só derruba e recria as tabelas que estavam na cópia: `torrents`, `torrent_files` e `loose_subtitles` ficam, e `_prisma_migrations` volta sem a `0006`. Um novo deploy daria o erro 1050 (`Table 'torrents' already exists`) e a API não subiria. Apague as três tabelas, nesta ordem por causa das chaves estrangeiras, e só então restaure a cópia:
+
+```sh
+read -rs MYSQL_PWD && export MYSQL_PWD   # a senha do .env; nunca na linha de comando
+mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" -e 'DROP TABLE torrent_files, loose_subtitles, torrents;'
+mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" < "$DATA_DIR/backups/fcine-AAAAMMDD-HHMMSS.sql"
+```
+
+A `0006` não se reaplica no MariaDB: o DDL do MariaDB não é transacional. Se ela falhar no meio, o banco fica com parte das tabelas e o `migrate deploy` seguinte dá o mesmo 1050; o caminho é restaurar a cópia (com o `DROP TABLE` acima) e tentar de novo. O `prisma migrate resolve` só à mão, por quem conhece o estado do banco.
+
+Sem `TRANSMISSION_URL` no `.env`, o torrent fica desligado sem mexer em código. O erro 1050 na reaplicação foi reproduzido num MariaDB 12.2.2 descartável; a volta completa (parar, restaurar, voltar o commit, subir) não foi ensaiada no servidor.
 
 ## Melhorias futuras e o que ficou de fora
 
 Ver [backlog](../backlog.md#torrent-e-legendas-soltas). Fora desta entrega, de propósito:
 
-- **Torrent só da versão 2:** só por link magnético (o `btmh` é aceito).
+- **Torrent só da versão 2:** recusado, tanto o `.torrent` quanto o magnet só com `btmh`; o híbrido entra pelo `btih`.
 - **Semear:** o Transmission para ao concluir.
 - **Busca de torrents na internet.**
 - **Login ou permissão para torrent.**
@@ -328,8 +356,9 @@ Em relação ao desenho aprovado:
 |---|---|---|
 | **GET cego a rastreador ou webseed.** A API não faz a busca; o Transmission faz, a mando de quem enviou o magnet ou o `.torrent` (`announce`, `url-list`) | com o torrent aberto a todos, alguém pode apontar um rastreador `http` para um endereço da rede interna | o magnet é reduzido a `xt`, `dn` e 10 rastreadores `http`, `https` ou `udp`; o resto fica com um firewall de saída no servidor que impeça o Transmission de falar com a rede interna |
 | **Rastreador `http` ou `udp` aponta para host interno** | mesmo ponto | mesmo: firewall de saída |
-| **Torrent órfão no Transmission** quando o `torrent-add` do magnet estoura o prazo (15 s) depois de o Transmission já ter adicionado | o hash é desconhecido, então nada o limpa nem o limita a 1 KB/s (o limite vem numa segunda chamada); a API apaga o card e o torrent fica no Transmission | prazo curto por chamada e limpeza do que a API acabou de adicionar quando é o `torrent-set` que falha; um órfão aparece na lista do Transmission e se remove à mão (`transmission-remote`) |
-| **`realpath` só em parte.** A leitura das legendas e o DELETE das soltas conferem o caminho real dentro de `torrents/<id>/`; a entrega do torrent e o move do vídeo no classify conferem só por texto (`resolveInside`) | só importa se algo criar link simbólico ou junção na pasta do torrent; o Transmission não materializa links vindos dos metadados | pasta de dados só com o usuário do Friend Cine e o Transmission; ver o backlog para estender a conferência |
+| **Pares em IP interno (DHT e PEX).** O `settings.json` não desliga DHT nem PEX (padrão do Transmission: ligados), então ele conecta em pares de qualquer endereço, inclusive IPs internos que um par anuncie | conexões de saída para a rede interna a mando de terceiros | mesmo: firewall de saída; o aviso também está em [instalação](../instalacao.md#torrent) |
+| **Torrent órfão no Transmission** quando o `torrent-add` do magnet estoura o prazo (15 s) depois de o Transmission já ter adicionado e a limpeza também falha | a API já conhece o info hash (o `btih` do magnet) e, ao desistir do `torrent-add`, manda removê-lo por ele, em melhor esforço; o órfão só sobra se o motor aceitou o add depois de a API desistir ou se essa remoção falhou, e então ele fica sem o limite de 1 KB/s (que vem numa segunda chamada) e a API já apagou o card | prazo curto por chamada, remoção por hash quando o add estoura e limpeza do que a API acabou de adicionar quando é o `torrent-set` que falha; um órfão aparece na lista do Transmission e se remove à mão com o `transmission-remote` (pacote à parte: `apk add transmission-remote`) |
+| **`realpath` só em parte.** A leitura das legendas e o DELETE das soltas conferem o caminho real dentro de `torrents/<id>/`; a entrega do torrent e o move do vídeo no classify conferem só por texto (`resolveInside`) | só importa se algo criar link simbólico ou junção na pasta do torrent; o Transmission não materializa links vindos dos metadados | o Transmission e a API rodam com o mesmo usuário (`command_user` do serviço) e a pasta de dados é só desse usuário; ver o backlog para estender a conferência |
 | **Janela entre a conferência e o uso do arquivo (TOCTOU).** `realInside` devolve o caminho real, mas a leitura e o `rm` usam o caminho léxico | dá para trocar o arquivo por um link entre as duas chamadas | só vale para quem já escreve em `torrents/` com o mesmo usuário do servidor, então não muda quem pode o quê; aceito e documentado |
 | **Idioma pelo nome do arquivo.** `It.2017.srt` vira `ita`; só valem os códigos ISO conhecidos; a lista não tem `ice`, `msa`, `nob`, `glg` | idioma errado ou `und` | o idioma e o rótulo são editáveis ao ligar a solta no editor; ampliar a lista quando aparecer |
 | **Legenda UTF-16 com BOM** cai em windows-1252 | texto ilegível | a pessoa vê no editor e envia outra; converter para UTF-8 antes |
@@ -337,23 +366,26 @@ Em relação ao desenho aprovado:
 | **A lista de "Legendas soltas" só carrega ao abrir a página** | soltas criadas depois (torrent concluído, classify) só aparecem ao recarregar a página | erro de carga mostra "Tentar de novo"; recarregar junto com os torrents está no backlog |
 | **Sem anúncio por leitor de tela ao ligar a solta no editor** | só o foco volta ao botão | o painel mostra a faixa nova na lista |
 | **Reserva de disco do envio checada na criação, não durante o crescimento** | um envio que passa do declarado, ou dois criados no mesmo instante, passam da reserva | a reserva é folga de 10 GB (guarda macia, não cota) |
+| **A fila de conversão só olha o livre contra a reserva, não o compromisso.** `isLow` é `livre < reserva`; o que os torrents ainda vão gravar não entra | com 100 GB livres, reserva de 10 GB e um torrent de 89 GB ainda não baixado, as conversões começam (o livre está acima da reserva) e o torrent pode terminar em ENOSPC (sonda do revisor) | decisão do desenho: o portão de conversão não muda; a reserva de 10 GB é a folga |
+| **`torrents` e `torrent_files` só crescem.** As linhas nunca são apagadas, só dispensadas | com o tempo as tabelas aumentam sem limite | `GET /torrents` só traz os não dispensados; não há limpeza automática (fica para quando incomodar) |
 
 ## Roteiro do deploy e conferência no servidor real
 
 Nada disto roda sem o ok do dono. É o roteiro e a lista do que só o servidor real mostra.
 
-1. Anotar o commit em execução e a revisão em que o banco está (linha de log do boot: `Preparando o banco de dados…`); o `friend-cine.sh update` já grava a cópia do banco em `DATA_DIR/backups/` antes de mudar o código.
-2. `scripts/friend-cine.sh update`: aplica a migração `0006_torrent` no boot (três tabelas novas; nenhum dado existente muda). Esperado no log: a migração da revisão anotada para `0006_torrent`. Na `main`, a `0005` é outra migração; a ordem final se confere na junção dos ramos, antes do deploy.
+1. Anotar o commit em execução e a revisão em que o banco está, por `SELECT migration_name, finished_at FROM _prisma_migrations ORDER BY started_at;` (só leitura; no SQLite, o mesmo comando pelo `sqlite3`, se estiver instalado). O `migrar` não imprime a revisão nem a migração aplicada, e o boot só escreve "Preparando o banco de dados…". O `friend-cine.sh update` já grava a cópia do banco em `DATA_DIR/backups/` antes de mudar o código.
+2. `scripts/friend-cine.sh update`: aplica a migração `0006_torrent` no boot (três tabelas novas; nenhum dado existente muda). Depois do deploy, rodar o mesmo `SELECT`: a última linha deve ser `0006_torrent`, com `finished_at` preenchido (não há linha de log que o mostre). Na `main`, a `0005` é outra migração; a ordem final se confere na junção dos ramos, antes do deploy.
 3. `scripts/friend-cine.sh torrent`, depois `scripts/friend-cine.sh restart`.
 4. **Volta:** ver "Volta (rollback)".
 
 **Conferir no servidor real (Transmission), antes de dar por pronto:**
 
-- Magnet: o `torrent-add` com `paused: false` mais `downloadLimit: 1` só busca os metadados e **não** grava dado de arquivo antes do "Baixar" (listar `DATA_DIR/torrents/<id>/` logo depois de `choosing`); se gravar, trocar a estratégia (por exemplo, todos os arquivos `files-unwanted` assim que os metadados chegam) na implementação do motor, sem mexer nas rotas.
+- Magnet: o `torrent-add` vai com `paused: false` e todos os arquivos marcados, e só depois vem o `downloadLimit: 1` (1 KB/s), até a API mandar o `torrent-stop` com os metadados. O Transmission pode então gravar um pouco de dado de arquivo antes do "Baixar": listar `DATA_DIR/torrents/<id>/` logo depois de `choosing` e medir quanto, e ver se o 1 KB/s atrasa a troca de metadados; se for mais do que se aceita, trocar a estratégia (por exemplo, todos os arquivos `files-unwanted` assim que o torrent é adicionado) na implementação do motor, sem mexer nas rotas.
 - A pré-alocação: `preallocation: 0` realmente não reserva o tamanho final (comparar `livre` antes e durante o download com o `GET /disk`), senão o compromisso conta o espaço duas vezes.
 - Permissões: a API consegue mover (`classify`) e apagar (descarte, cancelar, limpeza) o que o Transmission grava, e o `settings.json` fica com o dono certo; o `ratio-limit: 0` faz o Transmission parar de semear mesmo com a API parada.
 - Arquivo incompleto com `.part` e a pasta `DATA_DIR/torrents/<id>/` por torrent; arquivo de uma pasta do torrent que cruza peças (arquivos não escolhidos criados pelo Transmission) sai na limpeza.
-- Fila: dois downloads ao mesmo tempo e o terceiro em `queued`; a porta não abre (nenhuma regra de firewall nova; `ss -ltn` mostra só `127.0.0.1:9091`).
+- Fila: dois downloads ao mesmo tempo e o terceiro em `queued`.
+- Rede: `ss -ltn` mostra o RPC em `127.0.0.1:9091` **e** a porta de pares em `*:51413` (o Transmission só não a abre no roteador); se a 51413 não deve receber conexões de fora, bloquear a entrada nela no firewall do host.
 - Reiniciar a API no meio de um download: o card volta a andar pelo info hash.
 - Disco: um envio de teste maior que o livre menos a reserva volta 507 com a mensagem; com o disco abaixo da reserva a Fila mostra a faixa e os jobs de conversão esperam.
 - `friend-cine.sh torrent` no Alpine real: nome do pacote (`transmission-daemon`), caminho de `/usr/bin/transmission-daemon` e a opção `--config-dir`.
@@ -361,3 +393,7 @@ Nada disto roda sem o ok do dono. É o roteiro e a lista do que só o servidor r
 - Corpo de uns 13 MB no RPC: um `.torrent` grande (10 MB) em base64 passa no `torrent-add`; o limite do `rpc` do Transmission não o recusa.
 - 403 do Transmission: com `rpc-whitelist` o RPC pode recusar o acesso (a API mostra "O Transmission recusou o acesso deste servidor"); conferir que `127.0.0.1` passa.
 - O `settings.json` com a senha regravada em hash: o Transmission troca a senha em texto por hash ao subir; rodar `friend-cine.sh torrent` de novo não pode quebrar o login (o `.env` mantém a senha em texto).
+- Concluído vira `done`, não `paused`: baixar um torrent pequeno até 100% com a API ligada; o card passa por `delivering` e termina em `done`, sem ficar "Pausado", mesmo com o Transmission parando ao concluir (`ratio-limit` 0).
+- Reboot com download em andamento: reiniciar o servidor (não só a API); os dois serviços (`friend-cine-torrent` e `friend-cine`) sobem, o card volta a andar e não vira `failed` com "O Transmission perdeu este torrent" (o RPC pode responder antes de o Transmission carregar os torrents salvos).
+- Serviço de fábrica: o pacote traz o serviço `transmission-daemon` (pelo `transmission-daemon-openrc`); ele não deve ficar ligado no boot (`rc-update show` lista só `friend-cine-torrent`), senão disputa a porta 9091 com o nosso.
+- Dispensar um torrent `failed`: `torrents/<id>/` e `torrents/<id>.torrent` somem e o torrent sai da lista do Transmission.
