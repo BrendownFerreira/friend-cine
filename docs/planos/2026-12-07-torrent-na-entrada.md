@@ -8,7 +8,7 @@ Para quem executa: as tarefas vão na ordem, e os passos usam `- [ ]`.
 
 **Tecnologia:** Fastify 5, Prisma (MariaDB e SQLite, migração 0005 escrita à mão), Socket.io, Zod, SvelteKit 3 (Svelte 5 runes), Vitest, MSW no simulado, `sh` POSIX no Alpine.
 
-**Spec:** `docs/design/2026-12-07-torrent-na-entrada-design.md`. O desenho foi aprovado na `main` (commit `ba6a635`) e ainda não está neste ramo: o commit do plano traz o arquivo idêntico ao da `main`; se a `main` o alterar antes do merge, vale o da `main`.
+**Spec:** `docs/design/2026-12-07-torrent-na-entrada-design.md`. O desenho foi aprovado na `main` (commit `ba6a635`) e chega a este ramo pelo merge: a cópia dele não é versionada aqui, e este plano não o edita. Quem executa o lê no checkout principal, só para leitura, e vale sempre o texto da `main`.
 
 **Conferido em:** 941245a docs: desenho de episódios pelo TMDB com o que mudou ao implementar
 
@@ -372,9 +372,9 @@ Comportamento de `scripts/friend-cine.sh torrent`:
 
 **Files:**
 - Create: `docs/features/torrent.md`
-- Modify: `README.md` (feature e a tabela de configuração), `CHANGELOG.md` (Adicionado), `docs/features/api-catalogo.md` (listagem da Entrada com `torrent`, `classify` com `subtitleFileIds`, descarte de `torrents/`), `docs/features/web-telas.md` (se algo faltou), `docs/design/2026-12-07-torrent-na-entrada-design.md` (seção "O que mudou ao implementar"), `docs/backlog.md` (itens que ficaram)
+- Modify: `README.md` (feature e a tabela de configuração), `CHANGELOG.md` (Adicionado), `docs/features/api-catalogo.md` (listagem da Entrada com `torrent`, `classify` com `subtitleFileIds`, descarte de `torrents/`), `docs/features/web-telas.md` (se algo faltou), `docs/backlog.md` (itens que ficaram); o desenho não está neste ramo e não é editado: a seção "O que mudou ao implementar" vai em `docs/features/torrent.md`
 
-- [ ] **Step 1: `docs/features/torrent.md`**: fluxo (diagrama Mermaid de sequência: Entrada → API → Transmission → Entrada), tabelas, estados do torrent (diagrama de estados), rotas, regra de disco, o que o Transmission faz e o que a API faz, a lista "conferir no servidor real" (abaixo), e o que ficou de fora (v2 só, semear, busca). Atualizar `README.md`, `CHANGELOG.md`, `docs/features/api-catalogo.md` e o desenho com "O que mudou ao implementar" (a "janela de classificar" é a linha da Entrada; a legenda solta continua depois de ligada; o magnet não é gravado; o compromisso usa `chosen_size − downloaded`).
+- [ ] **Step 1: `docs/features/torrent.md`**: fluxo (diagrama Mermaid de sequência: Entrada → API → Transmission → Entrada), tabelas, estados do torrent (diagrama de estados), rotas, regra de disco, o que o Transmission faz e o que a API faz, a lista "conferir no servidor real" (abaixo), e o que ficou de fora (v2 só, semear, busca). Atualizar `README.md`, `CHANGELOG.md`, `docs/features/api-catalogo.md` e fechar `docs/features/torrent.md` com a seção "O que mudou ao implementar" em relação ao desenho (a "janela de classificar" é a linha da Entrada; a legenda solta continua depois de ligada; o magnet não é gravado; o compromisso usa `chosen_size − downloaded`).
 - [ ] **Step 2: Verificação final.** `npm run check` — Expected: tsc, svelte-check, eslint e vitest sem falhas. `npx vitest run` — Expected: tudo verde (anotar as linhas `Test Files` e `Tests`). `npm run test:mysql` — Expected: a suíte da API verde no MariaDB local de teste (anotar as linhas; sem `DB_TEST_*`, dizer que não rodou e por quê). Nunca contra o 192.168.2.21.
 - [ ] **Step 3: Capturas.** No `web-mock` (porta 5174), 1280 e 390 px: card do torrent em `metadata`, `choosing` (com arquivos travados e o rodapé), `downloading`, `done`; campo do magnet; "Legendas soltas"; a linha da Entrada com as legendas do torrent; a Fila com e sem a faixa de disco; o editor com "Usar uma legenda solta". Todas olhadas, e o que estiver fora do sistema visual volta à tarefa dona.
 - [ ] **Step 4: Commit** `docs: torrent na Entrada e reserva de disco`.
