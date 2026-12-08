@@ -89,6 +89,36 @@ describe('configTeste com TEST_DB_DRIVER=mysql', () => {
   });
 });
 
+describe('TRANSMISSION_URL', () => {
+  it('aceita http e https sem credencial embutida e deixa sem valor como ausente', () => {
+    expect(loadConfig({ TRANSMISSION_URL: 'http://127.0.0.1:9091/transmission/rpc' }).TRANSMISSION_URL).toBe('http://127.0.0.1:9091/transmission/rpc');
+    expect(loadConfig({ TRANSMISSION_URL: 'https://t.exemplo.com/rpc' }).TRANSMISSION_URL).toBe('https://t.exemplo.com/rpc');
+    expect(loadConfig({ TRANSMISSION_URL: '' }).TRANSMISSION_URL).toBeUndefined();
+  });
+
+  it('recusa esquema que não é http nem https e texto que não é URL, sem repetir o valor', () => {
+    for (const v of ['ftp://host/rpc', 'host-sem-esquema:9091']) {
+      expect(() => loadConfig({ TRANSMISSION_URL: v })).toThrow(/TRANSMISSION_URL/);
+      try {
+        loadConfig({ TRANSMISSION_URL: v });
+      } catch (e) {
+        expect(String(e)).not.toContain(v);
+      }
+    }
+  });
+
+  it('recusa usuário ou senha embutidos na URL, sem repetir a senha', () => {
+    for (const v of ['http://u:segredo@host:9091/rpc', 'http://u@host/rpc']) {
+      expect(() => loadConfig({ TRANSMISSION_URL: v })).toThrow(/sem usuário nem senha/);
+      try {
+        loadConfig({ TRANSMISSION_URL: v });
+      } catch (e) {
+        expect(String(e)).not.toContain('segredo');
+      }
+    }
+  });
+});
+
 describe('servidorDeTeste', () => {
   const base = (extra: Record<string, string>) => loadConfig({ DB_DRIVER: 'mysql', DB_HOST: 'a', DB_USER: 'u', DB_PASSWORD: 'p', DB_NAME: 'n', ...extra });
 

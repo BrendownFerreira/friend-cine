@@ -105,6 +105,9 @@ The installer creates `.env` from `.env.example`:
 | `DB_TEST_PERMITE_SERVIDOR_DA_PRODUCAO` | `false` | Dangerous, development only: `1` lets the test server be the production host and port (the tests empty the test database) |
 | `TMDB_API_TOKEN` | empty               | TMDB read access token (v4) for posters and synopses; preferred over the key   |
 | `TMDB_API_KEY`   | empty               | TMDB API key (v3), alternative to the token                                    |
+| `TRANSMISSION_URL` | empty             | RPC address of Transmission (e.g. `http://127.0.0.1:9091/transmission/rpc`); sem `TRANSMISSION_URL` o torrent fica indisponível (the rest of the site works) |
+| `TRANSMISSION_USER` | empty            | Transmission RPC user, if it asks for a login (never logged, never in a response) |
+| `TRANSMISSION_PASSWORD` | empty        | Transmission RPC password, if it asks for a login (never logged, never in a response) |
 | `HW_ENCODER`     | `auto`              | `auto`, `nvenc`, `qsv`, `amf`, `videotoolbox`, `vaapi` or `cpu`                |
 | `LOG_LEVEL`      | `info`              | Log verbosity                                                                  |
 | `TRUST_CF_CONNECTING_IP` | `false`     | `true` only behind a Cloudflare tunnel: count wrong room passwords per visitor |
