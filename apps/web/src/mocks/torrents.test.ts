@@ -4,7 +4,7 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { fixtures } from './fixtures';
 import { handlers } from './handlers';
-import { resetTorrents, tickTorrents } from './torrents';
+import { forceTorrentState, resetTorrents, tickTorrents } from './torrents';
 
 const server = setupServer(...handlers);
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
@@ -158,6 +158,49 @@ describe('mock do torrent: controlar', () => {
   };
   const control = (id: number, action: string) => call('controlTorrent', { params: { id, action } });
 
+  it('retomar leva a queued e o relógio leva a downloading', async () => {
+    const id = await downloading();
+    await control(id, 'pause');
+    expect(torrentOf((await control(id, 'resume')).data).state).toBe('queued');
+    expect(ticks(1)[0]!.changed).toContain(id);
+    expect((await list()).items[0]!.state).toBe('downloading');
+  });
+
+  it('dispensar só em concluído, cancelado ou com erro; delivering não dispensa', async () => {
+    const id = await downloading();
+    const msg = 'Só dá para dispensar um torrent concluído, cancelado ou com erro';
+    for (const state of ['downloading', 'paused', 'queued', 'delivering'] as const) {
+      forceTorrentState(id, state);
+      const r = await control(id, 'dismiss');
+      expect(r.status, state).toBe(409);
+      expect((r.data as { error: { message: string } }).error.message).toBe(msg);
+    }
+    forceTorrentState(id, 'failed', 'O Transmission perdeu este torrent; adicione de novo');
+    expect((await control(id, 'dismiss')).status).toBe(200);
+  });
+
+  it('cancelar vale também em failed', async () => {
+    const id = await downloading();
+    forceTorrentState(id, 'failed', 'x');
+    expect(torrentOf((await control(id, 'cancel')).data).state).toBe('canceled');
+  });
+
+  it('o mesmo magnet devolve o card enquanto ativo e cria outro depois de done, canceled ou failed', async () => {
+    const a = await add();
+    for (const state of ['metadata', 'choosing', 'queued', 'downloading', 'paused', 'delivering'] as const) {
+      forceTorrentState(a.id, state);
+      expect((await add()).id, state).toBe(a.id);
+    }
+    let last = a.id;
+    for (const state of ['done', 'canceled', 'failed'] as const) {
+      forceTorrentState(last, state);
+      const b = await add();
+      expect(b.id, state).not.toBe(last);
+      expect(b.state).toBe('metadata');
+      last = b.id;
+    }
+  });
+
   it('pausar e retomar só valem no estado certo', async () => {
     const id = await downloading();
     expect(torrentOf((await control(id, 'pause')).data).state).toBe('paused');
@@ -165,7 +208,7 @@ describe('mock do torrent: controlar', () => {
     const before = (await list()).items[0]!.downloaded;
     ticks(2);
     expect((await list()).items[0]!.downloaded).toBe(before); // pausado não avança
-    expect(torrentOf((await control(id, 'resume')).data).state).toBe('downloading');
+    expect(torrentOf((await control(id, 'resume')).data).state).toBe('queued');
     expect((await control(id, 'resume')).status).toBe(409);
   });
 

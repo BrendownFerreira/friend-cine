@@ -1,5 +1,6 @@
 import { missingBytes, noSpaceMessage, type DiskSchema, type Torrent, type TorrentFile } from '@friend-cine/shared';
 import type { z } from 'zod';
+import { formatBytes } from '../ui/format';
 
 /** Leitura do disco do servidor (`getDisk`). */
 export type Disk = z.infer<typeof DiskSchema>;
@@ -39,6 +40,10 @@ export function fileTree(files: TorrentFile[]): TreeNode[] {
 export const defaultChosen = (files: TorrentFile[]): number[] => files.filter((f) => f.chosen && !f.lockedReason).map((f) => f.id);
 
 export const chosenTotal = (files: TorrentFile[], ids: Set<number>): number => files.reduce((sum, f) => sum + (ids.has(f.id) ? f.size : 0), 0);
+
+/** Rodapé da escolha: uma frase só (o disco entra quando foi lido). */
+export const footerText = (chosenBytes: number, disk: Disk | null): string =>
+  `Escolhido: ${formatBytes(chosenBytes)}${disk?.free != null ? ` · Livre no servidor: ${formatBytes(disk.free)}` : ''}`;
 
 /** Por que não dá para baixar `total` bytes; nulo quando cabe (ou quando o disco não foi lido). */
 export function startBlock(disk: Disk | null, total: number): string | null {

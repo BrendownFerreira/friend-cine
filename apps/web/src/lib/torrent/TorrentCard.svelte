@@ -6,7 +6,7 @@
   import Spinner from '../ui/Spinner.svelte';
   import { formatBytes, formatDuration } from '../ui/format';
   import FileTree from './FileTree.svelte';
-  import { chosenTotal, defaultChosen, fileTree, startBlock, stateLabel, type Disk } from './torrent-view';
+  import { chosenTotal, defaultChosen, fileTree, footerText, startBlock, stateLabel, type Disk } from './torrent-view';
 
   type Props = {
     torrent: Torrent;
@@ -44,7 +44,7 @@
   const block = $derived(picked.size === 0 ? 'Marque ao menos um arquivo para baixar.' : startBlock(disk, total));
   const pct = $derived(t.chosenSize ? Math.min(100, Math.round((t.downloaded / t.chosenSize) * 100)) : 0);
   const label = $derived(stateLabel(t, now));
-  const final = $derived(t.state === 'delivering' || t.state === 'done' || t.state === 'failed' || t.state === 'canceled');
+  const final = $derived(t.state === 'done' || t.state === 'failed' || t.state === 'canceled');
 
   // desabilitado por aria-disabled: o botão segue focável e o motivo, lido
   const start = () => !block && onstart([...picked]);
@@ -68,10 +68,7 @@
       <FileTree nodes={tree} {picked} label={`Arquivos de ${t.name}`} />
     </div>
     <div class="foot">
-      <p class="totals">
-        <span>Escolhido: {formatBytes(total)}</span>
-        {#if disk?.free != null}<span>Livre no servidor: {formatBytes(disk.free)}</span>{/if}
-      </p>
+      <p class="totals">{footerText(total, disk)}</p>
       <div class="acts">
         <Button variant="ghost" icon="close" aria-label={`Cancelar ${t.name}`} onclick={() => onaction('cancel')}>Cancelar</Button>
         <Button variant="primary" icon="upload" loading={busy} aria-disabled={block ? 'true' : undefined} aria-describedby={block ? `${uid}-why` : undefined} onclick={start}>Baixar</Button>
@@ -190,8 +187,7 @@
     justify-content: space-between;
     gap: 4px 16px;
   }
-  .meta,
-  .totals {
+  .meta {
     display: flex;
     flex-wrap: wrap;
     gap: 2px 16px;

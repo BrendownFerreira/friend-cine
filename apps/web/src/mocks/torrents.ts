@@ -36,6 +36,11 @@ const find = (id: number) => {
 };
 const touch = (t: Torrent, patch: Partial<Torrent>) => Object.assign(t, patch, { updatedAt: stamp() });
 
+/** Só para os testes: leva o torrent a um estado que o simulado não produz sozinho. */
+export function forceTorrentState(id: number, state: Torrent['state'], error: string | null = null) {
+  touch(find(id), { state, error });
+}
+
 export function resetTorrents() {
   torrents = [];
   age.clear();
@@ -90,7 +95,7 @@ export function addMagnet(magnet: string, actor: string): Torrent {
   const xt = params.getAll('xt').find((x) => BTIH.test(x) || BTMH.test(x));
   if (!xt) throw bad('falta o código do torrent (xt=urn:btih:…)');
   const infoHash = (xt.match(BTIH)?.[1] ?? xt.slice(-64)).toLowerCase();
-  const known = torrents.find((t) => t.infoHash === infoHash && t.state !== 'canceled' && t.state !== 'failed');
+  const known = torrents.find((t) => t.infoHash === infoHash && !['done', 'canceled', 'failed'].includes(t.state));
   if (known) return structuredClone(known);
   return create('magnet', infoHash, params.get('dn')?.trim() || `Torrent ${infoHash.slice(0, 8)}`, 'metadata', actor);
 }
@@ -128,16 +133,19 @@ export function startTorrent(id: number, fileIds: number[]): Torrent {
 const allowed: Record<'pause' | 'resume' | 'cancel' | 'dismiss', Torrent['state'][]> = {
   pause: ['queued', 'downloading'],
   resume: ['paused'],
-  cancel: ['metadata', 'choosing', 'queued', 'downloading', 'paused'],
-  dismiss: ['delivering', 'done', 'failed', 'canceled'],
+  cancel: ['metadata', 'choosing', 'queued', 'downloading', 'paused', 'failed'],
+  dismiss: ['done', 'failed', 'canceled'],
 };
 
 export function controlTorrent(id: number, action: keyof typeof allowed): Torrent {
   guard();
   const t = find(id);
-  if (!allowed[action].includes(t.state)) throw new MockFail('CONFLICT', 'Este torrent não aceita esta ação agora', 409);
+  if (!allowed[action].includes(t.state)) {
+    const why = action === 'dismiss' ? 'Só dá para dispensar um torrent concluído, cancelado ou com erro' : 'Este torrent não aceita esta ação agora';
+    throw new MockFail('CONFLICT', why, 409);
+  }
   if (action === 'pause') touch(t, { state: 'paused', rate: 0, etaSeconds: null });
-  else if (action === 'resume') touch(t, { state: 'downloading', rate: Math.max(1, Math.round(t.chosenSize / DOWNLOAD_TICKS)), etaSeconds: etaOf(t) });
+  else if (action === 'resume') touch(t, { state: 'queued', rate: 0, etaSeconds: null }); // como a API: o relógio o leva a downloading
   else if (action === 'cancel') touch(t, { state: 'canceled', rate: 0, etaSeconds: null });
   const copy = structuredClone(t);
   if (action === 'dismiss') torrents = torrents.filter((x) => x.id !== id);
@@ -173,6 +181,10 @@ export function tickTorrents(): { progress: Progress[]; changed: number[] } {
         reveal(t);
         changed.push(t.id);
       }
+    } else if (t.state === 'queued') {
+      const rate = Math.max(1, Math.round(t.chosenSize / DOWNLOAD_TICKS));
+      touch(t, { state: 'downloading', rate, etaSeconds: Math.ceil((t.chosenSize - t.downloaded) / rate) });
+      changed.push(t.id);
     } else if (t.state === 'downloading') {
       const downloaded = Math.min(t.chosenSize, t.downloaded + t.rate);
       touch(t, { downloaded, etaSeconds: 0 });

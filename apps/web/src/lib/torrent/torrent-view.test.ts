@@ -1,6 +1,6 @@
 import { GB, type Torrent, type TorrentFile } from '@friend-cine/shared';
 import { describe, expect, it } from 'vitest';
-import { chosenTotal, defaultChosen, fileTree, isTorrentFile, startBlock, stateLabel, type Disk } from './torrent-view';
+import { chosenTotal, defaultChosen, fileTree, footerText, isTorrentFile, startBlock, stateLabel, type Disk } from './torrent-view';
 
 const file = (id: number, path: string, extra: Partial<TorrentFile> = {}): TorrentFile =>
   ({ id, index: id - 1, path, size: id * 100, kind: 'video', chosen: true, lockedReason: null, ...extra });
@@ -53,6 +53,17 @@ describe('startBlock', () => {
   });
   it('não cabe: a mensagem de espaço', () => {
     expect(startBlock(disk(6 * GB), 4 * GB)).toBe('Sem espaço no servidor: faltam 8 GB (o servidor guarda 10 GB de reserva)');
+  });
+});
+
+describe('footerText', () => {
+  const disk = (free: number | null): Disk => ({ free, total: 480 * GB, reserve: 10 * GB, committed: 0 });
+  it('uma frase só, com o disco quando ele foi lido', () => {
+    expect(footerText(4 * GB, disk(120 * GB))).toBe('Escolhido: 4 GB · Livre no servidor: 120 GB');
+  });
+  it('sem leitura do disco, só o escolhido', () => {
+    expect(footerText(0, null)).toBe('Escolhido: 0 B');
+    expect(footerText(4 * GB, disk(null))).toBe('Escolhido: 4 GB');
   });
 });
 
