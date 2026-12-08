@@ -4,7 +4,7 @@
   import { tick, untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../lib/api';
   import EndScreen from '../../../lib/a-seguir/EndScreen.svelte';
-  import { loadUpNext, playableChoice, secondsLeft, type UpNextData } from '../../../lib/a-seguir/up-next';
+  import { loadUpNext, nextNotice, playableChoice, secondsLeft, type UpNextData } from '../../../lib/a-seguir/up-next';
   import { readProgress, resumeFrom, saveProgress } from '../../../lib/assistir/progress';
   import { trackProgress } from '../../../lib/assistir/track';
   import Player from '../../../lib/player/Player.svelte';
@@ -15,8 +15,9 @@
   import EmptyState from '../../../lib/ui/EmptyState.svelte';
   import ErrorState from '../../../lib/ui/ErrorState.svelte';
   import Icon from '../../../lib/ui/Icon.svelte';
+  import Skeleton from '../../../lib/ui/Skeleton.svelte';
   import Spinner from '../../../lib/ui/Spinner.svelte';
-  import { formatClock } from '../../../lib/ui/format';
+  import { formatClock, formatDuration } from '../../../lib/ui/format';
 
   let { data } = $props();
 
@@ -55,6 +56,12 @@
   const episodeName = $derived(detail?.episode?.name?.trim() || null);
   const nextId = $derived(upNext?.next?.ready ? upNext.next.playableId : null);
   const left = $derived(deadline === null ? null : secondsLeft(deadline, clock));
+  // filme: ano e duração (a do vídeo vale mais que a do TMDB)
+  const facts = $derived.by(() => {
+    if (!detail || detail.episode) return '';
+    const seconds = source?.duration && source.duration > 0 ? source.duration : detail.title.runtime ? detail.title.runtime * 60 : 0;
+    return [detail.title.year, seconds ? formatDuration(seconds) : null].filter(Boolean).join(' · ');
+  });
 
   // o relógio só corre enquanto há contagem; a limpeza o solta ao parar e ao sair da página
   $effect(() => {
@@ -274,7 +281,13 @@
 <svelte:head><title>{detail ? `${detail.title.name} | Friend Cine` : 'Assistir | Friend Cine'}</title></svelte:head>
 
 {#if status === 'loading'}
-  <section class="page-top page-x center"><Spinner label="Abrindo o vídeo" /></section>
+  <!-- a forma da tela já no carregando: a moldura do vídeo e o título entram no lugar sem a página pular -->
+  <section class="watch page-x" aria-busy="true">
+    <div class="col">
+      <div class="frame"><div class="ghost"><Spinner label="Abrindo o vídeo" /></div></div>
+      <div class="ghost-info" aria-hidden="true"><Skeleton width="min(30%, 160px)" height="16px" /><Skeleton width="min(70%, 420px)" height="28px" /><Skeleton width="min(45%, 260px)" height="18px" /></div>
+    </div>
+  </section>
 {:else if status === 'missing'}
   <section class="page-top page-x">
     <EmptyState title="Vídeo não encontrado" text="Ele pode ter sido removido ou o link está incorreto." icon="alert">
@@ -315,10 +328,13 @@
         </div>
         <header class="info">
           <div class="heading">
-            <a class="back" href={`/titulo/${detail.title.id}`}><Icon name="chevron-left" size={18} />{detail.title.name}</a>
+            <a class="back" href={`/titulo/${detail.title.id}`}><Icon name="chevron-left" size={18} />{detail.episode ? 'Episódios e detalhes' : 'Detalhes do título'}</a>
             <h1 id="assistir-titulo">{detail.title.name}</h1>
             {#if detail.episode}
               <p class="episode"><strong>{episodeLabel(detail.episode.seasonNumber, detail.episode.number)}</strong>{#if episodeName}<span>{episodeName}</span>{/if}</p>
+            {:else}
+              {#if facts}<p class="facts">{facts}</p>{/if}
+              {#if detail.title.overview}<p class="overview">{detail.title.overview}</p>{/if}
             {/if}
           </div>
           <!-- durante a tela do fim a contagem pode levar a outra página com o diálogo aberto, e a sala nasceria no último segundo -->
@@ -326,6 +342,19 @@
             <Button onclick={(e) => openRoom(e.currentTarget as HTMLElement)}>Abrir como sala</Button>
           {/if}
         </header>
+        <!-- série: o episódio seguinte logo abaixo, como nos streamings; sem versão pronta, o motivo -->
+        {#if upNext?.next}
+          {@const n = upNext.next}
+          {#if n.ready && n.playableId !== null}
+            <a class="next" href={`/assistir/${n.playableId}`}>
+              <span class="next-icon" aria-hidden="true"><Icon name="play" size={20} /></span>
+              <span class="next-text"><span class="next-label">Próximo episódio</span><span class="next-what">{n.label}{#if n.name?.trim()}{` · ${n.name.trim()}`}{/if}</span></span>
+              <Icon name="chevron-right" size={20} />
+            </a>
+          {:else}
+            <p class="next muted">{nextNotice(n)}</p>
+          {/if}
+        {/if}
       </div>
     </section>
   {:else}
@@ -340,11 +369,6 @@
 <WatchTogether target={roomTarget} startAt={roomStart} heading="Abrir como sala" onclose={cancelRoom} />
 
 <style>
-  .center {
-    display: grid;
-    place-items: center;
-    min-height: 60dvh;
-  }
   .watch {
     padding-top: var(--header-h);
     padding-bottom: 32px;
@@ -352,21 +376,32 @@
   .frame {
     position: relative;
     /* vídeo de borda a borda no celular */
-    margin-inline: calc(-1 * var(--gutter));
+    margin-inline: calc(-1 * var(--gutter-start)) calc(-1 * var(--gutter-end));
+  }
+  .ghost {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 16 / 9;
+    background: #000;
+  }
+  .ghost-info {
+    display: grid;
+    gap: 10px;
+    padding-top: 22px;
   }
   /* canto de cima, longe da barra de posição; o selo e o aviso do player ficam no meio e à direita */
   .resume {
     position: absolute;
     top: 12px;
     left: 12px;
-    z-index: 2;
+    z-index: var(--z-raised);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0 4px;
     max-width: calc(100% - 24px);
     padding: 0 4px 0 14px;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: color-mix(in srgb, #000 78%, transparent);
     color: #fff;
     font-size: var(--text-sm);
@@ -376,7 +411,7 @@
     min-height: var(--tap);
     padding: 0 12px;
     border: 0;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: none;
     color: var(--accent);
     font: inherit;
@@ -433,6 +468,74 @@
   }
   .episode strong {
     color: var(--text);
+  }
+  .facts {
+    margin: 0;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .overview {
+    display: -webkit-box;
+    max-width: 65ch;
+    margin: 4px 0 0;
+    overflow: hidden;
+    color: var(--muted);
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    text-wrap: pretty;
+  }
+  .next {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 16px;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    color: var(--text);
+    text-decoration: none;
+    transition:
+      border-color 0.15s var(--ease),
+      background-color 0.15s var(--ease);
+  }
+  a.next:hover {
+    border-color: var(--muted);
+    background: var(--raised);
+  }
+  .next.muted {
+    color: var(--muted);
+  }
+  .next-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: var(--tap);
+    height: var(--tap);
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .next-text {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+  .next-label {
+    color: var(--muted);
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
+  .next-what {
+    overflow: hidden;
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .next > :global(svg:last-child) {
+    flex: none;
+    color: var(--muted);
   }
 
   @media (min-width: 900px) {

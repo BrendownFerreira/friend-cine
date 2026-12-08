@@ -21,6 +21,7 @@
   import Button from '../../../lib/ui/Button.svelte';
   import EmptyState from '../../../lib/ui/EmptyState.svelte';
   import ErrorState from '../../../lib/ui/ErrorState.svelte';
+  import Skeleton from '../../../lib/ui/Skeleton.svelte';
   import Spinner from '../../../lib/ui/Spinner.svelte';
 
   let { data } = $props();
@@ -326,12 +327,40 @@
     dialog?.addEventListener('nav:close', dismiss);
     return () => dialog?.removeEventListener('nav:close', dismiss);
   });
+
+  // celular em pé: a sala ocupa a parte visível da tela; com o teclado aberto ela acompanha a janela visual, e o vídeo não sai do topo
+  let view = $state<{ h: number; top: number; keyboard: boolean } | null>(null);
+  $effect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    let frame = 0;
+    const measure = () => {
+      cancelAnimationFrame(frame);
+      // a barra de endereço muda a altura em ~60 px; o teclado tira bem mais
+      frame = requestAnimationFrame(() => (view = { h: vv.height, top: vv.offsetTop, keyboard: innerHeight - vv.height > 120 }));
+    };
+    measure();
+    vv.addEventListener('resize', measure);
+    vv.addEventListener('scroll', measure);
+    return () => {
+      cancelAnimationFrame(frame);
+      vv.removeEventListener('resize', measure);
+      vv.removeEventListener('scroll', measure);
+    };
+  });
 </script>
 
 <svelte:head><title>{room ? `${room.name} | Friend Cine` : 'Sala | Friend Cine'}</title></svelte:head>
 
 {#if status === 'loading'}
-  <section class="page-top page-x center"><Spinner label="Entrando na sala" /></section>
+  <!-- a forma da sala já no carregando: o vídeo e o painel entram no lugar sem a página pular -->
+  <section class="sala page-x" aria-busy="true">
+    <div class="main">
+      <div class="frame"><div class="ghost"><Spinner label="Entrando na sala" /></div></div>
+      <div class="ghost-head" aria-hidden="true"><Skeleton width="min(60%, 320px)" height="28px" /><Skeleton width="min(40%, 220px)" height="18px" /></div>
+    </div>
+    <div class="side" aria-hidden="true"></div>
+  </section>
 {:else if status === 'missing'}
   <section class="page-top page-x">
     <EmptyState title="Sala não encontrada" text="Ela pode ter sido encerrada ou o link está incorreto." icon="rooms">
@@ -356,7 +385,7 @@
     </form>
   </section>
 {:else if room && detail}
-  <section class="sala page-x" class:open={panelOpen}>
+  <section class="sala page-x" class:open={panelOpen} class:keyboard={view?.keyboard} style:--vv-h={view ? `${view.h}px` : null} style:--vv-top={view ? `${view.top}px` : null}>
     <div class="main">
       {#if syncError}
         <div class="band" role="alert">
@@ -459,11 +488,6 @@
 {/if}
 
 <style>
-  .center {
-    display: grid;
-    place-items: center;
-    min-height: 60dvh;
-  }
   .sala {
     display: grid;
     gap: 16px;
@@ -477,7 +501,19 @@
   }
   .frame {
     /* vídeo de borda a borda no celular */
-    margin-inline: calc(-1 * var(--gutter));
+    margin-inline: calc(-1 * var(--gutter-start)) calc(-1 * var(--gutter-end));
+  }
+  /* carregando: a moldura do vídeo e o nome no lugar onde vão entrar */
+  .ghost {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 16 / 9;
+    background: #000;
+  }
+  .ghost-head {
+    display: grid;
+    gap: 8px;
+    padding: 16px 0 8px;
   }
   .band {
     display: flex;
@@ -499,7 +535,7 @@
     flex-direction: column;
     min-height: 0;
     border: 1px solid var(--line);
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
     overflow: hidden;
     scroll-margin-top: calc(var(--header-h) + 8px);
@@ -562,10 +598,10 @@
     width: min(440px, calc(100vw - 32px));
     padding: 28px;
     border: 1px solid var(--line);
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
     color: var(--text);
-    box-shadow: 0 24px 64px rgb(0 0 0 / 0.55);
+    box-shadow: var(--shadow-modal);
   }
   dialog::backdrop {
     background: rgb(5 8 14 / 0.72);
@@ -590,7 +626,7 @@
     margin: 0 auto;
     padding: 28px;
     border: 1px solid var(--line);
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
   }
   .ask h1 {
@@ -634,6 +670,54 @@
   @media (max-width: 899px) {
     .panel h2 {
       display: none; /* a aba já diz qual painel é */
+    }
+  }
+  /* celular em pé: a sala é uma tela só, como nos apps de streaming. O vídeo fica no topo, as abas preenchem o resto e o campo
+     de mensagem fica preso embaixo; com o teclado aberto a sala acompanha a janela visual (--vv-*) e o nome some para dar lugar ao chat */
+  @media (max-width: 899px) and (orientation: portrait) {
+    .sala {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      min-height: var(--vv-h, 100dvh);
+      padding-bottom: calc(8px + var(--safe-bottom));
+    }
+    .main {
+      display: contents; /* o vídeo gruda em relação à sala inteira, não só ao bloco de cima */
+    }
+    .frame {
+      position: sticky;
+      top: var(--safe-top);
+      z-index: var(--z-raised);
+      flex: none;
+    }
+    .side {
+      flex: 1 1 0;
+      min-height: 240px;
+      margin-top: 8px;
+      scroll-margin-top: 0;
+    }
+    .talk,
+    .seguir {
+      flex: 1 1 auto;
+    }
+    .keyboard {
+      position: fixed;
+      inset: var(--vv-top, 0px) 0 auto;
+      z-index: var(--z-header);
+      height: var(--vv-h, 100dvh);
+      min-height: 0;
+      padding-top: 0;
+      background: var(--bg);
+    }
+    .keyboard .frame {
+      top: 0;
+    }
+    .keyboard .side {
+      min-height: 0;
+    }
+    .keyboard :global(.room-head) {
+      display: none;
     }
   }
   @media (min-width: 900px) {

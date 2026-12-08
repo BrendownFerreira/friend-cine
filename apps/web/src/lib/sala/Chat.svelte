@@ -94,7 +94,7 @@
     max-width: 92%;
     margin: 0;
     padding: 8px 12px;
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     background: var(--raised);
     overflow-wrap: anywhere;
   }
@@ -131,7 +131,7 @@
     width: 44px;
     aspect-ratio: 2 / 3;
     overflow: hidden;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     background: var(--surface);
     color: var(--muted);
   }

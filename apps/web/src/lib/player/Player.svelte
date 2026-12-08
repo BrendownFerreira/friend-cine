@@ -594,6 +594,12 @@
     </div>
   {/if}
   {#if cc}<div class="cc" aria-hidden="true">{cc}</div>{/if}
+  <!-- toque: play/pausa grande no meio, acima da legenda e da barra, enquanto os controles estão à mostra (no mouse o clique no vídeo já faz isso) -->
+  {#if status === 'ready' && !buffering}
+    <button type="button" class="center" class:paused tabindex="-1" aria-label={paused ? 'Reproduzir' : 'Pausar'} inert={!visible && !paused} onclick={() => (toggle(), wake())}>
+      <Icon name={paused ? 'play' : 'pause'} size={32} />
+    </button>
+  {/if}
   <div class="toast" aria-live="polite">{toastText}</div>
   {#if notice}<div class="notice" role="status">{notice}</div>{/if}
   {#if levels[playingLevel]}<div class="badge" aria-hidden="true">{levelName(playingLevel)}</div>{/if}
@@ -738,7 +744,7 @@
   .badge,
   .toast:not(:empty) {
     background: color-mix(in srgb, #000 70%, transparent);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     padding: 4px 14px;
     font-size: var(--text-sm);
     font-weight: 600;
@@ -769,7 +775,7 @@
     left: 14px;
     max-width: calc(100% - 28px);
     padding: 6px 14px;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: color-mix(in srgb, #000 70%, transparent);
     font-size: var(--text-sm);
     font-weight: 600;
@@ -814,6 +820,50 @@
   }
   .idle .controls > * {
     pointer-events: none;
+  }
+  .center {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    display: none;
+    place-items: center;
+    width: 64px;
+    height: 64px;
+    margin: -48px 0 0 -32px; /* um pouco acima do meio: no celular em pé a barra de posição fica logo abaixo */
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, #000 55%, transparent);
+    color: #fff;
+    cursor: pointer;
+    transition: opacity 0.2s var(--ease);
+  }
+  /* o ícone de play é triangular: um empurrão para parecer centrado */
+  .paused :global(svg) {
+    translate: 2px 0;
+  }
+  @media (hover: none) {
+    .center {
+      display: grid;
+    }
+  }
+  .idle .center {
+    opacity: 0;
+    pointer-events: none;
+  }
+  /* tela cheia em paisagem: controles e selos fora do entalhe e da barra de gestos */
+  .player:fullscreen .controls {
+    padding-left: max(clamp(8px, 2vw, 20px), var(--safe-left));
+    padding-right: max(clamp(8px, 2vw, 20px), var(--safe-right));
+    padding-bottom: max(8px, var(--safe-bottom));
+  }
+  .player:fullscreen .badge {
+    top: max(14px, var(--safe-top));
+    right: max(14px, var(--safe-right));
+  }
+  .player:fullscreen .notice {
+    top: max(14px, var(--safe-top));
+    left: max(14px, var(--safe-left));
   }
   .bar {
     position: relative;
@@ -928,7 +978,7 @@
   }
   @media (max-width: 480px) {
     .time {
-      font-size: 12px;
+      font-size: var(--text-xs);
     }
   }
   .menu-wrap {
@@ -945,7 +995,7 @@
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: var(--radius);
-    box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
+    box-shadow: var(--shadow-float);
   }
   .menu button {
     display: flex;
@@ -995,6 +1045,7 @@
     .cc,
     .controls,
     .badge,
+    .center,
     .track {
       transition: none;
     }

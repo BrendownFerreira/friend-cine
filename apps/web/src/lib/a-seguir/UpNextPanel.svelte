@@ -351,7 +351,7 @@
     align-items: center;
     gap: 12px;
     padding: 8px 12px;
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     background: var(--raised);
   }
   .poster {
@@ -361,7 +361,7 @@
     width: 44px;
     aspect-ratio: 2 / 3;
     overflow: hidden;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     background: var(--surface);
     color: var(--muted);
   }
