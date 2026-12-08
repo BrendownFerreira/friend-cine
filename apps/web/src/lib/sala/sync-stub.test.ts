@@ -1,24 +1,29 @@
 import { get } from 'svelte/store';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Socket } from 'socket.io-client';
 import { createRoomSync, type PlayerAdapter } from './sync-stub';
 
 function fakePlayer() {
   const listeners = new Map<string, Set<() => void>>();
   let paused = true;
-  const emit = (e: string) => listeners.get(e)?.forEach((cb) => cb());
+  let time = 12;
+  const fire = (e: string) => listeners.get(e)?.forEach((cb) => cb());
   const player: PlayerAdapter = {
-    getTime: () => 12,
+    getTime: () => time,
     isPaused: () => paused,
+    isEnded: () => false,
     play: () => {
       paused = false;
-      emit('play');
+      fire('play');
     },
     pause: () => {
       paused = true;
-      emit('pause');
+      fire('pause');
     },
-    seek: () => emit('seeked'),
+    seek: (t) => {
+      time = t;
+      fire('seeked');
+    },
     setRate: () => {},
     on: (e, cb) => {
       const set = listeners.get(e) ?? new Set();
@@ -26,7 +31,7 @@ function fakePlayer() {
       return () => set.delete(cb);
     },
   };
-  return { player, count: () => [...listeners.values()].reduce((n, s) => n + s.size, 0) };
+  return { player, fire, count: () => [...listeners.values()].reduce((n, s) => n + s.size, 0) };
 }
 
 const socket = {} as Socket;
@@ -78,5 +83,66 @@ describe('sincronia local (stub)', () => {
     expect(count()).toBeGreaterThan(0);
     sync.destroy();
     expect(count()).toBe(0);
+  });
+});
+
+describe('sala que continua no simulado', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('troca: a sala muda de vídeo, as sugestões zeram e o player toca quando o vídeo novo carrega', () => {
+    const { player, fire } = fakePlayer();
+    const sync = createRoomSync({ socket, roomId: 'sala-serie', nickname: 'Ana', player });
+    expect(get(sync.room)?.playableId).toBe(10);
+    sync.suggest(13);
+    expect(get(sync.chat).at(-1)).toMatchObject({ nickname: 'Ana', suggestion: { playableId: 13, episodeLabel: 'T2:E1' } });
+    expect(get(sync.suggestions)).toHaveLength(1);
+    sync.switchTo(9999);
+    expect(get(sync.error)).toEqual({ code: 'VIDEO_NOT_FOUND', message: 'Vídeo não encontrado' });
+    sync.switchTo(11);
+    expect(get(sync.error)?.code).toBe('VIDEO_NOT_READY');
+    sync.switchTo(13);
+    expect(get(sync.room)).toMatchObject({ playableId: 13, titleName: 'Noites de Cobre (SIMULADO)', episodeLabel: 'T2:E1' });
+    expect(get(sync.suggestions)).toEqual([]);
+    fire('canplay');
+    expect(player.isPaused()).toBe(false);
+  });
+
+  it('fim: com o próximo pronto conta 10 s e troca sozinho; sem ele, só o fim', () => {
+    vi.useFakeTimers();
+    const { player, fire } = fakePlayer();
+    const sync = createRoomSync({ socket, roomId: 'sala-serie', nickname: 'Ana', player });
+    sync.switchTo(9);
+    fire('canplay');
+    fire('ended');
+    expect(get(sync.state)).toMatchObject({ finished: true, upNext: { playableId: 10, label: 'T1:E2', at: Date.now() + 10_000 } });
+    vi.advanceTimersByTime(10_000);
+    expect(get(sync.room)?.playableId).toBe(10);
+    expect(get(sync.state)).toMatchObject({ finished: false, upNext: null });
+    sync.sendChat('/fim'); // T1:E3 está processando: sem contagem
+    expect(get(sync.state)).toMatchObject({ finished: true, upNext: null });
+  });
+
+  it('cancelar desarma a contagem e mantém o fim; recuar a barra desfaz o fim', () => {
+    vi.useFakeTimers();
+    const { player } = fakePlayer();
+    const sync = createRoomSync({ socket, roomId: 'sala-serie', nickname: 'Ana', player });
+    sync.switchTo(9);
+    sync.sendChat('/fim');
+    sync.cancelUpNext();
+    expect(get(sync.state)).toMatchObject({ finished: true, upNext: null });
+    vi.advanceTimersByTime(10_000);
+    expect(get(sync.room)?.playableId).toBe(9);
+    sync.seek(30);
+    expect(get(sync.state).finished).toBe(false);
+  });
+
+  it('/sugestao e /convidado simulam outra pessoa sugerindo e você sem o controle', () => {
+    const { player } = fakePlayer();
+    const sync = createRoomSync({ socket, roomId: 'sala-serie', nickname: 'Ana', player });
+    sync.sendChat('/sugestao 2 Caio');
+    expect(get(sync.suggestions)).toEqual([{ playableId: 2, titleName: 'Nave Mãe (SIMULADO)', episodeLabel: null, posterUrl: '/images/poster-02.jpg', nickname: 'Caio' }]);
+    sync.sendChat('/convidado');
+    expect(get(sync.me)?.owner).toBe(false);
+    expect(get(sync.state).controlsOpen).toBe(false);
   });
 });
