@@ -532,6 +532,60 @@ describe('concorrência com o motor', () => {
   });
 });
 
+describe('leitura do motor tirada antes de a entrega terminar', () => {
+  it('start: o status lido antes do addAndStart terminar não derruba o torrent depois', async () => {
+    const s = await setup();
+    const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
+    const releaseAdd = s.engine.holdNext('addAndStart');
+    const starting = s.svc.start(a.id, videoAndSub(a), ME);
+    await vi.waitFor(() => expect(s.calls('addAndStart')).toHaveLength(1));
+    const releaseStatus = s.engine.holdNext('status');
+    const ticking = s.svc.tick();
+    await vi.waitFor(() => expect(s.calls('status')).toHaveLength(1));
+    releaseAdd();
+    expect((await starting).state).toBe('queued');
+    releaseStatus();
+    await ticking;
+    expect(await s.db.torrent.findUnique({ where: { id: a.id } })).toMatchObject({ state: 'queued', error: null });
+    expect((await s.engine.status([fileTorrent().infoHash])).map((x) => x.state)).toEqual(['queued']);
+  });
+
+  it('start: outra linha do mesmo tick atrasa o laço e o torrent recém-entregue ao motor não é dado como perdido', async () => {
+    const s = await setup();
+    const other = await s.svc.addMagnet(magnetOf('c'.repeat(40), 'Outro'), ME);
+    const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
+    s.engine.setMetadata('c'.repeat(40), 'Outro', FILM); // o tick passa o outro para choosing e pausa o motor (await)
+    const releaseAdd = s.engine.holdNext('addAndStart');
+    const starting = s.svc.start(a.id, videoAndSub(a), ME);
+    await vi.waitFor(() => expect(s.calls('addAndStart')).toHaveLength(1));
+    const releasePause = s.engine.holdNext('pause');
+    const ticking = s.svc.tick();
+    await vi.waitFor(() => expect(s.calls('pause')).toHaveLength(1));
+    releaseAdd();
+    await starting;
+    releasePause();
+    await ticking;
+    const rows = (await s.db.torrent.findMany({ orderBy: { id: 'asc' } })).map((r) => [r.id, r.state, r.error]);
+    expect(rows).toEqual([[other.id, 'choosing', null], [a.id, 'queued', null]]);
+  });
+
+  it('addMagnet: o status lido antes do fetchMetadata terminar não derruba o torrent depois', async () => {
+    const s = await setup();
+    const releaseFetch = s.engine.holdNext('fetchMetadata');
+    const adding = s.svc.addMagnet(magnetOf(), ME);
+    await vi.waitFor(() => expect(s.calls('fetchMetadata')).toHaveLength(1));
+    const releaseStatus = s.engine.holdNext('status');
+    const ticking = s.svc.tick();
+    await vi.waitFor(() => expect(s.calls('status')).toHaveLength(1));
+    releaseFetch();
+    const m = await adding;
+    releaseStatus();
+    await ticking;
+    expect(await s.db.torrent.findUnique({ where: { id: m.id } })).toMatchObject({ state: 'metadata', error: null });
+    expect((await s.engine.status([HASH])).map((x) => x.state)).toEqual(['metadata']);
+  });
+});
+
 describe('conserto da rodada 1', () => {
   it('tick: metadata com erro do motor → failed', async () => {
     const s = await setup();

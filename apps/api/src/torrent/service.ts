@@ -295,6 +295,8 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
   async function poll(announce: boolean): Promise<void> {
     const rows = await db.torrent.findMany({ where: { state: { in: WATCHED } } });
     if (rows.length === 0) return;
+    // quem estava a caminho do motor quando a leitura começou: o retrato dele não tem esse hash, mesmo que a entrega termine antes do laço
+    const flying = new Set(inFlight);
     let statuses: EngineStatus[];
     try {
       statuses = await engine.status(rows.map((r) => r.infoHash));
@@ -304,7 +306,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
     }
     const byHash = new Map(statuses.map((s) => [s.hash.toLowerCase(), s]));
     for (const row of rows) {
-      if (inFlight.has(row.id)) continue; // o motor ainda não tem (ou acabou de receber) este hash
+      if (flying.has(row.id) || inFlight.has(row.id)) continue; // o motor ainda não tem (ou acabou de receber) este hash
       const st = byHash.get(row.infoHash);
       const was = row.state;
       if (!st) {
