@@ -4,8 +4,14 @@ import { AppError } from '../errors.js';
 export const isUniqueViolation = (err: unknown): boolean =>
   typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'P2002';
 
-/** P2034: escrita concorrente ou deadlock; a transação já voltou, quem chamou pode repetir. */
-export const isWriteConflict = (err: unknown): boolean => (err as { code?: unknown } | null)?.code === 'P2034';
+/**
+ * Escrita concorrente ou deadlock; a transação já voltou, quem chamou pode repetir. P2034, ou o erro 1020 do MariaDB 11.6+
+ * (`innodb_snapshot_isolation`: a linha mudou depois do retrato da transação), que o Prisma entrega como erro bruto do banco.
+ */
+export const isWriteConflict = (err: unknown): boolean => {
+  const e = err as { code?: unknown; meta?: { driverAdapterError?: { cause?: { code?: unknown } } } } | null;
+  return e?.code === 'P2034' || e?.meta?.driverAdapterError?.cause?.code === 1020;
+};
 
 /** P2003: violação de chave estrangeira (ex.: a tag foi apagada por outra transação); numa corrida, repetir já enxerga o novo estado. */
 export const isForeignKeyViolation = (err: unknown): boolean => (err as { code?: unknown } | null)?.code === 'P2003';

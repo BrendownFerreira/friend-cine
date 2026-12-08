@@ -35,6 +35,10 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 - Catálogo organizado: o título tem formato (`movie`, `series`, `other`; Anime deixou de ser tipo e virou categoria) e se classifica em categorias, gêneros em árvore (o filtro por um gênero traz os filhos), tags com nome em cada idioma e várias palavras-chave do TMDB, e coleções aninhadas com tipo (universo, franquia, saga, tema, estúdio), papel do título e ordem. Rotas novas: `/categories`, `/genres`, `/tags`, `/collections` (com `tmdb-fill`) e `/titles/:id/similar`; `GET /titles` filtra também por `category`, `tag` e `collection`. A tag sem título não é mais apagada sozinha: fica, com os nomes e as palavras-chave, até o dono apagá-la. Os parecidos pontuam categoria (1), gênero (1) e tag (2); só franquia e saga excluem títulos. A contagem de uma coleção soma os títulos dela e de todas as descendentes, sem repetir. A migração `0004` leva os dados de hoje (gêneros do TMDB desdobrados, tags e coleções) e grava a semente de categorias e gêneros. Ver [API do catálogo](docs/features/api-catalogo.md).
 - Telas novas: Coleções (`/colecoes`) e Coleção (`/colecao/id`, com visual por tipo, ordem da história ou de lançamento e edição na página), Classificação (`/classificacao`, abas Categorias, Gêneros e Tags), filtros de categoria, gênero e etiqueta no Catálogo, trilhas por categoria e de coleções no Início, trilha de coleções e "Parecidos" no título, e a classificação completa no editor. Nos campos de etiquetas, sair do campo só escolhe a opção que casa exato com o texto; item novo pede Enter ou "Criar …". Ver [telas](docs/features/web-telas.md).
 
+### Corrigido
+
+- No MariaDB 11.6+, dois pedidos que gravam o mesmo item ao mesmo tempo (dois "Atualizar dados do TMDB" no mesmo título, por exemplo) não dão mais erro 500: o erro 1020 do banco ("a linha mudou depois do retrato da transação") conta como conflito de escrita, igual ao P2034, e é repetido até 3 vezes antes de virar 409.
+
 ### Removido
 
 - `instalar.sh`, `iniciar.sh`, `instalar.bat` e `iniciar.bat` da raiz do projeto. No Windows os `.bat` continuam em `scripts/windows/`; o serviço do Windows ficou no backlog.
