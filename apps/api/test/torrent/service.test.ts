@@ -266,6 +266,23 @@ describe('tick e start', () => {
     expect(s.calls('addAndStart')).toHaveLength(1);
   });
 
+  it('torrent com um arquivo de caminho longo demais travado e outro livre segue o fluxo', async () => {
+    const s = await setup();
+    const { buf } = makeTorrent({
+      name: 'Filme',
+      files: [
+        { path: [`${'a'.repeat(740 - 4 - 6)}.mkv`], length: 10 }, // 'Filme/' + componente = 740: livre
+        { path: [`${'b'.repeat(741 - 4 - 6)}.mkv`], length: 10 }, // 741: travado
+        { path: ['Filme.mkv'], length: 1000 },
+      ],
+    });
+    const a = await s.svc.addFile('a.torrent', b64(buf), ME);
+    expect(a.files.map((f) => f.lockedReason)).toEqual([null, 'Caminho longo demais', null]);
+    const [livre, longo, normal] = a.files;
+    await expect(s.svc.start(a.id, [longo!.id], ME)).rejects.toMatchObject({ status: 400 });
+    expect((await s.svc.start(a.id, [livre!.id, normal!.id], ME)).state).toBe('queued');
+  });
+
   it('start: sem espaço → 507 e o torrent continua em choosing', async () => {
     const s = await setup({ diskStatfs: async () => ({ bsize: 1, blocks: 100, bavail: 100 }) });
     const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
