@@ -373,18 +373,22 @@ export class MediaService {
     const inIds = { in: sources.map((s) => s.id) };
     const byTrack = [{ sourceId: 'asc' }, { streamIndex: 'asc' }] as const;
     const bySub = [{ sourceId: 'asc' }, ...SUB_ORDER] as const;
-    const [ready, versions, audio, subs, jobs] = await Promise.all([
+    const [ready, versions, audio, subs, jobs, ep] = await Promise.all([
       // mesma condição do master(): sem versão pronta a URL daria 404
       this.db.version.findMany({ where: { playableId: id, state: 'ready', hlsDir: { not: null } }, select: { sourceId: true } }),
       this.db.version.findMany({ where: { playableId: id } }),
       this.db.audioTrack.findMany({ where: { sourceId: inIds }, orderBy: [...byTrack] }),
       this.db.subtitleTrack.findMany({ where: { sourceId: inIds }, orderBy: [...bySub] }),
       this.jobsPage([{ where: { playableId: id, state: { in: ACTIVE } }, orderBy: [{ id: 'asc' }] }], 1000, 0),
+      p.episodeId === null
+        ? null
+        : this.db.episode.findUnique({ where: { id: p.episodeId }, select: { number: true, name: true, season: { select: { number: true } } } }),
     ]);
     const playing = new Set(ready.map((r) => r.sourceId));
     return {
       playable: toPlayable(p),
       title: toTitle(p.title, original?.posterPath ? mediaUrl(original.posterPath) : null),
+      episode: ep ? { seasonNumber: ep.season.number, number: ep.number, name: ep.name } : null,
       sources: sources.map((s) => ({
         id: s.id, playableId: s.playableId, role: s.role as 'original' | 'custom', slot: s.slot as Exclude<Slot, 'original'> | null,
         size: Number(s.size), probe: s.probe ?? null, duration: s.duration, videoCodec: s.videoCodec,

@@ -26,3 +26,19 @@ it('só com uma versão custom pronta: a original não tem masterUrl (o master d
   // e o master da original de fato não existe
   expect((await t.app.inject(`/api/v1/playables/${playableId}/master.m3u8`)).statusCode).toBe(404);
 });
+
+it('getPlayable de episódio traz temporada, número e nome; o de filme traz episode nulo', async () => {
+  const t = await setupMedia();
+  cleanup.push(t.close);
+  const movie = await seed(t.db, 'originals/1/1.mkv');
+  const now = new Date();
+  const { titleId } = await t.db.playable.findUniqueOrThrow({ where: { id: movie.playableId } });
+  const { id: seasonId } = await t.db.season.create({ data: { titleId, number: 2, createdAt: now, updatedAt: now } });
+  const { id: episodeId } = await t.db.episode.create({ data: { seasonId, number: 3, name: 'O Farol', createdAt: now, updatedAt: now } });
+  const { id: epPlayable } = await t.db.playable.create({ data: { titleId, episodeId, createdAt: now, updatedAt: now } });
+
+  const ep = (await t.app.inject(`/api/v1/playables/${epPlayable}`)).json();
+  expect(ep.episode).toEqual({ seasonNumber: 2, number: 3, name: 'O Farol' });
+  const filme = (await t.app.inject(`/api/v1/playables/${movie.playableId}`)).json();
+  expect(filme.episode).toBeNull();
+});
