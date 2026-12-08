@@ -162,4 +162,25 @@ describe('sala que continua no simulado', () => {
     expect(get(sync.me)?.owner).toBe(false);
     expect(get(sync.state).controlsOpen).toBe(false);
   });
+
+  it.each([
+    ['cancelUpNext', (s: ReturnType<typeof createRoomSync>) => s.cancelUpNext()],
+    ['seek', (s: ReturnType<typeof createRoomSync>) => s.seek(30)],
+    ['switchTo', (s: ReturnType<typeof createRoomSync>) => s.switchTo(13)],
+  ])('convidado (/convidado): %s volta FORBIDDEN e nada muda', (_nome, agir) => {
+    vi.useFakeTimers();
+    const { player } = fakePlayer();
+    const sync = createRoomSync({ socket, roomId: 'sala-serie', nickname: 'Ana', player });
+    sync.switchTo(9);
+    sync.sendChat('/fim'); // T1:E1 acabou, o próximo está pronto: contagem armada
+    sync.sendChat('/convidado');
+    const before = get(sync.state);
+    agir(sync);
+    expect(get(sync.error)).toEqual({ code: 'FORBIDDEN', message: 'Só o dono da sala controla o vídeo agora' });
+    expect(get(sync.state)).toMatchObject({ finished: true, position: before.position, upNext: before.upNext });
+    expect(get(sync.room)?.playableId).toBe(9);
+    vi.advanceTimersByTime(10_000); // a contagem é do servidor: segue valendo
+    expect(get(sync.room)?.playableId).toBe(10);
+    sync.destroy();
+  });
 });

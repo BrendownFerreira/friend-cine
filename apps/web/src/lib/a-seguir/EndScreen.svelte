@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { OpenSuggestion, TitleListItem } from '@friend-cine/shared';
+  import { tick } from 'svelte';
   import Button from '../ui/Button.svelte';
   import { nextNotice, type UpNextData } from './up-next';
 
@@ -8,6 +9,7 @@
     secondsLeft: number | null; // null: sem contagem
     suggestions?: OpenSuggestion[]; // só na sala
     pickLabel: string; // "Começar", "Sugerir" (sala) ou "Assistir" (sozinho)
+    canStart?: boolean; // false: quem não controla não repete a sugestão dos outros
     onpick: (playableId: number) => void;
     onpicktitle: (title: TitleListItem) => void; // item de coleção ou parecido: quem usa resolve filme ou série
     onreplay?: () => void;
@@ -16,9 +18,21 @@
     onbrowse: () => void;
     onclose: () => void;
   };
-  let { data, secondsLeft, suggestions = [], pickLabel, onpick, onpicktitle, onreplay, oncancel, onstartnow, onbrowse, onclose }: Props = $props();
+  let { data, secondsLeft, suggestions = [], pickLabel, canStart = true, onpick, onpicktitle, onreplay, oncancel, onstartnow, onbrowse, onclose }: Props = $props();
 
   let root = $state<HTMLElement>();
+  // "Cancelar" some do DOM quando a contagem para: o foco volta para a ação do próximo ou para o título, nunca para trás da camada
+  let refocus = false;
+  const cancel = () => {
+    refocus = true;
+    oncancel?.();
+  };
+  const focusMain = () => (root?.querySelector<HTMLElement>('.acts .primary') ?? root?.querySelector<HTMLElement>('h2'))?.focus({ preventScroll: true });
+  $effect(() => {
+    if (secondsLeft !== null || !refocus) return;
+    refocus = false;
+    void tick().then(focusMain);
+  });
 
   const notice = $derived(nextNotice(data.next));
 
@@ -32,7 +46,7 @@
   $effect(() => {
     const at = document.activeElement;
     if (at && at !== document.body && !at.closest('[data-nav-trap]')) return;
-    (root?.querySelector<HTMLElement>('.acts .primary') ?? root?.querySelector<HTMLElement>('h2'))?.focus({ preventScroll: true });
+    focusMain();
   });
 </script>
 
@@ -67,7 +81,7 @@
         </span>
         <span class="acts">
           {#if secondsLeft !== null}
-            {#if oncancel}<Button onclick={oncancel}>Cancelar</Button>{/if}
+            {#if oncancel}<Button onclick={cancel}>Cancelar</Button>{/if}
             {#if onstartnow}<Button variant="primary" icon="play" onclick={onstartnow}>Começar agora</Button>{/if}
           {:else if n.ready && n.playableId !== null}
             {@const id = n.playableId}
@@ -88,7 +102,7 @@
                 <b>{name}</b>
                 <span class="sub">Sugerido por {s.nickname}</span>
               </span>
-              <Button aria-label={`${pickLabel} ${name}`} onclick={() => onpick(s.playableId)}>{pickLabel}</Button>
+              {#if canStart}<Button aria-label={`${pickLabel} ${name}`} onclick={() => onpick(s.playableId)}>{pickLabel}</Button>{/if}
             </li>
           {/each}
         </ul>

@@ -57,6 +57,7 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
   const suggestions = writable<OpenSuggestion[]>([]);
   const error = writable<SyncError | null>(refused);
   const publish = () => state.set(snapshot());
+  const forbid = () => error.set({ code: 'FORBIDDEN', message: 'Só o dono da sala controla o vídeo agora' });
   const publishMembers = () => {
     me.set(self(!guest));
     members.set([...(guest ? [boss] : []), self(!guest), ...(waiter ? [waiter] : [])]);
@@ -142,14 +143,16 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
     play: start,
     pause: () => player.pause(),
     seek: (t) => {
+      if (guest) return forbid();
       // recuar a barra desfaz o fim, como no servidor
       finished = false;
       disarm();
       player.seek(t);
     },
-    switchTo,
+    switchTo: (playableId) => (guest ? forbid() : switchTo(playableId)), // o timer da contagem chama o switchTo de dentro: é o servidor
     suggest: (playableId) => suggest(playableId, nickname, 'local'),
     cancelUpNext: () => {
+      if (guest) return forbid();
       disarm();
       publish();
     },

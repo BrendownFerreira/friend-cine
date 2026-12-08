@@ -220,6 +220,7 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
     pendingSeek = null;
     endedSent = false;
     switching = !sameVideo;
+    setState({ finished: false, upNext: null });
     if (sameVideo) send('room:ready');
   });
   listen('room:state', (s) => {

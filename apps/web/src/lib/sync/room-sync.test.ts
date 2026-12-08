@@ -563,6 +563,15 @@ describe('sala que continua', () => {
     sync.destroy();
   });
 
+  it('troca: room:switched zera o fim e a contagem antes de qualquer room:state', async () => {
+    const sync = await start(false, 100);
+    enter(members, { position: 100, finished: true, upNext: { playableId: 2, label: 'T1:E2', at: serverNow() + 10_000 } });
+    expect(get(sync.state)).toMatchObject({ finished: true, upNext: { playableId: 2 } });
+    socket.fromServer('room:switched', { room: { ...room, playableId: 2 } });
+    expect(get(sync.state)).toMatchObject({ finished: false, upNext: null });
+    sync.destroy();
+  });
+
   it('sugestão: o cartão do chat entra na lista aberta sem repetir', async () => {
     const sync = await start();
     enter(members, {});

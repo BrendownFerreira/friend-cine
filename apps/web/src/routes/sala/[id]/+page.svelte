@@ -95,7 +95,6 @@
   const left = $derived(syncState?.upNext ? secondsLeft(syncState.upNext.at, clock + syncState.offsetMs) : null);
   $effect(() => {
     void finished;
-    void room?.playableId;
     untrack(() => (endClosed = false));
   });
   $effect(() => {
@@ -112,11 +111,23 @@
     endClosed = true; // o painel é o destino: em tela estreita ele fica abaixo do vídeo e vem para a vista
     document.getElementById('painel')?.scrollIntoView({ block: 'start' });
   }
+  const focusPlayer = () => document.querySelector<HTMLElement>('[aria-label="Player de vídeo"]')?.focus();
   async function closeEnd() {
     endClosed = true;
     await tick();
-    document.querySelector<HTMLElement>('[aria-label="Player de vídeo"]')?.focus();
+    focusPlayer();
   }
+  // "Assistir de novo", "Começar agora" e as sugestões: a tela some quando o servidor responde, e o foco que estava nela vai para o player
+  let refocusPlayer = false;
+  const fromEnd = (act: () => void) => () => {
+    refocusPlayer = true;
+    act();
+  };
+  $effect(() => {
+    if (showEnd || !refocusPlayer) return;
+    refocusPlayer = false;
+    void tick().then(focusPlayer);
+  });
 
   $effect(() => {
     const id = data.id;
@@ -357,11 +368,15 @@
                   secondsLeft={left}
                   suggestions={suggestions.filter((s) => s.playableId !== room?.playableId)}
                   pickLabel={locked ? 'Sugerir' : 'Começar'}
-                  {onpick}
-                  onpicktitle={(t) => browseFromEnd((p) => p.openTitle(t))}
-                  onreplay={locked || !room ? undefined : () => sync?.switchTo(room!.playableId)}
+                  canStart={!locked}
+                  onpick={(id) => fromEnd(() => onpick(id))()}
+                  onpicktitle={(t) => {
+                    if (t.kind !== 'series') refocusPlayer = true; // filme: começa ou sugere, e a tela some; série: o destino é a lista de episódios no painel
+                    void browseFromEnd((p) => p.openTitle(t));
+                  }}
+                  onreplay={locked || !room ? undefined : fromEnd(() => sync?.switchTo(room!.playableId))}
                   oncancel={locked ? undefined : () => sync?.cancelUpNext()}
-                  onstartnow={locked || !syncState?.upNext ? undefined : () => sync?.switchTo(syncState!.upNext!.playableId)}
+                  onstartnow={locked || !syncState?.upNext ? undefined : fromEnd(() => sync?.switchTo(syncState!.upNext!.playableId))}
                   onbrowse={() => browseFromEnd((p) => p.focusSearch())}
                   onclose={closeEnd}
                 />

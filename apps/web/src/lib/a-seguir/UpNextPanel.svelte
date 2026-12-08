@@ -73,6 +73,10 @@
       failures.set(t.id, failure(e, 'Não foi possível abrir este título'));
     } finally {
       busy = null;
+      await tick();
+      // o botão desabilita enquanto a consulta roda e o foco cai em body: devolve a ele
+      const at = document.activeElement;
+      if (!at || at === document.body) root?.querySelector<HTMLElement>(`[data-title="${t.id}"]`)?.focus({ preventScroll: true });
     }
   }
 
@@ -170,7 +174,7 @@
     {#if t.kind === 'series'}
       <Button data-series={t.id} aria-label={`Ver episódios de ${t.name}`} onclick={() => showEpisodes(t)}>Ver episódios</Button>
     {:else}
-      <Button loading={busy === t.id} disabled={reasons.has(t.id)} aria-label={`${verb} ${t.name}`} onclick={() => pickTitle(t)}>{verb}</Button>
+      <Button data-title={t.id} loading={busy === t.id} disabled={reasons.has(t.id)} aria-label={`${verb} ${t.name}`} onclick={() => pickTitle(t)}>{verb}</Button>
     {/if}
   </li>
 {/snippet}
