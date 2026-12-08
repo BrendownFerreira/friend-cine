@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Db } from '../../src/db/index.js';
 import { settleLeftovers } from '../../src/torrent/leftovers.js';
+import type { ImdbMatch } from '../../src/tmdb/client.js';
 import { createTorrentService } from '../../src/torrent/service.js';
 import { closeApps, makeApp } from '../catalog/helpers.js';
 import { FakeEngine } from './fake-engine.js';
@@ -16,20 +17,21 @@ const ME = 'Ana';
 type Spec = { name: string; files: { path: string[]; length: number }[] };
 
 /** Serviço de verdade (entrega incluída) sobre o motor falso, com os arquivos em DATA_DIR/torrents/<id>/. */
-async function setup() {
+async function setup(find?: (imdbId: string) => Promise<ImdbMatch>) {
   const t = await makeApp({ scanIntervalMs: 0 });
   const engine = new FakeEngine();
+  const tmdb = find && { find };
   const mk = (db: Db = t.db) =>
-    createTorrentService({ db, dataDir: t.dataDir, engine, disk: t.app.disk, log: t.app.log, emit: () => {} });
+    createTorrentService({ db, dataDir: t.dataDir, engine, disk: t.app.disk, log: t.app.log, emit: () => {}, tmdb });
   const svc = mk();
   const dirOf = (id: number) => path.join(t.dataDir, 'torrents', String(id));
 
   /** Adiciona, escolhe o que vem liberado, grava os arquivos (menos os de `skip`) e diz ao motor que acabou. Não espera a entrega. */
-  async function finish(spec: Spec, o: { skip?: string[]; beforeTick?: (id: number) => Promise<void> } = {}) {
+  async function finish(spec: Spec, o: { skip?: string[]; beforeTick?: (id: number) => Promise<void>; imdbId?: string } = {}) {
     const tor = makeTorrent(spec);
     const added = await svc.addFile('x.torrent', tor.buf.toString('base64'), ME);
     const chosen = added.files.filter((f) => f.chosen && !f.lockedReason).map((f) => f.id);
-    await svc.start(added.id, chosen, ME);
+    await svc.start(added.id, chosen, ME, o.imdbId);
     for (const f of spec.files) {
       if (o.skip?.includes(f.path.join('/'))) continue;
       const abs = path.join(dirOf(added.id), spec.name, ...f.path);
@@ -82,6 +84,34 @@ describe('entrega do torrent à Entrada', () => {
     expect(rows).toHaveLength(3);
     expect(rows.map((r) => r.suggestion)).toMatchObject([1, 2, 3].map((n) => ({ title: 'Serie', season: 1, episode: n })));
     expect(rows.every((r) => r.suggestedKind === 'series' && r.path.startsWith(`torrents/${id}/Serie/Serie.S01/`))).toBe(true);
+  });
+
+  // o caso real (produção, 2026-12-08): 13 episódios "01 - Pilot.mp4" num torrent "1ª Temporada"
+  const SOA = 'Sons of Anarchy  1ª Temporada (2008) BDRip 720p';
+  const CASO = ['01 - Pilot', '02 - Seeds', '03 - Fun Town', '04 - Patch Over', '05 - Giving Back', '06 - AK-51', '07 - Old Bones', '08 - The Pull',
+    '09 - Hell Followed', '10 - Better Half', '11 - Capybara', '12 - The Sleep of Babies', '13 - The Revelator'].map((n) => `${n}.mp4`);
+  const SERIE = { tmdbId: 1409, tmdbKind: 'tv' as const, name: 'Filhos da Anarquia', originalName: null, year: 2008, overview: null, posterPath: null };
+
+  it('com id de série no início, os episódios chegam como a série, temporada do nome do torrent e episódio do arquivo', async () => {
+    const t = await setup(async (imdbId) => ({ imdbId, tmdb: SERIE, season: null, episode: null, episodeName: null }));
+    const { id } = await t.finish({ name: SOA, files: CASO.map((n) => ({ path: [n], length: 10 })) }, { imdbId: 'tt1124373' });
+    expect(await t.settled(id)).toMatchObject({ state: 'done' });
+    const rows = await t.incoming();
+    expect(rows).toHaveLength(13);
+    expect(rows.every((r) => r.suggestedKind === 'series')).toBe(true);
+    expect(rows.map((r) => r.suggestion)).toMatchObject(CASO.map((_, i) => ({ title: 'Filhos da Anarquia', year: 2008, season: 1, episode: i + 1, tmdb: { tmdbId: 1409 } })));
+  });
+
+  it('com id de filme no início, todos os vídeos chegam como o filme', async () => {
+    const tmdb = { ...SERIE, tmdbId: 7, tmdbKind: 'movie' as const, name: 'Filme' };
+    const t = await setup(async (imdbId) => ({ imdbId, tmdb, season: null, episode: null, episodeName: null }));
+    const { id } = await t.finish({ name: 'Pacote', files: [{ path: ['01 - Parte.mkv'], length: 10 }, { path: ['Extra.mkv'], length: 10 }] }, { imdbId: 'tt0000007' });
+    await t.settled(id);
+    const rows = await t.incoming();
+    expect(rows.map((r) => [r.suggestedKind, r.suggestion])).toMatchObject([
+      ['movie', { title: 'Filme', season: null, episode: null, tmdb: { tmdbId: 7 } }],
+      ['movie', { title: 'Filme', season: null, episode: null, tmdb: { tmdbId: 7 } }],
+    ]);
   });
 
   it('o motor foi chamado com remove(hash, false) antes da entrega', async () => {

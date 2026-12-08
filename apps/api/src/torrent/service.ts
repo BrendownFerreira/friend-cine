@@ -1,15 +1,16 @@
-import { TORRENT_FILE_MAX_BYTES, type Torrent, type TorrentState } from '@friend-cine/shared';
+import { IMDB_INVALID, parseImdbId, TORRENT_FILE_MAX_BYTES, type Torrent, type TorrentState } from '@friend-cine/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { recordActivity } from '../activity.js';
-import { insertIncoming, suggestFromFilename } from '../catalog/incoming-store.js';
+import { insertIncoming, suggestFromFilename, suggestionFromMatch } from '../catalog/incoming-store.js';
 import { resolveInside } from '../catalog/paths.js';
 import type { Db } from '../db/index.js';
 import type { DiskGate } from '../disk/gate.js';
 import { AppError } from '../errors.js';
 import type { Prisma } from '../generated/mysql/client.js';
+import { UNAVAILABLE as TMDB_OFF, type ImdbMatch, type TmdbClient } from '../tmdb/client.js';
 import { parseTorrentFile } from './bencode.js';
 import { EngineError, type EngineStatus, type FileChoice, type TorrentEngine } from './engine.js';
 import { MAX_FILES, classifyFile, safeTorrentPath, uniquePath } from './files.js';
@@ -22,7 +23,8 @@ export type TorrentService = {
   list(): Promise<Torrent[]>;
   addMagnet(uri: string, actor: string): Promise<Torrent>;
   addFile(filename: string, contentBase64: string, actor: string): Promise<Torrent>;
-  start(id: number, fileIds: number[], actor: string): Promise<Torrent>;
+  /** `imdbId`: id do IMDb forçado (código ou endereço); resolvido no TMDB antes de iniciar, aplicado aos vídeos na entrega. */
+  start(id: number, fileIds: number[], actor: string, imdbId?: string): Promise<Torrent>;
   control(id: number, action: 'pause' | 'resume' | 'cancel' | 'dismiss', actor: string): Promise<Torrent>;
   tick(): Promise<void>;
   reconcile(): Promise<void>;
@@ -39,6 +41,8 @@ export interface TorrentServiceOptions {
   log: FastifyBaseLogger;
   /** Sobrepõe a entrega dos arquivos de um torrent concluído (estado `delivering`); sem ela vale a entrega à Entrada. */
   deliver?: (id: number) => Promise<void>;
+  /** Resolve o id do IMDb do início; sem ele, start com id responde 503. */
+  tmdb?: Pick<TmdbClient, 'find'>;
 }
 
 type Row = Prisma.TorrentGetPayload<{ include: { files: true } }>;
@@ -226,7 +230,16 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
     });
   }
 
-  async function startNow(id: number, fileIds: number[]): Promise<Torrent> {
+  /** O id do início resolvido: id de episódio vale pela série e pela temporada (um torrent tem vários episódios). */
+  async function identityOf(imdbId: string | undefined): Promise<ImdbMatch | null> {
+    if (imdbId === undefined) return null;
+    const code = parseImdbId(imdbId);
+    if (!code) throw new AppError('VALIDATION', IMDB_INVALID, 400);
+    if (!opts.tmdb) throw new AppError('TMDB_UNAVAILABLE', TMDB_OFF, 503);
+    return { ...(await opts.tmdb.find(code)), episode: null, episodeName: null };
+  }
+
+  async function startNow(id: number, fileIds: number[], imdbId?: string): Promise<Torrent> {
     needEngine();
     const row = await load(id);
     if (row.state !== 'choosing') throw new AppError('CONFLICT', 'Este torrent não está esperando a escolha', 409);
@@ -234,6 +247,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
     const chosen = row.files.filter((f) => ids.has(f.id));
     if (chosen.length === 0 || chosen.length !== ids.size || chosen.some((f) => f.lockedReason !== null))
       throw new AppError('VALIDATION', 'Escolha só vídeos e legendas liberados', 400);
+    const identity = await identityOf(imdbId); // antes de mudar o estado: id que não resolve não deixa rastro
     const chosenSize = chosen.reduce((a, f) => a + Number(f.size), 0);
     await disk.check(chosenSize); // dentro da fila: o compromisso do start anterior já está gravado
 
@@ -252,7 +266,8 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
     try {
       await db.$transaction(async (tx) => {
         const r = await tx.torrent.updateMany({
-          where: { id, state: 'choosing' }, data: { chosenSize: BigInt(chosenSize), state: 'queued', updatedAt: new Date() },
+          where: { id, state: 'choosing' },
+          data: { chosenSize: BigInt(chosenSize), state: 'queued', updatedAt: new Date(), ...(identity ? { identity: identity as unknown as Prisma.InputJsonValue } : {}) },
         });
         if (r.count === 0) throw new AppError('CONFLICT', 'Este torrent não está esperando a escolha', 409);
         await tx.torrentFile.updateMany({ where: { torrentId: id }, data: { chosen: 0 } });
@@ -385,9 +400,14 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
         // trava o estado primeiro: duas entregas simultâneas, a segunda desfaz tudo
         const r = await tx.torrent.updateMany({ where: { id, state: 'delivering' }, data: { state: 'done', error: null, updatedAt: now } });
         if (r.count === 0) throw new Gone();
+        const identity = row.identity as unknown as ImdbMatch | null;
         for (const f of videos) {
           const name = baseName(f.path);
-          const incomingId = await insertIncoming(tx, { path: `torrents/${id}/${f.path}`, originalName: name, size: Number(f.size), ...suggestFromFilename(name) });
+          // com id forçado, a temporada pode estar no nome do torrent ou da pasta do arquivo
+          const suggested = identity
+            ? suggestionFromMatch(identity, name, { text: `${row.name} ${path.posix.dirname(f.path)}`, season: identity.season })
+            : suggestFromFilename(name);
+          const incomingId = await insertIncoming(tx, { path: `torrents/${id}/${f.path}`, originalName: name, size: Number(f.size), ...suggested });
           await tx.torrentFile.update({ where: { id: f.id }, data: { incomingId } });
           await recordActivity(tx, {
             actor: row.addedBy, entity: 'incoming', entityId: incomingId, action: 'upload', before: null, after: { filename: name, size: Number(f.size) },
@@ -504,7 +524,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
     },
     addMagnet,
     addFile,
-    start: (id, fileIds) => serial(() => startNow(id, fileIds)),
+    start: (id, fileIds, _actor, imdbId) => serial(() => startNow(id, fileIds, imdbId)),
     control: (id, action, actor) => serial(() => controlNow(id, action, actor)),
     tick: () => poll(true),
     async reconcile() {

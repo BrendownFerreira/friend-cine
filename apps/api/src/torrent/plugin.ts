@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import type { TorrentEngine } from './engine.js';
 import type { CatalogHooks } from '../catalog/plugin.js';
+import type { TmdbClient } from '../tmdb/client.js';
 import { looseSubtitleRoutes } from './loose.js';
 import { torrentRoutes } from './routes.js';
 import { createTorrentService } from './service.js';
@@ -13,6 +14,8 @@ export interface TorrentOptions {
   deliver?: (id: number) => Promise<void>;
   /** a mídia grava a legenda solta ligada a uma fonte; sem ela a rota de ligar responde 503 */
   addSubtitleText?: CatalogHooks['addSubtitleText'];
+  /** resolve o id do IMDb do início do torrent; sem ele, start com id responde 503 */
+  tmdb?: Pick<TmdbClient, 'find'>;
 }
 
 export const torrentPlugin: FastifyPluginAsync<TorrentOptions> = async (app, opts) => {
@@ -24,6 +27,7 @@ export const torrentPlugin: FastifyPluginAsync<TorrentOptions> = async (app, opt
     emit: (event, payload) => void app.io?.of('/jobs').emit(event, payload),
     log: app.log,
     deliver: opts.deliver,
+    tmdb: opts.tmdb,
   });
   app.disk.addCommitment(service.committed);
   torrentRoutes(app, service);

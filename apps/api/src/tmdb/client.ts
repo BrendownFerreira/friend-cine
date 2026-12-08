@@ -40,7 +40,7 @@ export interface TmdbClient {
 
 const BASE = 'https://api.themoviedb.org/3';
 const TIMEOUT_MS = 8000;
-const UNAVAILABLE = 'TMDB indisponível: configure TMDB_API_TOKEN ou TMDB_API_KEY, ou preencha à mão';
+export const UNAVAILABLE = 'TMDB indisponível: configure TMDB_API_TOKEN ou TMDB_API_KEY, ou preencha à mão';
 
 type Raw = Record<string, unknown>;
 const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);

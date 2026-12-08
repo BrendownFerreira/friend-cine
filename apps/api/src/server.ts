@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from './app.js';
 import { catalogPlugin, type CatalogOptions } from './catalog/plugin.js';
-import type { Config } from './config.js';
+import { tmdbCredential, type Config } from './config.js';
 import type { Db } from './db/index.js';
 import { mediaPlugin } from './media/plugin.js';
 import { createMedia, type MediaOptions, type MediaService } from './media/service.js';
@@ -10,6 +10,7 @@ import { attachSocket } from './socket.js';
 import { unavailableEngine, type TorrentEngine } from './torrent/engine.js';
 import { torrentPlugin } from './torrent/plugin.js';
 import { createTransmissionEngine } from './torrent/transmission.js';
+import { createTmdbClient } from './tmdb/client.js';
 import type { Slot } from '@friend-cine/shared';
 
 export interface ServerOptions {
@@ -51,9 +52,11 @@ export async function createServer(opts: ServerOptions): Promise<Server> {
 
   roomsPlugin(app); // na raiz: decora app.rooms
   await app.register(mediaPlugin, { media: m });
+  const tmdb = createTmdbClient({ apiKey: tmdbCredential(opts.config), fetch: opts.fetch });
   await app.register(catalogPlugin, {
     scanIntervalMs: opts.scanIntervalMs,
     fetch: opts.fetch,
+    tmdb,
     hooks: {
       beforeDeleteMedia: (target) => m.cancelFor(target),
       onSourceCreated: async (s) => {
@@ -68,7 +71,7 @@ export async function createServer(opts: ServerOptions): Promise<Server> {
 
   const { TRANSMISSION_URL: url, TRANSMISSION_USER: user, TRANSMISSION_PASSWORD: password } = opts.config;
   const engine = opts.torrentEngine ?? (url ? createTransmissionEngine({ url, user, password }) : unavailableEngine);
-  await app.register(torrentPlugin, { engine, pollMs: opts.torrentPollMs, addSubtitleText: (id, input, actor) => m.addSubtitleText(id, input, actor) });
+  await app.register(torrentPlugin, { engine, pollMs: opts.torrentPollMs, tmdb, addSubtitleText: (id, input, actor) => m.addSubtitleText(id, input, actor) });
 
   await app.ready();
   attachSocket(app.server, app);
