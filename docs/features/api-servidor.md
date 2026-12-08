@@ -26,6 +26,7 @@ Toda resposta do servidor (API, arquivos do SPA e 404) leva `Content-Security-Po
 | `system.disk.total`, `.free` | `fs.statfs(DATA_DIR)`: `blocks × bsize` e `bavail × bsize` (o livre para quem não é root). `null` se a pasta não pôde ser lida; o caminho não sai na resposta |
 | `system.uptime`, `system.loadAvg`, `system.platform` | `os.uptime()`, `os.loadavg()` (1, 5 e 15 min; `null` no Windows, que não tem carga média) e `os.type()` + `os.release()` |
 | `process.uptime`, `.rss`, `.heapUsed`, `.heapTotal` | `process.uptime()` e `process.memoryUsage()` |
+| `process.heapLimit` | `v8.getHeapStatistics().heap_size_limit`: o teto até onde o heap pode crescer |
 | `process.version`, `.node`, `.dbDriver`, `.hwEncoder` | versão do `apps/api/package.json`, `process.version`, `DB_DRIVER` e o codificador de vídeo detectado (`null` = CPU) |
 | `process.jobs.queued`, `.running` | contagem dos jobs em `queued` e `running` |
 

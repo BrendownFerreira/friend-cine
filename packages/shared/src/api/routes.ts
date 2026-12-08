@@ -232,7 +232,7 @@ export const routes = {
         platform: z.string(),
       }),
       process: z.object({
-        uptime: z.number(), rss: z.number(), heapUsed: z.number(), heapTotal: z.number(),
+        uptime: z.number(), rss: z.number(), heapUsed: z.number(), heapTotal: z.number(), heapLimit: z.number(),
         version: z.string(), node: z.string(), dbDriver: z.enum(['mysql', 'sqlite']), hwEncoder: z.string().nullable(),
         jobs: z.object({ queued: z.number().int(), running: z.number().int() }),
       }),

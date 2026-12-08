@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { statfs } from 'node:fs/promises';
 import os from 'node:os';
+import { getHeapStatistics } from 'node:v8';
 import type { Config } from '../config.js';
 import { version } from './health.js';
 
@@ -53,7 +54,7 @@ export function metricsRoutes(app: FastifyInstance, config: Config, hwEncoder: (
           platform: `${os.type()} ${os.release()}`,
         },
         process: {
-          uptime: process.uptime(), rss: mem.rss, heapUsed: mem.heapUsed, heapTotal: mem.heapTotal,
+          uptime: process.uptime(), rss: mem.rss, heapUsed: mem.heapUsed, heapTotal: mem.heapTotal, heapLimit: getHeapStatistics().heap_size_limit,
           version, node: process.version, dbDriver: config.DB_DRIVER, hwEncoder: hwEncoder(),
           jobs: { queued, running },
         },

@@ -29,6 +29,8 @@ describe('métricas', () => {
       expect(m.process.jobs).toEqual({ queued: 2, running: 1 });
       expect(m.process).toMatchObject({ dbDriver: 'sqlite', hwEncoder: 'h264_nvenc', node: process.version });
       expect(m.process.rss).toBeGreaterThan(0);
+      // o teto do heap é o limite do V8, muito acima do heap reservado agora (que vive perto do usado)
+      expect(m.process.heapLimit).toBeGreaterThan(m.process.heapTotal);
       expect(m.system.cpu.cores).toBeGreaterThan(0);
       expect(m.system.cpu.usage).toBeGreaterThanOrEqual(0);
       expect(m.system.cpu.usage).toBeLessThanOrEqual(100);

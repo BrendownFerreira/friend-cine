@@ -43,7 +43,8 @@
   const mem = $derived(sys ? percent(sys.memory.used, sys.memory.total) : 0);
   const disk = $derived(sys?.disk ? percent(sys.disk.total - sys.disk.free, sys.disk.total) : 0);
   const load = $derived(sys?.loadAvg ? percent(sys.loadAvg[0], sys.cpu.cores) : 0);
-  const heap = $derived(proc ? percent(proc.heapUsed, proc.heapTotal) : 0);
+  // contra o teto do V8, não contra o heap reservado agora: este vive a 80-95% do usado e só mede o vaivém da coleta de lixo
+  const heap = $derived(proc ? percent(proc.heapUsed, proc.heapLimit) : 0);
   const bootedAt = $derived(data ? Date.parse(data.at) - data.system.uptime * 1000 : 0);
   const startedAt = $derived(data ? Date.parse(data.at) - data.process.uptime * 1000 : 0);
 </script>
@@ -103,7 +104,7 @@
       </header>
       <ul class="cards">
         {@render card('Ligada há', formatUptime(proc.uptime), [`desde ${dateTime(startedAt)}`])}
-        {@render card('Memória do processo', formatBytes(proc.rss), [`heap: ${formatBytes(proc.heapUsed)} de ${formatBytes(proc.heapTotal)}`], heap)}
+        {@render card('Memória do processo', formatBytes(proc.rss), [`heap: ${formatBytes(proc.heapUsed)} de ${formatBytes(proc.heapLimit)} (limite)`], heap)}
         {@render card('Tarefas em andamento', String(proc.jobs.running), [proc.jobs.queued === 1 ? '1 esperando a vez' : `${proc.jobs.queued} esperando a vez`])}
         {@render card('Banco', DB_NAMES[proc.dbDriver], [proc.hwEncoder ? `vídeo na GPU (${proc.hwEncoder})` : 'vídeo na CPU'])}
         {@render card('Versão', proc.version, [`Node ${proc.node}`])}

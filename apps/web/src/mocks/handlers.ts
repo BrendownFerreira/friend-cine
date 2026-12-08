@@ -232,7 +232,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
         platform: 'Linux 6.12.13-0-lts',
       },
       process: {
-        uptime: 2 * 86400 + 3 * 3600, rss: wobble(212, 8) * 1024 ** 2, heapUsed: wobble(88, 6) * 1024 ** 2, heapTotal: 120 * 1024 ** 2,
+        uptime: 2 * 86400 + 3 * 3600, rss: wobble(212, 8) * 1024 ** 2, heapUsed: wobble(88, 6) * 1024 ** 2, heapTotal: 120 * 1024 ** 2, heapLimit: 2240 * 1024 ** 2,
         version: '3.0.0-simulado', node: 'v24.11.1', dbDriver: 'mysql', hwEncoder: 'h264_nvenc',
         jobs: { queued: count('queued'), running: count('running') },
       },
