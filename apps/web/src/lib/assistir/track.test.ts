@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readProgress } from './progress';
+import { readProgress, saveProgress } from './progress';
 import { SAVE_EVERY_MS, trackProgress } from './track';
 
 function fakePlayer() {
@@ -102,6 +102,34 @@ describe('gravar o progresso enquanto assiste', () => {
     f.s.time = 99;
     window.dispatchEvent(new Event('pagehide'));
     expect(readProgress(7)?.position).toBe(77);
+  });
+
+  it('posição que não mudou não regrava: um registro mais novo de outra aba não é pisado', () => {
+    const f = fakePlayer();
+    track(f.player);
+    f.s.time = 10;
+    f.emit('pause');
+    expect(readProgress(7)).toMatchObject({ playableId: 12, position: 10 });
+    saveProgress(7, { playableId: 99, position: 1800, duration: 3000 }); // a outra aba viu outro episódio
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('pagehide'));
+    f.emit('pause');
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    expect(readProgress(7)).toMatchObject({ playableId: 99, position: 1800 });
+    f.s.time = 11; // andou: grava de novo
+    f.emit('pause');
+    expect(readProgress(7)).toMatchObject({ playableId: 12, position: 11 });
+  });
+
+  it('parar sem a posição ter mudado também não regrava', () => {
+    const f = fakePlayer();
+    const stop = track(f.player);
+    f.s.time = 10;
+    f.emit('pause');
+    saveProgress(7, { playableId: 99, position: 1800, duration: 3000 });
+    stop();
+    expect(readProgress(7)).toMatchObject({ playableId: 99, position: 1800 });
   });
 
   it('tempo inválido não grava nem sobrescreve o progresso já gravado', () => {

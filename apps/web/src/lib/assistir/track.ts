@@ -3,16 +3,19 @@ import { saveProgress } from './progress';
 
 export const SAVE_EVERY_MS = 5000;
 
-/** Grava a cada 5 s tocando, na pausa, ao esconder a aba ou sair da página, e ao parar (a função devolvida). */
+/** Grava a cada 5 s tocando, na pausa, ao esconder a aba ou sair da página, e ao parar (a função devolvida); só se a posição mudou. */
 export function trackProgress(
   player: Pick<PlayerAdapter, 'getTime' | 'isPaused' | 'on'>,
   o: { titleId: number; playableId: number; duration: number | null },
 ): () => void {
   let timer: ReturnType<typeof setInterval> | null = null;
 
+  let last: number | null = null; // última posição gravada: sem andar, não regrava por cima de um registro mais novo de outra aba
+
   const save = () => {
     const position = player.getTime();
-    if (!Number.isFinite(position)) return;
+    if (!Number.isFinite(position) || position === last) return;
+    last = position;
     saveProgress(o.titleId, { playableId: o.playableId, position, duration: o.duration });
   };
   const startClock = () => {
