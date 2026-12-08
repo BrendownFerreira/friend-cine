@@ -124,8 +124,9 @@ sequenceDiagram
 - Estados: vazio por pista; erro de carga; reconexão sem perder a lista.
 - Critérios: evento do socket atualiza a linha sem recarregar.
 - Métricas (embaixo, `lib/fila/ServerMetrics.svelte`): cards do servidor (processador com % e núcleos, memória, disco da pasta de dados, carga média, ligado há) e da API (ligada há, memória do processo com rss e heap, tarefas em andamento e esperando, banco e codificador, versão e Node). Consulta `metrics` a cada 5 s, só com a aba visível (ao voltar, lê na hora), e mostra "Atualizado às" com a hora da leitura. A barra fica verde até 75%, amarela até 90% e vermelha acima.
+- Faixa de disco baixo (acima do quadro, `lib/fila/DiskStrip.svelte`, texto de `stripText` em `lib/fila/disk.ts`): quando o livre do servidor fica abaixo da reserva, mostra "Conversões paradas: pouco espaço no disco (6 GB livres, reserva de 10 GB)." num aviso em cor de aviso, `role="status"`, sem tirar o foco nem bloquear nada. Lê `getDisk` ao abrir, a cada 30 s (só com a aba visível) e quando a lista de jobs muda de tarefa ou de estado; sumiu o aviso quando o disco está bom ou a leitura falha. No modo simulado, `/fila?disco=baixo` mostra a faixa.
 - Estados das métricas: esqueleto; erro sem dados ("Tentando de novo a cada 5 segundos"); erro com dados mantém os últimos e troca o carimbo por "Sem resposta. Dados das …"; disco ou carga média ausentes mostram "—" com o porquê.
-- Rotas da API: `listJobs`, `cancelJob`, `retryJob`, `metrics`; socket `/jobs`.
+- Rotas da API: `listJobs`, `cancelJob`, `retryJob`, `metrics`, `getDisk`; socket `/jobs`.
 
 ## Atividade (`/atividade`)
 
