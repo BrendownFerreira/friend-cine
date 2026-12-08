@@ -25,7 +25,7 @@
     min-height: var(--tap);
     padding: 0 18px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: transparent;
     color: var(--muted);
     font-weight: 600;

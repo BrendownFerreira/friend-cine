@@ -74,7 +74,7 @@
   }
   dd {
     margin: 0;
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
     font-weight: 600;
     text-shadow: 0 1px 12px rgb(0 0 0 / 0.6);
   }

@@ -18,6 +18,7 @@
   import WatchTogether from '../../../lib/titulo/WatchTogether.svelte';
   import Button from '../../../lib/ui/Button.svelte';
   import EmptyState from '../../../lib/ui/EmptyState.svelte';
+  import Icon from '../../../lib/ui/Icon.svelte';
   import ErrorState from '../../../lib/ui/ErrorState.svelte';
   import { formatDuration } from '../../../lib/ui/format';
   import Skeleton from '../../../lib/ui/Skeleton.svelte';
@@ -179,7 +180,7 @@
   <div class="page-top page-x" aria-busy="true">
     <div class="sk-head">
       <div class="sk-poster"><Skeleton height="100%" /></div>
-      <div class="sk-text"><Skeleton width="60%" height="2.4rem" /><Skeleton width="40%" /><Skeleton width="90%" height="4rem" /></div>
+      <div class="sk-text"><Skeleton width="70%" height="2.4rem" /><Skeleton width="45%" /><Skeleton height="var(--tap)" /><Skeleton width="90%" height="4rem" /></div>
     </div>
   </div>
 {:else if status === 'missing'}
@@ -196,7 +197,7 @@
       <img class="backdrop" class:loaded={backdropOk} src={title.backdropUrl} alt="" fetchpriority="high" onload={() => (backdropOk = true)} onerror={() => (backdropBroken = true)} />
     {/if}
     <div class="shade" aria-hidden="true"></div>
-    <div class="grid page-x">
+    <div class="grid page-x" class:backdrop-on={title.backdropUrl && !backdropBroken}>
       <div class="poster">
         {#if title.posterUrl && !posterBroken}
           <img src={title.posterUrl} alt="" onerror={() => (posterBroken = true)} />
@@ -212,6 +213,36 @@
           <span class="kind">{kinds[title.kind]}</span>
           <TitleBadges {title} />
         </p>
+      </div>
+      <!-- ordem dos serviços de streaming: título e selos, ações, sinopse, ficha; coleções e gêneros fecham -->
+      <div class="body">
+        {#if isEpisodic || moviePlayable || title.kind === 'movie' || title.kind === 'other'}
+          <div class="actions">
+            {#if go}
+              <Button variant="primary" icon="play" href={`/assistir/${go.playableId}`}>{go.label}</Button>
+              <Button onclick={(e) => watchTogether(e.currentTarget as HTMLElement)}>Assistir junto</Button>
+            {:else}
+              <Button variant="primary" class="off" icon="play" aria-disabled="true" aria-describedby={whyNot ? 'play-why' : undefined} onclick={(e) => e.preventDefault()}>{action?.label ?? 'Assistir'}</Button>
+              {#if whyNot}<p class="why" id="play-why" role="status"><Icon name="alert" size={18} />{whyNot}</p>{/if}
+              <Button disabled aria-describedby={whyNot ? 'play-why' : undefined}>Assistir junto</Button>
+            {/if}
+            <Trailer name={title.name} trailerKey={title.trailerKey} />
+            <Button variant="ghost" href={`/titulo/${title.id}/editar`}>Editar</Button>
+          </div>
+          {#if !isEpisodic && versionChips.length}
+            <ul class="versions" aria-label="Versões">
+              {#each versionChips as chip (chip)}<li>{chip}</li>{/each}
+            </ul>
+          {/if}
+        {:else}
+          <div class="actions">
+            <Trailer name={title.name} trailerKey={title.trailerKey} />
+            <Button variant="ghost" href={`/titulo/${title.id}/editar`}>Editar</Button>
+          </div>
+        {/if}
+        <TitleFacts {title}>
+          {#if title.overview}<p class="overview">{title.overview}</p>{/if}
+        </TitleFacts>
         {#if title.collectionPaths.length}
           <nav class="trail" aria-label="Coleções">
             <ul>
@@ -232,32 +263,6 @@
             {#each title.tags as t (t.id)}<li><a class="tag" href={`/catalogo${toQuery({ ...DEFAULT_FILTERS, tag: t.id })}`}>{t.name}</a></li>{/each}
           </ul>
         {/if}
-      </div>
-      <div class="body">
-        <TitleFacts {title}>
-          {#if title.overview}<p class="overview">{title.overview}</p>{/if}
-        </TitleFacts>
-        {#if isEpisodic || moviePlayable || title.kind === 'movie' || title.kind === 'other'}
-          <div class="actions">
-            {#if go}
-              <Button variant="primary" icon="play" href={`/assistir/${go.playableId}`}>{go.label}</Button>
-              <Button onclick={(e) => watchTogether(e.currentTarget as HTMLElement)}>Assistir junto</Button>
-            {:else}
-              <Button variant="primary" icon="play" aria-disabled="true" aria-describedby={whyNot ? 'play-why' : undefined} onclick={(e) => e.preventDefault()}>{action?.label ?? 'Assistir'}</Button>
-              <Button disabled aria-describedby={whyNot ? 'play-why' : undefined}>Assistir junto</Button>
-            {/if}
-            <Trailer name={title.name} trailerKey={title.trailerKey} />
-            {#if !go && whyNot}<p class="why" id="play-why" role="status">{whyNot}</p>{/if}
-          </div>
-          {#if !isEpisodic && versionChips.length}
-            <ul class="versions" aria-label="Versões">
-              {#each versionChips as chip (chip)}<li>{chip}</li>{/each}
-            </ul>
-          {/if}
-        {:else}
-          <Trailer name={title.name} trailerKey={title.trailerKey} />
-        {/if}
-        <a class="edit" href={`/titulo/${title.id}/editar`}>Editar</a>
       </div>
     </div>
   </section>
@@ -325,27 +330,37 @@
     position: absolute;
     inset: 0;
     background:
-      linear-gradient(to top, var(--bg) 0%, rgb(10 14 23 / 0.8) 38%, rgb(10 14 23 / 0.25) 75%),
-      linear-gradient(to right, rgb(10 14 23 / 0.8) 0%, rgb(10 14 23 / 0.3) 50%, transparent 80%);
+      linear-gradient(to top, var(--bg) 0%, color-mix(in srgb, var(--bg) 80%, transparent) 38%, color-mix(in srgb, var(--bg) 25%, transparent) 75%),
+      linear-gradient(to right, color-mix(in srgb, var(--bg) 80%, transparent) 0%, color-mix(in srgb, var(--bg) 30%, transparent) 50%, transparent 80%);
   }
+  /* celular: uma coluna, título e selos em largura total. Com fundo, o pôster sai e o fundo aparece numa faixa acima do
+     título; sem fundo, o pôster pequeno fica acima */
   .grid {
     position: relative;
     display: grid;
-    grid-template-columns: 104px 1fr;
-    grid-template-areas: 'poster head' 'body body';
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'poster' 'head' 'body';
     gap: 16px;
     align-items: end;
     width: 100%;
     padding-top: calc(var(--header-h) + 24px);
     padding-bottom: 28px;
   }
+  .grid.backdrop-on {
+    grid-template-areas: 'head' 'body';
+    padding-top: max(calc(var(--header-h) + 24px), 50vw);
+  }
+  .backdrop-on .poster {
+    display: none;
+  }
   .poster {
     grid-area: poster;
+    width: 96px;
     aspect-ratio: 2 / 3;
     overflow: hidden;
     border-radius: var(--radius);
     background: var(--raised);
-    box-shadow: 0 16px 40px rgb(0 0 0 / 0.55);
+    box-shadow: var(--shadow-float);
   }
   .poster img {
     width: 100%;
@@ -359,7 +374,7 @@
     padding: 6px;
     background: linear-gradient(160deg, var(--raised), var(--surface));
     color: var(--muted);
-    font-size: 0.8125rem;
+    font-size: var(--text-sm);
     font-weight: 700;
     line-height: 1.2;
     text-align: center;
@@ -388,23 +403,34 @@
   .kind {
     padding: 2px 10px;
     border: 1px solid color-mix(in srgb, var(--text) 45%, transparent);
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     font-size: var(--text-sm);
   }
+  /* chips de 32 px de desenho; o ::after leva a área de toque a 44 px, e o vão de 12 px entre linhas impede que se sobreponham */
   .links {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 6px;
+    gap: 12px 6px;
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+  .links a,
+  .trail a {
+    position: relative;
+  }
+  .links a::after,
+  .trail a::after {
+    content: '';
+    position: absolute;
+    inset: -6px 0;
   }
   .links a {
     display: inline-flex;
     align-items: center;
     min-height: 32px;
     padding: 0 8px;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     color: var(--muted);
     font-weight: 500;
     text-decoration: none;
@@ -418,7 +444,7 @@
   .links a.category {
     padding: 0 12px;
     border: 1px solid color-mix(in srgb, var(--text) 35%, transparent);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     color: var(--text);
     font-weight: 600;
   }
@@ -427,7 +453,7 @@
   }
   .trail ul {
     display: grid;
-    gap: 2px;
+    gap: 12px;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -436,14 +462,14 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0 4px;
+    gap: 12px 4px;
   }
   .trail a {
     display: inline-flex;
     align-items: center;
     min-height: 32px;
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
     font-weight: 600;
     text-decoration: none;
     text-underline-offset: 4px;
@@ -473,15 +499,41 @@
     line-height: 1.5;
     text-shadow: 0 1px 12px rgb(0 0 0 / 0.6);
   }
+  /* celular: o principal em largura total; as outras ações na linha de baixo, com Editar por último e mais leve */
   .actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px 16px;
+    gap: 8px;
+    width: 100%;
   }
-  .why {
+  .actions > :global(.btn.primary) {
+    flex: 1 0 100%;
+  }
+  .actions > :global(.btn:not(.primary)) {
+    padding-inline: 16px;
+  }
+  .actions > :global(.btn.ghost) {
+    padding-inline: 12px;
+  }
+  /* sem versão pronta: contorno tracejado e texto apagado, para não se ler como o botão principal ligado */
+  .actions > :global(.btn.primary.off) {
+    border: 1px dashed var(--line);
+    background: transparent;
     color: var(--muted);
-    font-size: 0.9375rem;
+  }
+  /* o motivo fica colado no botão que ele explica; no desktop desce para baixo da linha de ações */
+  .why {
+    flex: 1 0 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--muted);
+    font-size: var(--text-ui);
+  }
+  .why :global(svg) {
+    flex: none;
+    color: var(--warn);
   }
   .versions {
     display: flex;
@@ -494,21 +546,10 @@
   .versions li {
     padding: 4px 12px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: color-mix(in srgb, var(--surface) 80%, transparent);
     color: var(--muted);
-    font-size: 0.9375rem;
-  }
-  .edit {
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--tap);
-    padding: 0 4px;
-    color: var(--muted);
-    font-size: 0.9375rem;
-  }
-  .edit:hover {
-    color: var(--text);
+    font-size: var(--text-ui);
   }
 
   .episodes {
@@ -517,15 +558,22 @@
     padding-top: 8px;
     padding-bottom: 64px;
   }
+  /* com trilhos depois, o espaço entre as seções é o deles */
+  .episodes:has(+ .similar) {
+    padding-bottom: 0;
+  }
   .list {
     min-height: 120px;
   }
+  /* o esqueleto segue o desenho do celular: faixa do fundo, título e ações em largura total */
   .sk-head {
     display: grid;
-    grid-template-columns: 104px 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 16px;
+    padding-top: calc(50vw - var(--header-h) - 24px);
   }
   .sk-poster {
+    display: none;
     aspect-ratio: 2 / 3;
   }
   .sk-text {
@@ -542,15 +590,38 @@
     .top {
       min-height: min(80vh, 52vw);
     }
-    .grid {
-      grid-template-columns: clamp(170px, 18vw, 260px) 1fr;
+    .grid,
+    .grid.backdrop-on {
+      grid-template-columns: clamp(170px, 18vw, 260px) minmax(0, 1fr);
       grid-template-areas: 'poster head' 'poster body';
+      padding-top: calc(var(--header-h) + 24px);
       gap: 14px 32px;
       align-items: end;
       padding-bottom: clamp(40px, 5vw, 72px);
     }
+    .poster,
+    .backdrop-on .poster {
+      display: block;
+      width: auto;
+    }
     .head {
       align-self: end;
+    }
+    .actions {
+      width: auto;
+      gap: 8px 16px;
+    }
+    .actions > :global(.btn.primary) {
+      flex: none;
+    }
+    .why {
+      order: 1;
+    }
+    .actions > :global(.btn:not(.primary)) {
+      padding-inline: 20px;
+    }
+    .actions > :global(.btn.ghost) {
+      padding-inline: 12px;
     }
     .body {
       align-self: start;
@@ -562,6 +633,10 @@
     }
     .sk-head {
       grid-template-columns: 220px 1fr;
+      padding-top: 0;
+    }
+    .sk-poster {
+      display: block;
     }
   }
 </style>
