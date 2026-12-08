@@ -10,6 +10,7 @@
   import Player from '../../../lib/player/Player.svelte';
   import type { PlayerAdapter } from '../../../lib/sala/sync';
   import { episodeLabel, pickRoomSource } from '../../../lib/titulo/playable-state';
+  import WatchTogether from '../../../lib/titulo/WatchTogether.svelte';
   import Button from '../../../lib/ui/Button.svelte';
   import EmptyState from '../../../lib/ui/EmptyState.svelte';
   import ErrorState from '../../../lib/ui/ErrorState.svelte';
@@ -38,6 +39,11 @@
   let deadline = $state<number | null>(null);
   let clock = $state(Date.now());
   let going = false; // a navegação da contagem sai uma vez só
+  // "Abrir como sala": o botão só existe com o player pronto; o diálogo leva a posição de agora (só no corpo do pedido)
+  let ready = $state(false);
+  let roomTarget = $state<{ playableId: number; label: string; opener: HTMLElement | null } | null>(null);
+  let roomStart = $state(0);
+  let resumeOnCancel = false; // estava tocando quando o diálogo abriu: cancelar volta a tocar
 
   const loadPlayable = (id: number) => apiCall('getPlayable', { params: { id } });
   const source = $derived(detail ? pickRoomSource(detail.sources) : null);
@@ -78,6 +84,7 @@
     stop?.();
     stop = null;
     adapter = undefined;
+    ready = false;
     clearTimeout(noticeTimer);
     resumedAt = null;
   }
@@ -117,6 +124,7 @@
     const { title, playable } = detail;
     stop?.(); // nunca duas ligações para o mesmo adaptador
     adapter = a;
+    ready = true;
     const startAt = resumeFrom(readProgress(title.id), playable.id);
     if (startAt > 0) {
       a.seek(startAt);
@@ -178,6 +186,21 @@
     void goto(to);
   }
 
+  // pausa para a posição ficar estável enquanto a pessoa preenche; o progresso já gravado (na pausa) vale
+  function openRoom(opener: HTMLElement) {
+    if (!adapter || !detail) return;
+    const { title, episode, playable } = detail;
+    roomStart = Math.floor(adapter.getTime());
+    resumeOnCancel = !adapter.isPaused();
+    adapter.pause();
+    roomTarget = { playableId: playable.id, label: episode ? `${title.name}, ${episodeLabel(episode.seasonNumber, episode.number)}` : title.name, opener };
+  }
+  function cancelRoom() {
+    roomTarget = null;
+    if (resumeOnCancel) Promise.resolve(adapter?.play()).catch(() => {});
+    resumeOnCancel = false;
+  }
+
   function fromStart() {
     adapter?.seek(0);
     clearTimeout(noticeTimer);
@@ -230,10 +253,16 @@
           {/key}
         </div>
         <header class="info">
-          <a class="back" href={`/titulo/${detail.title.id}`}><Icon name="chevron-left" size={18} />{detail.title.name}</a>
-          <h1 id="assistir-titulo">{detail.title.name}</h1>
-          {#if detail.episode}
-            <p class="episode"><strong>{episodeLabel(detail.episode.seasonNumber, detail.episode.number)}</strong>{#if episodeName}<span>{episodeName}</span>{/if}</p>
+          <div class="heading">
+            <a class="back" href={`/titulo/${detail.title.id}`}><Icon name="chevron-left" size={18} />{detail.title.name}</a>
+            <h1 id="assistir-titulo">{detail.title.name}</h1>
+            {#if detail.episode}
+              <p class="episode"><strong>{episodeLabel(detail.episode.seasonNumber, detail.episode.number)}</strong>{#if episodeName}<span>{episodeName}</span>{/if}</p>
+            {/if}
+          </div>
+          <!-- durante a tela do fim a contagem pode levar a outra página com o diálogo aberto, e a sala nasceria no último segundo -->
+          {#if ready && !endOpen}
+            <Button onclick={(e) => openRoom(e.currentTarget as HTMLElement)}>Abrir como sala</Button>
           {/if}
         </header>
       </div>
@@ -246,6 +275,8 @@
     </section>
   {/if}
 {/if}
+
+<WatchTogether target={roomTarget} startAt={roomStart} heading="Abrir como sala" onclose={cancelRoom} />
 
 <style>
   .center {
@@ -297,10 +328,20 @@
     outline-offset: -3px;
   }
   .info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin-top: 12px;
+  }
+  /* abaixo de 280 px o botão desce para a linha de baixo */
+  .heading {
     display: grid;
+    flex: 1 1 280px;
     gap: 4px;
     justify-items: start;
-    margin-top: 12px;
+    min-width: 0;
   }
   .back {
     display: inline-flex;
