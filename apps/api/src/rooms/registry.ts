@@ -304,7 +304,9 @@ export class RoomRegistry {
     return this.act(memberId, (rec) => {
       const now = this.now();
       if (rec.finished || rec.info.playableId !== forPlayableId) return;
-      if (rec.duration !== null && roomPosition(rec.clock, now) < rec.duration - ENDED_SLACK_S) return;
+      const position = roomPosition(rec.clock, now);
+      // sem duração gravada o piso é fixo e só quem controla avisa: um aviso atrasado do vídeo antigo não marca o fim do novo
+      if (rec.duration === null ? !this.allowed(rec, memberId) || position < ENDED_SLACK_S : position < rec.duration - ENDED_SLACK_S) return;
       rec.finished = true;
       rec.autoResume = false;
       for (const id of [...rec.waiting.keys()]) this.dropWait(rec, id);

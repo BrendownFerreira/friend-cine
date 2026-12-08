@@ -851,14 +851,52 @@ describe('sala que continua: fim e contagem', () => {
     expect(await b.take('room:state')).toMatchObject({ playing: false, position: 0, finished: false, upNext: null });
   });
 
-  it('sem duração conhecida, aceita em qualquer posição; filme não arma contagem', async () => {
+  it('sem duração conhecida, quem controla aceita depois de 10 s de posição; filme não arma contagem', async () => {
     await ctx.db.source.updateMany({ where: { playableId: ctx.moviePlayable }, data: { duration: null } });
-    const { id } = await create(ctx.moviePlayable);
-    const { c: a } = await enter(id, 'Ana');
-    a.clear();
+    const { a } = await playing(10_000, ctx.moviePlayable);
     a.socket.emit('room:ended');
-    expect(await a.take('room:state')).toMatchObject({ playing: false, position: 0, finished: true, upNext: null });
+    expect(await a.take('room:state')).toMatchObject({ playing: false, position: 10, finished: true, upNext: null });
     expect(ctx.clock.pendingCount()).toBe(0);
+  });
+
+  it('sem duração conhecida: posição abaixo de 10 s é recusada; convidado sem controle é recusado, quem controla é aceito', async () => {
+    await ctx.db.source.updateMany({ where: { playableId: ctx.moviePlayable }, data: { duration: null } });
+    const { id, ownerKey } = await create(ctx.moviePlayable);
+    const { c: dono } = await enter(id, 'Ana', { ownerKey });
+    const { c: beto } = await enter(id, 'Beto');
+    dono.socket.emit('room:controls', { open: false });
+    dono.socket.emit('room:play');
+    await beto.take('room:state');
+    await beto.take('room:state');
+    ctx.clock.advance(9_999);
+    await dono.sync();
+    dono.clear();
+    beto.clear();
+    dono.socket.emit('room:ended'); // 9,999 s: abaixo do piso
+    await dono.sync();
+    await beto.sync();
+    expect(beto.seen('room:state')).toBe(0);
+    ctx.clock.advance(5_000);
+    beto.socket.emit('room:ended'); // passou do piso, mas Beto não controla
+    await beto.sync();
+    await dono.sync();
+    expect(dono.seen('room:state')).toBe(0);
+    dono.socket.emit('room:ended');
+    expect(await beto.take('room:state')).toMatchObject({ finished: true });
+  });
+
+  it('a troca grava a duração do vídeo novo: de 100 s para 50 s, o fim vale aos 45 s', async () => {
+    const { a, b } = await playing(1_000);
+    a.socket.emit('room:switch', { playableId: pronto });
+    await b.take('room:switched');
+    await b.take('room:state');
+    a.socket.emit('room:ready');
+    await b.take('room:state');
+    b.socket.emit('room:ready');
+    await b.take('room:state');
+    ctx.clock.advance(45_000);
+    a.socket.emit('room:ended');
+    expect(await b.take('room:state')).toMatchObject({ finished: true, position: 50 });
   });
 
   it('próximo episódio sem versão pronta: fim sem contagem', async () => {

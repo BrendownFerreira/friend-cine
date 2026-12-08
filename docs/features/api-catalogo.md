@@ -36,7 +36,7 @@ await app.register(catalogPlugin, {
 | `GET /api/v1/titles/:id/similar` | até 12 títulos parecidos (ver "Parecidos") |
 | `GET /api/v1/titles/:id/seasons`, `GET /api/v1/seasons/:id/episodes`, `PATCH /api/v1/episodes/:id` | número de episódio repetido → 409 |
 | `DELETE /api/v1/playables/:id`, `DELETE /api/v1/sources/:id` | ver "Apagar" |
-| `GET /api/v1/playables/:id/next` | próximo episódio do mesmo título (temporada 0 só dentro dela, nunca pula; `ready` como o master), `{ next: null }` para filme ou último episódio |
+| `GET /api/v1/playables/:id/next` | próximo episódio do mesmo título (temporada 0 só dentro dela, nunca pula; `ready` como o master), `{ next: null }` para filme ou último episódio; 404 `NOT_FOUND` ("Vídeo não encontrado") se o vídeo não existe |
 | `GET /api/v1/tmdb/search`, `GET /api/v1/tmdb/:kind/:id` | sem `TMDB_API_TOKEN` nem `TMDB_API_KEY` → 503 `TMDB_UNAVAILABLE` (modo manual). O detalhe traz `collection`, `suggested` (`categoryIds` e `genreIds` já traduzidos para o catálogo) e `keywords` (`tmdbId`, `name`, e `tagId`/`tagName` quando já ligada a uma tag) |
 | `GET /images/*` | serve `DATA_DIR/images`; `tmdb/<tam>/<arq>` ausente é baixado do TMDB uma vez e guardado. Busca/sugestão: o cliente usa `/images/tmdb/w185<posterPath>` |
 | `GET /api/v1/incoming`, `POST /api/v1/incoming/:id/classify`, `DELETE /api/v1/incoming/:id` | descartar apaga o arquivo (senão a varredura o traria de volta) |

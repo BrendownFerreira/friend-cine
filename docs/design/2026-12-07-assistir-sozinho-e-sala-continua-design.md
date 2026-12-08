@@ -143,7 +143,7 @@ São duas frentes, que este desenho cobre juntas porque dividem a tela do fim do
   duplica a lista; no máximo 10 abertas (sai a mais antiga).
 - **Fim do vídeo:** o primeiro `room:ended` aceito marca `finished`. Aceito só se a posição da sala está a até
   10 s da duração do vídeo (`Source.duration`, `apps/api/prisma/schema.prisma:189`); sem duração conhecida,
-  aceita. Se o próximo episódio existe e está pronto, o servidor arma a contagem de 10 s e, ao fim, troca
+  só quem controla avisa e só depois de 10 s de posição (`ENDED_SLACK_S`). Se o próximo episódio existe e está pronto, o servidor arma a contagem de 10 s e, ao fim, troca
   sozinho (sem conferir quem controla: é a sala que troca). Avisos repetidos de outros membros não armam outra
   contagem.
 - **Ao aceitar o fim**, o relógio da sala para no fim (pausado). Hoje ele seguiria "tocando" além da duração,
@@ -246,7 +246,7 @@ São duas frentes, que este desenho cobre juntas porque dividem a tela do fim do
 |---|---|---|---|
 | `room:switch` | evento | quem controla | troca; limpa fim, contagem e sugestões |
 | `room:suggest` | evento | qualquer membro | só soma sugestão e cartão no chat |
-| `room:ended` | evento | qualquer membro, conferido pela duração | marca fim; arma contagem se há próximo pronto |
+| `room:ended` | evento | qualquer membro, conferido pela duração; sem duração, só quem controla e depois de 10 s | marca fim; arma contagem se há próximo pronto |
 | `room:upnext-cancel` | evento | quem controla | desarma a contagem; o fim continua |
 | `room:seek` | evento | quem controla (como hoje) | desfaz fim e contagem |
 | `room:play` | evento | quem controla (como hoje) | com a sala no fim, não muda nada |
