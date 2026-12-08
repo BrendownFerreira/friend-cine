@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { runFfmpeg } from '../../src/media/ffmpeg.js';
 import { assToWebVtt, decodeSubtitleBytes, toWebVtt } from '../../src/media/subtitle-file.js';
 
 const ASS = [
@@ -35,14 +36,14 @@ describe('assToWebVtt', () => {
       return '';
     });
     expect(vtt).toContain('Olá mundo');
-    expect(seen.slice(0, 1)).toEqual(['-i']);
-    expect(seen.slice(2, 4)).toEqual(['-f', 'webvtt']);
-    expect(existsSync(path.dirname(seen[1]!))).toBe(false);
+    expect(seen.slice(0, 5)).toEqual(['-protocol_whitelist', 'file', '-f', 'ass', '-i']);
+    expect(seen.slice(6)).toEqual(['-f', 'webvtt', seen[8]]);
+    expect(existsSync(path.dirname(seen[5]!))).toBe(false);
   });
   it('falha do FFmpeg: propaga o erro e apaga o temporário mesmo assim', async () => {
     let dir = '';
     await expect(assToWebVtt(ASS, async (args) => {
-      dir = path.dirname(args[1]!);
+      dir = path.dirname(args[5]!);
       throw new Error('ffmpeg quebrou');
     })).rejects.toThrow('ffmpeg quebrou');
     expect(existsSync(dir)).toBe(false);
@@ -54,6 +55,17 @@ describe('assToWebVtt', () => {
     expect(clean).toContain('Negrito');
     expect(clean).not.toMatch(/\\b1|\{|comentário/);
     expect(clean.match(/-->/g)).toHaveLength(2);
+  });
+  it.skipIf(!hasFfmpeg)('com FFmpeg de verdade: conteúdo ffconcat não lê arquivo vizinho (demuxer fixo em ass)', async () => {
+    // um arquivo vizinho do .ass, criado no diretório temporário que o assToWebVtt gera, logo antes de o FFmpeg rodar
+    const withNeighbor: typeof runFfmpeg = async (args, opts) => {
+      const dir = path.dirname(args[args.indexOf('-i') + 1]!);
+      writeFileSync(path.join(dir, 'local.srt'), '1\n00:00:01,000 --> 00:00:02,000\nSEGREDO\n');
+      return runFfmpeg(args, opts);
+    };
+    const out = await assToWebVtt("ffconcat version 1.0\nfile 'local.srt'\n", withNeighbor).catch((e: unknown) => String(e));
+    expect(out).not.toContain('SEGREDO');
+    if (out.startsWith('WEBVTT')) expect(() => toWebVtt(out, 'vtt')).toThrow(/falas de legenda/);
   });
 });
 

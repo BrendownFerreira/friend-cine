@@ -23,7 +23,8 @@ export async function assToWebVtt(content: string, run: typeof runFfmpeg = runFf
     const input = path.join(dir, 'in.ass');
     const output = path.join(dir, 'out.vtt');
     writeFileSync(input, content);
-    await run(['-i', input, '-f', 'webvtt', output]);
+    // o conteúdo vem de torrent: o demuxer fica fixo em ass (sem adivinhar por conteúdo: concat, hls) e só o protocolo file
+    await run(['-protocol_whitelist', 'file', '-f', 'ass', '-i', input, '-f', 'webvtt', output]);
     return readFileSync(output, 'utf8');
   } finally {
     rmSync(dir, { recursive: true, force: true });

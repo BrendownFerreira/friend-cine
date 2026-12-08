@@ -2,7 +2,21 @@ import { normalizeLanguage } from '@friend-cine/shared';
 
 const MARKERS = new Set(['forced', 'sdh', 'cc']);
 const LANG_TOKEN = /^[a-z]{2,3}(?:[-_][a-z]{2,3})?$/i;
-const isLang = (t: string) => LANG_TOKEN.test(t) && normalizeLanguage(t) !== 'und';
+/**
+ * `normalizeLanguage` aceita qualquer palavra de 3 letras (`sdh`, `fgt`, `aac`, `the`), então o idioma só vale se
+ * estiver nesta lista (ISO 639-2, B e T), sem os códigos que também são palavras (`may`, `cat`, `per`, `ben`, `est`, `tel`).
+ * shortcut: idioma raro fora da lista dá `und`, e o nome de 2 letras do título (`It.2017.srt` → `ita`) ainda passa; ampliar a lista quando aparecer.
+ */
+const ISO3 = new Set([
+  'por', 'eng', 'spa', 'fre', 'fra', 'ger', 'deu', 'ita', 'jpn', 'kor', 'rus', 'chi', 'zho', 'ara', 'hin', 'dut', 'nld', 'pol', 'tur',
+  'swe', 'nor', 'dan', 'fin', 'gre', 'ell', 'heb', 'cze', 'ces', 'hun', 'rum', 'ron', 'tha', 'vie', 'ind', 'ukr', 'bul', 'hrv', 'srp',
+  'slv', 'slk', 'slo', 'lit', 'lav', 'fas', 'urd', 'tam', 'isl', 'gle', 'bos',
+]);
+const isLang = (t: string) => {
+  if (!LANG_TOKEN.test(t)) return false;
+  const l = normalizeLanguage(t);
+  return l === 'pt-BR' || ISO3.has(l);
+};
 
 const baseName = (name: string) => name.slice(name.lastIndexOf('/') + 1);
 const stripExt = (name: string) => name.replace(/\.[^./\\ ]{1,5}$/, '');
@@ -10,7 +24,6 @@ const stripExt = (name: string) => name.replace(/\.[^./\\ ]{1,5}$/, '');
 /**
  * Idioma pelo nome do arquivo (`Filme.pt-BR.srt` → `pt-BR`, `Filme.por.srt` → `por`); sem idioma: `und`.
  * Procura de trás para frente: o idioma fica no fim do nome.
- * shortcut: qualquer palavra de 3 letras vale como código (`normalizeLanguage` não tem lista), então "Filme The.srt" dá `the`; trocar por lista ISO se incomodar.
  */
 export function languageFromName(filename: string): string {
   const tokens = stripExt(baseName(filename)).split(/[.\s[\]()]+/).filter(Boolean);
