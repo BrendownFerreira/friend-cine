@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { defaultSubtitleIds, languageLabel, subtitleNote, type IncomingSubtitle } from './subtitle-choice';
+// @vitest-environment jsdom
+import { defaultSubtitleIds, focusAfterRemove, languageLabel, subtitleNote, type IncomingSubtitle } from './subtitle-choice';
 
 const sub = (fileId: number, extra: Partial<IncomingSubtitle> = {}): IncomingSubtitle => ({ fileId, name: `s${fileId}.srt`, language: 'pt-BR', size: 100, paired: false, usedIn: null, ...extra });
 
@@ -19,6 +20,22 @@ describe('subtitleNote', () => {
   });
   it('sem uso, sem nota', () => {
     expect(subtitleNote(sub(1))).toBeNull();
+  });
+});
+
+describe('focusAfterRemove', () => {
+  it('o seguinte ocupa o lugar do apagado; apagando a última, vai a anterior; sem nenhum, null', () => {
+    expect(focusAfterRemove(1, 0)).toBe(0); // apagou a primeira de duas
+    expect(focusAfterRemove(2, 1)).toBe(1); // apagou a do meio de três: a seguinte
+    expect(focusAfterRemove(1, 1)).toBe(0); // apagou a última de duas
+    expect(focusAfterRemove(0, 0)).toBeNull();
+  });
+  it('sonda: foco em botão desabilitado não pega (por isso o busy cai antes de focar)', () => {
+    document.body.innerHTML = '<button id="b" disabled></button><button id="c"></button>';
+    document.getElementById('b')!.focus();
+    expect(document.activeElement).toBe(document.body);
+    document.getElementById('c')!.focus();
+    expect(document.activeElement?.id).toBe('c');
   });
 });
 

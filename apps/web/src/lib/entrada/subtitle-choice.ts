@@ -10,4 +10,7 @@ export const defaultSubtitleIds = (subs: IncomingSubtitle[]): number[] => subs.f
 /** Nota ao lado da legenda; null quando não há o que dizer. */
 export const subtitleNote = (s: IncomingSubtitle): string | null => (s.usedIn ? `Já usada em ${s.usedIn}` : null);
 
+/** Depois de apagar o item `removedAt` de uma lista que ficou com `left` itens: o índice que recebe o foco (o seguinte, senão o anterior), ou null sem nenhum. */
+export const focusAfterRemove = (left: number, removedAt: number): number | null => (left === 0 ? null : Math.min(removedAt, left - 1));
+
 export const languageLabel = (code: string): string => (code === 'und' ? 'Idioma não identificado' : languageName(code));

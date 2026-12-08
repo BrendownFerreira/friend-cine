@@ -6,7 +6,7 @@
   import Confirm from '../editor/Confirm.svelte';
   import Button from '../ui/Button.svelte';
   import { formatBytes } from '../ui/format';
-  import { languageLabel } from './subtitle-choice';
+  import { focusAfterRemove, languageLabel } from './subtitle-choice';
 
   type Loose = z.infer<typeof LooseSubtitleSchema>;
   type Props = { onnotice?: (text: string) => void };
@@ -38,11 +38,12 @@
       await apiCall('deleteLooseSubtitle', { params: { id: l.id } });
       items = items.filter((x) => x.id !== l.id);
       onnotice?.(`Legenda ${l.name} apagada.`);
+      busy = false; // foco em botão desabilitado não pega: libera os botões antes de focar
       await tick();
-      // o botão que tinha o foco sumiu: o foco vai ao vizinho (o seguinte, senão o anterior) ou, sem nenhum, ao título da Entrada
+      // o botão que tinha o foco sumiu: o foco vai ao vizinho ou, sem nenhum, ao título da Entrada
       if (document.activeElement === document.body || !document.activeElement) {
-        const buttons = list?.querySelectorAll<HTMLButtonElement>('[data-apagar]');
-        const next = buttons?.[Math.min(at, (buttons?.length ?? 1) - 1)];
+        const at2 = focusAfterRemove(items.length, at);
+        const next = at2 === null ? null : list?.querySelectorAll<HTMLButtonElement>('[data-apagar]')[at2];
         (next ?? document.getElementById('pendentes'))?.focus({ preventScroll: true });
       }
     } catch (e) {
