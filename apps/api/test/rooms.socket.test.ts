@@ -2,11 +2,11 @@
 import { ACTOR_HEADER, encodeActor, roomPosition, type RoomState } from '@friend-cine/shared';
 import type { AddressInfo } from 'node:net';
 import { io as connect, type Socket } from 'socket.io-client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attachSocket } from '../src/socket.js';
 import { bindRoomSocket } from '../src/rooms/index.js';
-import { PASSWORD_LOCK_MS } from '../src/rooms/registry.js';
-import { makeRoomsApp } from './rooms.helpers.js';
+import { PASSWORD_LOCK_MS, WAIT_TIMEOUT_MS } from '../src/rooms/registry.js';
+import { addEpisode, makeRoomsApp, seedVideo } from './rooms.helpers.js';
 
 interface Client {
   socket: Socket;
@@ -590,3 +590,209 @@ describe('sala com senha', () => {
   });
 });
 
+describe('sala que continua: trocar e sugerir', () => {
+  let pronto: number; // T1:E4 da série, pronto, 50 s
+  beforeEach(async () => {
+    await seedVideo(ctx.db, ctx.moviePlayable, { duration: 100 });
+    await seedVideo(ctx.db, ctx.episodePlayable, { duration: 100 });
+    pronto = (await addEpisode(ctx.db, ctx.seriesId, 1, 4)).playableId!;
+    await seedVideo(ctx.db, pronto, { duration: 50 });
+  });
+
+  const create = async (playableId = ctx.moviePlayable, password?: string) =>
+    (await ctx.app.inject({
+      method: 'POST', url: '/api/v1/rooms', headers: { [ACTOR_HEADER]: encodeActor('Ana') },
+      payload: { playableId, name: 'Sessão', ...(password && { password }) },
+    })).json() as { id: string; ownerKey: string };
+
+  async function enter(roomId: string, nickname: string, extra: Record<string, string> = {}) {
+    const c = await client();
+    c.socket.emit('room:join', { roomId, nickname, ...extra });
+    const w = await c.take('room:welcome');
+    await c.sync();
+    return { c, w };
+  }
+
+  it('quem controla troca: todos esperam carregar e a sala recomeça do 0:00 junta', async () => {
+    const { id } = await create();
+    const { c: a } = await enter(id, 'Ana');
+    const { c: b } = await enter(id, 'Beto');
+    a.socket.emit('room:seek', { position: 40 });
+    a.socket.emit('room:play');
+    await a.sync();
+    await b.sync();
+    a.clear();
+    b.clear();
+    a.socket.emit('room:switch', { playableId: pronto });
+    const { room } = await b.take('room:switched');
+    expect(room).toEqual({
+      id, name: 'Sessão', playableId: pronto, titleName: 'Série', episodeLabel: 'T1:E4', posterUrl: null,
+      memberCount: 2, createdAt: expect.any(String), hasPassword: false,
+    });
+    expect(await b.take('room:state')).toMatchObject({ playing: false, position: 0, finished: false, upNext: null, waitingFor: [a.socket.id, b.socket.id] });
+    a.socket.emit('room:ready');
+    expect(await b.take('room:state')).toMatchObject({ playing: false, waitingFor: [b.socket.id] });
+    b.socket.emit('room:ready');
+    expect(await b.take('room:state')).toMatchObject({ playing: true, position: 0, waitingFor: [] });
+  });
+
+  it('troca: quem não avisa sai da espera em 15 s e a sala toca', async () => {
+    const { id } = await create();
+    const { c: a } = await enter(id, 'Ana');
+    const { c: b } = await enter(id, 'Beto');
+    b.clear();
+    a.socket.emit('room:switch', { playableId: pronto });
+    await b.take('room:state');
+    a.socket.emit('room:ready');
+    await b.take('room:state');
+    ctx.clock.advance(WAIT_TIMEOUT_MS);
+    expect(await b.take('room:state')).toMatchObject({ playing: true, position: 0, waitingFor: [] });
+  });
+
+  it('controles travados: só o dono troca; quem sugere não precisa do controle', async () => {
+    const { id, ownerKey } = await create();
+    const { c: dono } = await enter(id, 'Ana', { ownerKey });
+    const { c: beto } = await enter(id, 'Beto');
+    dono.socket.emit('room:controls', { open: false });
+    await beto.take('room:state');
+    beto.socket.emit('room:switch', { playableId: pronto });
+    expect((await beto.take('room:error')).code).toBe('FORBIDDEN');
+    beto.socket.emit('room:suggest', { playableId: pronto });
+    expect((await dono.take('room:chat')).suggestion.playableId).toBe(pronto);
+    dono.socket.emit('room:switch', { playableId: pronto });
+    expect((await beto.take('room:switched')).room.playableId).toBe(pronto);
+  });
+
+  it('vídeo inexistente ou sem versão pronta: troca e sugestão recusadas com a mensagem', async () => {
+    const semVersao = (await addEpisode(ctx.db, ctx.seriesId, 1, 5)).playableId!;
+    const { id } = await create();
+    const { c: a } = await enter(id, 'Ana');
+    for (const ev of ['room:switch', 'room:suggest'] as const) {
+      a.socket.emit(ev, { playableId: 999_999 });
+      expect(await a.take('room:error')).toEqual({ code: 'VIDEO_NOT_FOUND', message: 'Vídeo não encontrado' });
+      a.socket.emit(ev, { playableId: semVersao });
+      expect(await a.take('room:error')).toEqual({ code: 'VIDEO_NOT_READY', message: 'Este vídeo ainda não tem uma versão pronta' });
+    }
+    expect(a.seen('room:switched')).toBe(0);
+    expect(a.seen('room:chat')).toBe(0);
+  });
+
+  it('trocar para o mesmo vídeo recomeça do 0:00', async () => {
+    const { id } = await create();
+    const { c: a } = await enter(id, 'Ana');
+    a.socket.emit('room:seek', { position: 40 });
+    await a.take('room:state');
+    a.socket.emit('room:switch', { playableId: ctx.moviePlayable });
+    expect((await a.take('room:switched')).room.playableId).toBe(ctx.moviePlayable);
+    expect(await a.take('room:state')).toMatchObject({ playing: false, position: 0, waitingFor: [a.socket.id] });
+  });
+
+  it('troca e sugestão não vão para a Atividade nem levam senha ou chave', async () => {
+    const { id, ownerKey } = await create(ctx.moviePlayable, '482915');
+    const { c: dono } = await enter(id, 'Ana', { ownerKey });
+    const before = await ctx.db.activity.count();
+    dono.socket.emit('room:suggest', { playableId: pronto });
+    await dono.take('room:chat');
+    dono.socket.emit('room:switch', { playableId: pronto });
+    const switched = await dono.take('room:switched');
+    const state = await dono.take('room:state');
+    const late = await enter(id, 'Caio', { password: '482915' });
+    expect(await ctx.db.activity.count()).toBe(before);
+    expect(late.w.suggestions).toEqual([]); // a troca limpa as sugestões
+    for (const body of [switched, state, late.w].map((x) => JSON.stringify(x))) {
+      expect(body).not.toContain('482915');
+      expect(body).not.toContain(ownerKey);
+    }
+  });
+
+  it('depois da troca, apagar o vídeo novo fecha a sala; o antigo não', async () => {
+    const { id } = await create();
+    const { c: a } = await enter(id, 'Ana');
+    a.socket.emit('room:switch', { playableId: pronto });
+    await a.take('room:switched');
+    expect(ctx.app.rooms.closeByPlayable(ctx.moviePlayable)).toBe(0);
+    expect(ctx.app.rooms.closeByPlayable(pronto)).toBe(1);
+    expect(await a.take('room:closed')).toEqual({ reason: 'video_deleted' });
+  });
+
+  it('erro de banco na troca vira INTERNAL e a sala segue', async () => {
+    const { id } = await create();
+    const { c: a } = await enter(id, 'Ana');
+    const spy = vi.spyOn(ctx.db.playable, 'findUnique').mockRejectedValueOnce(new Error('banco fora'));
+    a.socket.emit('room:switch', { playableId: pronto });
+    expect(await a.take('room:error')).toEqual({ code: 'INTERNAL', message: 'Erro interno' });
+    spy.mockRestore();
+    a.socket.emit('room:play');
+    expect(await a.take('room:state')).toMatchObject({ playing: true });
+  });
+
+  it('troca e sugestão de quem não está na sala: INVALID', async () => {
+    const c = await client();
+    for (const ev of ['room:switch', 'room:suggest'] as const) {
+      c.socket.emit(ev, { playableId: pronto });
+      expect((await c.take('room:error')).code).toBe('INVALID');
+    }
+  });
+
+  it('sugestão vira cartão no chat para todos e entra na lista de quem chega', async () => {
+    const { id } = await create();
+    const { c: a } = await enter(id, 'Ana');
+    const { c: b } = await enter(id, 'Beto');
+    a.clear();
+    b.socket.emit('room:suggest', { playableId: pronto });
+    expect(await a.take('room:chat')).toMatchObject({
+      memberId: b.socket.id, nickname: 'Beto', text: 'sugeriu Série, T1:E4',
+      suggestion: { playableId: pronto, titleName: 'Série', episodeLabel: 'T1:E4', posterUrl: null },
+    });
+    expect(a.seen('room:switched')).toBe(0);
+    const late = await enter(id, 'Caio');
+    expect(late.w.suggestions).toEqual([{ playableId: pronto, titleName: 'Série', episodeLabel: 'T1:E4', posterUrl: null, nickname: 'Beto' }]);
+    expect(late.w.history.at(-1).suggestion.playableId).toBe(pronto);
+  });
+
+  it('sugestão divide o limite do chat: 4 mensagens e 2 sugestões dão um RATE_LIMIT', async () => {
+    const { id } = await create();
+    const { c: a } = await enter(id, 'Ana');
+    a.clear();
+    for (let i = 0; i < 4; i++) a.socket.emit('room:chat', { text: `m${i}` });
+    a.socket.emit('room:suggest', { playableId: pronto });
+    a.socket.emit('room:suggest', { playableId: ctx.moviePlayable });
+    expect((await a.take('room:error')).code).toBe('RATE_LIMIT');
+    for (let i = 0; i < 5; i++) await a.take('room:chat');
+  });
+
+  it('a mesma sugestão não duplica; no máximo 10 abertas, sai a mais antiga', async () => {
+    const ids: number[] = [];
+    for (let n = 5; n <= 15; n++) {
+      const pid = (await addEpisode(ctx.db, ctx.seriesId, 1, n)).playableId!;
+      await seedVideo(ctx.db, pid);
+      ids.push(pid);
+    }
+    const { id } = await create();
+    const { c: a } = await enter(id, 'Ana');
+    for (const [i, pid] of ids.entries()) {
+      if (i > 0 && i % 5 === 0) ctx.clock.advance(10_000); // janela do limite do chat
+      a.socket.emit('room:suggest', { playableId: pid });
+      await a.take('room:chat');
+    }
+    ctx.clock.advance(10_000);
+    a.socket.emit('room:suggest', { playableId: ids[5] }); // repetida: vai para o fim, sem duplicar
+    await a.take('room:chat');
+    const late = await enter(id, 'Caio');
+    expect(late.w.suggestions.map((s: { playableId: number }) => s.playableId)).toEqual([...ids.slice(1, 5), ...ids.slice(6), ids[5]]);
+  });
+
+  it('sugestão de vídeo apagado: Começar falha e a sala segue', async () => {
+    const { id } = await create();
+    const { c: a } = await enter(id, 'Ana');
+    const { c: b } = await enter(id, 'Beto');
+    b.socket.emit('room:suggest', { playableId: pronto });
+    await a.take('room:chat');
+    await ctx.db.playable.delete({ where: { id: pronto } });
+    a.socket.emit('room:switch', { playableId: pronto });
+    expect(await a.take('room:error')).toEqual({ code: 'VIDEO_NOT_FOUND', message: 'Vídeo não encontrado' });
+    await b.take('room:chat'); // o cartão da sugestão
+    a.socket.emit('room:chat', { text: 'ainda aqui' });
+    expect((await b.take('room:chat')).text).toBe('ainda aqui');
+  });
+});
