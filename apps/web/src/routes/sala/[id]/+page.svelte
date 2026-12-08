@@ -126,6 +126,8 @@
   $effect(() => {
     if (showEnd || !refocusPlayer) return;
     refocusPlayer = false;
+    // marca que sobrou (ação recusada ou sugestão): quem já está digitando em outro campo não perde o foco
+    if (document.activeElement?.matches('input, textarea, select, [contenteditable]')) return;
     void tick().then(focusPlayer);
   });
 
