@@ -257,9 +257,12 @@ export const buildPlayable = (p: { id: number; titleId: number; episodeId: numbe
   const ready = p.state === 'ready';
   // a versão própria vem antes da original de propósito: quem escolhe a fonte não pode depender da ordem
   const sources = [...(p.id === 1 ? [source(1001, 'custom', '720p')] : []), source(p.id, 'original', null)];
+  const ep = p.episodeId === null ? undefined : episodes.find((e) => e.id === p.episodeId);
+  const episode = ep ? { seasonNumber: seasons.find((s) => s.id === ep.seasonId)?.number ?? 0, number: ep.number, name: ep.name } : null;
   return PlayableDetailSchema.parse({
     playable: { id: p.id, titleId: p.titleId, episodeId: p.episodeId, ...stamp },
     title,
+    episode,
     sources: ready ? sources : sources.map((s) => ({ ...s, thumbsUrl: null, previewUrl: null })),
     versions: slotStates(p.state, p.id).map(([slot, state], i) =>
       VersionSchema.parse({

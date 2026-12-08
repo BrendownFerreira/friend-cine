@@ -141,6 +141,8 @@ export const IncomingFileSchema = z.object({
 export const PlayableDetailSchema = z.object({
   playable: PlayableSchema,
   title: TitleSchema,
+  /** temporada, número e nome do episódio; nulo quando o playable é um filme */
+  episode: z.object({ seasonNumber: z.number().int().nonnegative(), number: z.number().int().nonnegative(), name: z.string().nullable() }).nullable(),
   sources: z.array(
     SourceBase.extend({
       /** nulo quando nenhuma versão pronta usa esta fonte (o master dá 404) */

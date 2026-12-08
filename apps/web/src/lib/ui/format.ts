@@ -9,6 +9,15 @@ export function formatDuration(seconds: number): string {
   return m > 0 ? `${m} min` : `${s} s`;
 }
 
+/** 4360 vira "1:12:40"; 125 vira "2:05". */
+export function formatClock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(h > 0 ? 2 : 1, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
 /** 1536 vira "1,5 KB" (base 1024). */
 export function formatBytes(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];

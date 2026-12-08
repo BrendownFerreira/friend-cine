@@ -3,7 +3,8 @@
 Uso (da raiz do repositório): python apps/web/scripts/fumaca.py
 
 Sobe `npm -w @friend-cine/web run dev:mock` na porta 5299, percorre catálogo, título,
-"Assistir junto", sala com o vídeo tocando e uma mensagem no chat. Sai com código 1 em
+"Assistir junto", sala com o vídeo tocando e uma mensagem no chat, e depois assistir sozinho
+(vídeo tocando, posição gravada) e a retomada ao recarregar. Sai com código 1 em
 erro de JS da página, passo que não acontece ou tempo esgotado. O servidor é sempre derrubado.
 Requer: pip install playwright && playwright install chromium; mídia gerada com `npm run mock:media`.
 """
@@ -95,6 +96,20 @@ def rodar():
         pg.get_by_label("Mensagem do chat").press("Enter")
         pg.get_by_role("log").get_by_text(texto).wait_for()
         passo("mensagem aparece no chat")
+
+        # assistir sozinho: o botão principal do título, a posição gravada e a retomada ao recarregar
+        pg.goto(f"{BASE}/titulo/1")
+        pg.get_by_role("link", name="Assistir", exact=True).click()
+        pg.wait_for_url("**/assistir/**")
+        pg.locator("video").first.wait_for()
+        pg.evaluate("document.querySelector('video').play().catch(() => {})")
+        pg.wait_for_function("document.querySelector('video').currentTime > 6")
+        pg.evaluate("document.querySelector('video').pause()")
+        passo("assistir sozinho: vídeo tocando e posição gravada")
+
+        pg.reload()
+        pg.get_by_text("Retomando de").wait_for()
+        passo("retoma de onde parou")
 
         nav.close()
     if erros:
