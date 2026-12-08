@@ -513,6 +513,45 @@ describe('discardIncoming', () => {
     expect(await db.incomingFile.count()).toBe(1);
     expect(await db.activity.count()).toBe(0);
   });
+  it('descartar um arquivo de torrents/ apaga o arquivo e a linha, e uma pasta de torrent já limpa some', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const now = new Date();
+    const { id: torrentId } = await db.torrent.create({
+      data: { infoHash: 'b'.repeat(40), name: 'T', origin: 'file', state: 'done', addedBy: 'Ana', createdAt: now, updatedAt: now },
+    });
+    const a = await addIncoming(db, dataDir, `torrents/${torrentId}/A.2020.mkv`);
+    const b = await addIncoming(db, dataDir, `torrents/${torrentId}/B.2021.mkv`);
+    for (const [i, incomingId] of [a, b].entries())
+      await db.torrentFile.create({
+        data: { torrentId, fileIndex: i, path: `${'AB'[i]}.202${i}.mkv`, size: 5n, kind: 'video', chosen: 1, incomingId, createdAt: now },
+      });
+    writeFileSync(path.join(dataDir, 'torrents', `${torrentId}.torrent`), 'x');
+    const dir = path.join(dataDir, 'torrents', String(torrentId));
+
+    expect((await app.inject({ method: 'DELETE', url: `${IN}/${a}`, headers: actorHeaders })).json()).toEqual({ ok: true });
+    expect(existsSync(path.join(dir, 'A.2020.mkv'))).toBe(false);
+    expect(await db.incomingFile.count({ where: { id: a } })).toBe(0);
+    expect(existsSync(dir)).toBe(true); // o outro vídeo ainda espera
+
+    expect((await app.inject({ method: 'DELETE', url: `${IN}/${b}`, headers: actorHeaders })).statusCode).toBe(200);
+    expect(existsSync(dir)).toBe(false);
+    expect(existsSync(path.join(dataDir, 'torrents', `${torrentId}.torrent`))).toBe(false);
+    expect(await db.torrent.count({ where: { id: torrentId } })).toBe(1); // o card continua
+  });
+  it('o descarte continua recusando caminhos fora de importar/, incoming/, originals/ e torrents/', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    for (const rel of ['media/1/a.mkv', 'torrentsx/a.mkv', 'Torrents/a.mkv', 'torrents/../media/b.mkv', 'torrents/../../fora.mkv']) {
+      const abs = path.join(dataDir, rel);
+      mkdirSync(path.dirname(abs), { recursive: true });
+      writeFileSync(abs, 'x');
+      const id = await insertIncoming(db, { path: rel, originalName: 'a.mkv', size: 1, ...suggestFromFilename('a.mkv') });
+      const res = await app.inject({ method: 'DELETE', url: `${IN}/${id}`, headers: actorHeaders });
+      expect(res.statusCode, rel).toBe(409);
+      expect(existsSync(abs), rel).toBe(true);
+      expect(await db.incomingFile.count({ where: { id } })).toBe(1);
+    }
+    rmSync(path.join(dataDir, '..', 'fora.mkv'), { force: true });
+  });
   it('409 e nada muda se uma fonte usa o mesmo caminho', async () => {
     const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
     const { sourceId } = await seedMovie(db);

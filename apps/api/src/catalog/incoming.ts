@@ -16,6 +16,7 @@ import { originalDestination } from './originals.js';
 import { resolveInside } from './paths.js';
 import { VIDEO_EXT } from './scanner.js';
 import { resolveGenres } from './genres.js';
+import { settleLeftovers } from '../torrent/leftovers.js';
 import { syncSeasons } from './tmdb-sync.js';
 import { checkTitleRefs, insertTitle } from './titles.js';
 
@@ -31,6 +32,11 @@ type Existing = Incoming['existing'];
 export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
   const { db, dataDir } = ctx;
   const typed = app.withTypeProvider<ZodTypeProvider>();
+  /** O torrent de onde veio o arquivo; tem de ser lido ANTES de apagar a linha (o `incoming_id` vira nulo junto). */
+  const torrentOf = async (incomingId: number) =>
+    (await db.torrentFile.findFirst({ where: { incomingId }, select: { torrentId: true } }))?.torrentId ?? null;
+  /** Depois do descarte/classify: limpa a pasta do torrent se nada mais espera nela (nunca lança). */
+  const settle = (torrentId: number | null) => (torrentId === null ? undefined : settleLeftovers(db, dataDir, torrentId, app.log));
   const mustIncoming = async (id: number) => {
     const row = await db.incomingFile.findUnique({ where: { id } });
     if (!row) throw new AppError('NOT_FOUND', 'Arquivo da entrada não encontrado', 404);
@@ -115,6 +121,7 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     const actor = requireActor(req);
     const b = req.body;
     const row = await mustIncoming(req.params.id);
+    const fromTorrent = await torrentOf(row.id);
     // o arquivo é movido dentro da transação; se ela falhar depois (commit), o arquivo volta para a entrada
     let moved = null as { from: string; to: string } | null;
     const classificar = () => db.$transaction(async (tx) => {
@@ -212,6 +219,7 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     if (b.newTitle) await checkTitleRefs(db, b.newTitle);
     if (b.newTitle?.genres) await resolveGenres(db, b.newTitle.genres);
     const { playable, sourceId } = await orConflict('Outro pedido mexeu no mesmo item; tente de novo', () => retryOnConflict(classificar));
+    await settle(fromTorrent);
     try {
       await ctx.hooks.onSourceCreated?.({ id: sourceId, playableId: playable.id, role: 'original', slot: null });
     } catch (err) {
@@ -234,9 +242,17 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
   }, async (req) => {
     const actor = requireActor(req);
     const row = await mustIncoming(req.params.id);
-    // nunca apaga fora das pastas de entrada/originais, nem arquivo que uma fonte usa
-    if (!['importar/', 'incoming/', 'originals/'].some((p) => row.path.startsWith(p)))
-      throw new AppError('CONFLICT', 'Caminho fora das pastas de entrada; não é possível descartar', 409);
+    // nunca apaga fora das pastas de entrada/originais/torrents, nem arquivo que uma fonte usa
+    const outside = () => new AppError('CONFLICT', 'Caminho fora das pastas de entrada; não é possível descartar', 409);
+    if (!['importar/', 'incoming/', 'originals/', 'torrents/'].some((p) => row.path.startsWith(p))) throw outside();
+    if (row.path.startsWith('torrents/')) {
+      try {
+        resolveInside(resolveInside(dataDir, 'torrents'), row.path.slice('torrents/'.length)); // `torrents/../x` não passa
+      } catch {
+        throw outside();
+      }
+    }
+    const fromTorrent = await torrentOf(row.id);
     await orConflict('Outro pedido mexeu no mesmo item; tente de novo', () => db.$transaction(async (tx) => {
       // apagar a linha vem primeiro (trava e, no MariaDB, evita ler com snapshot velho); 0 linhas: outro descarte ou a classificação já a levou
       if ((await tx.incomingFile.deleteMany({ where: { id: row.id } })).count === 0)
@@ -255,6 +271,7 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     } catch (err) {
       req.log.warn({ err, path: row.path }, 'Não foi possível apagar o arquivo descartado');
     }
+    await settle(fromTorrent);
     return { ok: true as const };
   });
 }
