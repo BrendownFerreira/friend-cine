@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   routes, paginated, ApiErrorSchema, ACTOR_HEADER, ActorSchema, TitleSchema, UPLOAD_PATH, UploadMetadataSchema,
   masterPath, PlayableDetailSchema, TitleListItemSchema, ErrorCode, MEDIA_PREFIX, IMAGES_PREFIX, BACKEND_PREFIXES,
-  RoomClientEvents, RoomServerEvents, JobServerEvents, ChatMessageSchema, RoomStateSchema, IncomingFileSchema, IncomingSubtitleSchema, LooseSubtitleSchema,
+  RoomClientEvents, RoomServerEvents, JobServerEvents, ChatMessageSchema, RoomStateSchema, IncomingFileSchema, IncomingSubtitleSchema, LooseSubtitleSchema, IMDB_INVALID,
 } from '../src/index.js';
 
 describe('contratos', () => {
@@ -27,7 +27,7 @@ describe('contratos', () => {
     expect(routes.getTitle.path).toBe('/api/v1/titles/:id');
     expect(routes.activateVersion.method).toBe('POST');
     expect(routes.activateVersion.path).toBe('/api/v1/playables/:id/versions/:slot/activate');
-    expect(Object.keys(routes)).toHaveLength(64);
+    expect(Object.keys(routes)).toHaveLength(66);
     expect(routes.getDisk.response.safeParse({ free: null, total: null, reserve: 1, committed: 0 }).success).toBe(true);
     expect(ErrorCode.options).toContain('INSUFFICIENT_STORAGE');
     expect(routes.getRoom.path).toBe('/api/v1/rooms/:id');
@@ -35,6 +35,14 @@ describe('contratos', () => {
     expect(routes.deleteSource.path).toBe('/api/v1/sources/:id');
     expect(routes.discardIncoming.path).toBe('/api/v1/incoming/:id');
     expect(routes.updateEpisode.method).toBe('PATCH');
+  });
+  it('id do IMDb: recusa texto sem id com a mensagem do desenho e aceita o endereço inteiro', () => {
+    const r = routes.identifyIncoming.body.safeParse({ imdbId: 'abc' });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]?.message).toBe(IMDB_INVALID);
+    expect(routes.identifyIncoming.body.safeParse({ imdbId: 'https://www.imdb.com/pt/title/tt1124373/' }).success).toBe(true);
+    expect(routes.startTorrent.body.safeParse({ fileIds: [1], imdbId: 'tt1124373' }).success).toBe(true);
+    expect(routes.startTorrent.body.safeParse({ fileIds: [1] }).success).toBe(true);
   });
   it('legendas do torrent: soltas, ligar a uma fonte e escolha na classificação', () => {
     expect(routes.getLooseSubtitles.path).toBe('/api/v1/loose-subtitles');

@@ -6,6 +6,7 @@ import {
 import { ActivityEntity, AgeRating, CollectionKind, CollectionRole, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
 import { MAGNET_MAX, TORRENT_FILE_MAX_BYTES, TorrentSchema } from '../domain/torrent.js';
 import { CreatedRoomSchema, RoomPassword, RoomSchema } from '../domain/room.js';
+import { IMDB_INVALID, parseImdbId } from '../rules/imdb.js';
 import { LanguageCodeSchema } from '../rules/language.js';
 
 /** Tamanho máximo de uma legenda enviada (.srt/.vtt). */
@@ -118,6 +119,18 @@ export const TmdbResultSchema = z.object({
   posterPath: z.string().nullable(),
 });
 
+/** Id do IMDb colado pela pessoa: o código sozinho ou um texto que o contenha (endereço da página). */
+export const ImdbRef = z.string().max(300).refine((s) => parseImdbId(s) !== null, { message: IMDB_INVALID });
+
+/** O que um id do IMDb é no TMDB: o título (série ou filme) e, se o id for de episódio, temporada, número e nome. */
+export const ImdbMatchSchema = z.object({
+  imdbId: z.string(),
+  tmdb: TmdbResultSchema,
+  season: z.number().int().nullable(),
+  episode: z.number().int().nullable(),
+  episodeName: z.string().nullable(),
+});
+
 /** Legenda do mesmo torrent do vídeo; `paired`: casa com este vídeo pelo nome; `usedIn`: onde já foi ligada. */
 export const IncomingSubtitleSchema = z.object({
   fileId: z.number().int().positive(),
@@ -208,7 +221,7 @@ export const routes = {
     response: TorrentSchema,
   },
   startTorrent: {
-    method: 'POST', path: `${V1}/torrents/:id/start`, params: idParams, body: z.object({ fileIds: z.array(id).min(1) }), response: TorrentSchema,
+    method: 'POST', path: `${V1}/torrents/:id/start`, params: idParams, body: z.object({ fileIds: z.array(id).min(1), imdbId: ImdbRef.optional() }), response: TorrentSchema,
   },
   controlTorrent: {
     method: 'POST', path: `${V1}/torrents/:id/:action`,
@@ -291,6 +304,9 @@ export const routes = {
     method: 'GET', path: `${V1}/tmdb/search`,
     query: z.object({ q: z.string().min(1), kind: TmdbKind.optional(), year: z.coerce.number().int().optional() }),
     response: z.object({ items: z.array(TmdbResultSchema) }),
+  },
+  tmdbFind: {
+    method: 'GET', path: `${V1}/tmdb/find/:imdbId`, params: z.object({ imdbId: ImdbRef }), response: ImdbMatchSchema,
   },
   tmdbDetails: {
     method: 'GET', path: `${V1}/tmdb/:kind/:id`,
@@ -404,6 +420,9 @@ export const routes = {
     method: 'POST', path: `${V1}/sources/:id/loose-subtitle`, params: idParams,
     body: z.object({ looseId: id, language: LanguageCodeSchema, label: z.string().max(60).nullable() }),
     response: SubtitleTrackSchema,
+  },
+  identifyIncoming: {
+    method: 'POST', path: `${V1}/incoming/:id/identify`, params: idParams, body: z.object({ imdbId: ImdbRef }), response: IncomingFileSchema,
   },
   discardIncoming: { method: 'DELETE', path: `${V1}/incoming/:id`, params: idParams, response: ok },
   getPlayable: { method: 'GET', path: `${V1}/playables/:id`, params: idParams, response: PlayableDetailSchema },
