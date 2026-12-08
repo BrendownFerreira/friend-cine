@@ -83,7 +83,7 @@ type Amostras struct {
 func (a *Amostras) Registrar(ttfb, total time.Duration, bytes int64, status int, erro bool) {
 	a.pedidos++
 	a.bytes += bytes
-	if !erro { // falha não entra nas latências: puxaria a mediana para baixo
+	if !erro && status < 400 { // falha rápida (403, 500, rede) não entra nas latências: puxaria a mediana para baixo
 		a.ttfb.add(ttfb)
 		a.total.add(total)
 	}

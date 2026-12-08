@@ -133,3 +133,28 @@ func TestSemToken(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestRodarRecusaBaseForaDe127(t *testing.T) {
+	for _, b := range []string{"http://127.0.0.1:4100@evil.com", "http://evil.com:80", "127.0.0.1:4100", "https://127.0.0.1:1", "http://user@127.0.0.1:1"} {
+		if _, err := Rodar(context.Background(), Config{Base: b, Playlist: "x.m3u8"}); err == nil {
+			t.Errorf("base %q aceita", b)
+		}
+	}
+}
+
+func TestRodarErroNaoMostraToken(t *testing.T) {
+	_, err := Rodar(context.Background(), Config{Base: "http://127.0.0.1:1/s/SEGREDO.ASSINATURA", Playlist: "1/1/video/index.m3u8"})
+	if err == nil || strings.Contains(err.Error(), "SEGREDO") {
+		t.Fatalf("erro: %v", err)
+	}
+}
+
+func TestRodarNaoSegueRedirecionamentoParaOutroHost(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://localhost:1/x", http.StatusFound)
+	}))
+	defer srv.Close()
+	if _, err := Rodar(context.Background(), Config{Base: srv.URL, Playlist: "x.m3u8"}); err == nil {
+		t.Fatal("seguiu o redirecionamento")
+	}
+}

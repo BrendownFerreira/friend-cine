@@ -120,11 +120,7 @@ func rodar(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	// regra do repositório: carga só contra a própria máquina
-	rest := strings.TrimPrefix(strings.TrimPrefix(c.Base, "http://"), "https://")
-	if host, _, _ := net.SplitHostPort(strings.SplitN(rest, "/", 2)[0]); host != "127.0.0.1" {
-		return fmt.Errorf("-base tem de ser http://127.0.0.1:<porta>")
-	}
+	// Rodar recusa qualquer base que não seja http://127.0.0.1:<porta>
 	switch {
 	case *chave != "":
 		if len(*chave) < 32 {

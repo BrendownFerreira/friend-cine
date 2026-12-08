@@ -5,7 +5,7 @@ Ferramenta: `friend-cine-carga` (`internal/carga`, `cmd/friend-cine-carga`). Des
 ## Como ler estes números
 
 - O cliente e o servidor rodam **na mesma máquina**, pela interface de loopback, e disputam CPU e o cache de arquivos. Os números mostram a ordem de grandeza e servem para **comparar servidores na mesma máquina**, não como desempenho de produção.
-- A ferramenta mede a si mesma: uma sonda dorme 10 ms e anota o atraso. Se o máximo passa de 50 ms e a média de 2 ms, o relatório traz `ClienteSaturado` e um aviso no topo. Nas rodadas A a C abaixo o aviso apareceu, porque servidor e cliente dividem a máquina: leia essas latências como "do conjunto".
+- A ferramenta mede a si mesma: uma sonda dorme 10 ms e anota o atraso. Se ao menos 1% dos ciclos atrasa mais que 50 ms, o relatório traz `ClienteSaturado` e um aviso no topo. Nas rodadas A a C abaixo o aviso apareceu, porque servidor e cliente dividem a máquina: leia essas latências como "do conjunto".
 - TTFB é o tempo até o primeiro byte do corpo. O corpo é descartado com um buffer reaproveitado por pessoa.
 - O endereço de carga só pode ser `127.0.0.1`.
 

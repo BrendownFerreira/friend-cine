@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -54,11 +55,23 @@ func Rodar(ctx context.Context, cfg Config) (*Relatorio, error) {
 	if base == "" || cfg.Playlist == "" {
 		return nil, errors.New("base e playlist são obrigatórias")
 	}
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Hostname() != "127.0.0.1" {
+		return nil, errors.New("base tem de ser http://127.0.0.1:<porta>")
+	}
+	hostBase := u.Host
 	total := cfg.Salas * cfg.Pessoas
 	cli := &http.Client{Transport: &http.Transport{
 		MaxIdleConnsPerHost: total, MaxIdleConns: total, DisableCompression: true,
-		IdleConnTimeout: time.Minute, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+		IdleConnTimeout: time.Minute, ResponseHeaderTimeout: 30 * time.Second, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
 	}}
+	// não segue redirecionamento para outro host: a carga fica no endereço dado
+	cli.CheckRedirect = func(r *http.Request, _ []*http.Request) error {
+		if r.URL.Host != hostBase {
+			return errors.New("redirecionamento para outro host")
+		}
+		return nil
+	}
 	defer cli.CloseIdleConnections()
 
 	if cfg.Limite > 0 {
@@ -71,7 +84,7 @@ func Rodar(ctx context.Context, cfg Config) (*Relatorio, error) {
 	// cada pessoa baixa a sua de novo, já medida.
 	pl, err := lerPlaylist(ctx, cli, base, cfg.Playlist)
 	if err != nil {
-		return nil, fmt.Errorf("playlist inicial em %s: %w", semToken(base), err)
+		return nil, fmt.Errorf("playlist inicial em %s: %s", semToken(base), semToken(err.Error()))
 	}
 	n := len(pl.pedacos)
 	if cfg.Pedacos > 0 && cfg.Pedacos < n {
@@ -79,7 +92,7 @@ func Rodar(ctx context.Context, cfg Config) (*Relatorio, error) {
 	}
 
 	// Sonda de saturação do cliente: se dormir 10 ms atrasa muito, o cliente não dá conta.
-	var atrasoMax, atrasoSoma, atrasoN atomic.Int64
+	var atrasoMax, atrasoSoma, atrasoN, atrasoAlto atomic.Int64
 	paraSonda := make(chan struct{})
 	sondaFim := make(chan struct{})
 	go func() {
@@ -97,6 +110,9 @@ func Rodar(ctx context.Context, cfg Config) (*Relatorio, error) {
 			}
 			atrasoSoma.Add(int64(d))
 			atrasoN.Add(1)
+			if d > tetoAtrasoCliente {
+				atrasoAlto.Add(1)
+			}
 			for {
 				m := atrasoMax.Load()
 				if int64(d) <= m || atrasoMax.CompareAndSwap(m, int64(d)) {
@@ -141,7 +157,8 @@ func Rodar(ctx context.Context, cfg Config) (*Relatorio, error) {
 	if k := atrasoN.Load(); k > 0 {
 		mediaAtraso = time.Duration(atrasoSoma.Load() / k)
 	}
-	if time.Duration(atrasoMax.Load()) > tetoAtrasoCliente && mediaAtraso > 2*time.Millisecond {
+	// satura se ao menos 1% dos ciclos da sonda atrasou mais que o teto (a média da rodada inteira diluiria uma rajada)
+	if k := atrasoN.Load(); k > 0 && atrasoAlto.Load()*100 >= k {
 		r.ClienteSaturado = true
 		r.AvisoSaturacao = fmt.Sprintf("o cliente saturou (atraso do agendador: média %v, máximo %v); as latências medidas incluem a espera do próprio cliente. Reduza as pessoas ou rode de outra máquina.",
 			mediaAtraso.Round(time.Microsecond), time.Duration(atrasoMax.Load()).Round(time.Millisecond))
@@ -164,7 +181,10 @@ type lista struct {
 }
 
 func lerPlaylist(ctx context.Context, cli *http.Client, base, caminho string) (*lista, error) {
-	req, _ := http.NewRequestWithContext(ctx, "GET", base+"/"+caminho, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", base+"/"+caminho, nil)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := cli.Do(req)
 	if err != nil {
 		return nil, err
@@ -234,8 +254,8 @@ func (p pessoa) assistir(ctx context.Context, entra time.Duration) {
 		rng := ""
 		j := i
 		if p.cfg.SaltoPct > 0 && p.rng.IntN(100) < p.cfg.SaltoPct {
-			j = p.rng.IntN(len(p.pl.pedacos))
-			rng = "bytes=" + strconv.Itoa(p.rng.IntN(4096)) + "-"
+			j = p.rng.IntN(p.n)
+			rng = "bytes=" + strconv.Itoa(p.rng.IntN(1024)) + "-"
 			i = j
 		}
 		p.pedir(ctx, buf, p.pl.pedacos[j], rng)
