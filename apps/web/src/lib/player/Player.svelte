@@ -715,6 +715,10 @@
   .layer {
     position: absolute;
     inset: 0;
+    pointer-events: none; /* vazia, não rouba toque do player */
+  }
+  .layer > :global(*) {
+    pointer-events: auto;
   }
   .overlay {
     position: absolute;

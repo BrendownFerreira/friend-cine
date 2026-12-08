@@ -88,7 +88,8 @@
   let clock = $state(Date.now());
   let panel = $state<UpNextPanel>();
   const finished = $derived(!!syncState?.finished); // booleano: um estado novo com o mesmo valor não reabre a tela
-  const showEnd = $derived(finished && !endClosed && !!upNext);
+  const noData: UpNextData = { next: null, sequel: null, others: [], similar: [] }; // a tela já abre com as ações; as seções chegam com os dados
+  const showEnd = $derived(finished && !endClosed);
   const left = $derived(syncState?.upNext ? secondsLeft(syncState.upNext.at, clock + syncState.offsetMs) : null);
   $effect(() => {
     void finished;
@@ -106,6 +107,8 @@
     panelOpen = true;
     await tick();
     if (panel) act(panel);
+    endClosed = true; // o painel é o destino: em tela estreita ele fica abaixo do vídeo e vem para a vista
+    document.getElementById('painel')?.scrollIntoView({ block: 'start' });
   }
   async function closeEnd() {
     endClosed = true;
@@ -345,9 +348,9 @@
         <div class="frame">
           <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={room.titleName} notice={waiting} {onready}>
             {#snippet layer()}
-              {#if showEnd && upNext}
+              {#if showEnd}
                 <EndScreen
-                  data={upNext}
+                  data={upNext ?? noData}
                   secondsLeft={left}
                   suggestions={suggestions.filter((s) => s.playableId !== room?.playableId)}
                   pickLabel={locked ? 'Sugerir' : 'Começar'}
@@ -467,6 +470,7 @@
     border-radius: 12px;
     background: var(--surface);
     overflow: hidden;
+    scroll-margin-top: calc(var(--header-h) + 8px);
   }
   .tabs {
     display: grid;

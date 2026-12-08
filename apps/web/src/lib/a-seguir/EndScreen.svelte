@@ -27,9 +27,12 @@
     root?.addEventListener('nav:close', onclose);
     return () => root?.removeEventListener('nav:close', onclose);
   });
-  // ao abrir, o foco vai para a primeira ação
+  // ao abrir, o foco vai para a ação do próximo episódio (ou para o título, se não há); só se a pessoa estava
+  // assistindo: quem digita no chat fica onde está, e nunca cai num item de lista
   $effect(() => {
-    root?.querySelector('button')?.focus({ preventScroll: true });
+    const at = document.activeElement;
+    if (at && at !== document.body && !at.closest('[data-nav-trap]')) return;
+    (root?.querySelector<HTMLElement>('.acts button') ?? root?.querySelector<HTMLElement>('h2'))?.focus({ preventScroll: true });
   });
 </script>
 
@@ -47,9 +50,9 @@
   </ul>
 {/snippet}
 
-<section class="end" data-nav-layer bind:this={root} aria-labelledby="end-title">
+<section class="end" data-nav-layer data-nav-inline bind:this={root} aria-labelledby="end-title">
   <div class="inner">
-    <h2 id="end-title">O que vem a seguir</h2>
+    <h2 id="end-title" tabindex="-1">O que vem a seguir</h2>
 
     {#if data.next}
       {@const n = data.next}
@@ -142,6 +145,7 @@
     margin: 0;
     font-size: var(--text-lg);
     font-weight: 700;
+    outline: none; /* só recebe o foco por script; a camada já está à vista */
   }
   h3 {
     margin: 0 0 8px;
@@ -183,7 +187,8 @@
   }
   .count {
     color: var(--text);
-    font-size: var(--text-sm);
+    font-size: var(--text-md);
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
   .acts {

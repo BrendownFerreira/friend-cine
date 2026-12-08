@@ -1,11 +1,14 @@
 // Navegação por setas (teclado e controle remoto): move o foco pela geometria dos focáveis.
 // Convenções: input/textarea/select e [data-nav-trap] (o player) ficam com as setas; Escape/Voltar
 // dispara o evento "nav:close" no [data-nav-layer] mais próximo (menus e modais escutam e fecham).
+// [data-nav-inline] marca uma camada que não é modal (a tela do fim sobre o player): dentro dela as setas andam
+// mesmo dentro do trap, e de fora ela não vira o escopo das setas.
 const FOCUSABLE =
   'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 const ARROWS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
 // camada aberta: um <dialog> fechado continua no DOM e não conta
 const OPEN_LAYER = '[data-nav-layer]:is(:not(dialog),dialog[open])';
+const MODAL_LAYER = '[data-nav-layer]:not([data-nav-inline]):is(:not(dialog),dialog[open])';
 const BACK_KEYS = ['Escape', 'BrowserBack', 'GoBack'];
 
 type Point = { x: number; y: number };
@@ -60,11 +63,12 @@ export function spatialNav(root: HTMLElement): () => void {
     if (!ARROWS.includes(e.key) || e.shiftKey) return;
     // campo de linha única não usa ArrowUp/ArrowDown: deixa sair
     const singleLine = target instanceof HTMLInputElement && (target.type === 'text' || target.type === 'search') && (e.key === 'ArrowUp' || e.key === 'ArrowDown');
-    if (!singleLine && target?.closest('input,textarea,select,[contenteditable="true"],[data-nav-trap]')) return;
+    const trapped = target?.closest('[data-nav-trap]') && !target.closest('[data-nav-inline]');
+    if (!singleLine && (trapped || target?.closest('input,textarea,select,[contenteditable="true"]'))) return;
     // o <dialog> modal fica fora do root: o alvo vale como atual também dentro de uma camada aberta
     const current = target?.matches(FOCUSABLE) && (root.contains(target) || target.closest(OPEN_LAYER)) ? target : null;
     // dentro de um modal ou menu aberto, as setas ficam na camada
-    const scope = current?.closest(OPEN_LAYER) ?? document.querySelector(OPEN_LAYER) ?? root;
+    const scope = (current ?? target)?.closest(OPEN_LAYER) ?? document.querySelector(MODAL_LAYER) ?? root;
     const next = current ? neighbor(current, e.key, scope) : focusables(scope)[0];
     if (!next) return;
     e.preventDefault();
