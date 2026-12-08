@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+# Modelo do OpenRC do Transmission (motor de torrent do Friend Cine). Os @...@ são trocados por scripts/unix/torrent.sh.
+name="Friend Cine Torrent"
+description="Transmission do Friend Cine (RPC só em 127.0.0.1:9091)"
+command="/usr/bin/transmission-daemon"
+command_args="--foreground --config-dir @DATA@/transmission"
+command_user="@USUARIO@"
+command_background=true
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="/var/log/${RC_SVCNAME}.log"
+error_log="/var/log/${RC_SVCNAME}.log"
+
+depend() {
+	need net
+}
