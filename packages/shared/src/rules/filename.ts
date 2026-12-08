@@ -62,3 +62,34 @@ export function parseMediaFilename(name: string): ParsedFilename {
 
   return { title, year, season, episode };
 }
+
+/** Episódio pelo número no começo do nome (`01 - Pilot`, `13. Nome`, `07 Nome`); ano não conta. Só para id forçado de série. */
+export function leadingEpisode(filename: string): number | null {
+  const m = /^(\d{1,4})(?:\s*-\s*|\.\s+|\s+)\S/.exec(filename.trim());
+  if (!m || IS_YEAR.test(m[1]!) || m[1]!.length > 3) return null;
+  return Number(m[1]);
+}
+
+/** Temporada marcada no próprio nome do arquivo (`S01E02`, `S01`, `1x02`); o `Nome - 05` não conta (lá a temporada 1 é suposta). */
+export function explicitSeason(filename: string): number | null {
+  const t = filename.replace(EXT, '').replace(/[._]/g, ' ');
+  const m = /(?<![\p{L}\d])S(\d{1,2})(?:E\d|(?![\p{L}\d]))/iu.exec(t) ?? /(?<!\d)(\d{1,2})x\d{1,3}(?!\d)/.exec(t);
+  return m ? Number(m[1]) : null;
+}
+
+const RANGE_BEFORE = /(?<!\d)\d{1,2}\s*[ªº°]?\s*(?:-|–|a|to|e|&)\s*S?$/iu;
+const RANGE_AFTER = /^\s*[ªº°]?\s*(?:-|–|a|to|e|&)\s*S?\d{1,2}(?!\d)/iu;
+
+/** Temporada escrita num texto (nome do torrent ou da pasta): `1ª Temporada`, `Temporada 1`, `Season 1`, `S01`. Faixa (`Season 1-7`, `1ª a 7ª`) não decide: nula. */
+export function seasonFromText(text: string): number | null {
+  const t = text.replace(/[._]/g, ' ');
+  const m =
+    /(?<!\d)(\d{1,2})\s*[ªº°]?\s*temporada/iu.exec(t) ??
+    /temporada\s*(\d{1,2})(?!\d)/iu.exec(t) ??
+    /season\s*(\d{1,2})(?!\d)/iu.exec(t) ??
+    /(?<![\p{L}\d])S(\d{1,2})(?![\p{L}\d])/iu.exec(t);
+  if (!m) return null;
+  const at = m.index + m[0].indexOf(m[1]!);
+  if (RANGE_BEFORE.test(t.slice(0, at)) || RANGE_AFTER.test(t.slice(at + m[1]!.length))) return null;
+  return Number(m[1]);
+}

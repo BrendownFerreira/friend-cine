@@ -7,7 +7,7 @@
   import Confirm from '../../lib/editor/Confirm.svelte';
   import DropZone from '../../lib/entrada/DropZone.svelte';
   import IncomingList from '../../lib/entrada/IncomingList.svelte';
-  import { buildCatalog, matchExisting, mergeRows, smoothSpeed, tallyText, toClassify, toRow, validateRow, type CatalogState, type ExistingTitle, type Row, type UploadItem } from '../../lib/entrada/incoming-view';
+  import { buildCatalog, matchExisting, mergeRows, smoothSpeed, tallyText, toClassify, toRow, validateRow, type CatalogState, type ExistingTitle, type IncomingFile, type Row, type UploadItem } from '../../lib/entrada/incoming-view';
   import LooseSubtitles from '../../lib/entrada/LooseSubtitles.svelte';
   import UploadList from '../../lib/entrada/UploadList.svelte';
   import { jobsSocket } from '../../lib/socket-jobs';
@@ -46,37 +46,42 @@
 
   const message = (e: unknown) => (e instanceof ApiClientError ? e.message : 'Algo deu errado.');
 
+  /** A linha de um item, já casada com o título do acervo (pelo TMDB, depois pelo nome); a busca que falha deixa a linha como está. */
+  async function buildRow(f: IncomingFile, titleOf: (id: number) => Promise<ExistingTitle>): Promise<Row> {
+    const r = toRow(f);
+    // o TMDB vem antes do nome, e vale mesmo com o título da sugestão vazio
+    if (r.existing) {
+      try {
+        const found = matchExisting(r, [await titleOf(r.existing.titleId)]);
+        if (found.mode === 'existing') return found;
+      } catch {
+        // sem o título, a busca por nome abaixo decide
+      }
+    }
+    if (!r.title.trim()) return r;
+    try {
+      const { items } = await apiCall('listTitles', { query: { q: r.title, pageSize: 8 } });
+      return matchExisting(r, items);
+    } catch {
+      return r; // segue como título novo
+    }
+  }
+  const fetchTitle = (id: number) => apiCall('getTitle', { params: { id } });
+  /** O id do IMDb aplicado num card: a linha é refeita do item novo, como na carga. */
+  async function identified(item: IncomingFile) {
+    const fresh = await buildRow(item, fetchTitle);
+    rows = rows.map((r) => (r.id === item.id ? { ...fresh, selected: r.selected } : r));
+  }
+
   async function load() {
     try {
       const page = await apiCall('listIncoming', { query: { pageSize: 200 } });
-      // só as linhas novas procuram título igual; a busca que falha deixa a linha como está
+      // só as linhas novas procuram título igual
       const known = new Set(rows.map((r) => r.id));
       // `existing` não traz categorias e gêneros: um getTitle por título distinto (arquivos da mesma série dividem a chamada)
       const byId = new SvelteMap<number, Promise<ExistingTitle>>();
-      const titleOf = (id: number) => byId.get(id) ?? byId.set(id, apiCall('getTitle', { params: { id } })).get(id)!;
-      const matched = await Promise.all(
-        page.items
-          .filter((f) => !known.has(f.id))
-          .map(async (f) => {
-            const r = toRow(f);
-            // o TMDB vem antes do nome, e vale mesmo com o título da sugestão vazio
-            if (r.existing) {
-              try {
-                const found = matchExisting(r, [await titleOf(r.existing.titleId)]);
-                if (found.mode === 'existing') return found;
-              } catch {
-                // sem o título, a busca por nome abaixo decide
-              }
-            }
-            if (!r.title.trim()) return r;
-            try {
-              const { items } = await apiCall('listTitles', { query: { q: r.title, pageSize: 8 } });
-              return matchExisting(r, items);
-            } catch {
-              return r; // segue como título novo
-            }
-          }),
-      );
+      const titleOf = (id: number) => byId.get(id) ?? byId.set(id, fetchTitle(id)).get(id)!;
+      const matched = await Promise.all(page.items.filter((f) => !known.has(f.id)).map((f) => buildRow(f, titleOf)));
       // `rows` é lido depois da espera: o que o dono editou enquanto os títulos eram buscados não se perde
       rows = mergeRows(rows, page.items, new Map(matched.map((r) => [r.id, r])));
       loadError = '';
@@ -335,7 +340,7 @@
       {#if catalog === 'falhou'}
         <InlineError title="Categorias e gêneros indisponíveis." detail="Os arquivos ainda podem ser classificados, mas sem eles." onretry={() => retry(loadCatalog)} />
       {/if}
-      <IncomingList bind:rows {catalog} {working} onconfirm={confirmSelected} onconfirmone={confirmOne} ondiscard={() => (asking = true)} />
+      <IncomingList bind:rows {catalog} {working} onconfirm={confirmSelected} onconfirmone={confirmOne} onidentified={identified} ondiscard={() => (asking = true)} />
     {/if}
   </section>
 

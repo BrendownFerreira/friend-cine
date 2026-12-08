@@ -45,6 +45,8 @@ export interface CatalogOptions {
   scanIntervalMs?: number;
   /** pausa entre pedidos do preenchimento de coleções ao TMDB (padrão 300 ms) */
   tmdbIntervalMs?: number;
+  /** cliente do TMDB já criado (o servidor divide um só, e o cache, com o torrent); sem ele o plugin cria o seu */
+  tmdb?: TmdbClient;
 }
 
 /** O que os registradores de rota do catálogo recebem. */
@@ -60,7 +62,7 @@ export const catalogPlugin: FastifyPluginAsync<CatalogOptions> = async (app, opt
     db: app.db,
     dataDir: app.config.DATA_DIR,
     hooks: opts.hooks ?? {},
-    tmdb: createTmdbClient({ apiKey: tmdbCredential(app.config), fetch: opts.fetch }),
+    tmdb: opts.tmdb ?? createTmdbClient({ apiKey: tmdbCredential(app.config), fetch: opts.fetch }),
   };
   titleRoutes(app, ctx.tmdb);
   peopleRoutes(app);

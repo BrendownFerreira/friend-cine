@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BuildAppOptions } from '../../src/app.js';
 import type { Db } from '../../src/db/index.js';
 import { MAX_FILES } from '../../src/torrent/files.js';
+import type { ImdbMatch } from '../../src/tmdb/client.js';
 import { createTorrentService } from '../../src/torrent/service.js';
+import { AppError } from '../../src/errors.js';
 import { closeApps, makeApp } from '../catalog/helpers.js';
 import { FakeEngine } from './fake-engine.js';
 import { makeTorrent } from './helpers.js';
@@ -24,14 +26,14 @@ const FILM = [
   { index: 3, path: 'Filme/Filme.srt', size: 50 },
 ];
 
-async function setup(appOptions: Partial<BuildAppOptions> = {}) {
+async function setup(appOptions: Partial<BuildAppOptions> = {}, tmdb?: { find: (imdbId: string) => Promise<ImdbMatch> }) {
   const t = await makeApp({ scanIntervalMs: 0 }, {}, appOptions);
   const engine = new FakeEngine();
   const events: { event: string; payload: Record<string, unknown> }[] = [];
   const deliver = vi.fn(async () => {});
   const mk = (db: Db = t.db) =>
     createTorrentService({
-      db, dataDir: t.dataDir, engine, disk: t.app.disk, log: t.app.log, deliver,
+      db, dataDir: t.dataDir, engine, disk: t.app.disk, log: t.app.log, deliver, tmdb,
       emit: (event, payload) => events.push({ event, payload: payload as Record<string, unknown> }),
     });
   const svc = mk();
@@ -304,6 +306,33 @@ describe('tick e start', () => {
     await expect(s.svc.start(a.id, videoAndSub(a), ME)).rejects.toMatchObject({ status: 507, code: 'INSUFFICIENT_STORAGE' });
     expect((await s.svc.list())[0]).toMatchObject({ state: 'choosing', chosenSize: 0 });
     expect(s.engine.calls).toEqual([]);
+  });
+
+  const SERIE = { tmdbId: 1409, tmdbKind: 'tv' as const, name: 'Filhos da Anarquia', originalName: null, year: 2008, overview: null, posterPath: null };
+  it('start com imdbId de episódio grava a série e a temporada e segue para a fila', async () => {
+    const s = await setup({}, { find: async (imdbId) => ({ imdbId, tmdb: SERIE, season: 1, episode: 1, episodeName: 'Piloto' }) });
+    const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
+    expect((await s.svc.start(a.id, videoAndSub(a), ME, 'https://www.imdb.com/pt/title/tt1284388/')).state).toBe('queued');
+    const row = await s.db.torrent.findUniqueOrThrow({ where: { id: a.id } });
+    expect(row.identity).toEqual({ imdbId: 'tt1284388', tmdb: SERIE, season: 1, episode: null, episodeName: null });
+  });
+
+  it('start com id que não resolve (404 ou TMDB fora) não inicia', async () => {
+    for (const err of [new AppError('NOT_FOUND', 'O TMDB não conhece esse id', 404), new AppError('TMDB_UNAVAILABLE', 'fora', 503)]) {
+      const s = await setup({}, { find: async () => { throw err; } });
+      const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
+      await expect(s.svc.start(a.id, videoAndSub(a), ME, 'tt1124373')).rejects.toMatchObject({ status: err.status });
+      expect((await s.svc.list())[0]).toMatchObject({ state: 'choosing' });
+      expect(s.calls('addAndStart')).toEqual([]);
+      expect((await s.db.torrent.findUniqueOrThrow({ where: { id: a.id } })).identity).toBeNull();
+    }
+  });
+
+  it('start com imdbId sem TMDB configurado: 503 e continua em escolha', async () => {
+    const s = await setup();
+    const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
+    await expect(s.svc.start(a.id, videoAndSub(a), ME, 'tt1124373')).rejects.toMatchObject({ status: 503, code: 'TMDB_UNAVAILABLE' });
+    expect((await s.svc.list())[0]).toMatchObject({ state: 'choosing' });
   });
 
   it('start de .torrent chama addAndStart com o conteúdo gravado e de magnet chama startWanted', async () => {

@@ -1,8 +1,9 @@
-import { TmdbResultSchema, type routes } from '@friend-cine/shared';
+import { IMDB_UNKNOWN, TmdbResultSchema, type ImdbMatchSchema, type routes } from '@friend-cine/shared';
 import type { z } from 'zod';
 import { AppError } from '../errors.js';
 
 export type TmdbResult = z.infer<typeof TmdbResultSchema>;
+export type ImdbMatch = z.infer<typeof ImdbMatchSchema>;
 /** O que o TMDB dá; a sugestão para o catálogo (`suggested`) quem monta é a rota. */
 export type TmdbDetails = Omit<z.infer<(typeof routes.tmdbDetails)['response']>, 'suggested'> & TmdbCredits & TmdbMedia;
 
@@ -33,11 +34,13 @@ export interface TmdbClient {
   tvSeasons(id: number): Promise<TmdbSeasonRef[]>;
   /** Uma temporada com os episódios; sem cache, pois série em lançamento muda no mesmo dia. */
   season(id: number, number: number, language?: 'pt-BR' | 'en-US'): Promise<TmdbSeason>;
+  /** O título de um id do IMDb já normalizado (`tt…`); id de episódio traz a série, a temporada e o número. 404 se o TMDB não o conhece. */
+  find(imdbId: string): Promise<ImdbMatch>;
 }
 
 const BASE = 'https://api.themoviedb.org/3';
 const TIMEOUT_MS = 8000;
-const UNAVAILABLE = 'TMDB indisponível: configure TMDB_API_TOKEN ou TMDB_API_KEY, ou preencha à mão';
+export const UNAVAILABLE = 'TMDB indisponível: configure TMDB_API_TOKEN ou TMDB_API_KEY, ou preencha à mão';
 
 type Raw = Record<string, unknown>;
 const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
@@ -301,6 +304,25 @@ export function createTmdbClient(opts: {
       const r = await get(`/tv/${id}`, {}, { fresh: true });
       const list = isObj(r) && Array.isArray(r.seasons) ? r.seasons : [];
       return list.flatMap((s) => (isObj(s) && Number.isInteger(s.season_number) ? [{ number: s.season_number as number }] : []));
+    },
+    async find(imdbId) {
+      const r = await get(`/find/${imdbId}`, { external_source: 'imdb_id' });
+      const first = (k: string) => {
+        const v = isObj(r) && Array.isArray(r[k]) ? (r[k] as unknown[]).find(isObj) : undefined;
+        return v as Raw | undefined;
+      };
+      const none = { season: null, episode: null, episodeName: null };
+      const movie = first('movie_results');
+      if (movie) return { imdbId, tmdb: mapResult('movie', movie), ...none };
+      const tv = first('tv_results');
+      if (tv) return { imdbId, tmdb: mapResult('tv', tv), ...none };
+      const ep = first('tv_episode_results');
+      if (ep && Number.isInteger(ep.show_id)) {
+        const show = await get(`/tv/${ep.show_id as number}`, {});
+        const num = (v: unknown) => (Number.isInteger(v) ? (v as number) : null);
+        return { imdbId, tmdb: mapResult('tv', show), season: num(ep.season_number), episode: num(ep.episode_number), episodeName: str(ep.name) };
+      }
+      throw new AppError('NOT_FOUND', IMDB_UNKNOWN, 404);
     },
     async season(id, number, language) {
       const r = await get(`/tv/${id}/season/${number}`, { language }, { fresh: true });

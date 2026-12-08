@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { Torrent } from '@friend-cine/shared';
+  import { IMDB_INVALID, parseImdbId, type Torrent } from '@friend-cine/shared';
+  import { matchLabel, resolveImdb } from '../entrada/imdb';
   import { SvelteSet } from 'svelte/reactivity';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -14,7 +15,8 @@
     busy: boolean;
     /** erro da última ação neste torrent (inclusive o 507 do "Baixar") */
     error: string;
-    onstart: (fileIds: number[]) => void;
+    /** `imdbId`: o id do IMDb digitado, já normalizado; o servidor o resolve e recusa o início se não resolver */
+    onstart: (fileIds: number[], imdbId?: string) => void;
     onaction: (action: 'pause' | 'resume' | 'cancel' | 'dismiss') => void;
   };
   let { torrent: t, disk, busy, error, onstart, onaction }: Props = $props();
@@ -41,14 +43,27 @@
 
   const tree = $derived(fileTree(t.files));
   const total = $derived(chosenTotal(t.files, picked));
-  const block = $derived(picked.size === 0 ? 'Marque ao menos um arquivo para baixar.' : startBlock(disk, total));
+  // id do IMDb opcional: texto sem id bloqueia o "Baixar" (seria ignorado sem a pessoa saber)
+  let imdbText = $state('');
+  let imdbNote = $state<{ text: string; bad: boolean } | null>(null);
+  const typedId = $derived(imdbText.trim() ? parseImdbId(imdbText) : undefined);
+  async function checkImdb() {
+    const text = imdbText.trim();
+    if (!text) return void (imdbNote = null);
+    const r = await resolveImdb(text);
+    if (imdbText.trim() !== text) return; // mudou durante a busca
+    imdbNote = r.ok ? { text: matchLabel(r.match), bad: false } : { text: r.message, bad: true };
+  }
+  const block = $derived(
+    picked.size === 0 ? 'Marque ao menos um arquivo para baixar.' : typedId === null ? IMDB_INVALID : startBlock(disk, total),
+  );
   const pct = $derived(t.chosenSize ? Math.min(100, Math.round((t.downloaded / t.chosenSize) * 100)) : 0);
   const label = $derived(stateLabel(t, now));
   const progressing = $derived(t.state === 'queued' || t.state === 'downloading' || t.state === 'paused');
   const final = $derived(t.state === 'done' || t.state === 'failed' || t.state === 'canceled');
 
   // desabilitado por aria-disabled: o botão segue focável e o motivo, lido
-  const start = () => !block && onstart([...picked]);
+  const start = () => !block && onstart([...picked], typedId ?? undefined);
 </script>
 
 <article class="card" class:bad={t.state === 'failed' || !!error} class:ask={t.state === 'choosing'} data-torrent={t.id} aria-label={t.name}>
@@ -71,6 +86,12 @@
   {#if t.state === 'choosing'}
     <div class="files">
       <FileTree nodes={tree} {picked} label={`Arquivos de ${t.name}`} />
+    </div>
+    <div class="imdb">
+      <label for="{uid}-imdb">Id do IMDb (opcional)</label>
+      <input id="{uid}-imdb" bind:value={imdbText} maxlength="300" autocomplete="off" spellcheck="false" placeholder="tt1234567 ou o endereço da página" aria-describedby="{uid}-imdb-h"
+        oninput={() => (imdbNote = null)} onblur={checkImdb} onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), void checkImdb())} />
+      <p id="{uid}-imdb-h" class="why" class:bad={imdbNote?.bad} role="status">{imdbNote?.text ?? 'Com o id do título, os vídeos chegam à fila já identificados.'}</p>
     </div>
     <div class="foot">
       <p class="totals">{footerText(total, disk)}</p>
@@ -212,6 +233,27 @@
     flex-wrap: wrap;
     gap: 4px;
     margin-left: auto;
+  }
+  .imdb {
+    display: grid;
+    gap: 6px;
+    max-width: 560px;
+  }
+  .imdb label {
+    font-size: var(--text-ui);
+    font-weight: 600;
+  }
+  .imdb input {
+    min-width: 0;
+    min-height: var(--tap);
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--bg);
+  }
+  .imdb input:focus-visible {
+    outline-offset: 0;
+    border-color: var(--accent);
   }
   .why {
     color: var(--muted);

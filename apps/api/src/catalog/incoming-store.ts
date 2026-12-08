@@ -1,7 +1,8 @@
-import { parseMediaFilename, type TitleKind } from '@friend-cine/shared';
+import { explicitSeason, leadingEpisode, parseMediaFilename, seasonFromText, type TitleKind } from '@friend-cine/shared';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { Prisma } from '../generated/mysql/client.js';
+import type { ImdbMatch } from '../tmdb/client.js';
 import type { Tx } from './mappers.js';
 
 export interface Suggestion {
@@ -25,6 +26,28 @@ export interface IncomingInput {
 export function suggestFromFilename(filename: string): { suggestedKind: TitleKind; suggestion: Suggestion } {
   const p = parseMediaFilename(filename);
   return { suggestedKind: p.episode !== null ? 'series' : 'movie', suggestion: { ...p, tmdb: null } };
+}
+
+/**
+ * Sugestão de um id do IMDb forçado: título e ano do TMDB; série com a temporada marcada no arquivo (`S01E02`),
+ * senão a do contexto (id de episódio no torrent), senão a escrita nos textos (`texts`, do mais específico ao mais geral:
+ * pasta, depois nome do torrent), senão a suposta pelo nome; episódio do arquivo (`S01E02`, `Nome - 05`, `01 - Nome`).
+ */
+export function suggestionFromMatch(
+  match: ImdbMatch, filename: string, context: { texts: string[]; season: number | null },
+): { suggestedKind: TitleKind; suggestion: Suggestion } {
+  const base = { title: match.tmdb.name, year: match.tmdb.year, tmdb: match.tmdb };
+  if (match.tmdb.tmdbKind === 'movie') return { suggestedKind: 'movie', suggestion: { ...base, season: null, episode: null } };
+  if (match.episode !== null) return { suggestedKind: 'series', suggestion: { ...base, season: match.season, episode: match.episode } };
+  const p = parseMediaFilename(filename);
+  return {
+    suggestedKind: 'series',
+    suggestion: {
+      ...base,
+      season: explicitSeason(filename) ?? context.season ?? context.texts.map(seasonFromText).find((n) => n !== null) ?? p.season,
+      episode: p.episode ?? leadingEpisode(filename),
+    },
+  };
 }
 
 /** Insere a linha de entrada; devolve o id. `path` é único: repetir lança P2002 (`isUniqueViolation`). */

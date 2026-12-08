@@ -43,7 +43,7 @@ sequenceDiagram
         A-->>W: card em choosing (torrents:changed)
     end
     P->>W: marca arquivos, Baixar
-    W->>A: POST /torrents/id/start {fileIds}
+    W->>A: POST /torrents/id/start {fileIds, imdbId?}
     A->>A: disk.check(tamanho escolhido), senão 507
     A->>T: torrent-add com files-wanted (ou torrent-set + torrent-start)
     A-->>W: card em queued
@@ -138,6 +138,7 @@ Migração `0006_torrent` (MariaDB e SQLite, escrita à mão): três tabelas nov
 | `error` | mensagem do motor ou texto fixo nosso, nunca com URL ou credencial |
 | `added_by` | apelido de quem adicionou (cabeçalho `x-actor`) |
 | `dismissed_at` | nulo enquanto o card está visível |
+| `identity` | JSON, nulo sem id: o título do TMDB resolvido pelo id do IMDb dado no "Baixar" (`imdbId`, `tmdb`, `season`), usado na entrega (migração `0009_torrent_identidade`) |
 | `created_at`, `updated_at` | datas |
 
 ### `torrent_files`
@@ -177,7 +178,7 @@ Contrato em `packages/shared/src/api/routes.ts` (o contrato tem hoje 61 rotas). 
 | `GET /api/v1/torrents` | | `{ available, items }`: os torrents não dispensados, do mais novo para o mais velho, com os arquivos. `available` falso: a API subiu sem `TRANSMISSION_URL` | |
 | `POST /api/v1/torrents/magnet` | `{ magnet }` (1 a 8192 caracteres) | o torrent (em `metadata`; o já em andamento com o mesmo hash volta o mesmo card) | 400 magnet inválido (não é `magnet:?`, sem `xt`, hash malformado, só `btmh`); 503 `TORRENT_UNAVAILABLE` |
 | `POST /api/v1/torrents/file` | `{ filename, content }`, `content` em base64 (corpo até 14 MiB) | o torrent (em `choosing`) | 400 base64 inválido, acima de 10 MB, bencode inválido, `.torrent` só da versão 2, mais de 20000 arquivos; 503 |
-| `POST /api/v1/torrents/:id/start` | `{ fileIds }` (ids de `torrent_files`, ao menos um) | o torrent (em `queued`) | 404; 409 fora de `choosing`; 400 id inexistente ou travado (id repetido é aceito: a lista é deduplicada, `[5,5]` vale como `[5]`); 507 `INSUFFICIENT_STORAGE`; 503 |
+| `POST /api/v1/torrents/:id/start` | `{ fileIds, imdbId? }` (ids de `torrent_files`, ao menos um; `imdbId` opcional, o id `tt…` ou o endereço da página do IMDb) | o torrent (em `queued`) | 404; 409 fora de `choosing`; 400 id inexistente ou travado (id repetido é aceito: a lista é deduplicada, `[5,5]` vale como `[5]`); 400 `imdbId` sem id; 404 "O TMDB não conhece esse id"; 507 `INSUFFICIENT_STORAGE`; 503 (também sem TMDB, quando veio `imdbId`) |
 | `POST /api/v1/torrents/:id/pause` | | o torrent (em `paused`) | 404; 409 se não está em `queued` ou `downloading`; 503 |
 | `POST /api/v1/torrents/:id/resume` | | o torrent (em `queued`, ou em `downloading` ou `delivering` se o `tick` já o levou adiante durante a chamada ao motor) | 404; 409 se não está em `paused`; 503 |
 | `POST /api/v1/torrents/:id/cancel` | | o torrent (em `canceled`) | 404; 409 em `delivering`, `done` ou `canceled` |
@@ -193,6 +194,7 @@ Sem `TRANSMISSION_URL` (motor indisponível), rota por rota: `GET /torrents` res
 - `GET /api/v1/incoming`: cada item traz `torrent`, nulo para arquivo que não veio de torrent, ou `{ id, name, subtitles }`. Cada legenda: `fileId`, `name`, `language`, `size`, `paired` (casa com este vídeo pelo nome) e `usedIn` (onde já foi ligada). O caminho do servidor não sai.
 - `POST /api/v1/incoming/:id/classify` ganhou `subtitleFileIds` (opcional): omitido, liga as legendas do par; `[]`, nenhuma; uma lista, exatamente essas (ids de `torrent_files` do mesmo torrent; 400 "Legenda que não é deste torrent" para qualquer outro). As legendas são ligadas depois que o vídeo já foi classificado: uma que falha vira aviso no log e não derruba a classificação.
 - `DELETE /api/v1/incoming/:id` apaga também o que está em `torrents/` (além de `importar/`, `incoming/` e `originals/`).
+- Id do IMDb no "Baixar": o `imdbId` do start é resolvido no TMDB (`/find`) antes de conferir o disco e de mudar o estado; id que o TMDB não conhece recusa o início, sem baixar nada. Na entrega, cada vídeo do torrent ganha a sugestão desse título (nome e ano do TMDB): filme vale para todos os vídeos; série completa a temporada e o episódio pelo nome do arquivo, pelo começo do nome (`01 - Pilot`) e pela temporada escrita na pasta do vídeo ou, sem ela, no nome do torrent (`Season 1`, `1ª temporada`, `S01`; uma faixa como `Season 1-7` não decide). A temporada que o nome do arquivo só supõe (`Nome - 05`) fica por último. Sem `imdbId`, a sugestão continua vindo do nome do arquivo.
 - Par automático: casa pelo nome-base (`Filme.mkv` com `Filme.pt-BR.srt` e `Filme.srt`; os componentes finais de idioma e `forced`, `sdh`, `cc` não contam); com um vídeo só no torrent, todas as legendas são dele. O idioma sai do nome (`pt-BR`, `por`, `eng`…); sem idioma reconhecível, `und`.
 - Cada legenda ligada cria uma `SubtitleTrack` pelo mesmo caminho das legendas enviadas no editor (`addSubtitleText`). `.ass` e `.ssa` viram WebVTT pelo FFmpeg, sem o estilo, e o rótulo termina em "(sem estilo)".
 
@@ -281,7 +283,7 @@ Atividade: entidade `torrent` com as ações `create` (adicionado, com o info ha
 - Colar um magnet válido mostra um card em "Buscando o conteúdo"; ao chegarem os metadados, a lista de arquivos. O `.torrent` solto não vai ao Transmission antes do "Baixar"; o magnet vai antes, já em andamento (`paused: false`, todos os arquivos marcados) e limitado a 1 KB/s, até a API ler o motor e mandar o `torrent-stop` com os metadados, então pode gravar um pouco de dado antes da escolha.
 - Soltar um `.torrent` mostra a lista de arquivos na hora, sem o Transmission.
 - "Baixar" mostra progresso, velocidade, tempo restante e pares; Pausar, Retomar e Cancelar funcionam (cancelar apaga o que já veio).
-- Concluído, cada vídeo escolhido está na Entrada com a sugestão pelo nome do arquivo; o card diz quantos.
+- Concluído, cada vídeo escolhido está na Entrada com a sugestão pelo nome do arquivo, ou pelo título do id do IMDb dado no "Baixar"; o card diz quantos.
 - Classificar liga as legendas do par; a pessoa pode marcar e desmarcar; as nunca usadas viram soltas quando o último vídeo do torrent sai da Entrada.
 - Envio ou torrent que não cabe com a reserva volta 507 com a mensagem; abaixo da reserva só roda `probe`.
 - Sem `TRANSMISSION_URL`, o resto do site funciona e o torrent aparece como indisponível.

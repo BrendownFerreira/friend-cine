@@ -420,6 +420,8 @@ model Torrent {
   error       String?        @db.Text
   addedBy     String         @map("added_by")
   dismissedAt DateTime?      @map("dismissed_at")
+  /// id do IMDb forçado no início, já resolvido no TMDB (ImdbMatch); aplicado aos vídeos na entrega
+  identity    Json?
   createdAt   DateTime       @map("created_at")
   updatedAt   DateTime       @map("updated_at")
   files       TorrentFile[]

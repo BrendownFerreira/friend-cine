@@ -1,5 +1,5 @@
 // Handlers do MSW: uma implementação por rota do contrato. As mutações alteram `fixtures` em memória.
-import { ACTOR_HEADER, IMAGES_PREFIX, MEDIA_PREFIX, decodeActor, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
+import { ACTOR_HEADER, IMAGES_PREFIX, IMDB_UNKNOWN, MEDIA_PREFIX, decodeActor, parseImdbId, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
 import { delay, http, HttpResponse } from 'msw';
 import {
   autoRatings, buildPlayable, categoryRef, fixtures, genreRef, people, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, titlesWithPerson, type CollectionItemRow, type MockCollection,
@@ -11,6 +11,15 @@ import { mockNextEpisode } from './room-video';
 import { MockFail, addFile, addMagnet, controlTorrent, listTorrents, startTorrent } from './torrents';
 
 type Collection = MockCollection;
+
+// o TMDB simulado conhece só a série e o piloto do caso que motivou o id forçado
+const filhos = { tmdbId: 1409, tmdbKind: 'tv' as const, name: 'Filhos da Anarquia (SIMULADO)', originalName: 'Sons of Anarchy', year: 2008, overview: 'Resultado simulado do TMDB.', posterPath: null };
+function mockFind(ref: string) {
+  const imdbId = parseImdbId(ref);
+  if (imdbId === 'tt1124373') return { imdbId, tmdb: filhos, season: null, episode: null, episodeName: null };
+  if (imdbId === 'tt1284388') return { imdbId, tmdb: filhos, season: 1, episode: 1, episodeName: 'Piloto' };
+  throw new MockFail('NOT_FOUND', IMDB_UNKNOWN, 404);
+}
 type Names = Record<string, string>;
 type Title = (typeof fixtures.titles)[number];
 
@@ -320,6 +329,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
       { tmdbId: 9002, tmdbKind: q.kind ?? 'tv', name: `${q.q}: a série (SIMULADO)`, originalName: null, year: 2020, overview: null, posterPath: null },
     ],
   }),
+  tmdbFind: ({ params }) => mockFind(params.imdbId),
   tmdbDetails: ({ params }) => {
     const genres = [{ tmdbId: 18, name: 'Drama' }, { tmdbId: 14, name: 'Fantasia' }];
     const tv = params.kind === 'tv';
@@ -550,6 +560,15 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     fixtures.titleDetails = fixtures.titleDetails.filter((d) => d.id !== title.id).concat(titleDetail(title.id));
     log(c, 'incoming', f.id, 'classify', `Arquivo "${f.filename}" classificado como ${title.name}`, f, detail.playable);
     return detail.playable;
+  },
+  identifyIncoming: (c) => {
+    const f = must(fixtures.incoming.find((i) => i.id === c.params.id), 'Arquivo não encontrado');
+    const m = mockFind(c.body.imdbId);
+    const lead = /^(\d{1,3})\D/.exec(f.filename);
+    f.suggestedKind = 'series';
+    f.suggestion = { title: m.tmdb.name, year: m.tmdb.year, season: m.season ?? f.suggestion.season ?? 1, episode: m.episode ?? f.suggestion.episode ?? (lead ? Number(lead[1]) : null), tmdb: m.tmdb };
+    log(c, 'incoming', f.id, 'update', `Arquivo "${f.filename}" identificado como ${m.tmdb.name} pelo IMDb`, null, null);
+    return structuredClone(f);
   },
   discardIncoming: (c) => {
     const f = must(fixtures.incoming.find((i) => i.id === c.params.id), 'Arquivo não encontrado');
