@@ -176,4 +176,29 @@ if grep -q '@[A-Z]' <<<"$gerado"; then
   exit 1
 fi
 
+# Torrent: só o Alpine é automatizado; nos outros sistemas o comando explica e sai com 0 sem alterar nada.
+s="$(export FCINE_INIT=openrc; rodar "$temp/apk:$temp/doas:$temp/pronto" scripts/friend-cine.sh torrent)"
+espera "$s" "apk add --no-cache transmission-daemon"
+for chave in rpc-bind-address port-forwarding-enabled download-queue-size preallocation rpc-authentication-required ratio-limit; do
+  espera "$s" "\"$chave\""
+done
+espera "$s" "friend-cine-torrent"
+espera "$s" "TRANSMISSION_URL=http://127.0.0.1:9091/transmission/rpc"
+espera "$s" "TRANSMISSION_USER=friend-cine"
+espera "$s" "TRANSMISSION_PASSWORD"
+if grep -qE '(rpc-password|TRANSMISSION_PASSWORD)"?[=:] *"?[A-Za-z0-9]{24}' <<<"$s"; then
+  echo "FALHOU: a simulação do torrent mostrou uma senha" >&2
+  exit 1
+fi
+for so in apt-get dnf pacman mac; do
+  s="$(rodar "$temp/$so" scripts/friend-cine.sh torrent)"
+  espera "$s" "docs/instalacao.md"
+  if grep -qF "[simulação]" <<<"$s"; then
+    echo "FALHOU: o torrent mexeu no sistema em $so" >&2
+    exit 1
+  fi
+done
+s="$(rodar "$temp/apk" scripts/friend-cine.sh ajuda)"
+espera "$s" "torrent"
+
 echo "Instaladores .sh: ok"

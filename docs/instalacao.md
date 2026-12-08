@@ -10,6 +10,7 @@ scripts/friend-cine.sh executar
 scripts/friend-cine.sh start | stop | restart | status
 scripts/friend-cine.sh update
 scripts/friend-cine.sh remover-servico
+scripts/friend-cine.sh torrent
 ```
 
 | Comando           | O que faz                                                                                                                       |
@@ -18,6 +19,7 @@ scripts/friend-cine.sh remover-servico
 | `executar`        | Roda no terminal, sem serviço. Ctrl+C encerra.                                                                                  |
 | `start`/`stop`/`restart`/`status` | Controlam o serviço.                                                                                    |
 | `update`          | `git pull --ff-only`, cópia do banco em `DATA_DIR/backups/`, `npm ci`, montagem e reinício do serviço (sem serviço, só avisa para reiniciar). |
+| `torrent`         | Instala e configura o Transmission no Alpine e grava as chaves `TRANSMISSION_*` no `.env` (seção Torrent). |
 | `remover-servico` | Tira o serviço do sistema. A pasta `data/` fica como está.                                                                      |
 
 Todos aceitam `--dry-run`: mostram o que fariam e não alteram nada. `update` só funciona numa pasta baixada com `git clone`; se o `git pull` não puder avançar (alterações locais), ele para sem mexer em nada. A cópia do banco é `fcine-AAAAMMDD-HHMMSS.sql` no MariaDB/MySQL (`mariadb-dump --single-transaction`, ou `mysqldump`; a senha vai por `MYSQL_PWD`, nunca na linha de comando; no Alpine, `apk add mariadb-client`) e `.db` no SQLite; se ela falhar, o `update` para antes do `npm ci`. As cópias antigas não são apagadas.
@@ -53,6 +55,21 @@ Cuidados:
 - **SELinux (Rocky, RHEL, Fedora):** o script avisa quando ele está ativo. O Node instalado em `~/.local` ou o projeto em `/home` podem ser barrados pelo SELinux; se o serviço não subir, veja `journalctl -u friend-cine` e `ausearch -m avc`. Esse caso não foi testado.
 - **Firewall:** o script só lembra o comando para liberar a porta, nunca altera o firewall.
 - **macOS:** é um LaunchAgent do usuário (sem root): sobe quando você entra na sessão.
+
+## Torrent
+
+`scripts/friend-cine.sh torrent [--dry-run]` instala e configura o Transmission, o motor de torrent do Friend Cine. Só o Alpine é automatizado; em outro sistema o comando explica a configuração e sai sem alterar nada.
+
+No Alpine ele, depois de perguntar:
+
+1. Instala o pacote: `apk add --no-cache transmission-daemon` (com `doas`/`sudo`, ou direto como root).
+2. Para o serviço, se já existir (o Transmission regrava o `settings.json` ao sair), e grava `<DATA_DIR>/transmission/settings.json` (modo 0600) como o usuário que chamou o script, o mesmo do serviço do Friend Cine: RPC só em `127.0.0.1:9091` com usuário `friend-cine` e senha aleatória de 24 caracteres, `download-dir` em `<DATA_DIR>/torrents`, 2 downloads ao mesmo tempo, sem pré-alocação, `.part` nos incompletos, porta de entrada fechada (`port-forwarding-enabled` falso) e sem semear (`ratio-limit` 0).
+3. Instala o serviço OpenRC `friend-cine-torrent` (`/etc/init.d/friend-cine-torrent`, a partir de `scripts/unix/servico/friend-cine-torrent.openrc`), liga no boot e inicia. Log: `/var/log/friend-cine-torrent.log`.
+4. Grava no `.env` `TRANSMISSION_URL=http://127.0.0.1:9091/transmission/rpc`, `TRANSMISSION_USER=friend-cine` e `TRANSMISSION_PASSWORD`, trocando as linhas que já existirem. A senha nunca é impressa nem vai em argumento de comando; rodar de novo mantém a que já está no `.env`.
+
+Depois rode `scripts/friend-cine.sh restart` para o Friend Cine ler o `.env`. Para conferir: `rc-service friend-cine-torrent status`. Sem `TRANSMISSION_URL`, o Friend Cine sobe normalmente, sem torrent.
+
+Em outro sistema, instale o Transmission, aplique as mesmas chaves do `settings.json` acima, rode-o como o usuário do Friend Cine e ponha as três chaves no `.env`.
 
 ## Backlog
 
