@@ -17,6 +17,7 @@
   import EndScreen from '../../../lib/a-seguir/EndScreen.svelte';
   import { loadUpNext, secondsLeft, type UpNextData } from '../../../lib/a-seguir/up-next';
   import UpNextPanel from '../../../lib/a-seguir/UpNextPanel.svelte';
+  import { trackProgress } from '../../../lib/assistir/track';
   import { pickRoomSource } from '../../../lib/titulo/playable-state';
   import Button from '../../../lib/ui/Button.svelte';
   import EmptyState from '../../../lib/ui/EmptyState.svelte';
@@ -85,6 +86,16 @@
     return () => {
       live = false;
     };
+  });
+
+  // o que se vê na sala conta para o "Continuar" e as barras: cada navegador grava o próprio progresso, como no assistir
+  $effect(() => {
+    const d = detail;
+    const src = source;
+    if (!sync || !d || !src) return;
+    const a = untrack(() => playerAdapter);
+    if (!a) return;
+    return trackProgress(a, { titleId: d.title.id, playableId: d.playable.id, duration: src.duration });
   });
 
   // tela do fim: o "fechei" vale até o fim sumir ou o vídeo mudar
