@@ -1,4 +1,4 @@
-import { routes, SUBTITLE_MAX_BYTES, type IncomingFileSchema } from '@friend-cine/shared';
+import { parseImdbId, routes, SUBTITLE_MAX_BYTES, type IncomingFileSchema } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { mkdirSync, renameSync } from 'node:fs';
@@ -12,6 +12,7 @@ import { AppError } from '../errors.js';
 import { orConflict, retryOnConflict } from './conflict.js';
 import { toPlayable } from './mappers.js';
 import type { CatalogContext } from './plugin.js';
+import { suggestionFromMatch } from './incoming-store.js';
 import { originalDestination } from './originals.js';
 import { resolveInside } from './paths.js';
 import { VIDEO_EXT } from './scanner.js';
@@ -140,6 +141,16 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     return out;
   };
 
+  /** Os itens como a listagem os devolve: sugestão, título do acervo com o mesmo TMDB e o torrent de origem. */
+  const itemsOf = async (parsed: { r: Awaited<ReturnType<typeof mustIncoming>>; suggestion: Suggestion }[]): Promise<Incoming[]> => {
+    const existing = await existingFor(parsed.map((x) => x.suggestion));
+    const torrents = await torrentsFor(parsed.map((x) => x.r.id));
+    return parsed.map(({ r, suggestion }, i) => ({
+      id: r.id, filename: r.originalName, size: Number(r.size), suggestedKind: r.suggestedKind as Incoming['suggestedKind'], suggestion,
+      existing: existing[i]!, torrent: torrents.get(r.id) ?? null, createdAt: r.createdAt.toISOString(),
+    }));
+  };
+
   typed.get(routes.listIncoming.path, {
     schema: { querystring: routes.listIncoming.query, response: { 200: routes.listIncoming.response } },
   }, async (req) => {
@@ -174,13 +185,32 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
       }
     };
     await Promise.all(Array.from({ length: Math.min(4, pending.length) }, worker));
-    const existing = await existingFor(parsed.map((x) => x.suggestion));
-    const torrents = await torrentsFor(rows.map((r) => r.id));
-    const items = parsed.map(({ r, suggestion }, i) => ({
-      id: r.id, filename: r.originalName, size: Number(r.size), suggestedKind: r.suggestedKind as z.infer<typeof IncomingFileSchema>['suggestedKind'], suggestion,
-      existing: existing[i]!, torrent: torrents.get(r.id) ?? null, createdAt: r.createdAt.toISOString(),
-    }));
-    return { items, total: n };
+    return { items: await itemsOf(parsed), total: n };
+  });
+
+  typed.post(routes.identifyIncoming.path, {
+    schema: { params: routes.identifyIncoming.params, body: routes.identifyIncoming.body, response: { 200: routes.identifyIncoming.response } },
+  }, async (req) => {
+    const actor = requireActor(req);
+    const row = await mustIncoming(req.params.id);
+    const match = await ctx.tmdb.find(parseImdbId(req.body.imdbId)!); // o ImdbRef já garantiu o código
+    const from = await db.torrentFile.findFirst({ where: { incomingId: row.id }, select: { torrent: { select: { name: true } } } });
+    const text = `${from?.torrent.name ?? ''} ${path.posix.dirname(row.path)}`;
+    const { suggestedKind, suggestion } = suggestionFromMatch(match, row.originalName, { text, season: null });
+    await db.$transaction(async (tx) => {
+      // a linha pode ter sido classificada ou descartada durante a busca: o path confere que é a mesma
+      const r = await tx.incomingFile.updateMany({
+        where: { id: row.id, path: row.path },
+        data: { suggestedKind, suggestion: suggestion as unknown as Prisma.InputJsonValue, updatedAt: new Date() },
+      });
+      if (r.count === 0) throw new AppError('NOT_FOUND', 'Arquivo da entrada não encontrado', 404);
+      await recordActivity(tx, {
+        actor, entity: 'incoming', entityId: row.id, action: 'update', before: { suggestion: row.suggestion }, after: { suggestion },
+        summary: `Arquivo "${row.originalName}" identificado como ${match.tmdb.name} pelo IMDb (${match.imdbId})`,
+      });
+    });
+    const fresh = await mustIncoming(row.id);
+    return (await itemsOf([{ r: fresh, suggestion: fresh.suggestion as unknown as Suggestion }]))[0]!;
   });
 
   typed.post(routes.classifyIncoming.path, {

@@ -1,7 +1,8 @@
-import { parseMediaFilename, type TitleKind } from '@friend-cine/shared';
+import { leadingEpisode, parseMediaFilename, seasonFromText, type TitleKind } from '@friend-cine/shared';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { Prisma } from '../generated/mysql/client.js';
+import type { ImdbMatch } from '../tmdb/client.js';
 import type { Tx } from './mappers.js';
 
 export interface Suggestion {
@@ -25,6 +26,23 @@ export interface IncomingInput {
 export function suggestFromFilename(filename: string): { suggestedKind: TitleKind; suggestion: Suggestion } {
   const p = parseMediaFilename(filename);
   return { suggestedKind: p.episode !== null ? 'series' : 'movie', suggestion: { ...p, tmdb: null } };
+}
+
+/**
+ * Sugestão de um id do IMDb forçado: título e ano do TMDB; série com temporada e episódio do arquivo (`S01E02`, `01 - Nome`),
+ * senão a temporada do contexto (id de episódio no torrent) ou a escrita no texto (nome do torrent, pasta).
+ */
+export function suggestionFromMatch(
+  match: ImdbMatch, filename: string, context: { text: string; season: number | null },
+): { suggestedKind: TitleKind; suggestion: Suggestion } {
+  const base = { title: match.tmdb.name, year: match.tmdb.year, tmdb: match.tmdb };
+  if (match.tmdb.tmdbKind === 'movie') return { suggestedKind: 'movie', suggestion: { ...base, season: null, episode: null } };
+  if (match.episode !== null) return { suggestedKind: 'series', suggestion: { ...base, season: match.season, episode: match.episode } };
+  const p = parseMediaFilename(filename);
+  return {
+    suggestedKind: 'series',
+    suggestion: { ...base, season: p.season ?? context.season ?? seasonFromText(context.text), episode: p.episode ?? leadingEpisode(filename) },
+  };
 }
 
 /** Insere a linha de entrada; devolve o id. `path` é único: repetir lança P2002 (`isUniqueViolation`). */
