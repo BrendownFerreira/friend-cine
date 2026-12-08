@@ -91,7 +91,7 @@
   .kind {
     padding: 2px 10px;
     border: 1px solid color-mix(in srgb, var(--text) 45%, transparent);
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     font-size: var(--text-sm);
   }
   .overview {
@@ -116,7 +116,7 @@
   }
   .why {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
 
   @media (min-width: 720px) {
@@ -144,6 +144,6 @@
     line-clamp: 4;
   }
   :global(:root[data-tv]) .meta {
-    font-size: 1.25rem;
+    font-size: var(--text-lg);
   }
 </style>

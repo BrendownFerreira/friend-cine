@@ -1,8 +1,12 @@
 <script lang="ts">
   import type { Room } from '@friend-cine/shared';
+  import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
+  import Skeleton from '../ui/Skeleton.svelte';
 
-  let { rooms }: { rooms: Room[] } = $props();
+  // status: o vazio só vale quando a lista chegou vazia; carregando mostra o esqueleto e erro pede outra tentativa
+  type Props = { rooms: Room[]; status?: 'loading' | 'error' | 'ready'; onretry?: () => void };
+  let { rooms, status = 'ready', onretry }: Props = $props();
   let broken = $state<Record<string, boolean>>({});
   const people = (n: number) => (n === 0 ? 'Ninguém ainda' : n === 1 ? '1 pessoa assistindo' : `${n} pessoas assistindo`);
 </script>
@@ -10,10 +14,22 @@
 <section class="rooms" aria-labelledby="salas-abertas">
   <header class="head page-x">
     <h2 id="salas-abertas">Salas abertas agora</h2>
-    {#if rooms.length}<a class="more" href="/salas">Ver todas<span class="visually-hidden"> as salas</span></a>{/if}
+    {#if status === 'ready' && rooms.length}<a class="more" href="/salas">Ver todas<span class="visually-hidden"> as salas</span></a>{/if}
   </header>
 
-  {#if rooms.length === 0}
+  {#if status === 'loading'}
+    <div class="row sk page-x" aria-hidden="true">
+      {#each { length: 3 }, i (i)}<div class="sk-room"><Skeleton height="100%" radius="var(--radius-md)" /></div>{/each}
+    </div>
+  {:else if status === 'error'}
+    <div class="page-x">
+      <div class="none failed" role="alert">
+        <Icon name="alert" size={22} />
+        <span>Não foi possível carregar as salas.</span>
+        {#if onretry}<Button variant="ghost" icon="refresh" onclick={onretry}>Tentar de novo</Button>{/if}
+      </div>
+    </div>
+  {:else if rooms.length === 0}
     <div class="page-x">
       <p class="none">
         <Icon name="rooms" size={22} />
@@ -64,7 +80,10 @@
   .more {
     flex: none;
     color: var(--muted);
-    font-size: 0.9375rem;
+    /* alvo de toque de 44 px sem mexer no desenho: o respiro vertical é devolvido pela margem negativa */
+    padding-block: 11px;
+    margin-block: -11px;
+    font-size: var(--text-ui);
     font-weight: 600;
     text-decoration: none;
     text-underline-offset: 4px;
@@ -79,12 +98,40 @@
     gap: 12px;
     padding: 16px 18px;
     border: 1px dashed var(--line);
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     color: var(--muted);
     text-wrap: pretty;
   }
   .none :global(svg) {
     flex: none;
+  }
+  .failed {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    padding-block: 8px;
+    border-style: solid;
+  }
+  /* no celular o botão desce para baixo do texto, alinhado a ele (o ghost tem 20 px de respiro interno) */
+  @media (max-width: 719.98px) {
+    .failed {
+      grid-template-columns: auto minmax(0, 1fr);
+      padding-top: 14px;
+    }
+    .failed :global(.btn) {
+      grid-column: 2;
+      justify-self: start;
+      margin-left: -20px;
+    }
+  }
+  .failed > :global(svg) {
+    color: var(--bad);
+  }
+  .sk {
+    overflow: hidden;
+  }
+  .sk-room {
+    height: 118px;
   }
   .none strong {
     color: var(--text);
@@ -100,7 +147,8 @@
     list-style: none;
     overflow-x: auto;
     scroll-snap-type: x mandatory;
-    scroll-padding-inline: var(--gutter);
+    scroll-padding-inline: var(--gutter-start) var(--gutter-end);
+    overscroll-behavior-x: contain;
     scrollbar-width: none;
   }
   .row::-webkit-scrollbar {
@@ -117,7 +165,7 @@
     height: 100%;
     padding: 10px 14px 10px 10px;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     background: var(--surface);
     text-decoration: none;
     transition:
@@ -136,7 +184,7 @@
     place-items: center;
     aspect-ratio: 2 / 3;
     overflow: hidden;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     background: var(--raised);
     color: var(--muted);
   }
@@ -169,7 +217,7 @@
   }
   .what {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .who {
     display: inline-flex;
