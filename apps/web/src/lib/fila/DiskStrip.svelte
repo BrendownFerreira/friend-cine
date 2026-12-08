@@ -21,7 +21,6 @@
     margin: 0 0 24px;
     padding: 10px 14px;
     border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
-    border-left-width: 4px;
     border-radius: 8px;
     background: color-mix(in srgb, var(--warn) 10%, var(--surface));
     color: var(--text);
