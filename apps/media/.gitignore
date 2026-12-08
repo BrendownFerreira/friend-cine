@@ -1,0 +1,9 @@
+# binários compilados
+/friend-cine-media
+/friend-cine-media.exe
+/friend-cine-carga
+/friend-cine-carga.exe
+/dist/
+*.test
+*.prof
+.env
