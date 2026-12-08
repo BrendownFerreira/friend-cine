@@ -1,6 +1,6 @@
 #!/bin/sh
 # Instala e configura o Transmission (motor de torrent) no Alpine e liga o Friend Cine a ele pelo .env.
-# Uso: scripts/friend-cine.sh torrent [--dry-run]. POSIX sh (ash do Alpine).
+# Uso: scripts/friend-cine.sh torrent [--dry-run] [--sim]. POSIX sh (ash do Alpine). --sim pula a confirmação (o update usa).
 # A senha do RPC é gerada aqui e só trafega por redirecionamento de arquivo: nunca é impressa nem vai em argumento de comando.
 set -eu
 
@@ -9,10 +9,12 @@ cd "$(dirname "$0")/../.."
 . scripts/unix/comum.sh
 
 SIMULAR=0
+SIM=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) SIMULAR=1 ;;
-    *) erro "Opção desconhecida: $arg (use --dry-run)" ;;
+    --sim) SIM=1 ;;
+    *) erro "Opção desconhecida: $arg (use --dry-run ou --sim)" ;;
   esac
 done
 exigir_sistema
@@ -88,7 +90,7 @@ fi
 [ -f .env ] || erro "Não achei o .env. Rode scripts/friend-cine.sh instalar primeiro."
 tem rc-service || erro "O Alpine precisa do OpenRC (rc-service); não encontrei."
 if [ "$(id -u)" = 0 ]; then aviso "Rodando como root: o Transmission também vai rodar como root. Prefira chamar o script com o usuário do Friend Cine."; fi
-confirmar "Instalar o Transmission com o apk e configurá-lo para o Friend Cine (usuário $USUARIO, dados em $DADOS)?" || erro "Cancelado."
+[ "$SIM" = 1 ] || confirmar "Instalar o Transmission com o apk e configurá-lo para o Friend Cine (usuário $USUARIO, dados em $DADOS)?" || erro "Cancelado."
 
 como_root apk add --no-cache transmission-daemon
 if [ -f "$ARQUIVO_SERVICO" ]; then como_root rc-service "$TORRENT_SERVICO" stop || true; fi

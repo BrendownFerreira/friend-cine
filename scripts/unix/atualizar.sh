@@ -38,6 +38,12 @@ echo "=== Montando o aplicativo ==="
 rodar npm run build
 if [ "$SIMULAR" = 0 ]; then touch node_modules/.fcine-montado; fi
 
+# .env com TRANSMISSION_URL num Alpine sem o Transmission: instala e configura (a senha do .env é mantida)
+if [ "$(gerenciador)" = apk ] && [ -f .env ] && grep -q '^TRANSMISSION_URL=.' .env && ! tem transmission-daemon; then
+  echo "=== Instalando o Transmission (o .env pede o torrent) ==="
+  if [ "$SIMULAR" = 1 ]; then sh scripts/unix/torrent.sh --dry-run; else sh scripts/unix/torrent.sh --sim; fi
+fi
+
 # shellcheck source=scripts/unix/servico.sh
 . scripts/unix/servico.sh
 if [ "$SIMULAR" = 1 ] || servico_instalado; then

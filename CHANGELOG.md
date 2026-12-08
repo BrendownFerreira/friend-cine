@@ -40,6 +40,8 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ### Corrigido
 
+- Fila: a barra da memória do processo mede o heap usado contra o limite do V8 (`heapLimit` novo em `metrics`); contra o heap reservado no momento ela ficava amarela ou vermelha o tempo todo sem haver falta de memória.
+- Instalação: o `update` instala o Transmission quando o `.env` tem `TRANSMISSION_URL` e o Alpine ainda não o tem; `scripts/implantar.sh` envia o `.env` gerido em `.env.producao` e roda o update por SSH.
 - Torrent com milhares de arquivos: a lista grava em lotes de 1000 numa transação com prazo de 120 s; com 20.000 arquivos ela passava dos 15 s padrão e o envio falhava.
 - Magnet que falha ao entrar não apaga mais os arquivos de um torrent já entregue com o mesmo hash: o que sobrou no Transmission sai sem os dados e só a pasta da tentativa é apagada.
 - No MariaDB 11.6+, dois pedidos que gravam o mesmo item ao mesmo tempo (dois "Atualizar dados do TMDB" no mesmo título, por exemplo) não dão mais erro 500: o erro 1020 do banco ("a linha mudou depois do retrato da transação") conta como conflito de escrita, igual ao P2034, e é repetido até 3 vezes antes de virar 409.
