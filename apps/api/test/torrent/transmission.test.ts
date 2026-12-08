@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { EngineError } from '../../src/torrent/engine.js';
 import { createTransmissionEngine } from '../../src/torrent/transmission.js';
@@ -82,7 +83,7 @@ describe('handshake e autenticação', () => {
 describe('erro do motor não traz usuário nem senha', () => {
   const secrets = (f: FakeTransmission) => ['segredo123', 'dono', f.url, new URL(f.url).host];
   async function check(f: FakeTransmission, err: EngineError) {
-    const seen = [err.message, String(err), JSON.stringify(err), err.stack ?? '', String((err as { cause?: unknown }).cause ?? '')];
+    const seen = [err.message, String(err), JSON.stringify(err), err.stack ?? '', inspect(err)];
     for (const text of seen) for (const s of secrets(f)) expect(text).not.toContain(s);
   }
   const creds = { user: 'dono', password: 'segredo123' };
@@ -134,6 +135,23 @@ describe('erro do motor não traz usuário nem senha', () => {
     await check(f, err);
   });
 
+  it('result que repete usuário contido na senha não deixa metade da senha', async () => {
+    const f = await start({ user: 'dono', password: 'dono123' });
+    f.respondResult('torrent-stop', 'eco dono123 e dono');
+    const err = await failure(createTransmissionEngine({ url: f.url, user: 'dono', password: 'dono123' }).pause(hash));
+    expect(err.message).toBe('O Transmission recusou o pedido: eco *** e ***');
+  });
+
+  it('403 vira a mensagem fixa de acesso recusado', async () => {
+    for (const status of [403]) {
+      const f = await start({ user: 'dono', password: 'segredo123' });
+      f.fail(status);
+      const err = await failure(createTransmissionEngine({ url: f.url, user: 'dono', password: 'segredo123' }).pause(hash));
+      expect(err.message).toBe('O Transmission recusou o acesso deste servidor');
+      await check(f, err);
+    }
+  });
+
   it('resposta que não é JSON, sem result ou acima de 16 MB vira indisponível', async () => {
     for (const body of ['<html>oi</html>', '{"arguments":{}}', 'x'.repeat(17 * 1024 * 1024)]) {
       const f = await start();
@@ -154,6 +172,33 @@ describe('corpos das chamadas', () => {
       { method: 'torrent-add', arguments: { filename: 'magnet:?xt=urn:btih:x', 'download-dir': '/dados/t', paused: false } },
       { method: 'torrent-set', arguments: { ids: [hash], downloadLimited: true, downloadLimit: 1 } },
     ]);
+  });
+
+  it('torrent-set falha depois de torrent-added: remove o torrent com os dados e relança o erro original', async () => {
+    const f = await start();
+    f.respond('torrent-add', { 'torrent-added': { hashString: HASH } });
+    f.respondResult('torrent-set', 'invalid argument');
+    const err = await failure(createTransmissionEngine({ url: f.url }).fetchMetadata('magnet:?x', '/d'));
+    expect(err.message).toBe('O Transmission recusou o pedido: invalid argument');
+    expect(f.calls.map((c) => c.method)).toEqual(['torrent-add', 'torrent-set', 'torrent-remove']);
+    expect(at(f.calls, 2).arguments).toEqual({ ids: [hash], 'delete-local-data': true });
+  });
+
+  it('torrent-set falha com torrent-duplicate: nenhum torrent-remove', async () => {
+    const f = await start();
+    f.respond('torrent-add', { 'torrent-duplicate': { hashString: HASH } });
+    f.respondResult('torrent-set', 'invalid argument');
+    await failure(createTransmissionEngine({ url: f.url }).fetchMetadata('magnet:?x', '/d'));
+    expect(f.calls.map((c) => c.method)).toEqual(['torrent-add', 'torrent-set']);
+  });
+
+  it('a limpeza que falha também não troca o erro original', async () => {
+    const f = await start();
+    f.respond('torrent-add', { 'torrent-added': { hashString: HASH } });
+    f.respondResult('torrent-set', 'invalid argument');
+    f.respondResult('torrent-remove', 'nao deu');
+    const err = await failure(createTransmissionEngine({ url: f.url }).fetchMetadata('magnet:?x', '/d'));
+    expect(err.message).toBe('O Transmission recusou o pedido: invalid argument');
   });
 
   it('torrent-duplicate também devolve o hash', async () => {
@@ -241,6 +286,16 @@ describe('status', () => {
 
   it('eta negativa vira null', async () => {
     expect((await get({ eta: -1 })).etaSeconds).toBeNull();
+  });
+
+  it('eta 0 é 0, não null', async () => {
+    expect((await get({ eta: 0 })).etaSeconds).toBe(0);
+  });
+
+  it('metadados incompletos com error ao mesmo tempo: vale metadata', async () => {
+    const s = await get({ metadataPercentComplete: 0.4, error: 2, errorString: 'x', files: [], fileStats: [] });
+    expect(s.state).toBe('metadata');
+    expect(s.error).toBeNull();
   });
 
   it('metadados incompletos: metadata e files nulo', async () => {

@@ -35,7 +35,9 @@ export function createTransmissionEngine(opts: TransmissionOptions): TorrentEngi
   // O texto do motor entra na mensagem só depois de trocar URL, usuário e senha por ***.
   const scrub = (text: string) => {
     let out = text;
-    for (const secret of [opts.url, opts.user, opts.password]) if (secret) out = out.split(secret).join('***');
+    // da mais longa para a mais curta: uma senha que contém o usuário não pode sobrar pela metade
+    const secrets = [opts.url, opts.user, opts.password].filter((s): s is string => !!s).sort((a, b) => b.length - a.length);
+    for (const secret of secrets) out = out.split(secret).join('***');
     return out.slice(0, 200);
   };
 
@@ -85,6 +87,7 @@ export function createTransmissionEngine(opts: TransmissionOptions): TorrentEngi
         continue;
       }
       if (status === 401) throw new EngineError('O Transmission recusou o usuário e a senha');
+      if (status === 403) throw new EngineError('O Transmission recusou o acesso deste servidor');
       if (status !== 200) throw new EngineError(DOWN);
       let json: Rpc;
       try {
@@ -134,9 +137,17 @@ export function createTransmissionEngine(opts: TransmissionOptions): TorrentEngi
   return {
     available: true,
     async fetchMetadata(magnet, downloadDir) {
-      const hash = hashOf(await rpc('torrent-add', { filename: magnet, 'download-dir': downloadDir, paused: false }));
-      // 1 KB/s até a escolha dos arquivos
-      await rpc('torrent-set', { ids: [hash], downloadLimited: true, downloadLimit: 1 });
+      const added = await rpc('torrent-add', { filename: magnet, 'download-dir': downloadDir, paused: false });
+      const hash = hashOf(added);
+      try {
+        // 1 KB/s até a escolha dos arquivos
+        await rpc('torrent-set', { ids: [hash], downloadLimited: true, downloadLimit: 1 });
+      } catch (e) {
+        // sem o limite o torrent baixaria tudo sem ninguém vigiar; só o que acabamos de adicionar (nunca um duplicado) é removido
+        // limite: se o próprio torrent-add estourar o prazo depois de o Transmission já ter adicionado, o hash é desconhecido e nada se limpa
+        if (added['torrent-added']) await rpc('torrent-remove', { ids: [hash], 'delete-local-data': true }).catch(() => undefined);
+        throw e;
+      }
       return hash;
     },
     async addAndStart(metainfo, downloadDir, choice: FileChoice) {
