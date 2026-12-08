@@ -3,6 +3,7 @@ export * from './domain/entities.js';
 export * from './rules/slots.js';
 export * from './rules/disk.js';
 export * from './rules/filename.js';
+export * from './rules/imdb.js';
 export * from './rules/language.js';
 export * from './rules/sync.js';
 export * from './rules/taxonomia.js';
