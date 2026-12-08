@@ -24,7 +24,7 @@ export function openingSeasonId(seasons: { id: number; number: number; episodesW
   return (byNumber.find((s) => s.episodesWithFile > 0) ?? byNumber[0])?.id ?? 0;
 }
 
-/** Por que "Assistir junto" está desligado na temporada aberta, pelo estado real dos episódios dela. */
+/** Por que o botão principal está desligado na temporada aberta, pelo estado real dos episódios dela. */
 export function seasonWhy(episodes: { playableId: number | null; state: VersionState | null }[]): string {
   const withFile = episodes.filter((e) => e.playableId !== null);
   if (withFile.some((e) => e.state === 'queued' || e.state === 'processing')) return IN_PREPARATION;
