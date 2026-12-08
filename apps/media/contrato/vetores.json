@@ -229,6 +229,63 @@
       "esperado": "formato"
     },
     {
+      "descricao": "formato: nome de campo com outra caixa (V)",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"V\":1,\"k\":\"2\",\"e\":1796821200,\"p\":\"12/\",\"m\":\"r\"}",
+      "assinado_com": "2",
+      "token": "eyJWIjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJtIjoiciJ9.ucahvcuLIRgCq2rYi2rVzEIdg3PjZMwe8fXnodxohZ8",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "formato"
+    },
+    {
+      "descricao": "formato: campo repetido (v duas vezes)",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":2,\"v\":1,\"k\":\"2\",\"e\":1796821200,\"p\":\"12/\",\"m\":\"r\"}",
+      "assinado_com": "2",
+      "token": "eyJ2IjoyLCJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJtIjoiciJ9.Vin6rdcgOx45EyaOnrABXnpR2AKRrdN_7SPS_vzxMpI",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "formato"
+    },
+    {
+      "descricao": "formato: s null",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":1,\"k\":\"2\",\"e\":1796821200,\"p\":\"12/\",\"s\":null,\"m\":\"r\"}",
+      "assinado_com": "2",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJzIjpudWxsLCJtIjoiciJ9.aXNVEssQP-Y1mdcynC_2wRfHdK2ERL-VE_hkjjYOpDw",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "formato"
+    },
+    {
       "descricao": "formato: prefixo vazio",
       "chaves": [
         {

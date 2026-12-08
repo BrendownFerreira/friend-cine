@@ -6,6 +6,7 @@ import (
 	"io"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -228,17 +229,17 @@ func (m *Metricas) EscreverPrometheus(w io.Writer) error {
 
 	cab("pedidos_total", "Pedidos atendidos por status.", "counter")
 	for _, k := range chaves(r.Pedidos) {
-		p("friend_cine_media_pedidos_total{status=%q} %d\n", k, r.Pedidos[k])
+		p("friend_cine_media_pedidos_total{status=%s} %d\n", rot(k), r.Pedidos[k])
 	}
 	cab("pedidos_classe_total", "Pedidos atendidos por classe de status.", "counter")
 	for _, k := range chaves(r.PedidosPorClasse) {
-		p("friend_cine_media_pedidos_classe_total{classe=%q} %d\n", k, r.PedidosPorClasse[k])
+		p("friend_cine_media_pedidos_classe_total{classe=%s} %d\n", rot(k), r.PedidosPorClasse[k])
 	}
 	cab("bytes_total", "Bytes enviados.", "counter")
 	p("friend_cine_media_bytes_total %d\n", r.BytesTotal)
 	cab("bytes_sessao_total", "Bytes enviados por sessão (limitado; o resto em _outras).", "counter")
 	for _, k := range chaves(r.BytesPorSessao) {
-		p("friend_cine_media_bytes_sessao_total{sessao=%q} %d\n", k, r.BytesPorSessao[k])
+		p("friend_cine_media_bytes_sessao_total{sessao=%s} %d\n", rot(k), r.BytesPorSessao[k])
 	}
 	cab("conexoes", "Conexões abertas.", "gauge")
 	p("friend_cine_media_conexoes %d\n", r.Conexoes)
@@ -249,19 +250,24 @@ func (m *Metricas) EscreverPrometheus(w io.Writer) error {
 		if i < len(limitesMs) {
 			le = strconv.FormatFloat(float64(limitesMs[i])/1000, 'g', -1, 64)
 		}
-		p("friend_cine_media_primeiro_byte_segundos_bucket{le=%q} %d\n", le, b.Acumulado)
+		p("friend_cine_media_primeiro_byte_segundos_bucket{le=%s} %d\n", rot(le), b.Acumulado)
 	}
 	p("friend_cine_media_primeiro_byte_segundos_sum %s\n", strconv.FormatFloat(float64(m.somaNs.Load())/1e9, 'g', -1, 64))
 	p("friend_cine_media_primeiro_byte_segundos_count %d\n", r.PrimeiroByte.Contagem)
 
 	cab("cache_total", "Acertos e falhas dos caches.", "counter")
 	for _, n := range nomesCache {
-		p("friend_cine_media_cache_total{cache=%q,resultado=\"acerto\"} %d\n", n, r.Caches[n].Acertos)
-		p("friend_cine_media_cache_total{cache=%q,resultado=\"falha\"} %d\n", n, r.Caches[n].Falhas)
+		p("friend_cine_media_cache_total{cache=%s,resultado=\"acerto\"} %d\n", rot(n), r.Caches[n].Acertos)
+		p("friend_cine_media_cache_total{cache=%s,resultado=\"falha\"} %d\n", rot(n), r.Caches[n].Falhas)
 	}
 	cab("recusas_total", "Recusas de assinatura por motivo.", "counter")
 	for _, n := range motivos {
-		p("friend_cine_media_recusas_total{motivo=%q} %d\n", n, r.Recusas[n])
+		p("friend_cine_media_recusas_total{motivo=%s} %d\n", rot(n), r.Recusas[n])
 	}
 	return err
 }
+
+// Prometheus só escapa \, " e quebra de linha nos valores de rótulo; %q escaparia também tab e Unicode.
+var escRotulo = strings.NewReplacer(`\`, `\\`,`"`, `\"`, "\n", `\n`)
+
+func rot(s string) string { return `"` + escRotulo.Replace(s) + `"` }

@@ -52,10 +52,17 @@ func NovoConferidor(atual Chave, anterior *Chave, maxCache int) *Conferidor {
 	return c
 }
 
+// TamanhoMinimoSegredo é o menor segredo que confere algo: chave com menos bytes é tratada como
+// ausente (nunca autentica token), em NovoConferidor e em TrocarChaves.
+const TamanhoMinimoSegredo = 32
+
+func segredoValido(ch Chave) bool { return len(ch.Segredo) >= TamanhoMinimoSegredo }
+
 // TrocarChaves define a chave atual e a anterior (nil para nenhuma) e esvazia o cache de tokens.
+// Chave com segredo de menos de TamanhoMinimoSegredo bytes não confere nada.
 func (c *Conferidor) TrocarChaves(atual Chave, anterior *Chave) {
 	est := &estado{atual: copiarChave(atual), cache: map[string]entrada{}}
-	if anterior != nil {
+	if anterior != nil && segredoValido(*anterior) {
 		a := copiarChave(*anterior)
 		est.anterior = &a
 	}
@@ -151,16 +158,68 @@ func (est *estado) guardar(token string, en entrada, max int) {
 
 // cargaBruta usa ponteiros para distinguir campo faltando (ou null) de valor zero.
 type cargaBruta struct {
-	V *int    `json:"v"`
-	K *string `json:"k"`
-	E *int64  `json:"e"`
-	P *string `json:"p"`
-	S *string `json:"s"`
-	M *string `json:"m"`
+	V *int
+	K *string
+	E *int64
+	P *string
+	S *string
+	M *string
 }
 
-// verificar faz a conferência completa, na ordem do contrato: forma, assinatura em tempo constante e,
-// só depois de a assinatura bater, o JSON e seus campos.
+// lerCarga lê a carga de forma estrita, o que o encoding/json sozinho não faz (ele aceitaria "V" por
+// "v" e, com chave repetida, ficaria com a última): só os nomes exatos v,k,e,p,s,m, cada um uma vez,
+// "s" nunca null, nada depois do objeto. Só roda no frio; o acerto do cache não passa por aqui.
+func lerCarga(carga []byte) (cargaBruta, bool) {
+	var cb cargaBruta
+	dec := json.NewDecoder(bytes.NewReader(carga))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return cb, false
+	}
+	vistos := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		nome, ok := t.(string)
+		if err != nil || !ok || vistos[nome] {
+			return cb, false
+		}
+		vistos[nome] = true
+		switch nome {
+		case "v":
+			err = dec.Decode(&cb.V)
+		case "k":
+			err = dec.Decode(&cb.K)
+		case "e":
+			err = dec.Decode(&cb.E)
+		case "p":
+			err = dec.Decode(&cb.P)
+		case "m":
+			err = dec.Decode(&cb.M)
+		case "s":
+			var cru json.RawMessage
+			if err = dec.Decode(&cru); err == nil {
+				if string(cru) == "null" {
+					return cb, false
+				}
+				err = json.Unmarshal(cru, &cb.S)
+			}
+		default:
+			return cb, false
+		}
+		if err != nil {
+			return cb, false
+		}
+	}
+	if t, err := dec.Token(); err != nil || t != json.Delim('}') { // fecha o objeto
+		return cb, false
+	}
+	if _, err := dec.Token(); err != io.EOF { // nada depois do objeto
+		return cb, false
+	}
+	return cb, true
+}
+
+// verificar faz a conferência completa, na ordem do código: forma, assinatura em tempo constante e,
+// só depois de a assinatura bater, o JSON e seus campos (versão, chave, modo).
 func (est *estado) verificar(token string) (entrada, Motivo) {
 	for i := 0; i < len(token); i++ {
 		if !caractereDoToken(token[i]) {
@@ -181,33 +240,30 @@ func (est *estado) verificar(token string) (entrada, Motivo) {
 	}
 
 	// O id em "k" só é lido depois de autenticado; por isso a carga é testada contra as duas chaves.
-	var usada *Chave
+	var usada, outra *Chave
 	switch {
-	case hmac.Equal(mac(est.atual.Segredo, carga), assin):
-		usada = &est.atual
+	case segredoValido(est.atual) && hmac.Equal(mac(est.atual.Segredo, carga), assin):
+		usada, outra = &est.atual, est.anterior
 	case est.anterior != nil && hmac.Equal(mac(est.anterior.Segredo, carga), assin):
-		usada = est.anterior
+		usada, outra = est.anterior, &est.atual
 	default:
 		return entrada{}, MotivoAssinatura
 	}
 
-	var cb cargaBruta
-	dec := json.NewDecoder(bytes.NewReader(carga))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&cb) != nil {
-		return entrada{}, MotivoFormato
-	}
-	if _, err := dec.Token(); err != io.EOF { // nada depois do objeto
-		return entrada{}, MotivoFormato
-	}
-	if cb.V == nil || cb.K == nil || cb.E == nil || cb.P == nil || cb.M == nil || *cb.P == "" {
+	cb, ok := lerCarga(carga)
+	if !ok || cb.V == nil || cb.K == nil || cb.E == nil || cb.P == nil || cb.M == nil || *cb.P == "" {
 		return entrada{}, MotivoFormato
 	}
 	if *cb.V != 1 {
 		return entrada{}, MotivoVersao
 	}
 	if *cb.K != usada.ID {
-		return entrada{}, MotivoChave
+		// Atual e anterior com o mesmo segredo e ids diferentes: o HMAC bate com as duas e o id em "k"
+		// escolhe. Já autenticado, então confere a outra chave também (em tempo constante).
+		if outra == nil || *cb.K != outra.ID || !segredoValido(*outra) || !hmac.Equal(mac(outra.Segredo, carga), assin) {
+			return entrada{}, MotivoChave
+		}
+		usada = outra
 	}
 	if *cb.M != "r" {
 		return entrada{}, MotivoModo

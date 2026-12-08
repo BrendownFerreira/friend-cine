@@ -204,3 +204,16 @@ func BenchmarkPedidoParalelo(b *testing.B) {
 		}
 	})
 }
+
+func TestRotuloEscapaSoOQueOPrometheusManda(t *testing.T) {
+	m := Nova(4)
+	m.Bytes("a\tb\"c\\d\ne", 1) // tab, aspas, barra invertida, quebra de linha
+	var b strings.Builder
+	if err := m.EscreverPrometheus(&b); err != nil {
+		t.Fatal(err)
+	}
+	quer := "friend_cine_media_bytes_sessao_total{sessao=\"a\tb" + `\"c\\d\ne"} 1` + "\n"
+	if !strings.Contains(b.String(), quer) {
+		t.Errorf("falta %q em:\n%s", quer, b.String())
+	}
+}

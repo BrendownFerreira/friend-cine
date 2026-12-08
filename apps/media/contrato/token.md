@@ -43,8 +43,10 @@ ordem, mas os vetores e o `Emitir` do Go usam essa, e só com ela o assinador re
 | `s` | texto | não | id de sessão, para revogar e medir bytes por sessão |
 | `m` | texto | sim | modo: `r` (leitura). `w` fica reservado para envios e é recusado nesta versão |
 
-Campo desconhecido, campo faltando, `null`, tipo errado (`"v":"1"`, `"e":1.5`) ou qualquer coisa depois do
-objeto: recusa com motivo `formato`.
+Leitura estrita: só os nomes exatos `v, k, e, p, s, m` (`"V"` não vale), cada um no máximo uma vez
+(chave repetida recusa em vez de valer a última). Campo desconhecido, campo faltando, `null` (inclusive
+`"s":null`: omita o campo), tipo errado (`"v":"1"`, `"e":1.5`) ou qualquer coisa depois do objeto: recusa
+com motivo `formato`.
 
 Em TypeScript, com os campos inseridos nessa ordem:
 
@@ -73,8 +75,9 @@ Então `12/` cobre `12/hls/master.m3u8`; `12` cobre só `12` e **não** cobre `1
 
 Ordem: tamanho e caracteres; divisão no `.`; decodificação; HMAC em tempo constante contra a chave atual
 e, se não bater, contra a anterior. **Só depois de a assinatura bater o JSON é lido**: o `k` diz qual chave
-o assinador pretendeu usar e precisa ser o id da chave que de fato bateu. Depois: versão, modo, validade,
-prefixo, revogação.
+o assinador pretendeu usar e precisa ser o id da chave que de fato bateu (se atual e anterior tiverem o
+mesmo segredo, vale o `k` de qualquer das duas). Depois, na ordem do código: campos (`formato`), versão,
+chave, modo e, só então, validade, prefixo e revogação.
 
 | Motivo | Quando |
 |---|---|

@@ -360,3 +360,46 @@ func BenchmarkConferirCacheParaleloTokensDiferentes(b *testing.B) {
 		}
 	})
 }
+
+func TestSegredoCurtoNaoConfere(t *testing.T) {
+	curta := Chave{ID: "2", Segredo: nil}
+	tok := assinarBytesTeste([]byte(`{"v":1,"k":"2","e":`+strconv.FormatInt(agoraTeste+3600, 10)+`,"p":"12/","m":"r"}`), curta.Segredo)
+	if _, m := NovoConferidor(curta, nil, 4).Conferir(tok, "12/a", agoraTeste); m != MotivoAssinatura {
+		t.Errorf("atual vazia: %v", m)
+	}
+	// anterior curta também é ignorada
+	tok = assinarBytesTeste([]byte(`{"v":1,"k":"1","e":`+strconv.FormatInt(agoraTeste+3600, 10)+`,"p":"12/","m":"r"}`), []byte("curto"))
+	if _, m := NovoConferidor(chaveB, &Chave{ID: "1", Segredo: []byte("curto")}, 4).Conferir(tok, "12/a", agoraTeste); m != MotivoAssinatura {
+		t.Errorf("anterior curta: %v", m)
+	}
+}
+
+func TestMesmoSegredoIdsDiferentes(t *testing.T) {
+	velha := Chave{ID: "1", Segredo: chaveB.Segredo}
+	cf := NovoConferidor(chaveB, &velha, 4)
+	c := cargaOK()
+	c.K = "1"
+	if res, m := cf.Conferir(emitir(t, c, chaveB), "12/a", agoraTeste); m != MotivoOK || res.ChaveID != "1" {
+		t.Errorf("k da anterior: %v %+v", m, res)
+	}
+	c.K = "9"
+	if _, m := cf.Conferir(emitir(t, c, chaveB), "12/a", agoraTeste); m != MotivoChave {
+		t.Errorf("k desconhecido: %v", m)
+	}
+}
+
+func TestLeituraEstritaDaCarga(t *testing.T) {
+	e := strconv.FormatInt(agoraTeste+3600, 10)
+	casos := map[string]string{
+		"nome com outra caixa": `{"V":1,"k":"2","e":` + e + `,"p":"12/","m":"r"}`,
+		"chave repetida":       `{"v":2,"v":1,"k":"2","e":` + e + `,"p":"12/","m":"r"}`,
+		"s null":               `{"v":1,"k":"2","e":` + e + `,"p":"12/","s":null,"m":"r"}`,
+		"s repetido":           `{"v":1,"k":"2","e":` + e + `,"p":"12/","s":"a","s":"b","m":"r"}`,
+	}
+	cf := NovoConferidor(chaveB, nil, 4)
+	for nome, j := range casos {
+		if _, m := cf.Conferir(assinarBytesTeste([]byte(j), chaveB.Segredo), "12/a", agoraTeste); m != MotivoFormato {
+			t.Errorf("%s: %v", nome, m)
+		}
+	}
+}
