@@ -1,5 +1,5 @@
 -- Pessoas e empresas do TMDB: elenco, direção e criação do título (people, title_credits) e produtoras e canais
--- (companies, title_companies). Escrita à mão (par da 0006 do MySQL). Tabelas novas, sem dados a levar: o refresh as preenche.
+-- (companies, title_companies). Escrita à mão (par da 0007 do MySQL). Tabelas novas, sem dados a levar: o refresh as preenche.
 CREATE TABLE "people" (
     "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     "tmdb_person_id" INTEGER NOT NULL,

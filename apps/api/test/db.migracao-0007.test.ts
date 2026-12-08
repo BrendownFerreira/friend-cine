@@ -4,10 +4,10 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterAll, expect, it } from 'vitest';
 
-// SQLite em arquivo temporário: 0001 a 0006; pessoas, créditos, empresas e as ligações com o título.
-const MIGRACOES = ['0001_inicial', '0002_tags_colecoes', '0003_legendas_enviadas', '0004_organizacao_catalogo', '0005_dados_tmdb', '0006_pessoas_empresas'];
+// SQLite em arquivo temporário: 0001 a 0007; pessoas, créditos, empresas e as ligações com o título.
+const MIGRACOES = ['0001_inicial', '0002_tags_colecoes', '0003_legendas_enviadas', '0004_organizacao_catalogo', '0005_dados_tmdb', '0007_pessoas_empresas'];
 const sql = (m: string) => readFileSync(new URL(`../prisma/sqlite/migrations/${m}/migration.sql`, import.meta.url), 'utf8');
-const pasta = mkdtempSync(path.join(tmpdir(), 'fcine-0006-'));
+const pasta = mkdtempSync(path.join(tmpdir(), 'fcine-0007-'));
 afterAll(() => rmSync(pasta, { recursive: true, force: true, maxRetries: 5 }));
 
 const AGORA = "'2026-12-08 00:00:00'";
@@ -23,7 +23,7 @@ function banco(nome: string) {
 const credit = (role: string, pos = 0) => `INSERT INTO title_credits (title_id, person_id, role, position) VALUES (1, 1, '${role}', ${pos})`;
 const link = (kind: string) => `INSERT INTO title_companies (title_id, company_id, kind, position) VALUES (1, 1, '${kind}', 0)`;
 
-it('0006 cria as tabelas; o id do TMDB é único e a foto e o logo são opcionais', () => {
+it('0007 cria as tabelas; o id do TMDB é único e a foto e o logo são opcionais', () => {
   const db = banco('a.db');
   expect(db.prepare('SELECT photo_path, name FROM people WHERE id = 1').get()).toEqual({ photo_path: null, name: 'Ana' });
   expect(() => db.exec(`INSERT INTO people (tmdb_person_id, name, created_at, updated_at) VALUES (10, 'Outra', ${AGORA}, ${AGORA})`)).toThrow(/UNIQUE/);
@@ -31,7 +31,7 @@ it('0006 cria as tabelas; o id do TMDB é único e a foto e o logo são opcionai
   db.close();
 });
 
-it('0006 recusa papel e tipo fora da lista e a repetição (título, pessoa, papel)', () => {
+it('0007 recusa papel e tipo fora da lista e a repetição (título, pessoa, papel)', () => {
   const db = banco('b.db');
   expect(() => db.exec(credit('actor'))).toThrow(/CHECK/);
   for (const role of ['cast', 'director', 'creator']) expect(() => db.exec(credit(role)), role).not.toThrow();
@@ -43,7 +43,7 @@ it('0006 recusa papel e tipo fora da lista e a repetição (título, pessoa, pap
   db.close();
 });
 
-it('0006 apaga as ligações junto com o título, a pessoa ou a empresa', () => {
+it('0007 apaga as ligações junto com o título, a pessoa ou a empresa', () => {
   const db = banco('c.db');
   db.exec(credit('cast'));
   db.exec(link('studio'));
