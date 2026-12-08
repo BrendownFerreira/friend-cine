@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  ActivityAction, ActivityEntity, CollectionKind, CollectionRole, JobKind, JobTargetType, JobResource, JobState, Slot, SourceRole, TitleKind, TmdbKind, TrackState,
+  ActivityAction, ActivityEntity, AgeRating, AgeRatingSource, CollectionKind, CollectionRole, JobKind, JobTargetType, JobResource, JobState, Slot, SourceRole, TitleKind, TmdbKind, TrackState,
   VersionOrigin, VersionState,
 } from './enums.js';
 
@@ -50,15 +50,37 @@ export const TitleSchema = z.object({
   tmdbId: z.number().int().nullable(),
   tmdbKind: TmdbKind.nullable(),
   runtime: z.number().int().nullable(),
+  /** a escolha manual vence a automática; `ageRatingSource` diz qual das duas está valendo */
+  ageRating: AgeRating.nullable(),
+  ageRatingSource: AgeRatingSource.nullable(),
+  /** nota do público no TMDB (0 a 10) e quantos votaram */
+  voteAverage: z.number().nullable(),
+  voteCount: z.number().int().nullable(),
+  tagline: z.string().nullable(),
+  /** situação crua do TMDB (`Released`, `Ended`, `Returning Series`...); a tela traduz */
+  status: z.string().nullable(),
+  /** estreia completa, AAAA-MM-DD */
+  releaseDate: z.string().nullable(),
+  /** países de origem, códigos ISO 3166-1 */
+  countries: z.array(z.string()),
   ...timestamps,
 });
 export type Title = z.infer<typeof TitleSchema>;
 
-/** Item da lista de títulos: o título mais a prévia ao passar o mouse. */
-export const TitleListItemSchema = TitleSchema.extend({ previewUrl: z.string().nullable() });
+/** Melhor qualidade pronta entre os arquivos do título (`4K`, `1080p`, `720p`...); nula sem versão pronta. */
+const quality = z.string().nullable();
+
+/** Item da lista de títulos: o título mais a prévia ao passar o mouse e a melhor qualidade pronta (badge do card). */
+export const TitleListItemSchema = TitleSchema.extend({ previewUrl: z.string().nullable(), quality });
 export type TitleListItem = z.infer<typeof TitleListItemSchema>;
 
 export const TitleDetailSchema = TitleSchema.extend({
+  quality,
+  /**
+   * Badges de áudio, sobre as faixas prontas e ligadas (na série, o conjunto dos episódios): `dubbed`, faixa em português que
+   * não é a original; `subtitled`, legenda em português; `surround`, alguma faixa com 6 canais ou mais.
+   */
+  audio: z.object({ dubbed: z.boolean(), subtitled: z.boolean(), surround: z.boolean() }),
   playables: z.array(
     z.object({
       id,

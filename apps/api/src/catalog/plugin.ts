@@ -14,6 +14,7 @@ import { incomingRoutes } from './incoming.js';
 import { createImportScanner } from './scanner.js';
 import { tagRoutes } from './tags.js';
 import { titleRoutes } from './titles.js';
+import { tmdbRefreshRoutes } from './tmdb-refresh.js';
 import { tmdbSyncRoutes } from './tmdb-sync.js';
 
 export interface CatalogHooks {
@@ -57,7 +58,7 @@ export const catalogPlugin: FastifyPluginAsync<CatalogOptions> = async (app, opt
     hooks: opts.hooks ?? {},
     tmdb: createTmdbClient({ apiKey: tmdbCredential(app.config), fetch: opts.fetch }),
   };
-  titleRoutes(app);
+  titleRoutes(app, ctx.tmdb);
   tagRoutes(app);
   genreRoutes(app);
   categoryRoutes(app);
@@ -66,6 +67,7 @@ export const catalogPlugin: FastifyPluginAsync<CatalogOptions> = async (app, opt
   activityRoutes(app);
   tmdbRoutes(app, ctx.tmdb);
   tmdbSyncRoutes(app, ctx.tmdb);
+  tmdbRefreshRoutes(app, ctx.tmdb);
   imageRoutes(app, { dataDir: ctx.dataDir, fetch: opts.fetch });
   incomingRoutes(app, ctx);
   uploadRoutes(app, ctx);

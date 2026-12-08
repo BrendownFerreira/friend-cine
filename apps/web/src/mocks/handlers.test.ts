@@ -340,4 +340,32 @@ describe('handlers simulados', () => {
     expect(first.added).toBeGreaterThan(0);
     expect(((await ok('fillCollectionsFromTmdb')) as never as { added: number }).added).toBe(0);
   });
+
+  type Rated = { ageRating: string | null; ageRatingSource: string | null; voteCount: number | null };
+  const rated = (r: unknown) => r as Rated;
+
+  it('classificação: a escolha à mão grava manual, null volta à automática, e sem o campo nada muda', async () => {
+    expect(rated(await ok('updateTitle', { params: { id: 11 }, body: { ageRating: '18' } }))).toMatchObject({ ageRating: '18', ageRatingSource: 'manual' });
+    expect(rated(await ok('updateTitle', { params: { id: 11 }, body: { year: 2019 } }))).toMatchObject({ ageRating: '18', ageRatingSource: 'manual' });
+    expect(rated(await ok('updateTitle', { params: { id: 11 }, body: { ageRating: null } }))).toMatchObject({ ageRating: '12', ageRatingSource: 'us' });
+    // sem TMDB, limpar a manual deixa sem classificação
+    expect(rated(await ok('updateTitle', { params: { id: 6 }, body: { ageRating: null } }))).toMatchObject({ ageRating: null, ageRatingSource: null });
+    // a lista e o detalhe trazem a mesma faixa
+    expect((await ok('getTitle', { params: { id: 11 } })).ageRating).toBe('12');
+  });
+
+  it('atualizar pelo TMDB: preserva a manual, 409 sem vínculo, erro do TMDB no título 7', async () => {
+    await ok('updateTitle', { params: { id: 8 }, body: { ageRating: '16' } });
+    const before = rated(await ok('getTitle', { params: { id: 8 } }));
+    const after = rated(await ok('refreshTitleTmdb', { params: { id: 8 } }));
+    expect(after).toMatchObject({ ageRating: '16', ageRatingSource: 'manual', voteCount: before.voteCount! + 1 });
+    expect((await call('refreshTitleTmdb', { params: { id: 12 } })).status).toBe(409);
+    expect((await call('refreshTitleTmdb', { params: { id: 7 } })).status).toBe(503);
+    expect((await call('refreshTitleTmdb', { params: { id: 99999 } })).status).toBe(404);
+  });
+
+  it('detalhes do TMDB trazem classificação, nota, frase, situação, estreia e países', async () => {
+    const d = await ok('tmdbDetails', { params: { kind: 'tv', id: 9002 } });
+    expect(d).toMatchObject({ ageRating: { value: '12', source: 'us' }, countries: ['JP'], status: 'Returning Series' });
+  });
 });

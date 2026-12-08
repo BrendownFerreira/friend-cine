@@ -89,6 +89,8 @@ Dois gatilhos, mesmo efeito: o atributo `data-tv` no `<html>` e a media query `(
 | `ErrorState` | `ui/ErrorState.svelte` | mensagem em português e "Tentar de novo" |
 | `NicknameGate` | `ui/NicknameGate.svelte` | diálogo modal do apelido, pedido uma vez |
 | `Select` | `catalogo/Select.svelte` | lista própria no lugar do `<select>` nativo, que prende as setas |
+| `RatingBadge` | `ui/RatingBadge.svelte` | classificação indicativa: quadrado com a faixa nas cores do padrão brasileiro (`RATING_COLORS` em `ui/badges.ts`; L `#1b7f3b`, 10 `#0b6bb8` e 16 `#c8102e` com texto branco, 12 `#f5c400` e 14 `#f07f13` com texto `#111111`, 18 `#0a0a0a` com anel claro), todos acima de 4,5:1 (teste em `badges.test.ts`); `md` 26px, `sm` 22px; `decorative` quando o nome em volta já diz a faixa |
+| `TextBadge` | `ui/TextBadge.svelte` | texto curto (qualidade, áudio): `outline` com o traço do badge de formato, `overlay` com fundo escuro translúcido sobre pôster |
 | `Confirm` | `editor/Confirm.svelte` | diálogo de confirmação; foco começa em "Cancelar"; `danger` para destrutivo |
 | `Player` | `player/Player.svelte` | controles próprios, `data-nav-trap`, menus de áudio, legenda e qualidade |
 

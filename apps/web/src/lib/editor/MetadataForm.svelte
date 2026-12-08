@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { CollectionRole, GENRE_MAX, TITLE_NAME_MAX, type Category, type Collection, type Genre, type Tag, type Title, type TitleKind } from '@friend-cine/shared';
+  import { CollectionRole, GENRE_MAX, TITLE_NAME_MAX, type AgeRating, type Category, type Collection, type Genre, type Tag, type Title, type TitleKind } from '@friend-cine/shared';
   import { onMount, tick, untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../api';
   import { genreLabel, genreOptions } from '../catalogo/genre-tree';
+  import { ratingLabel } from '../ui/badges';
   import { sameChip } from '../ui/chips';
+  import RatingBadge from '../ui/RatingBadge.svelte';
   import Button from '../ui/Button.svelte';
   import ChipInput from '../ui/ChipInput.svelte';
   import { applySuggestion, keywordField, listsBody, listsFrom, pendingKeywords, reconcile, ROLE_LABELS, tagChoices, type CollectionField, type GenreField, type Lists, type TagField } from './classification';
@@ -17,12 +19,18 @@
     { value: 'series', label: 'Série' },
     { value: 'other', label: 'Outro' },
   ];
-  type Fields = { name: string; originalName: string; year: string; kind: TitleKind; overview: string } & Lists;
+  // em ordem de idade: o `options` do enum põe as chaves numéricas antes do 'L'
+  const AGES: AgeRating[] = ['L', '10', '12', '14', '16', '18'];
+  // ageRating: 'auto' segue a regra do TMDB; uma faixa é a escolha à mão
+  type Fields = { name: string; originalName: string; year: string; kind: TitleKind; overview: string; ageRating: AgeRating | 'auto' } & Lists;
   // dados que só o TMDB preenche; posterPath e backdropPath só vão no pedido quando a pessoa escolheu um resultado
   type Extra = { tmdbId: number | null; tmdbKind: Title['tmdbKind']; runtime: number | null; posterPath?: string | null; backdropPath?: string | null };
 
   const from = (t: Title): { f: Fields; extra: Extra } => ({
-    f: { name: t.name, originalName: t.originalName ?? '', year: t.year?.toString() ?? '', kind: t.kind, overview: t.overview ?? '', ...listsFrom(t) },
+    f: {
+      name: t.name, originalName: t.originalName ?? '', year: t.year?.toString() ?? '', kind: t.kind, overview: t.overview ?? '',
+      ageRating: t.ageRatingSource === 'manual' && t.ageRating ? t.ageRating : 'auto', ...listsFrom(t),
+    },
     extra: { tmdbId: t.tmdbId, tmdbKind: t.tmdbKind, runtime: t.runtime },
   });
   const initial = untrack(() => from(title));
@@ -34,6 +42,13 @@
   $effect(() => {
     dirty = now() !== saved;
   });
+
+  // a automática só é conhecida enquanto vale: com a escolha à mão gravada, o contrato traz só a manual
+  const autoLabel = $derived(
+    title.ageRating && (title.ageRatingSource === 'br' || title.ageRatingSource === 'us')
+      ? `Automática (${title.ageRating === 'L' ? 'Livre' : title.ageRating}, ${title.ageRatingSource === 'br' ? 'do Brasil' : 'dos EUA'})`
+      : 'Automática',
+  );
 
   let status = $state<'idle' | 'saving' | 'saved' | 'error'>('idle');
   let error = $state('');
@@ -186,6 +201,8 @@
           year: f.year.trim() ? Number(f.year) : null,
           overview: f.overview.trim() || null,
           ...listsBody(f, base),
+          // só vai se o dono mexeu: null devolve à regra automática
+          ...(f.ageRating !== base.ageRating && { ageRating: f.ageRating === 'auto' ? null : f.ageRating }),
           tmdbId: extra.tmdbId,
           tmdbKind: extra.tmdbKind,
           runtime: extra.runtime,
@@ -256,6 +273,18 @@
       </div>
     </div>
 
+    <div class="field">
+      <span class="lbl" id="m-age">Classificação indicativa</span>
+      <div class="kinds ages" role="group" aria-labelledby="m-age" aria-describedby="m-age-h">
+        <button type="button" aria-pressed={f.ageRating === 'auto'} onclick={() => (f.ageRating = 'auto')}>{autoLabel}</button>
+        {#each AGES as r (r)}
+          <button type="button" class="age" aria-pressed={f.ageRating === r} aria-label={ratingLabel(r, 'manual')} onclick={() => (f.ageRating = r)}>
+            <RatingBadge rating={r} source="manual" size="sm" decorative />
+          </button>
+        {/each}
+      </div>
+      <p id="m-age-h" class="hint">A automática vem do TMDB: a do Brasil ou, sem ela, a dos EUA convertida. A escolhida aqui fica, mesmo quando os dados do TMDB são atualizados.</p>
+    </div>
     <div class="field">
       <label for="m-ov">Sinopse</label>
       <textarea id="m-ov" bind:value={f.overview} rows="5"></textarea>
@@ -371,6 +400,15 @@
     background: var(--text);
     border-color: var(--text);
     color: var(--bg);
+  }
+  .ages {
+    gap: 6px;
+  }
+  .kinds .age {
+    display: inline-grid;
+    place-items: center;
+    min-width: var(--tap);
+    padding: 0;
   }
   .hint {
     color: var(--muted);

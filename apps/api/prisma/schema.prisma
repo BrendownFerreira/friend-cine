@@ -26,6 +26,20 @@ model Title {
   tmdbId           Int?         @map("tmdb_id")
   tmdbKind         String?      @map("tmdb_kind")
   runtime          Int?
+  // faixa indicativa: a automática (do TMDB: `br` ou `us` convertida) e a escolhida à mão; a manual vence e o refresh não a toca
+  ageRating        String?      @map("age_rating") @db.VarChar(4)
+  ageRatingSource  String?      @map("age_rating_source") @db.VarChar(8)
+  ageRatingManual  String?      @map("age_rating_manual") @db.VarChar(4)
+  voteAverage      Float?       @map("vote_average")
+  voteCount        Int?         @map("vote_count")
+  tagline          String?      @db.Text
+  status           String?      @db.VarChar(64)
+  // estreia como o TMDB manda (AAAA-MM-DD), não um instante
+  releaseDate      String?      @map("release_date") @db.VarChar(10)
+  // códigos ISO separados por vírgula; só a ficha os mostra
+  countries        String?      @db.VarChar(255)
+  // idioma original do título (código do TMDB, ex. `pt`); decide o "Dublado"; não vai para o contrato
+  originalLanguage String?      @map("original_language") @db.VarChar(16)
   createdAt        DateTime     @map("created_at")
   updatedAt        DateTime     @map("updated_at")
   genres           TitleGenre[]

@@ -3,7 +3,7 @@ import {
   ActivitySchema, AudioTrackSchema, CategorySchema, CollectionDetailSchema, CollectionSchema, EpisodeListItemSchema, EpisodeSchema, GenreSchema, JobSchema,
   PlayableSchema, SeasonListItemSchema, SourceBase, SubtitleTrackSchema, TagSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema, sourceRoleRule,
 } from '../domain/entities.js';
-import { ActivityEntity, CollectionKind, CollectionRole, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
+import { ActivityEntity, AgeRating, CollectionKind, CollectionRole, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
 import { CreatedRoomSchema, RoomPassword, RoomSchema } from '../domain/room.js';
 import { LanguageCodeSchema } from '../rules/language.js';
 
@@ -102,6 +102,8 @@ const TitleInput = z.object({
   tmdbId: z.number().int().nullable().optional(),
   tmdbKind: TmdbKind.nullable().optional(),
   runtime: z.number().int().nullable().optional(),
+  /** escolha manual da faixa (grava a origem `manual`); null devolve o título à regra automática */
+  ageRating: AgeRating.nullable().optional(),
 });
 
 /** Resultado do TMDB: `posterPath` é o caminho da imagem no TMDB (não é URL nossa). */
@@ -255,8 +257,17 @@ export const routes = {
       /** sugestão já traduzida para o catálogo; o dono confirma na tela */
       suggested: z.object({ categoryIds: z.array(id), genreIds: z.array(id) }),
       keywords: z.array(z.object({ tmdbId: z.number().int(), name: z.string(), tagId: id.nullable(), tagName: z.string().nullable() })),
+      /** faixa do Brasil, ou a dos EUA convertida; null sem nenhuma das duas */
+      ageRating: z.object({ value: AgeRating, source: z.enum(['br', 'us']) }).nullable(),
+      voteAverage: z.number().nullable(), voteCount: z.number().int().nullable(), tagline: z.string().nullable(),
+      status: z.string().nullable(), releaseDate: z.string().nullable(), countries: z.array(z.string()),
     }),
   },
+  /**
+   * Relê o título no TMDB (sem cache) e grava só o que é do TMDB: faixa automática, nota, frase, situação, estreia e países.
+   * Nome, sinopse, imagens e a faixa escolhida à mão ficam como estão. Título sem vínculo no TMDB: 409.
+   */
+  refreshTitleTmdb: { method: 'POST', path: `${V1}/titles/:id/tmdb-refresh`, params: idParams, response: TitleSchema },
   listCategories: { method: 'GET', path: `${V1}/categories`, response: z.object({ items: z.array(CategorySchema) }) },
   createCategory: { method: 'POST', path: `${V1}/categories`, body: z.object({ names: AxisNamesInput }), response: CategorySchema },
   updateCategory: {

@@ -19,7 +19,7 @@
 
 <ul class="grid">
   {#each items as t (t.id)}
-    <li><PosterCard href={`/titulo/${t.id}`} name={t.name} posterUrl={t.posterUrl} previewUrl={t.previewUrl} /></li>
+    <li><PosterCard href={`/titulo/${t.id}`} name={t.name} posterUrl={t.posterUrl} previewUrl={t.previewUrl} ageRating={t.ageRating} ageRatingSource={t.ageRatingSource} quality={t.quality} /></li>
   {/each}
   {#if loading}
     {#each { length: items.length ? 6 : 12 }, i (i)}

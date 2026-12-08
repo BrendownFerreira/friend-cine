@@ -10,7 +10,7 @@ import { isUniqueViolation, orConflict } from './conflict.js';
 import type { TmdbClient } from '../tmdb/client.js';
 import { pickName } from './labels.js';
 import { NAMES, toCollection, TITLE_INCLUDE, type Tx } from './mappers.js';
-import { fold, imageRel, toListItem } from './titles.js';
+import { fold, imageRel, toListItems } from './titles.js';
 
 /** `names`: os nomes por idioma que a coleção nova também ganha (o pt-BR é sempre `name`). */
 export interface TmdbCollectionRef { tmdbId: number; name: string; posterPath: string | null; backdropPath: string | null; names?: Record<string, string> }
@@ -390,14 +390,15 @@ export function collectionRoutes(app: FastifyInstance, opts: { tmdb: TmdbClient;
       db.collectionItem.findMany({ where: { childCollectionId: row.id }, orderBy: { collectionId: 'asc' }, select: { collection: { select: { id: true, names: NAMES } } } }),
     ]);
     const counts = await deepTitleCounts(db, [row.id, ...items.flatMap((i) => (i.childCollection ? [i.childCollection.id] : []))]);
+    const titles = new Map((await toListItems(db, items.flatMap((i) => (i.title ? [i.title] : [])))).map((t) => [t.id, t]));
     const detail: CollectionDetail = {
       ...toCollection(row, counts.get(row.id)!),
       parents: parents.map(({ collection: c }) => ({ id: c.id, name: pickName(c.names) })),
-      items: await Promise.all(items.map(async (i): Promise<CollectionDetail['items'][number]> => {
+      items: items.map((i): CollectionDetail['items'][number] => {
         const base = { role: i.role as CollectionRole, position: i.position };
-        if (i.title) return { type: 'title', ...base, title: await toListItem(db, i.title) };
+        if (i.title) return { type: 'title', ...base, title: titles.get(i.title.id)! };
         return { type: 'collection', ...base, collection: toCollection(i.childCollection!, counts.get(i.childCollection!.id)!) };
-      })),
+      }),
     };
     return detail;
   });

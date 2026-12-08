@@ -2,7 +2,7 @@
 import { ACTOR_HEADER, MEDIA_PREFIX, decodeActor, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
 import { delay, http, HttpResponse } from 'msw';
 import {
-  buildPlayable, categoryRef, fixtures, genreRef, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, type CollectionItemRow, type MockCollection,
+  autoRatings, buildPlayable, categoryRef, fixtures, genreRef, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, type CollectionItemRow, type MockCollection,
 } from './fixtures';
 import { mockRoomPasswords } from './room-passwords';
 
@@ -164,7 +164,8 @@ function createTitle(body: any) {
   const t: Title = {
     id: nextId(fixtures.titles), kind: body.kind, name: body.name, originalName: body.originalName ?? null, year: body.year ?? null, overview: body.overview ?? null,
     posterUrl: null, backdropUrl: null, categories: [], genres: [], tags: [], collections: [],
-    tmdbId: body.tmdbId ?? null, tmdbKind: body.tmdbKind ?? null, runtime: body.runtime ?? null, ...stamp, previewUrl: null,
+    tmdbId: body.tmdbId ?? null, tmdbKind: body.tmdbKind ?? null, runtime: body.runtime ?? null, ...stamp, previewUrl: null, quality: null,
+    ageRating: body.ageRating ?? null, ageRatingSource: body.ageRating ? 'manual' : null, voteAverage: null, voteCount: null, tagline: null, status: null, releaseDate: null, countries: [],
   };
   classify(t, body); // antes do push: um 404 aqui não deixa o título na lista
   fixtures.titles.push(t);
@@ -226,10 +227,15 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   updateTitle: (c) => {
     const t = titleOf(c.params.id);
     const patch = { ...c.body }; // as imagens vêm do TMDB pela API; aqui só os campos de texto
-    for (const k of ['posterPath', 'backdropPath', 'categories', 'genres', 'tags', 'collections']) delete patch[k];
+    for (const k of ['posterPath', 'backdropPath', 'categories', 'genres', 'tags', 'collections', 'ageRating']) delete patch[k];
     const before = { ...t };
     classify(t, c.body);
     Object.assign(t, patch, { updatedAt: now() });
+    // faixa à mão grava a origem manual; null volta na hora à automática, sem pedido ao TMDB
+    if (c.body.ageRating !== undefined) {
+      const auto = autoRatings.get(t.id) ?? null;
+      [t.ageRating, t.ageRatingSource] = c.body.ageRating ? [c.body.ageRating, 'manual'] : auto ? auto : [null, null];
+    }
     syncTitles();
     log(c, 'title', t.id, 'update', `Título "${t.name}" editado`, before, t);
     return t;
@@ -264,6 +270,17 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const episodesUpdated = fixtures.episodes.filter((e) => own.some((s) => s.id === e.seasonId)).length;
     return { seasonsCreated: 0, seasonsUpdated: own.length, episodesCreated: 0, episodesUpdated };
   },
+  // simulado: relê só o que é do TMDB (a nota ganha um voto, para a tela mostrar a troca); a faixa à mão fica. O título 7 falha, para a tela mostrar o erro
+  refreshTitleTmdb: ({ params }) => {
+    const t = titleOf(params.id);
+    if (t.tmdbId === null) throw new Fail('CONFLICT', 'Este título não tem vínculo com o TMDB', 409);
+    if (t.id === 7) throw new Fail('TMDB_UNAVAILABLE', 'O TMDB não respondeu agora (SIMULADO). Tente de novo daqui a pouco.', 503);
+    const auto = autoRatings.get(t.id) ?? null;
+    if (t.ageRatingSource !== 'manual') [t.ageRating, t.ageRatingSource] = auto ? auto : [null, null];
+    if (t.voteCount !== null) t.voteCount++;
+    t.updatedAt = now();
+    return t;
+  },
   tmdbSearch: ({ query: q }) => ({
     items: [
       { tmdbId: 9001, tmdbKind: q.kind ?? 'movie', name: `${q.q} (SIMULADO)`, originalName: q.q, year: q.year ?? 2023, overview: 'Resultado simulado do TMDB.', posterPath: '/simulado-1.jpg' },
@@ -287,6 +304,8 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
         genreIds: fixtures.genres.filter((g) => genres.some((x) => x.tmdbId === g.tmdbGenreId)).map((g) => g.id),
       },
       keywords: [keyword(4565, 'dystopia'), keyword(9748, 'revenge'), keyword(1234, 'survival game')],
+      ageRating: { value: tv ? '12' : '14', source: tv ? 'us' : 'br' }, voteAverage: 7.2, voteCount: 512, tagline: 'Frase simulada do TMDB.',
+      status: tv ? 'Returning Series' : 'Released', releaseDate: '2023-05-10', countries: tv ? ['JP'] : ['US'],
     };
   },
   listCategories: () => ({ items: fixtures.categories.toSorted((a, b) => a.position - b.position).map(toCategory) }),

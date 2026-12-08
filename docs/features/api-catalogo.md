@@ -32,9 +32,10 @@ await app.register(catalogPlugin, {
 | Rota | Observações |
 |---|---|
 | `GET /api/v1/titles` | filtros `kind` (`movie`, `series` ou `other`), `category` (slug), `genre` (id; traz também os títulos dos gêneros filhos), `tag` (id), `collection` (id; traz também as descendentes), `q` (sem acento e sem caixa), `year`; `sort` name/year/createdAt; `previewUrl` e pôster de reserva |
-| `GET/POST/PATCH/DELETE /api/v1/titles/:id` | `kind` é o formato: `movie`, `series` ou `other` (só `series` tem temporadas; Anime é categoria). `posterPath`/`backdropPath` aceitam caminho do TMDB (`/abc.jpg`) ou `/images/tmdb/<tam>/<arq>`; trocar filme/outro ↔ série com vídeo ou temporada → 409. O título traz `categories`, `genres`, `tags` e `collections` (com `kind`, `role` e `position`); o detalhe traz também `collectionPaths` (ver "Catálogo organizado") |
+| `GET/POST/PATCH/DELETE /api/v1/titles/:id` | `kind` é o formato: `movie`, `series` ou `other` (só `series` tem temporadas; Anime é categoria). `posterPath`/`backdropPath` aceitam caminho do TMDB (`/abc.jpg`) ou `/images/tmdb/<tam>/<arq>`; trocar filme/outro ↔ série com vídeo ou temporada → 409. O título traz `categories`, `genres`, `tags` e `collections` (com `kind`, `role` e `position`); o detalhe traz também `collectionPaths` (ver "Catálogo organizado"). Dados do TMDB no título: `ageRating`/`ageRatingSource`, `voteAverage`, `voteCount`, `tagline`, `status`, `releaseDate`, `countries` (ver "Dados do TMDB, faixa e qualidade"); a lista traz `quality` e o detalhe `quality` e `audio`. O corpo do POST e do PATCH aceita `ageRating` (faixa escolhida à mão; `null` no PATCH a limpa) |
 | `GET /api/v1/titles/:id/similar` | até 12 títulos parecidos (ver "Parecidos") |
 | `GET /api/v1/titles/:id/seasons`, `GET /api/v1/seasons/:id/episodes`, `PATCH /api/v1/episodes/:id` | número de episódio repetido → 409. Cada temporada da lista traz `episodesWithFile`, calculado (não é coluna) numa consulta agrupada: quantos dos episódios dela têm playable com fonte `original`, a mesma regra do `episodeHasFile` da Entrada e do 409 do classify; a página da série e o editor abrem a primeira com arquivo |
+| `POST /api/v1/titles/:id/tmdb-refresh` | relê o título no TMDB, sem cache, e grava só faixa automática, nota, frase, situação, estreia, países e idioma original; devolve o título. Exige o apelido. Sem título → 404; sem `tmdbId`/`tmdbKind` → 409; TMDB fora ou sem chave → 503 |
 | `POST /api/v1/titles/:id/tmdb-sync` | traz do TMDB todas as temporadas e episódios da série (ver "Temporadas e episódios pelo TMDB"); exige o apelido (`x-actor`). Resposta `{ seasonsCreated, seasonsUpdated, episodesCreated, episodesUpdated }`. Título que não existe → 404; filme, outro formato ou série sem `tmdbId`/`tmdbKind = tv` → 409 "Este título não tem série do TMDB"; TMDB fora ou sem chave → 503; série que o TMDB não conhece mais → 404 "Não encontrado no TMDB" |
 | `DELETE /api/v1/playables/:id`, `DELETE /api/v1/sources/:id` | ver "Apagar" |
 | `GET /api/v1/tmdb/search`, `GET /api/v1/tmdb/:kind/:id` | sem `TMDB_API_TOKEN` nem `TMDB_API_KEY` → 503 `TMDB_UNAVAILABLE` (modo manual). O detalhe traz `collection`, `suggested` (`categoryIds` e `genreIds` já traduzidos para o catálogo) e `keywords` (`tmdbId`, `name`, e `tagId`/`tagName` quando já ligada a uma tag) |
@@ -120,6 +121,28 @@ sequenceDiagram
   S-->>E: quatro contagens
 ```
 
+## Dados do TMDB, faixa e qualidade
+
+`details` (`apps/api/src/tmdb/client.ts`) pede `keywords,release_dates` (filme) ou `keywords,content_ratings` (série) e devolve também `ageRating`, `voteAverage`, `voteCount`, `tagline`, `status` (cru), `releaseDate` (AAAA-MM-DD) e `countries` (de `origin_country`, ou dos países de produção). Sem nenhum voto, nota e contagem vêm nulas. `details(kind, id, { fresh: true })` lê sem o cache de 24 h.
+
+**Faixa indicativa.** Brasil primeiro; sem ele, a dos EUA convertida. No filme, de `release_dates` olha-se cada lançamento do país, o cinema (tipo 3) antes dos outros, e vale o primeiro `certification` dentro de `L`, `10`, `12`, `14`, `16`, `18`; na série, o `rating` do país. Valor fora da lista é ignorado e passa ao próximo; sem nada, a faixa é nula.
+
+| EUA (filme) | G | PG | PG-13 | R | NC-17 |
+|---|---|---|---|---|---|
+| Brasil | L | 10 | 12 | 16 | 18 |
+
+| EUA (série) | TV-Y, TV-G | TV-Y7, TV-PG | TV-14 | TV-MA |
+|---|---|---|---|---|
+| Brasil | L | 10 | 14 | 18 |
+
+Em `titles` a automática (`age_rating`, `age_rating_source` = `br` ou `us`) e a escolhida à mão (`age_rating_manual`) ficam em colunas separadas (migração `0005_dados_tmdb`). O contrato expõe a que vale: `ageRating` = manual, senão a automática; `ageRatingSource` = `manual`, `br`, `us` ou nulo. `countries` é texto com os códigos separados por vírgula e sai como lista. Limpar a manual (`ageRating: null` no PATCH) devolve a automática na hora, sem pedido ao TMDB.
+
+**Atualizar** (`refreshTitleTmdb`, `tmdb-refresh.ts`) grava só as colunas automáticas e a atividade "atualizado pelo TMDB", e só se algo mudou. Nome, sinopse, imagens, gêneros e a faixa manual nunca são tocados. Título novo com `tmdbId` (POST /titles e classify de arquivo da Entrada) e o PATCH que troca o `tmdbId` (ou o `tmdbKind` com o mesmo `tmdbId`) disparam o refresh em segundo plano, lendo do cache; falha vira aviso no log. O PATCH com `tmdbId: null` zera as colunas automáticas (faixa e origem, nota, votos, frase, situação, estreia, países, idioma original); a faixa manual fica. A gravação do refresh só vale se o vínculo (`tmdbId` e `tmdbKind`) ainda for o lido antes da chamada ao TMDB; se mudou no meio, descarta sem gravar nem registrar atividade e devolve o título atual. O idioma original (`original_language`, código do TMDB) fica só no banco, fora do contrato.
+
+**Qualidade** (`quality`, calculada na leitura, `quality.ts`): a melhor versão `ready` entre os vídeos do título. Slot que não é `original` vale por ele (`2160p` aparece como `4K`). A `original` vale pela altura equivalente, o maior entre a altura e a largura × 9 / 16 (1920×800 é 1080p), na faixa padrão mais alta que ela alcança com 5% de folga (`4K`, 1440, 1080, 720, 480, 360; abaixo disso, `<altura>p`); as dimensões são as da versão, ou da fonte. Sem versão pronta, nula. A lista calcula todos os títulos da página em uma consulta.
+
+**Áudio** (`audio`, só no detalhe): sobre faixas `ready` e ligadas das fontes do título. `dubbed`: existe faixa em português e o idioma original do título (do TMDB) não é o português; sem idioma original gravado, vale a marca `isOriginal = 0` da faixa; `subtitled`: legenda em português que não é forçada; `surround`: faixa com 6 canais ou mais. Cada badge é uma consulta existencial (não traz as faixas da série). Em `qualityByTitle` a consulta carrega uma linha por versão pronta de cada episódio (atalho anotado no código).
+
 ## Fluxos
 
 ```mermaid
@@ -164,7 +187,7 @@ ocupada), o arquivo vira item de entrada em vez de se perder.
 
 ## Testes
 
-`apps/api/test/catalog/`: `titles`, `categorias-generos`, `tags`, `tags-colecoes-banco`, `collections`, `colecoes-aninhadas`, `similar`, `activity`, `paths`, `delete`, `tmdb`, `tmdb-sync`, `images`, `scanner`, `incoming`, `uploads`
+`apps/api/test/catalog/`: `titles`, `categorias-generos`, `tags`, `tags-colecoes-banco`, `collections`, `colecoes-aninhadas`, `similar`, `activity`, `paths`, `delete`, `tmdb`, `tmdb-dados` (leitura da faixa, refresh, qualidade e áudio), `tmdb-sync`, `images`, `scanner`, `incoming`, `uploads`
 (tus falado de verdade num servidor em porta aleatória). Rodam em SQLite; `npm run test:mysql` repete a suíte da API no MariaDB.
 
 ## Pendências
