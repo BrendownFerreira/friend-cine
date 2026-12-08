@@ -123,6 +123,46 @@ describe('POST /titles/:id/tmdb-sync', () => {
     expect(f.calls.filter((c) => c.endsWith('@en'))).toHaveLength(1);
   });
 
+  it('o TMDB sem nome ou sinopse (nas duas línguas) não apaga o texto local; com valor, troca', async () => {
+    let vazio = true;
+    const resposta = (extra: Record<string, unknown>, e: Record<string, unknown>) => () =>
+      new Response(JSON.stringify(vazio ? temporada([ep(1, { name: '', overview: '', ...e })], { name: '', overview: '', ...extra }) : temporada([ep(1)])));
+    const { app } = await montar({
+      [`/tv/${TMDB_ID}`]: tv(1),
+      [`/tv/${TMDB_ID}/season/1`]: resposta({}, {}),
+      [`/tv/${TMDB_ID}/season/1@en`]: resposta({}, {}),
+    });
+    const { app: server, db, actorHeaders } = await app;
+    const s = await serie(db, { name: 'meu nome' });
+    await db.episode.update({ where: { id: s.episodeId }, data: { overview: 'minha sinopse' } });
+    await db.season.update({ where: { id: s.seasonId }, data: { name: 'Minha temporada', overview: 'Minha sinopse da temporada' } });
+    const post = () => server.inject({ method: 'POST', url: SYNC(s.titleId), headers: actorHeaders });
+
+    expect((await post()).json()).toMatchObject({ seasonsUpdated: 1, episodesUpdated: 1 });
+    expect(await db.episode.findUniqueOrThrow({ where: { id: s.episodeId } })).toMatchObject({
+      name: 'meu nome', overview: 'minha sinopse', stillPath: 'tmdb/w500/e.jpg', airDate: '2024-05-01', // imagem e data seguem o TMDB
+    });
+    expect(await db.season.findUniqueOrThrow({ where: { id: s.seasonId } })).toMatchObject({
+      name: 'Minha temporada', overview: 'Minha sinopse da temporada', posterPath: 'tmdb/w500/p.jpg',
+    });
+
+    vazio = false; // o mesmo cenário com valor no TMDB: troca o texto escrito à mão
+    await post();
+    expect(await db.episode.findUniqueOrThrow({ where: { id: s.episodeId } })).toMatchObject({ name: 'Ep 1', overview: 'Sinopse 1' });
+    expect(await db.season.findUniqueOrThrow({ where: { id: s.seasonId } })).toMatchObject({ name: 'Temporada', overview: 'Sinopse da temporada' });
+  });
+
+  it('episódio criado sem nome nem sinopse no TMDB nasce com null', async () => {
+    const vazia = () => new Response(JSON.stringify(temporada([ep(1, { name: '', overview: '' })], { name: '', overview: '' })));
+    const { app } = await montar({ [`/tv/${TMDB_ID}`]: tv(2), [`/tv/${TMDB_ID}/season/2`]: vazia, [`/tv/${TMDB_ID}/season/2@en`]: vazia });
+    const { app: server, db, actorHeaders } = await app;
+    const s = await serie(db);
+    const res = await server.inject({ method: 'POST', url: SYNC(s.titleId), headers: actorHeaders });
+    expect(res.json()).toMatchObject({ seasonsCreated: 1, episodesCreated: 1 });
+    const novo = await db.episode.findFirstOrThrow({ where: { season: { titleId: s.titleId, number: 2 } } });
+    expect([novo.name, novo.overview]).toEqual([null, null]);
+  });
+
   it('TMDB fora no meio não grava nada', async () => {
     const { app } = await montar({
       [`/tv/${TMDB_ID}`]: tv(1, 2),

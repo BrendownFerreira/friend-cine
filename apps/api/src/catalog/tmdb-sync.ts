@@ -52,6 +52,7 @@ async function readSeason(tmdb: TmdbClient, tmdbId: number, number: number): Pro
 }
 
 const episodeData = (e: TmdbEpisode) => ({ name: e.name, overview: e.overview, stillPath: image(e.stillPath), airDate: e.airDate });
+const episodeUpdate = (e: TmdbEpisode) => ({ ...episodeData(e), name: e.name ?? undefined, overview: e.overview ?? undefined });
 
 /** Uma transação só, enxuta (anime tem centenas de episódios; o teto da transação é 15 s): a rede já foi lida antes dela. */
 function write(db: Db, titleId: number, seasons: TmdbSeason[], actor: string): Promise<SyncResult> {
@@ -61,12 +62,14 @@ function write(db: Db, titleId: number, seasons: TmdbSeason[], actor: string): P
     const now = new Date();
     for (const s of seasons) {
       const data = { name: s.name, overview: s.overview, posterPath: image(s.posterPath) };
+      // o TMDB sem texto não apaga o que já existe (`undefined` não mexe no campo); imagem e data seguem o TMDB
+      const keepText = { name: s.name ?? undefined, overview: s.overview ?? undefined };
       let seasonId = local.get(s.number);
       if (seasonId === undefined) {
         seasonId = (await tx.season.create({ data: { titleId, number: s.number, ...data, createdAt: now, updatedAt: now }, select: { id: true } })).id;
         result.seasonsCreated++;
       } else {
-        await tx.season.update({ where: { id: seasonId }, data: { ...data, updatedAt: now } });
+        await tx.season.update({ where: { id: seasonId }, data: { ...data, ...keepText, updatedAt: now } });
         result.seasonsUpdated++;
       }
       // temporada nova nasce antes dos episódios (chave estrangeira); depois, um achar, um createMany e um update por linha existente
@@ -77,7 +80,7 @@ function write(db: Db, titleId: number, seasons: TmdbSeason[], actor: string): P
         await tx.episode.createMany({ data: fresh.slice(i, i + BATCH).map((e) => ({ seasonId, number: e.number, ...episodeData(e), createdAt: now, updatedAt: now })) });
       for (const e of episodes) {
         const id = have.get(e.number);
-        if (id !== undefined) await tx.episode.update({ where: { id }, data: { ...episodeData(e), updatedAt: now } });
+        if (id !== undefined) await tx.episode.update({ where: { id }, data: { ...episodeUpdate(e), updatedAt: now } });
       }
       result.episodesCreated += fresh.length;
       result.episodesUpdated += episodes.length - fresh.length;
