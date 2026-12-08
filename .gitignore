@@ -29,6 +29,9 @@ logs/
 coverage/
 *.tmp
 
+# Ícones do app (gerados por apps/web/vite.icones.ts no dev e no build)
+apps/web/static/icones/
+
 # Mídia simulada do modo dev:mock (gerada por npm -w @friend-cine/web run mock:media)
 apps/web/mock-media/
 
