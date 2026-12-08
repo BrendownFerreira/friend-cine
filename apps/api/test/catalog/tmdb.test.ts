@@ -196,4 +196,50 @@ describe('tmdb', () => {
     expect((await app.inject('/api/v1/tmdb/search?q=x&kind=anime')).statusCode).toBe(400);
     expect((await app.inject('/api/v1/tmdb/movie/abc')).statusCode).toBe(400);
   });
+
+  it('temporada traz episódios com nome, sinopse, imagem e data', async () => {
+    const f = vi.fn(async () =>
+      json({
+        season_number: 1, name: 'Temporada 1', overview: 'S', poster_path: '/s.jpg',
+        episodes: [{ episode_number: 1, name: 'Ep', overview: 'O', still_path: '/e.jpg', air_date: '2022-09-13' }, { episode_number: 'x' }],
+      }),
+    );
+    const { tmdb } = await make(f as never, 'k3y');
+    expect(await tmdb.season(105248, 1)).toEqual({
+      number: 1, name: 'Temporada 1', overview: 'S', posterPath: '/s.jpg',
+      episodes: [{ number: 1, name: 'Ep', overview: 'O', stillPath: '/e.jpg', airDate: '2022-09-13' }],
+    });
+    expect(urlOf(f).pathname).toBe('/3/tv/105248/season/1');
+    expect(urlOf(f).searchParams.get('language')).toBe('pt-BR');
+  });
+
+  it('temporada em inglês pede language=en-US', async () => {
+    const f = vi.fn(async () => json({ season_number: 1, episodes: [] }));
+    const { tmdb } = await make(f as never, 'k3y');
+    await tmdb.season(105248, 1, 'en-US');
+    expect(urlOf(f).searchParams.get('language')).toBe('en-US');
+  });
+
+  it('temporada não usa o cache', async () => {
+    const f = vi.fn(async () => json({ season_number: 1, episodes: [] }));
+    const { tmdb } = await make(f as never, 'k3y');
+    await tmdb.season(105248, 1);
+    await tmdb.season(105248, 1);
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('lista de temporadas da série', async () => {
+    const f = vi.fn(async () => json({ ...show, seasons: [{ season_number: 0 }, { season_number: 1 }, { season_number: null }] }));
+    const { tmdb } = await make(f as never, 'k3y');
+    expect(await tmdb.tvSeasons(2)).toEqual([{ number: 0 }, { number: 1 }]);
+    expect(urlOf(f).pathname).toBe('/3/tv/2');
+  });
+
+  it('lista de temporadas não usa o cache', async () => {
+    const f = vi.fn(async () => json({ ...show, seasons: [] }));
+    const { tmdb } = await make(f as never, 'k3y');
+    await tmdb.tvSeasons(2);
+    await tmdb.tvSeasons(2);
+    expect(f).toHaveBeenCalledTimes(2);
+  });
 });

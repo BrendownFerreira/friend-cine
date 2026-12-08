@@ -128,7 +128,7 @@ ocupada), o arquivo vira item de entrada em vez de se perder.
   `/images/*` tem checagem equivalente própria. A atividade não grava caminhos de disco.
 - O banco é o Prisma sobre MariaDB/MySQL ou SQLite (`DB_DRIVER`; ver README). O banco antigo (`friend-cine.db`) reaproveitava ids apagados; os de hoje não se repetem, mas arquivos daquela época podem
   estar no disco, então o destino `originals/<p>/<s>.<ext>` ganha `-2`, `-3`… se já existir (um arquivo devolvido à entrada também pode estar lá).
-- Cache do TMDB em memória (24 h, 500 entradas); imagens em disco.
+- Cache do TMDB em memória (24 h, 500 entradas); imagens em disco. A leitura de temporadas (`tvSeasons`, `season`) do cliente não usa o cache.
 - Episódio repetido na temporada e caminho repetido na entrada viram 409 nos dois bancos, vindo do erro `P2002` do Prisma (a varredura da pasta engole o `P2002` do caminho repetido).
 - Classificar dois arquivos ao mesmo tempo na mesma temporada nova: no MariaDB o segundo esbarra na unicidade da temporada
   (`P2002`) ou num deadlock (`P2034`); a transação inteira é repetida uma vez (já enxerga a temporada criada) e, se falhar de
