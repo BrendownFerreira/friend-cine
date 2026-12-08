@@ -195,8 +195,8 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     const row = await mustIncoming(req.params.id);
     const match = await ctx.tmdb.find(parseImdbId(req.body.imdbId)!); // o ImdbRef já garantiu o código
     const from = await db.torrentFile.findFirst({ where: { incomingId: row.id }, select: { torrent: { select: { name: true } } } });
-    const text = `${from?.torrent.name ?? ''} ${path.posix.dirname(row.path)}`;
-    const { suggestedKind, suggestion } = suggestionFromMatch(match, row.originalName, { text, season: null });
+    const texts = [path.posix.basename(path.posix.dirname(row.path)), from?.torrent.name ?? ''];
+    const { suggestedKind, suggestion } = suggestionFromMatch(match, row.originalName, { texts, season: null });
     await db.$transaction(async (tx) => {
       // a linha pode ter sido classificada ou descartada durante a busca: o path confere que é a mesma
       const r = await tx.incomingFile.updateMany({

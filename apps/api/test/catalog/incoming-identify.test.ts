@@ -17,7 +17,7 @@ const CASO = ['01 - Pilot.mp4', '02 - Seeds.mp4', '03 - Fun Town.mp4', '04 - Pat
   '08 - The Pull.mp4', '09 - Hell Followed.mp4', '10 - Better Half.mp4', '11 - Capybara.mp4', '12 - The Sleep of Babies.mp4', '13 - The Revelator.mp4'];
 
 describe('suggestionFromMatch', () => {
-  const ctx = { text: TORRENT, season: null };
+  const ctx = { texts: [TORRENT], season: null };
   it('série: título e ano do TMDB, temporada do nome do torrent, episódio do começo do arquivo', () => {
     expect(suggestionFromMatch(serie, '01 - Pilot.mp4', ctx)).toEqual({
       suggestedKind: 'series', suggestion: { title: 'Filhos da Anarquia', year: 2008, season: 1, episode: 1, tmdb: SERIE },
@@ -28,13 +28,22 @@ describe('suggestionFromMatch', () => {
     expect(suggestionFromMatch(serie, 'Show.S02E05.mkv', ctx).suggestion).toMatchObject({ season: 2, episode: 5 });
   });
   it('série: a temporada do contexto vale sobre o texto', () => {
-    expect(suggestionFromMatch(serie, '03 - Fun Town.mp4', { text: TORRENT, season: 4 }).suggestion).toMatchObject({ season: 4, episode: 3 });
+    expect(suggestionFromMatch(serie, '03 - Fun Town.mp4', { texts: [TORRENT], season: 4 }).suggestion).toMatchObject({ season: 4, episode: 3 });
   });
   it('série sem temporada em lugar nenhum: nula', () => {
-    expect(suggestionFromMatch(serie, '03 - Fun Town.mp4', { text: '', season: null }).suggestion).toMatchObject({ season: null, episode: 3 });
+    expect(suggestionFromMatch(serie, '03 - Fun Town.mp4', { texts: [], season: null }).suggestion).toMatchObject({ season: null, episode: 3 });
+  });
+  it('série: "Nome - 05" não inventa temporada 1 sobre a do contexto ou do texto', () => {
+    expect(suggestionFromMatch(serie, 'Sons of Anarchy - 05 - Giving Back.mkv', { texts: ['Sons of Anarchy 2ª Temporada'], season: null }).suggestion).toMatchObject({ season: 2, episode: 5 });
+    expect(suggestionFromMatch(serie, 'Sons of Anarchy - 05 - Giving Back.mkv', { texts: [], season: 3 }).suggestion).toMatchObject({ season: 3, episode: 5 });
+    expect(suggestionFromMatch(serie, 'Sons of Anarchy - 05 - Giving Back.mkv', { texts: [], season: null }).suggestion).toMatchObject({ season: 1, episode: 5 });
+  });
+  it('série: a pasta vale sobre o nome do torrent, e faixa de temporadas não decide', () => {
+    expect(suggestionFromMatch(serie, '01 - Pilot.mp4', { texts: ['Season 3', 'Sons of Anarchy Season 1-7'], season: null }).suggestion).toMatchObject({ season: 3, episode: 1 });
+    expect(suggestionFromMatch(serie, '01 - Pilot.mp4', { texts: ['.', 'Sons of Anarchy 1ª a 7ª Temporada'], season: null }).suggestion).toMatchObject({ season: null, episode: 1 });
   });
   it('episódio: temporada e número do TMDB, qualquer que seja o nome', () => {
-    expect(suggestionFromMatch(piloto, 'Qualquer.mkv', { text: '', season: null }).suggestion).toMatchObject({ season: 1, episode: 1 });
+    expect(suggestionFromMatch(piloto, 'Qualquer.mkv', { texts: [], season: null }).suggestion).toMatchObject({ season: 1, episode: 1 });
   });
   it('filme: sem temporada nem episódio', () => {
     expect(suggestionFromMatch(filme, '01 - Pilot.mp4', ctx)).toEqual({

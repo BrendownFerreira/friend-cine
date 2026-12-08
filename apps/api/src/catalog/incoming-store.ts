@@ -1,4 +1,4 @@
-import { leadingEpisode, parseMediaFilename, seasonFromText, type TitleKind } from '@friend-cine/shared';
+import { explicitSeason, leadingEpisode, parseMediaFilename, seasonFromText, type TitleKind } from '@friend-cine/shared';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { Prisma } from '../generated/mysql/client.js';
@@ -29,11 +29,12 @@ export function suggestFromFilename(filename: string): { suggestedKind: TitleKin
 }
 
 /**
- * Sugestão de um id do IMDb forçado: título e ano do TMDB; série com temporada e episódio do arquivo (`S01E02`, `01 - Nome`),
- * senão a temporada do contexto (id de episódio no torrent) ou a escrita no texto (nome do torrent, pasta).
+ * Sugestão de um id do IMDb forçado: título e ano do TMDB; série com a temporada marcada no arquivo (`S01E02`),
+ * senão a do contexto (id de episódio no torrent), senão a escrita nos textos (`texts`, do mais específico ao mais geral:
+ * pasta, depois nome do torrent), senão a suposta pelo nome; episódio do arquivo (`S01E02`, `Nome - 05`, `01 - Nome`).
  */
 export function suggestionFromMatch(
-  match: ImdbMatch, filename: string, context: { text: string; season: number | null },
+  match: ImdbMatch, filename: string, context: { texts: string[]; season: number | null },
 ): { suggestedKind: TitleKind; suggestion: Suggestion } {
   const base = { title: match.tmdb.name, year: match.tmdb.year, tmdb: match.tmdb };
   if (match.tmdb.tmdbKind === 'movie') return { suggestedKind: 'movie', suggestion: { ...base, season: null, episode: null } };
@@ -41,7 +42,11 @@ export function suggestionFromMatch(
   const p = parseMediaFilename(filename);
   return {
     suggestedKind: 'series',
-    suggestion: { ...base, season: p.season ?? context.season ?? seasonFromText(context.text), episode: p.episode ?? leadingEpisode(filename) },
+    suggestion: {
+      ...base,
+      season: explicitSeason(filename) ?? context.season ?? context.texts.map(seasonFromText).find((n) => n !== null) ?? p.season,
+      episode: p.episode ?? leadingEpisode(filename),
+    },
   };
 }
 

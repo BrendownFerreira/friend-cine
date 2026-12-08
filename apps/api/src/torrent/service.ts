@@ -405,7 +405,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
           const name = baseName(f.path);
           // com id forçado, a temporada pode estar no nome do torrent ou da pasta do arquivo
           const suggested = identity
-            ? suggestionFromMatch(identity, name, { text: `${row.name} ${path.posix.dirname(f.path)}`, season: identity.season })
+            ? suggestionFromMatch(identity, name, { texts: [path.posix.basename(path.posix.dirname(f.path)), row.name], season: identity.season })
             : suggestFromFilename(name);
           const incomingId = await insertIncoming(tx, { path: `torrents/${id}/${f.path}`, originalName: name, size: Number(f.size), ...suggested });
           await tx.torrentFile.update({ where: { id: f.id }, data: { incomingId } });

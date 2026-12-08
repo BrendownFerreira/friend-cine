@@ -30,5 +30,11 @@ describe('seasonFromText', () => {
     ['Show Season 2 1080p', 2],
     ['Show.S04.720p', 4],
     ['Filme (2008) 1080p', null],
+    ['Show Season 1-7 Completa', null],
+    ['Serie 1ª a 7ª Temporada', null],
+    ['Show S01-S07', null],
+    ['Show Seasons 1 to 3', null],
+    ['Show 2008 - S02 720p', 2],
+    ['Show Season 1 - 1080p', 1],
   ])('seasonFromText(%j) = %j', (t, s) => expect(seasonFromText(t)).toBe(s));
 });
