@@ -552,6 +552,24 @@ describe('discardIncoming', () => {
     }
     rmSync(path.join(dataDir, '..', 'fora.mkv'), { force: true });
   });
+  it('o descarte recusa caminho que sai do prefixo por .. e os legítimos de cada prefixo seguem 200', async () => {
+    const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+    const alvo = path.join(dataDir, 'media/z.mkv');
+    mkdirSync(path.dirname(alvo), { recursive: true });
+    writeFileSync(alvo, 'x');
+    for (const p of ['incoming', 'importar', 'originals']) {
+      const id = await insertIncoming(db, { path: `${p}/../media/z.mkv`, originalName: 'z.mkv', size: 1, ...suggestFromFilename('z.mkv') });
+      const res = await app.inject({ method: 'DELETE', url: `${IN}/${id}`, headers: actorHeaders });
+      expect(res.statusCode, p).toBe(409);
+      expect(existsSync(alvo), p).toBe(true);
+      expect(await db.incomingFile.count({ where: { id } })).toBe(1);
+    }
+    for (const rel of ['incoming/ok.mkv', 'importar/sub/ok.mkv', 'originals/1/ok.mkv']) {
+      const id = await addIncoming(db, dataDir, rel);
+      expect((await app.inject({ method: 'DELETE', url: `${IN}/${id}`, headers: actorHeaders })).statusCode, rel).toBe(200);
+      expect(existsSync(path.join(dataDir, rel)), rel).toBe(false);
+    }
+  });
   it('409 e nada muda se uma fonte usa o mesmo caminho', async () => {
     const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
     const { sourceId } = await seedMovie(db);

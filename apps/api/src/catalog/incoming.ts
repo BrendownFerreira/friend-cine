@@ -244,13 +244,12 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     const row = await mustIncoming(req.params.id);
     // nunca apaga fora das pastas de entrada/originais/torrents, nem arquivo que uma fonte usa
     const outside = () => new AppError('CONFLICT', 'Caminho fora das pastas de entrada; não é possível descartar', 409);
-    if (!['importar/', 'incoming/', 'originals/', 'torrents/'].some((p) => row.path.startsWith(p))) throw outside();
-    if (row.path.startsWith('torrents/')) {
-      try {
-        resolveInside(resolveInside(dataDir, 'torrents'), row.path.slice('torrents/'.length)); // `torrents/../x` não passa
-      } catch {
-        throw outside();
-      }
+    const prefix = ['importar/', 'incoming/', 'originals/', 'torrents/'].find((p) => row.path.startsWith(p));
+    if (!prefix) throw outside();
+    try {
+      resolveInside(resolveInside(dataDir, prefix.slice(0, -1)), row.path.slice(prefix.length)); // `incoming/../x` não passa
+    } catch {
+      throw outside();
     }
     const fromTorrent = await torrentOf(row.id);
     await orConflict('Outro pedido mexeu no mesmo item; tente de novo', () => db.$transaction(async (tx) => {

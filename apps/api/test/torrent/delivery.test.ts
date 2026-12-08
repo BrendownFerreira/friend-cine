@@ -190,6 +190,30 @@ describe('limpeza do que sobra do torrent', () => {
     expect(existsSync(path.join(t.dataDir, 'torrents'))).toBe(true); // só a pasta do torrent sai
   });
 
+  it('o classify do último vídeo apaga a pasta do torrent e o .torrent; com dois vídeos a pasta só some no segundo', async () => {
+    const t = await setup();
+    const classify = async (incomingId: number, name: string) =>
+      (await t.app.inject({ method: 'POST', url: `/api/v1/incoming/${incomingId}/classify`, headers: t.actorHeaders, payload: { newTitle: { kind: 'movie', name } } })).statusCode;
+    const torrentFile = (id: number) => path.join(t.dataDir, 'torrents', `${id}.torrent`);
+
+    const one = await t.finish(film());
+    await t.settled(one.id);
+    expect(existsSync(t.dirOf(one.id))).toBe(true);
+    expect(await classify((await t.incoming())[0]!.id, 'Filme')).toBe(200);
+    expect(existsSync(t.dirOf(one.id))).toBe(false);
+    expect(existsSync(torrentFile(one.id))).toBe(false);
+
+    const two = await t.finish({ name: 'Dois', files: [{ path: ['A.2020.mkv'], length: 10 }, { path: ['B.2021.mkv'], length: 10 }] });
+    await t.settled(two.id);
+    const [a, b] = await t.incoming();
+    expect(await classify(a!.id, 'A')).toBe(200);
+    expect(existsSync(t.dirOf(two.id))).toBe(true);
+    expect(existsSync(torrentFile(two.id))).toBe(true);
+    expect(await classify(b!.id, 'B')).toBe(200);
+    expect(existsSync(t.dirOf(two.id))).toBe(false);
+    expect(existsSync(torrentFile(two.id))).toBe(false);
+  });
+
   it('a limpeza mantém a pasta enquanto há vídeo esperando ou legenda solta', async () => {
     const t = await setup();
     const a = await t.finish(film());
