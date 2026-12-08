@@ -13,7 +13,8 @@ export interface TmdbSeason { number: number; name: string | null; overview: str
 export interface TmdbClient {
   readonly available: boolean;
   search(q: string, opts?: { kind?: 'movie' | 'tv'; year?: number }): Promise<TmdbResult[]>;
-  details(kind: 'movie' | 'tv', id: number): Promise<TmdbDetails>;
+  /** `fresh`: lê sem o cache (o botão de atualizar); o resto usa o cache de 24 h. */
+  details(kind: 'movie' | 'tv', id: number, opts?: { fresh?: boolean }): Promise<TmdbDetails>;
   /** Números das temporadas da série (inclui a 0, dos especiais). Sem cache: temporada nova tem de aparecer no mesmo dia. */
   tvSeasons(id: number): Promise<TmdbSeasonRef[]>;
   /** Uma temporada com os episódios; sem cache, pois série em lançamento muda no mesmo dia. */
@@ -47,6 +48,39 @@ function keywordsOf(kind: 'movie' | 'tv', k: unknown): TmdbDetails['keywords'] {
 }
 
 const isoDate = (v: unknown): string | null => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+
+const AGE_RATINGS = ['L', '10', '12', '14', '16', '18'];
+// faixa dos EUA → a mais próxima da brasileira; o que não está aqui (NR, TV-Y7-FV...) é ignorado
+const US_TO_BR: Record<'movie' | 'tv', Record<string, string>> = {
+  movie: { G: 'L', PG: '10', 'PG-13': '12', R: '16', 'NC-17': '18' },
+  tv: { 'TV-Y': 'L', 'TV-G': 'L', 'TV-Y7': '10', 'TV-PG': '10', 'TV-14': '14', 'TV-MA': '18' },
+};
+
+/** Valores de um país: no filme, o `certification` de cada lançamento (cinema, tipo 3, primeiro); na série, o `rating`. */
+function certificationsOf(kind: 'movie' | 'tv', block: unknown, country: string): string[] {
+  const list = isObj(block) && Array.isArray(block.results) ? block.results : [];
+  const entry = list.find((x) => isObj(x) && x.iso_3166_1 === country);
+  if (!isObj(entry)) return [];
+  if (kind === 'tv') return [str(entry.rating) ?? ''];
+  const dates = (Array.isArray(entry.release_dates) ? entry.release_dates : []).filter(isObj);
+  return [...dates.filter((d) => d.type === 3), ...dates.filter((d) => d.type !== 3)].map((d) => str(d.certification) ?? '');
+}
+
+function ageRatingOf(kind: 'movie' | 'tv', r: Raw): TmdbDetails['ageRating'] {
+  const block = kind === 'movie' ? r.release_dates : r.content_ratings;
+  const br = certificationsOf(kind, block, 'BR').find((c) => AGE_RATINGS.includes(c));
+  if (br) return { value: br as NonNullable<TmdbDetails['ageRating']>['value'], source: 'br' };
+  const us = certificationsOf(kind, block, 'US').map((c) => US_TO_BR[kind][c]).find((c) => c !== undefined);
+  return us ? { value: us as NonNullable<TmdbDetails['ageRating']>['value'], source: 'us' } : null;
+}
+
+// série manda `origin_country`; o filme só tem os países de produção
+function countriesOf(r: Raw): string[] {
+  const code = (v: unknown): v is string => typeof v === 'string' && /^[A-Z]{2}$/.test(v);
+  const origin = Array.isArray(r.origin_country) ? r.origin_country.filter(code) : [];
+  if (origin.length) return origin;
+  return (Array.isArray(r.production_countries) ? r.production_countries : []).flatMap((c) => (isObj(c) && code(c.iso_3166_1) ? [c.iso_3166_1] : []));
+}
 
 function mapSeason(r: Raw, number: number): TmdbSeason {
   const eps = Array.isArray(r.episodes) ? r.episodes : [];
@@ -149,8 +183,8 @@ export function createTmdbClient(opts: {
           .filter((x) => o.year === undefined || x.year === o.year),
       );
     },
-    async details(kind, id) {
-      const r = await get(`/${kind}/${id}`, { append_to_response: 'keywords' });
+    async details(kind, id, o) {
+      const r = await get(`/${kind}/${id}`, { append_to_response: kind === 'movie' ? 'keywords,release_dates' : 'keywords,content_ratings' }, { fresh: o?.fresh });
       if (typeof r !== 'object' || r === null) throw unavailable();
       const eps = Array.isArray(r.episode_run_time) ? (r.episode_run_time as unknown[]) : [];
       const runtime = kind === 'movie' ? r.runtime : eps[0];
@@ -165,6 +199,14 @@ export function createTmdbClient(opts: {
         backdropPath: str(r.backdrop_path),
         collection: collectionOf(r.belongs_to_collection),
         keywords: keywordsOf(kind, r.keywords),
+        ageRating: ageRatingOf(kind, r),
+        // sem voto o TMDB manda 0 nos dois
+        voteAverage: Number(r.vote_count) > 0 && typeof r.vote_average === 'number' ? r.vote_average : null,
+        voteCount: Number.isInteger(r.vote_count) && (r.vote_count as number) > 0 ? (r.vote_count as number) : null,
+        tagline: str(r.tagline),
+        status: str(r.status),
+        releaseDate: isoDate(kind === 'movie' ? r.release_date : r.first_air_date),
+        countries: countriesOf(r),
       };
     },
     async tvSeasons(id) {

@@ -16,6 +16,7 @@ import { originalDestination } from './originals.js';
 import { resolveInside } from './paths.js';
 import { VIDEO_EXT } from './scanner.js';
 import { resolveGenres } from './genres.js';
+import { refreshTitleTmdb } from './tmdb-refresh.js';
 import { syncSeasons } from './tmdb-sync.js';
 import { checkTitleRefs, insertTitle } from './titles.js';
 
@@ -219,6 +220,9 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     }
     // série do TMDB: traz as temporadas e episódios que faltam, sem a resposta esperar (o classify já valeu; falha só vira aviso)
     const { titleId } = playable;
+    // título novo vindo do TMDB: faixa, nota e o resto (o editor já pediu os detalhes, então sai do cache)
+    if (b.newTitle?.tmdbId != null && ctx.tmdb.available)
+      void refreshTitleTmdb(db, ctx.tmdb, titleId, actor, { fresh: false }).catch((err) => req.log.warn({ err, titleId }, 'Atualização com o TMDB falhou depois do classify'));
     try {
       const title = ctx.tmdb.available ? await db.title.findUnique({ where: { id: titleId }, select: { kind: true, tmdbId: true, tmdbKind: true } }) : null;
       if (title?.kind === 'series' && title.tmdbKind === 'tv' && title.tmdbId !== null)

@@ -56,6 +56,11 @@ export const toTitle = (r: TitleRow, fallbackPoster: string | null = null, lang 
     role: c.role as TitleCollectionRef['role'], position: c.position,
   })).sort(byName),
   tmdbId: r.tmdbId, tmdbKind: r.tmdbKind as Title['tmdbKind'], runtime: r.runtime,
+  // a faixa escolhida à mão vence a automática
+  ageRating: (r.ageRatingManual ?? r.ageRating) as Title['ageRating'],
+  ageRatingSource: (r.ageRatingManual ? 'manual' : r.ageRating ? r.ageRatingSource : null) as Title['ageRatingSource'],
+  voteAverage: r.voteAverage, voteCount: r.voteCount, tagline: r.tagline, status: r.status, releaseDate: r.releaseDate,
+  countries: r.countries ? r.countries.split(',') : [],
   createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString(),
 });
 

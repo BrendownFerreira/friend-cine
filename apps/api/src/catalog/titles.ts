@@ -12,7 +12,10 @@ import {
 } from './collections.js';
 import { setTitleCategories } from './categories.js';
 import { genreWithDescendants, resolveGenres, setTitleGenres, type GenreInput } from './genres.js';
+import { audioOfTitle, qualityByTitle } from './quality.js';
 import { ensureTags, setTitleTags } from './tags.js';
+import { refreshTitleTmdb } from './tmdb-refresh.js';
+import type { TmdbClient } from '../tmdb/client.js';
 import { playableMediaUrls, toEpisode, toSeason, toTitle, TITLE_INCLUDE, type Tx, type TitleRow } from './mappers.js';
 
 const TMDB_PATH = /^\/([A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))$/;
@@ -60,7 +63,7 @@ export async function insertTitle(tx: Tx, b: z.infer<typeof routes.createTitle.b
       kind: b.kind, name: b.name, nameFold: fold(b.name), originalName: b.originalName ?? null,
       originalNameFold: b.originalName ? fold(b.originalName) : null, year: b.year ?? null, overview: b.overview ?? null,
       posterPath: poster, backdropPath: backdrop, tmdbId: b.tmdbId ?? null, tmdbKind: b.tmdbKind ?? null,
-      runtime: b.runtime ?? null, createdAt: now, updatedAt: now,
+      runtime: b.runtime ?? null, ageRatingManual: b.ageRating ?? null, createdAt: now, updatedAt: now,
     },
     select: { id: true },
   });
@@ -77,15 +80,18 @@ const mediaOfTitle = async (tx: Tx, titleId: number) => {
   return playableMediaUrls(first?.sources[0]);
 };
 
-/** Item de lista (com pôster de reserva e prévia do vídeo): o mesmo na lista do catálogo e na coleção. */
-export const toListItem = async (tx: Tx, row: TitleRow) => {
-  const media = await mediaOfTitle(tx, row.id);
-  return { ...toTitle(row, media.posterUrl), previewUrl: media.previewUrl };
+/** O título com o pôster de reserva do vídeo (activity e resposta das rotas de escrita). */
+export const titleOut = async (tx: Tx, row: TitleRow) => toTitle(row, (await mediaOfTitle(tx, row.id)).posterUrl);
+
+/** Itens de lista (pôster de reserva, prévia do vídeo e melhor qualidade): o mesmo na lista do catálogo e na coleção. A qualidade sai de uma consulta só para todos. */
+export const toListItems = async (tx: Tx, rows: TitleRow[]) => {
+  const [quality, media] = await Promise.all([qualityByTitle(tx, rows.map((r) => r.id)), Promise.all(rows.map((r) => mediaOfTitle(tx, r.id)))]);
+  return rows.map((row, i) => ({ ...toTitle(row, media[i]!.posterUrl), previewUrl: media[i]!.previewUrl, quality: quality.get(row.id) ?? null }));
 };
 
 const group = (kind: string) => (kind === 'movie' || kind === 'other' ? 'single' : 'episodic');
 
-export function titleRoutes(app: FastifyInstance) {
+export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
   const { db } = app;
   const typed = app.withTypeProvider<ZodTypeProvider>();
 
@@ -96,7 +102,10 @@ export function titleRoutes(app: FastifyInstance) {
     return row;
   };
 
-  const titleOut = async (tx: Tx, row: TitleRow) => toTitle(row, (await mediaOfTitle(tx, row.id)).posterUrl);
+  // título novo ou ligado a outro do TMDB: traz faixa, nota e o resto sem a resposta esperar (o editor já pediu os detalhes, então sai do cache)
+  const refreshInBackground = (req: { log: FastifyInstance['log'] }, titleId: number, actor: string) => {
+    if (tmdb.available) void refreshTitleTmdb(db, tmdb, titleId, actor, { fresh: false }).catch((err) => req.log.warn({ err, titleId }, 'Atualização com o TMDB falhou depois de salvar o título'));
+  };
 
   typed.get(routes.listTitles.path, {
     schema: { querystring: routes.listTitles.query, response: { 200: routes.listTitles.response } },
@@ -128,7 +137,7 @@ export function titleRoutes(app: FastifyInstance) {
       db.title.findMany({ where, orderBy: orderBy[sort], take: pageSize, skip: (page - 1) * pageSize, include: TITLE_INCLUDE }),
     ]);
     return {
-      items: await Promise.all(rows.map((row) => toListItem(db, row))),
+      items: await toListItems(db, rows),
       total,
     };
   });
@@ -156,7 +165,7 @@ export function titleRoutes(app: FastifyInstance) {
     const picked = hits.length > 0 ? hits
       : scored.filter((s) => s.r.kind === src.kind)
         .sort((a, b) => b.r.createdAt.getTime() - a.r.createdAt.getTime() || b.r.id - a.r.id);
-    return { items: await Promise.all(picked.slice(0, 12).map((s) => toListItem(db, s.r))) };
+    return { items: await toListItems(db, picked.slice(0, 12).map((s) => s.r)) };
   });
 
   typed.get(routes.getTitle.path, {
@@ -169,8 +178,11 @@ export function titleRoutes(app: FastifyInstance) {
     // o primeiro com fonte original dá o pôster de reserva do título (mesma ordem de mediaOfTitle)
     const first = playables.find((p) => p.sources.length > 0);
     const title = toTitle(row, playableMediaUrls(first?.sources[0]).posterUrl);
+    const [quality, audio] = await Promise.all([qualityByTitle(db, [row.id]), audioOfTitle(db, row.id)]);
     return {
       ...title,
+      quality: quality.get(row.id) ?? null,
+      audio,
       playables: playables.map((p) => ({
         id: p.id, episodeId: p.episodeId, originalSourceId: p.sources[0]?.id ?? null,
         originalState: (p.versions[0]?.state ?? null) as never, ...playableMediaUrls(p.sources[0]),
@@ -187,7 +199,7 @@ export function titleRoutes(app: FastifyInstance) {
     // gêneros novos nascem fora da transação (ver ensureTags), depois do 404 dos ids
     await checkTitleRefs(db, b);
     if (b.genres) await resolveGenres(db, b.genres);
-    return db.$transaction(async (tx) => {
+    const out = await db.$transaction(async (tx) => {
       const id = await insertTitle(tx, b);
       const out = await titleOut(tx, (await getTitleRow(tx, id))!);
       await recordActivity(tx, {
@@ -196,6 +208,8 @@ export function titleRoutes(app: FastifyInstance) {
       });
       return out;
     });
+    if (out.tmdbId !== null) refreshInBackground(req, out.id, actor);
+    return out;
   });
 
   typed.patch(routes.updateTitle.path, {
@@ -237,6 +251,7 @@ export function titleRoutes(app: FastifyInstance) {
         if (!refused) collectionRefs.push({ id });
       }
     }
+    let linked = false;
     const write = async () => {
       // tags e gêneros novos nascem fora da transação (ver ensureTags)
       const tagIds = b.tags ? await ensureTags(db, b.tags) : undefined;
@@ -249,11 +264,12 @@ export function titleRoutes(app: FastifyInstance) {
           if (has) throw new AppError('CONFLICT', 'Não é possível trocar entre filme/outro e série com vídeos ou temporadas', 409);
         }
         const before = await titleOut(tx, row);
+        linked = b.tmdbId != null && b.tmdbId !== row.tmdbId;
         await tx.title.update({
           where: { id: row.id },
           data: {
             kind: b.kind, name: b.name, year: b.year, overview: b.overview, tmdbId: b.tmdbId, tmdbKind: b.tmdbKind,
-            runtime: b.runtime, originalName: b.originalName, posterPath, backdropPath, updatedAt: new Date(),
+            runtime: b.runtime, originalName: b.originalName, posterPath, backdropPath, ageRatingManual: b.ageRating, updatedAt: new Date(),
             nameFold: b.name === undefined ? undefined : fold(b.name),
             originalNameFold: b.originalName === undefined ? undefined : b.originalName === null ? null : fold(b.originalName),
           },
@@ -273,7 +289,9 @@ export function titleRoutes(app: FastifyInstance) {
     // corrida no MariaDB (único da tag ou da palavra-chave, tag apagada por outra transação, deadlock): a transação voltou inteira, repete
     for (let attempt = 1; ; attempt++) {
       try {
-        return await write();
+        const out = await write();
+        if (linked) refreshInBackground(req, out.id, actor);
+        return out;
       } catch (err) {
         if (!(isUniqueViolation(err) || isForeignKeyViolation(err) || isWriteConflict(err))) throw err;
         if (attempt >= 3) throw new AppError('CONFLICT', 'Outro pedido mexeu no mesmo item; tente de novo', 409);
