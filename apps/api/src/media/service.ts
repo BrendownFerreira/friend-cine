@@ -21,7 +21,7 @@ import {
 import { detectEncoder, type Encoder } from './encoder.js';
 import { CanceledError, ffprobeJson, runFfmpeg, type RunOptions } from './ffmpeg.js';
 import { avc1, buildMaster, measureHls, mediaUrl } from './hls.js';
-import { assToWebVtt, toWebVtt } from './subtitle-file.js';
+import { assToWebVtt, isForcedName, toWebVtt } from './subtitle-file.js';
 import { applyProbe, cleanLabel, isVideoContainer, parseProbe, type ParsedProbe, type VideoInfo } from './probe.js';
 import {
   isCopyable, planAudio, planPoster, planPreview, planSubtitle, planThumbs, planVideo, subtitlePlaylist, thumbsVtt,
@@ -303,7 +303,7 @@ export class MediaService {
     if (ext !== 'srt' && ext !== 'vtt') throw new AppError('VALIDATION', 'Envie um arquivo .srt ou .vtt', 400);
     // o Zod conta caracteres UTF-16; o limite é em bytes
     if (Buffer.byteLength(body.content, 'utf8') > SUBTITLE_MAX_BYTES) throw new AppError('VALIDATION', 'A legenda passa de 2 MB', 400);
-    return this.addSubtitleText(sourceId, { name: body.filename, ext, language: body.language, label: body.label, content: body.content }, actor);
+    return this.addSubtitleText(sourceId, { name: body.filename, ext, language: body.language, label: body.label, content: body.content, forced: isForcedName(body.filename) }, actor);
   }
 
   /**
@@ -311,7 +311,7 @@ export class MediaService {
    * .ass/.ssa passam pelo FFmpeg sem o estilo e o rótulo ganha "(sem estilo)".
    */
   async addSubtitleText(
-    sourceId: number, input: { name: string; ext: 'srt' | 'vtt' | 'ass' | 'ssa'; language: string; label: string | null; content: string }, actor: string,
+    sourceId: number, input: { name: string; ext: 'srt' | 'vtt' | 'ass' | 'ssa'; language: string; label: string | null; content: string; forced?: boolean }, actor: string,
   ): Promise<SubtitleTrack> {
     const src = await this.source(sourceId);
     const styled = input.ext === 'ass' || input.ext === 'ssa';
@@ -331,7 +331,7 @@ export class MediaService {
         const at = now();
         const row = await tx.subtitleTrack.create({
           data: {
-            sourceId, streamIndex: null, language: body.language, label: cleanLabel(body.label), format: 'webvtt', supported: 1,
+            sourceId, streamIndex: null, language: body.language, label: cleanLabel(body.label), forced: input.forced ? 1 : 0, format: 'webvtt', supported: 1,
             state: 'ready', vttPath: rel, createdAt: at, updatedAt: at,
           },
         });

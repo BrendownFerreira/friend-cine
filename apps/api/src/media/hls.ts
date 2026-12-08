@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { MEDIA_PREFIX } from '@friend-cine/shared';
+import { isForcedName } from './subtitle-file.js';
 
 /** Média e pico (bit/s) medidos nos segmentos da playlist de mídia gerada. */
 export function measureHls(dir: string): { average: number; peak: number } {
@@ -63,6 +64,15 @@ export interface MasterSubtitle {
   vtt_path: string;
 }
 
+/**
+ * Nome da legenda no menu: o rótulo (ou o código do idioma, que o player troca pelo nome do idioma); a forçada ganha ", forçada" no fim,
+ * porque o player ignora o atributo FORCED e duas legendas do mesmo idioma ficariam iguais. Rótulo que já diz forçada/forced não repete.
+ */
+export function subtitleName(s: Pick<MasterSubtitle, 'language' | 'label' | 'forced'>): string {
+  const base = s.label ?? s.language;
+  return s.forced && !isForcedName(base) ? `${base}, forçada` : base;
+}
+
 /** Reserva para o áudio no BANDWIDTH (a maior rendição: AAC 5.1 a 384 kb/s). */
 const AUDIO_BANDWIDTH = 400_000;
 
@@ -100,7 +110,7 @@ export function buildMaster(versions: MasterVersion[], audio: MasterAudio[], sub
     out.push(`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="${attr(a.label ?? a.language)}",LANGUAGE="${attr(a.language)}",` +
       `DEFAULT=${a === defaultAudio ? 'YES' : 'NO'},AUTOSELECT=YES,URI="${mediaUrl(a.rendition_dir)}/index.m3u8"`);
   for (const s of subs)
-    out.push(`#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="${attr(s.label ?? s.language)}",LANGUAGE="${attr(s.language)}",` +
+    out.push(`#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="${attr(subtitleName(s))}",LANGUAGE="${attr(s.language)}",` +
       `DEFAULT=${s === defaultSub ? 'YES' : 'NO'},AUTOSELECT=${s === defaultSub ? 'YES' : 'NO'},FORCED=${s.forced ? 'YES' : 'NO'},` +
       `URI="${mediaUrl(s.vtt_path.replace(/\.vtt$/, '.m3u8'))}"`);
   const sorted = [...versions].sort((a, b) => (b.height ?? 0) - (a.height ?? 0));

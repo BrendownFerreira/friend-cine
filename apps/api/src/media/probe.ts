@@ -1,5 +1,6 @@
 import { normalizeLanguage } from '@friend-cine/shared';
 import type { Db } from '../db/index.js';
+import { isForcedName } from './subtitle-file.js';
 import type { Prisma } from '../generated/mysql/client.js';
 
 interface RawStream {
@@ -149,7 +150,7 @@ export function parseProbe(json: unknown): ParsedProbe {
         language: normalizeLanguage(s.tags?.language),
         label,
         format,
-        forced: Boolean(s.disposition?.forced),
+        forced: Boolean(s.disposition?.forced) || isForcedName(s.tags?.title ?? ''), // há arquivos que só dizem "(Forced)" no título
         isDefault: false, // o padrão da legenda é escolha do dono, nunca do arquivo
         supported,
       };

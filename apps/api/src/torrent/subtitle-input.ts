@@ -2,12 +2,12 @@ import { SUBTITLE_MAX_BYTES } from '@friend-cine/shared';
 import { lstat, readFile } from 'node:fs/promises';
 import { resolveInside } from '../catalog/paths.js';
 import { AppError } from '../errors.js';
-import { decodeSubtitleBytes } from '../media/subtitle-file.js';
+import { decodeSubtitleBytes, isForcedName } from '../media/subtitle-file.js';
 import { safeTorrentPath } from './files.js';
 import { realInside } from './real-inside.js';
 import { languageFromName } from './subtitles.js';
 
-export type SubtitleInput = { name: string; ext: 'srt' | 'vtt' | 'ass' | 'ssa'; language: string; label: null; content: string };
+export type SubtitleInput = { name: string; ext: 'srt' | 'vtt' | 'ass' | 'ssa'; language: string; label: null; content: string; forced: boolean };
 
 const EXT = new Set(['srt', 'vtt', 'ass', 'ssa']);
 
@@ -27,5 +27,5 @@ export async function readTorrentSubtitle(base: string, rel: string): Promise<Su
   // link ou junção num componente do meio (o lstat só vê a folha): o caminho real tem de ficar dentro de `base`
   if (!(await realInside(base, abs))) throw new AppError('CONFLICT', 'O arquivo da legenda não está mais no servidor', 409);
   if (st.size > SUBTITLE_MAX_BYTES) throw new AppError('VALIDATION', 'A legenda passa de 2 MB', 400);
-  return { name, ext: ext as SubtitleInput['ext'], language: languageFromName(name), label: null, content: decodeSubtitleBytes(await readFile(abs)) };
+  return { name, ext: ext as SubtitleInput['ext'], language: languageFromName(name), label: null, content: decodeSubtitleBytes(await readFile(abs)), forced: isForcedName(name) };
 }
