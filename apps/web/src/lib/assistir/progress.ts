@@ -46,7 +46,8 @@ export function saveProgress(
 ): void {
   const finished = p.finished ?? isFinished(p.position, p.duration);
   if (p.position < MIN_SAVE_S && !finished) return;
-  const record: Progress = { playableId: p.playableId, position: p.position, duration: p.duration, updatedAt: now, finished };
+  // duração 0 vale como desconhecida: o schema exige positiva, e `isFinished` já a trata assim
+  const record: Progress = { playableId: p.playableId, position: p.position, duration: p.duration || null, updatedAt: now, finished };
   try {
     localStorage.setItem(key(titleId), JSON.stringify(record));
   } catch {

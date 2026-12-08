@@ -29,6 +29,13 @@ describe('progresso no navegador', () => {
     expect(readProgress(7)?.finished).toBe(true);
   });
 
+  it('duração 0 (o probe pode devolver) grava como sem duração e o registro continua legível', () => {
+    store();
+    saveProgress(7, { playableId: 12, position: 60, duration: 0 }, 1);
+    expect(readProgress(7)).toMatchObject({ playableId: 12, position: 60, duration: null, finished: false });
+    expect(resumeFrom(readProgress(7), 12)).toBe(60);
+  });
+
   it('menos de 5 s não grava e não apaga o registro de outro episódio', () => {
     expect(MIN_SAVE_S).toBe(5);
     const m = store({ [KEY]: JSON.stringify(rec) });
