@@ -27,12 +27,12 @@
     root?.addEventListener('nav:close', onclose);
     return () => root?.removeEventListener('nav:close', onclose);
   });
-  // ao abrir, o foco vai para a ação do próximo episódio (ou para o título, se não há); só se a pessoa estava
+  // ao abrir, o foco vai para a ação principal do próximo episódio ("Começar agora" na contagem, nunca "Cancelar"), ou para o título, se não há; só se a pessoa estava
   // assistindo: quem digita no chat fica onde está, e nunca cai num item de lista
   $effect(() => {
     const at = document.activeElement;
     if (at && at !== document.body && !at.closest('[data-nav-trap]')) return;
-    (root?.querySelector<HTMLElement>('.acts button') ?? root?.querySelector<HTMLElement>('h2'))?.focus({ preventScroll: true });
+    (root?.querySelector<HTMLElement>('.acts .primary') ?? root?.querySelector<HTMLElement>('h2'))?.focus({ preventScroll: true });
   });
 </script>
 
