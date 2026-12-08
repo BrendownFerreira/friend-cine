@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fixtures } from '../../mocks/fixtures';
 import type { Category, Genre } from '@friend-cine/shared';
-import { applyTmdb, buildCatalog, dropTmdb, hasEpisode, idsOf, labelsOf, matchExisting, mergeRows, toClassify, toRow, validateRow } from './incoming-view';
+import { applyTmdb, buildCatalog, dropTmdb, existingNotice, hasEpisode, idsOf, labelsOf, matchExisting, mergeRows, toClassify, toRow, validateRow, type Row } from './incoming-view';
 
 const base = fixtures.incoming[0]!;
 const cat = (id: number, name: string): Category => ({ id, slug: name.toLowerCase(), name, names: { 'pt-BR': name }, position: id, count: 0 });
@@ -125,6 +125,51 @@ describe('validateRow', () => {
   });
 });
 
+// linha de uma série que o acervo já tem (o TMDB casou); `titleId` do título escolhido é o mesmo de `existing`
+const existingRow = (hasFile: boolean, over: Partial<Row> = {}): Row => ({
+  ...toRow(base),
+  mode: 'existing',
+  titleId: 3,
+  titleKind: 'series',
+  existing: { titleId: 3, name: 'Noites de Cobre (SIMULADO)', kind: 'series', episodeHasFile: hasFile },
+  ...over,
+});
+
+describe('toRow e o título que já existe', () => {
+  it('leva existing e a temporada e o episódio sugeridos, que a validação compara depois da edição', () => {
+    const row = toRow({ ...base, existing: { titleId: 3, name: 'X', kind: 'series', episodeHasFile: true } });
+    expect(row).toMatchObject({ existing: { titleId: 3, episodeHasFile: true }, suggestedSeason: 2, suggestedEpisode: 3 });
+    expect(toRow(base)).toMatchObject({ existing: null, suggestedSeason: 2, suggestedEpisode: 3 });
+  });
+});
+
+describe('existingNotice e validateRow com episódio que já tem arquivo', () => {
+  const AVISO = 'Esse episódio já tem arquivo; troque a original pelo editor.';
+  it('episódio que já tem arquivo não passa na validação', () => {
+    expect(validateRow(existingRow(true))).toBe(AVISO);
+  });
+  it('o aviso existe desde o carregamento da linha, antes de qualquer confirmação', () => {
+    const row = matchExisting(toRow({ ...base, existing: { titleId: 3, name: 'Noites de Cobre (SIMULADO)', kind: 'series', episodeHasFile: true } }), [
+      { id: 3, name: 'Noites de Cobre (SIMULADO)', kind: 'series', categories: [], genres: [] },
+    ]);
+    expect(existingNotice(row)).toBe(AVISO);
+  });
+  it('par positivo: sem existing.episodeHasFile não há aviso nem erro', () => {
+    expect(existingNotice(existingRow(false))).toBeNull();
+    expect(validateRow(existingRow(false))).toBeNull();
+    expect(existingNotice({ ...existingRow(true), existing: null })).toBeNull();
+  });
+  it('some quando o dono troca o episódio, a temporada ou o título, ou passa para título novo', () => {
+    for (const over of [{ episode: '4' }, { season: '1' }, { titleId: 9 }, { mode: 'new' as const }]) {
+      expect(existingNotice(existingRow(true, over))).toBeNull();
+      expect(validateRow(existingRow(true, over))).toBeNull();
+    }
+  });
+  it('episódio em branco ou com texto inválido segue os outros erros, não o aviso', () => {
+    expect(validateRow(existingRow(true, { episode: 'a' }))).toMatch(/episódio/i);
+  });
+});
+
 describe('mergeRows', () => {
   it('mantém a edição das linhas conhecidas e acrescenta as novas', () => {
     const [a, b] = fixtures.incoming;
@@ -155,5 +200,20 @@ describe('matchExisting', () => {
   });
   it('mantém título novo quando nada bate', () => {
     expect(matchExisting({ ...toRow(base), title: 'Outro' }, titles).mode).toBe('new');
+  });
+  it('casa pelo TMDB antes do nome', () => {
+    // o nome da sugestão bate com o título 8, mas o TMDB aponta o 3
+    const dois = [...titles, { id: 8, name: 'Outro Nome', kind: 'series' as const, categories: [], genres: [] }];
+    const row = matchExisting({ ...toRow(base), title: 'Outro Nome', existing: { titleId: 3, name: titles[0]!.name, kind: 'series', episodeHasFile: false } }, dois);
+    expect(row).toMatchObject({ mode: 'existing', titleId: 3, title: 'Noites de Cobre (SIMULADO)', titleCategories: [7], titleGenres: [4, 5] });
+  });
+  it('casa pelo TMDB mesmo com o título da sugestão vazio', () => {
+    const row = matchExisting({ ...toRow(base), title: '', existing: { titleId: 3, name: titles[0]!.name, kind: 'series', episodeHasFile: false } }, titles);
+    expect(row).toMatchObject({ mode: 'existing', titleId: 3 });
+  });
+  it('sem existing, ou com o título de existing fora da lista, vale o nome (como antes)', () => {
+    expect(matchExisting({ ...toRow(base), title: 'noites de cóbre', existing: null }, titles).titleId).toBe(3);
+    const outro = { titleId: 99, name: 'Sumiu', kind: 'series' as const, episodeHasFile: false };
+    expect(matchExisting({ ...toRow(base), title: 'Outro', existing: outro }, titles).mode).toBe('new');
   });
 });

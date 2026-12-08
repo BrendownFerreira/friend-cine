@@ -54,6 +54,16 @@ describe('handlers simulados', () => {
     await ok('getSimilar', { params: { id: 1 } });
   });
 
+  it('listar temporadas traz quantos episódios têm arquivo, contados na hora', async () => {
+    const counts = async (id: number) => (await ok('listSeasons', { params: { id } })).items.map((s) => [s.number, s.episodesWithFile]);
+    expect(await counts(3)).toEqual([[1, 4], [2, 2]]); // a T2 tem um episódio sem arquivo
+    expect(await counts(6)).toEqual([[1, 3]]);
+    // arquivo classificado num episódio novo de uma temporada nova passa a contar
+    const nova = (await ok('classifyIncoming', { params: { id: 1 }, body: { titleId: 3, seasonNumber: 7, episodeNumber: 1 } })) as never as { id: number };
+    expect(nova.id).toBeGreaterThan(0);
+    expect(await counts(3)).toEqual([[1, 4], [2, 2], [7, 1]]);
+  });
+
   it('editar o título grava as tags com id, achando a existente pelo nome', async () => {
     const t = (await ok('updateTitle', { params: { id: 1 }, body: { tags: [{ name: 'Distopia' }, { name: 'memória' }] } })) as never as { tags: { id: number; name: string }[] };
     expect(t.tags.map((x) => x.name)).toEqual(['Distopia', 'Memória']);
@@ -69,6 +79,26 @@ describe('handlers simulados', () => {
     const kaze = (await ok('getTitle', { params: { id: 5 } })) as never as { kind: string; categories: { slug: string }[] };
     expect(kaze.kind).toBe('series');
     expect(kaze.categories.map((c) => c.slug)).toEqual(['anime']);
+  });
+
+  it('sincronizar pelo TMDB: 404 sem título, 409 sem série do TMDB (filme ou série sem tmdbId)', async () => {
+    expect((await call('syncTitleTmdb', { params: { id: 99999 } })).status).toBe(404);
+    const filme = await call('syncTitleTmdb', { params: { id: 1 } });
+    expect(filme.status).toBe(409);
+    expect((filme.data as { error: { message: string } }).error.message).toBe('Este título não tem série do TMDB');
+    expect((await call('syncTitleTmdb', { params: { id: 6 } })).status).toBe(409); // série das fixtures, sem tmdbId (a 5 tem, para a Entrada)
+  });
+
+  it('sincronizar pelo TMDB devolve as quatro contagens, coerentes com os episódios da série das fixtures', async () => {
+    const eps = async (titleId: number) =>
+      (await Promise.all((await ok('listSeasons', { params: { id: titleId } })).items.map((s) => ok('listEpisodes', { params: { id: s.id as number } })))).flatMap((r) => r.items);
+    const antes = await eps(5);
+    const r = await ok('syncTitleTmdb', { params: { id: 5 } });
+    expect(Object.keys(r).sort()).toEqual(['episodesCreated', 'episodesUpdated', 'seasonsCreated', 'seasonsUpdated']);
+    // o dublê não inventa episódio: atualiza os que existem (todos, inclusive os sem arquivo) e não cria nem recria nada
+    expect(r).toEqual({ seasonsCreated: 0, seasonsUpdated: 1, episodesCreated: 0, episodesUpdated: antes.length });
+    expect(antes.filter((e) => e.playableId === null).length).toBeGreaterThanOrEqual(2);
+    expect((await eps(5)).map((e) => e.id)).toEqual(antes.map((e) => e.id));
   });
 
   it('gêneros: nome novo cria, filtro pelo pai traz os filhos', async () => {

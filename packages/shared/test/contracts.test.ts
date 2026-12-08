@@ -19,7 +19,7 @@ describe('contratos', () => {
     expect(routes.getTitle.path).toBe('/api/v1/titles/:id');
     expect(routes.activateVersion.method).toBe('POST');
     expect(routes.activateVersion.path).toBe('/api/v1/playables/:id/versions/:slot/activate');
-    expect(Object.keys(routes)).toHaveLength(51);
+    expect(Object.keys(routes)).toHaveLength(52);
     expect(routes.getRoom.path).toBe('/api/v1/rooms/:id');
     expect(routes.deletePlayable.method).toBe('DELETE');
     expect(routes.deleteSource.path).toBe('/api/v1/sources/:id');

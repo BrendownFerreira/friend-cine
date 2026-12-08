@@ -9,19 +9,24 @@ import type { Prisma } from '../generated/mysql/client.js';
 import { recordActivity } from '../activity.js';
 import { requireActor } from '../actor.js';
 import { AppError } from '../errors.js';
-import { isUniqueViolation, isWriteConflict, orConflict } from './conflict.js';
+import { orConflict, retryOnConflict } from './conflict.js';
 import { toPlayable } from './mappers.js';
 import type { CatalogContext } from './plugin.js';
 import { originalDestination } from './originals.js';
 import { resolveInside } from './paths.js';
 import { VIDEO_EXT } from './scanner.js';
 import { resolveGenres } from './genres.js';
+import { syncSeasons } from './tmdb-sync.js';
 import { checkTitleRefs, insertTitle } from './titles.js';
 
 // o caminho no servidor não sai pela API (nem pela atividade)
 const incomingInfo = (r: { id: number; originalName: string; size: bigint }) => ({ id: r.id, filename: r.originalName, size: Number(r.size) });
 
 const SLOTS = ['2160p', '1080p', '720p', '360p'] as const;
+
+type Incoming = z.infer<typeof IncomingFileSchema>;
+type Suggestion = Incoming['suggestion'];
+type Existing = Incoming['existing'];
 
 export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
   const { db, dataDir } = ctx;
@@ -30,6 +35,36 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     const row = await db.incomingFile.findUnique({ where: { id } });
     if (!row) throw new AppError('NOT_FOUND', 'Arquivo da entrada não encontrado', 404);
     return row;
+  };
+
+  /**
+   * O título do acervo com o mesmo TMDB de cada sugestão (o de menor id) e se o episódio sugerido já tem original.
+   * Em lote: uma consulta de títulos e uma de episódios com arquivo por listagem, ligadas em memória.
+   */
+  const existingFor = async (suggestions: Suggestion[]): Promise<Existing[]> => {
+    const tmdbIds = [...new Set(suggestions.flatMap((s) => (s.tmdb ? [s.tmdb.tmdbId] : [])))];
+    if (!tmdbIds.length) return suggestions.map(() => null);
+    const titles = await db.title.findMany({ where: { tmdbId: { in: tmdbIds } }, orderBy: { id: 'asc' }, select: { id: true, name: true, kind: true, tmdbId: true, tmdbKind: true } });
+    const byTmdb = new Map<string, (typeof titles)[number]>();
+    for (const t of titles) if (!byTmdb.has(`${t.tmdbKind}:${t.tmdbId}`)) byTmdb.set(`${t.tmdbKind}:${t.tmdbId}`, t);
+    const hit = suggestions.map((s) => (s.tmdb ? byTmdb.get(`${s.tmdb.tmdbKind}:${s.tmdb.tmdbId}`) : undefined));
+    const withEpisode = suggestions.flatMap((s, i) => (hit[i] && s.season !== null && s.episode !== null ? [{ s, titleId: hit[i]!.id }] : []));
+    const files = withEpisode.length
+      ? await db.playable.findMany({
+          where: {
+            titleId: { in: [...new Set(withEpisode.map((x) => x.titleId))] },
+            sources: { some: { role: 'original' } },
+            // superconjunto barato (série longa não traz todos os episódios): a ligação exata é a de baixo
+            episode: { number: { in: withEpisode.map((x) => x.s.episode!) }, season: { number: { in: withEpisode.map((x) => x.s.season!) } } },
+          },
+          select: { titleId: true, episode: { select: { number: true, season: { select: { number: true } } } } },
+        })
+      : [];
+    const withFile = new Set(files.map((p) => `${p.titleId}:${p.episode!.season.number}:${p.episode!.number}`));
+    return suggestions.map((s, i) => {
+      const t = hit[i];
+      return t ? { titleId: t.id, name: t.name, kind: t.kind as NonNullable<Existing>['kind'], episodeHasFile: withFile.has(`${t.id}:${s.season}:${s.episode}`) } : null;
+    });
   };
 
   typed.get(routes.listIncoming.path, {
@@ -66,9 +101,10 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
       }
     };
     await Promise.all(Array.from({ length: Math.min(4, pending.length) }, worker));
-    const items = parsed.map(({ r, suggestion }) => ({
+    const existing = await existingFor(parsed.map((x) => x.suggestion));
+    const items = parsed.map(({ r, suggestion }, i) => ({
       id: r.id, filename: r.originalName, size: Number(r.size), suggestedKind: r.suggestedKind as z.infer<typeof IncomingFileSchema>['suggestedKind'], suggestion,
-      createdAt: r.createdAt.toISOString(),
+      existing: existing[i]!, createdAt: r.createdAt.toISOString(),
     }));
     return { items, total: n };
   });
@@ -170,17 +206,25 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
       }
       throw err;
     });
-    // dois arquivos na mesma temporada nova ao mesmo tempo: no MariaDB o segundo esbarra na unicidade da temporada (P2002)
-    // ou num deadlock (P2034) e a transação volta inteira; repetir uma vez já enxerga a temporada que o primeiro criou
+    // dois arquivos na mesma temporada nova ao mesmo tempo (ou o classify junto com a sincronização do título): no MariaDB o
+    // segundo esbarra na unicidade (P2002) ou num deadlock (P2034) e a transação volta inteira; repetir, com espera, já enxerga o que o primeiro criou
     // gêneros novos do título novo nascem fora da transação (ver ensureTags), depois do 404 dos ids
     if (b.newTitle) await checkTitleRefs(db, b.newTitle);
     if (b.newTitle?.genres) await resolveGenres(db, b.newTitle.genres);
-    const { playable, sourceId } = await orConflict('Outro pedido mexeu no mesmo item; tente de novo', () =>
-      classificar().catch((err: unknown) => (isUniqueViolation(err) || isWriteConflict(err) ? classificar() : Promise.reject(err))));
+    const { playable, sourceId } = await orConflict('Outro pedido mexeu no mesmo item; tente de novo', () => retryOnConflict(classificar));
     try {
       await ctx.hooks.onSourceCreated?.({ id: sourceId, playableId: playable.id, role: 'original', slot: null });
     } catch (err) {
       req.log.warn({ err, sourceId }, 'Gancho onSourceCreated falhou');
+    }
+    // série do TMDB: traz as temporadas e episódios que faltam, sem a resposta esperar (o classify já valeu; falha só vira aviso)
+    const { titleId } = playable;
+    try {
+      const title = ctx.tmdb.available ? await db.title.findUnique({ where: { id: titleId }, select: { kind: true, tmdbId: true, tmdbKind: true } }) : null;
+      if (title?.kind === 'series' && title.tmdbKind === 'tv' && title.tmdbId !== null)
+        void syncSeasons(db, ctx.tmdb, titleId, actor).catch((err) => req.log.warn({ err, titleId }, 'Sincronização com o TMDB falhou depois do classify'));
+    } catch (err) {
+      req.log.warn({ err, titleId }, 'Sincronização com o TMDB falhou depois do classify'); // a leitura do título falhou; o episódio já entrou
     }
     return playable;
   });

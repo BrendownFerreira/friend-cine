@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { pickRoomSource, qualityName, slotName, versionLabel, watchState } from './playable-state';
+import type { VersionState } from '@friend-cine/shared';
+import { NO_READY_VERSION, missingEpisodeLabel, openingSeasonId, pickRoomSource, qualityName, seasonWhy, slotName, versionLabel, watchState } from './playable-state';
 
 describe('watchState', () => {
   it('sem nenhuma versão pronta não deixa assistir', () => {
@@ -15,6 +16,59 @@ describe('watchState', () => {
   });
   it('versão pronta em qualquer posição vale, mesmo com o original em preparo', () => {
     expect(watchState({ originalState: 'processing', versions: [{ state: 'ready' }] })).toEqual({ canWatch: true, reason: null });
+  });
+});
+
+describe('episódio sem arquivo', () => {
+  it('nunca abre sala: sem playable não há versão pronta, com ou sem data de estreia', () => {
+    // par positivo: o mesmo cálculo liberado quando o episódio tem arquivo pronto
+    expect(watchState({ originalState: 'ready' }).canWatch).toBe(true);
+    // o card passa originalState null quando playableId é null, seja qual for a data
+    expect(watchState({ originalState: null })).toEqual({ canWatch: false, reason: 'Nenhuma versão pronta' });
+    expect(watchState({ originalState: null, versions: [] }).canWatch).toBe(false);
+  });
+});
+
+describe('openingSeasonId', () => {
+  const t = (id: number, number: number, episodesWithFile: number) => ({ id, number, episodesWithFile });
+  it('abre a primeira temporada, pelo número, que tem algum episódio com arquivo', () => {
+    // quem tem só a T3 com arquivo não abre na T1 vazia; fora de ordem na entrada, vale o menor número
+    expect(openingSeasonId([t(30, 3, 2), t(10, 1, 0), t(20, 2, 0)])).toBe(30);
+    expect(openingSeasonId([t(50, 5, 1), t(30, 3, 4), t(10, 1, 0)])).toBe(30);
+  });
+  it('com arquivo na primeira, fica na primeira (par positivo)', () => {
+    expect(openingSeasonId([t(10, 1, 3), t(30, 3, 2)])).toBe(10);
+  });
+  it('nenhuma com arquivo: a primeira, como antes; sem temporadas, 0', () => {
+    expect(openingSeasonId([t(20, 2, 0), t(10, 1, 0)])).toBe(10);
+    expect(openingSeasonId([])).toBe(0);
+  });
+});
+
+describe('seasonWhy', () => {
+  const e = (playableId: number | null, state: VersionState | null) => ({ playableId, state });
+  it('algum episódio em preparo: versões em preparo, mesmo com outro que falhou', () => {
+    expect(seasonWhy([e(1, 'queued'), e(null, null)])).toBe('Versões em preparo');
+    expect(seasonWhy([e(1, 'failed'), e(2, 'processing')])).toBe('Versões em preparo');
+  });
+  it('com arquivo mas nenhum pronto nem em preparo: nenhuma versão pronta', () => {
+    expect(seasonWhy([e(1, 'failed'), e(2, 'off'), e(null, null)])).toBe(NO_READY_VERSION);
+  });
+  it('nenhum com arquivo: diz que a temporada ainda não tem arquivo', () => {
+    expect(seasonWhy([e(null, null), e(null, null)])).toBe('Nenhum episódio desta temporada tem arquivo ainda');
+    expect(seasonWhy([])).toBe('Nenhum episódio desta temporada tem arquivo ainda');
+  });
+});
+
+describe('missingEpisodeLabel', () => {
+  it('data futura diz quando estreia, com o ano e sem recuo de fuso', () => {
+    expect(missingEpisodeLabel('2027-01-12', '2026-12-07')).toBe('Estreia em 12 de janeiro de 2027');
+    expect(missingEpisodeLabel('2026-12-08', '2026-12-07')).toBe('Estreia em 8 de dezembro de 2026');
+  });
+  it('data passada, igual a hoje ou ausente diz que ainda não está no acervo', () => {
+    expect(missingEpisodeLabel('2026-12-06', '2026-12-07')).toBe('Ainda não está no acervo');
+    expect(missingEpisodeLabel('2026-12-07', '2026-12-07')).toBe('Ainda não está no acervo');
+    expect(missingEpisodeLabel(null, '2026-12-07')).toBe('Ainda não está no acervo');
   });
 });
 

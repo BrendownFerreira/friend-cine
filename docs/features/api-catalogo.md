@@ -34,11 +34,12 @@ await app.register(catalogPlugin, {
 | `GET /api/v1/titles` | filtros `kind` (`movie`, `series` ou `other`), `category` (slug), `genre` (id; traz também os títulos dos gêneros filhos), `tag` (id), `collection` (id; traz também as descendentes), `q` (sem acento e sem caixa), `year`; `sort` name/year/createdAt; `previewUrl` e pôster de reserva |
 | `GET/POST/PATCH/DELETE /api/v1/titles/:id` | `kind` é o formato: `movie`, `series` ou `other` (só `series` tem temporadas; Anime é categoria). `posterPath`/`backdropPath` aceitam caminho do TMDB (`/abc.jpg`) ou `/images/tmdb/<tam>/<arq>`; trocar filme/outro ↔ série com vídeo ou temporada → 409. O título traz `categories`, `genres`, `tags` e `collections` (com `kind`, `role` e `position`); o detalhe traz também `collectionPaths` (ver "Catálogo organizado") |
 | `GET /api/v1/titles/:id/similar` | até 12 títulos parecidos (ver "Parecidos") |
-| `GET /api/v1/titles/:id/seasons`, `GET /api/v1/seasons/:id/episodes`, `PATCH /api/v1/episodes/:id` | número de episódio repetido → 409 |
+| `GET /api/v1/titles/:id/seasons`, `GET /api/v1/seasons/:id/episodes`, `PATCH /api/v1/episodes/:id` | número de episódio repetido → 409. Cada temporada da lista traz `episodesWithFile`, calculado (não é coluna) numa consulta agrupada: quantos dos episódios dela têm playable com fonte `original`, a mesma regra do `episodeHasFile` da Entrada e do 409 do classify; a página da série e o editor abrem a primeira com arquivo |
+| `POST /api/v1/titles/:id/tmdb-sync` | traz do TMDB todas as temporadas e episódios da série (ver "Temporadas e episódios pelo TMDB"); exige o apelido (`x-actor`). Resposta `{ seasonsCreated, seasonsUpdated, episodesCreated, episodesUpdated }`. Título que não existe → 404; filme, outro formato ou série sem `tmdbId`/`tmdbKind = tv` → 409 "Este título não tem série do TMDB"; TMDB fora ou sem chave → 503; série que o TMDB não conhece mais → 404 "Não encontrado no TMDB" |
 | `DELETE /api/v1/playables/:id`, `DELETE /api/v1/sources/:id` | ver "Apagar" |
 | `GET /api/v1/tmdb/search`, `GET /api/v1/tmdb/:kind/:id` | sem `TMDB_API_TOKEN` nem `TMDB_API_KEY` → 503 `TMDB_UNAVAILABLE` (modo manual). O detalhe traz `collection`, `suggested` (`categoryIds` e `genreIds` já traduzidos para o catálogo) e `keywords` (`tmdbId`, `name`, e `tagId`/`tagName` quando já ligada a uma tag) |
 | `GET /images/*` | serve `DATA_DIR/images`; `tmdb/<tam>/<arq>` ausente é baixado do TMDB uma vez e guardado. Busca/sugestão: o cliente usa `/images/tmdb/w185<posterPath>` |
-| `GET /api/v1/incoming`, `POST /api/v1/incoming/:id/classify`, `DELETE /api/v1/incoming/:id` | descartar apaga o arquivo (senão a varredura o traria de volta) |
+| `GET /api/v1/incoming`, `POST /api/v1/incoming/:id/classify`, `DELETE /api/v1/incoming/:id` | descartar apaga o arquivo (senão a varredura o traria de volta). Cada item da listagem traz `existing`: `{ titleId, name, kind, episodeHasFile }` do título do acervo com o mesmo `tmdbId` e `tmdbKind` da sugestão (o de menor id), ou `null` sem TMDB ou sem par. `episodeHasFile` é verdadeiro quando a sugestão traz temporada e episódio e esse episódio já tem fonte original. Calculado a cada listagem, em lote (uma consulta de títulos e uma de episódios com arquivo por página), nunca gravado |
 | `/uploads` (tus 1.0) | cabeçalho `x-actor` em **toda** requisição tus (configure `headers` no cliente tus); limite 200 GiB; envio parado expira em 24 h; o cliente web manda `PATCH` de 50 MB (`chunkSize`), porque atrás de túnel ou proxy um pedido com o arquivo inteiro passa do limite de corpo (Cloudflare: 100 MB no plano grátis) e nunca chega ao servidor |
 | `GET /api/v1/activity` | filtros `entity`, `entityId`, `actor` |
 
@@ -95,6 +96,30 @@ O TMDB sugere categorias e gêneros (`suggested` em `tmdbDetails`): "Action & Ad
 
 `GET /titles/:id/similar` pontua cada outro título: categoria em comum vale 1 ponto, gênero em comum 1, tag em comum 2 (por item em comum). Ordem: mais pontos, depois ano mais próximo, depois nome. Sem nenhum ponto, devolve os mais novos do mesmo formato. Máximo de 12. Só os títulos de **franquia** e **saga** do título (e das franquias e sagas irmãs sob o mesmo pai, com as descendentes delas) ficam de fora; universo, tema e estúdio não excluem ninguém. A conta é feita em memória sobre o catálogo inteiro (atalho assumido, ver Pendências).
 
+## Temporadas e episódios pelo TMDB
+
+`syncSeasons` (`apps/api/src/catalog/tmdb-sync.ts`) é a regra por trás de `POST /api/v1/titles/:id/tmdb-sync`; a rota nasce no mesmo arquivo (`tmdbSyncRoutes`, registrada em `plugin.ts` ao lado de `tmdbRoutes`).
+
+- **Leitura antes da transação.** Lê `tvSeasons` e cada `season` (pt-BR); o TMDB fora (503) deixa o banco intacto. A temporada 0 (especiais) só é lida e gravada se já existir no título. Nome ou sinopse vazios em pt-BR (da temporada ou de algum episódio) fazem uma chamada `season(…, 'en-US')` por temporada, e o vazio cai para o inglês.
+- **Uma transação enxuta.** Por temporada: cria a que falta e regrava nome, sinopse e pôster; lê os episódios existentes com os valores atuais (`findMany`), cria os novos (`createMany`, 500 por lote) e regrava nome, sinopse, imagem (`still`) e data (`airDate`, `AAAA-MM-DD`) dos existentes (`update`) **só da linha cujo valor muda** (num banco em outra máquina cada comando paga uma ida e volta; regravar 1000 episódios iguais custava ~3 comandos por linha dentro do teto de 15 s da transação). **O TMDB troca o que foi escrito à mão** quando tem valor; nome ou sinopse que o TMDB não tem (nem em en-US) **não apagam** o texto que já existe (só a linha nova nasce com `null`). Imagem e data seguem sempre o TMDB. Nunca apaga temporada nem episódio, e o arquivo (`playable`) do episódio fica onde está. "Atualizado" (`seasonsUpdated`, `episodesUpdated`) conta só a linha que já existia **e mudou** (a comparação já considera o que o TMDB não tem: texto ausente não conta como mudança); a segunda sincronização com os mesmos dados do TMDB devolve as quatro contagens em zero e não toca o `updatedAt` de ninguém.
+- **Casos de borda.** Temporada que o TMDB lista mas responde 404 é pulada (nada gravado nela). `tvSeasons` vazio, ou sem nada lido, devolve quatro zeros e **não** grava atividade. Caminho de imagem fora do formato vira `null` só naquela imagem. Imagens usam `tmdb/w500/<arq>`.
+- **Atividade.** Uma por sincronização em que algo foi criado ou mudou (alguma das quatro contagens maior que zero): `entity: 'title'`, `action: 'update'`, `after` com as contagens, resumo "Temporadas e episódios atualizados pelo TMDB". Sem novidade no TMDB, nenhuma atividade.
+- **Concorrência.** Guarda em memória por título: se já há sincronização rodando, a chamada recebe a mesma promessa (um único conjunto de leituras ao TMDB); a guarda é liberada ao terminar, com sucesso ou erro. Conflito de unicidade (`P2002`) ou deadlock (`P2034`) na transação: repete até 2 vezes (3 tentativas), com espera de 50 ms × número da tentativa antes de cada repetição (o tempo de o vencedor commitar; no MariaDB uma repetição imediata ainda tira o retrato antes do commit dele e cai no mesmo erro); persistindo, 409 "tente de novo", nunca 500. A regra é o `retryOnConflict` de `conflict.ts`, o mesmo do classify. A guarda é por processo (serve enquanto a API é um processo só).
+- **No classify.** Depois de gravar (e de chamar `onSourceCreated`), `POST /api/v1/incoming/:id/classify` dispara `syncSeasons` do título do episódio **sem esperar**: só quando o título é `series` com `tmdbKind = tv` e `tmdbId`, e o TMDB está configurado. Filme, título sem TMDB ou sem chave não disparam nada. A resposta do classify não depende do TMDB: se a sincronização falhar, o classify continua 200 e o erro vira aviso no log ("Sincronização com o TMDB falhou depois do classify"). Os classify que chegam enquanto a sincronização do título ainda roda dividem a mesma (a guarda acima); depois que ela termina, o próximo classify dispara outra. Falha ao ler o título depois do commit também só vira aviso. Série nova escolhida do TMDB já nasce com todas as temporadas.
+
+```mermaid
+sequenceDiagram
+  participant E as editor / classify
+  participant S as syncSeasons
+  participant T as TMDB
+  participant B as banco
+  E->>S: título, apelido
+  S->>B: título é série com tmdbId? (404 / 409)
+  S->>T: tvSeasons, depois season por temporada (en-US só para o vazio)
+  S->>B: transação: temporadas, episódios (createMany + update), atividade
+  S-->>E: quatro contagens
+```
+
 ## Fluxos
 
 ```mermaid
@@ -128,21 +153,23 @@ ocupada), o arquivo vira item de entrada em vez de se perder.
   `/images/*` tem checagem equivalente própria. A atividade não grava caminhos de disco.
 - O banco é o Prisma sobre MariaDB/MySQL ou SQLite (`DB_DRIVER`; ver README). O banco antigo (`friend-cine.db`) reaproveitava ids apagados; os de hoje não se repetem, mas arquivos daquela época podem
   estar no disco, então o destino `originals/<p>/<s>.<ext>` ganha `-2`, `-3`… se já existir (um arquivo devolvido à entrada também pode estar lá).
-- Cache do TMDB em memória (24 h, 500 entradas); imagens em disco.
+- Cache do TMDB em memória (24 h, 500 entradas); imagens em disco. A leitura de temporadas (`tvSeasons`, `season`) do cliente não usa o cache.
 - Episódio repetido na temporada e caminho repetido na entrada viram 409 nos dois bancos, vindo do erro `P2002` do Prisma (a varredura da pasta engole o `P2002` do caminho repetido).
 - Classificar dois arquivos ao mesmo tempo na mesma temporada nova: no MariaDB o segundo esbarra na unicidade da temporada
-  (`P2002`) ou num deadlock (`P2034`); a transação inteira é repetida uma vez (já enxerga a temporada criada) e, se falhar de
-  novo, vira 409 "tente de novo". O descarte converte `P2034` no mesmo 409.
+  (`P2002`) ou num deadlock (`P2034`); a transação inteira é repetida até 2 vezes, com espera curta entre as tentativas
+  (`retryOnConflict`; já enxerga a temporada criada) e, se falhar de novo, vira 409 "tente de novo". O mesmo vale quando o
+  classify começa no meio da sincronização do título. O descarte converte `P2034` no mesmo 409.
 - Nome e nome original do título vão até 255 caracteres e cada nome de categoria, gênero ou tag até 100 (schemas do `packages/shared`): acima disso, 400
   nos dois bancos, em vez de 500 no MariaDB.
 
 ## Testes
 
-`apps/api/test/catalog/`: `titles`, `categorias-generos`, `tags`, `tags-colecoes-banco`, `collections`, `colecoes-aninhadas`, `similar`, `activity`, `paths`, `delete`, `tmdb`, `images`, `scanner`, `incoming`, `uploads`
+`apps/api/test/catalog/`: `titles`, `categorias-generos`, `tags`, `tags-colecoes-banco`, `collections`, `colecoes-aninhadas`, `similar`, `activity`, `paths`, `delete`, `tmdb`, `tmdb-sync`, `images`, `scanner`, `incoming`, `uploads`
 (tus falado de verdade num servidor em porta aleatória). Rodam em SQLite; `npm run test:mysql` repete a suíte da API no MariaDB.
 
 ## Pendências
 
+- Ciclo de vida do que o sync cria: não há rota para apagar temporada nem episódio. Um `tmdbId` errado (pode vir da sugestão aceita em lote) enche a série de temporadas e episódios, e corrigir o `tmdbId` e sincronizar de novo não tira o que sobrou (o sync nunca apaga). Ter temporada também trava a troca de formato (`updateTitle` recusa trocar entre filme/outro e série com vídeos ou temporadas, em `titles.ts`). Recuperação que existe hoje: apagar o título sem apagar as originais (`deleteOriginals=false`, o padrão) devolve os arquivos à Entrada (`delete.ts`, `giveBack`) para classificar de novo num título certo. Falta uma rota de apagar temporada/episódio sem arquivo.
 - `DATA_DIR/importar` em outro disco (junção) faz o classify responder 409 (`EXDEV`); mover entre discos não é feito.
 - No Linux/macOS não há trava obrigatória de arquivo: só a estabilidade do tamanho entre duas passadas protege cópia em andamento.
 - Parser: `Show S2 - 2019` vira episódio 2019 (com a coordenação).

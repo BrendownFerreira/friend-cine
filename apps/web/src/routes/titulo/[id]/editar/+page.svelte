@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { EpisodeListItem, Season, Title, TitleDetail } from '@friend-cine/shared';
+  import type { EpisodeListItem, SeasonListItem, Title, TitleDetail } from '@friend-cine/shared';
   import { beforeNavigate, goto } from '$app/navigation';
   import { untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../../lib/api';
@@ -8,6 +8,8 @@
   import PlayablePanel from '../../../../lib/editor/PlayablePanel.svelte';
   import RemoveTitle from '../../../../lib/editor/RemoveTitle.svelte';
   import Section from '../../../../lib/editor/Section.svelte';
+  import TmdbEpisodesSync from '../../../../lib/editor/TmdbEpisodesSync.svelte';
+  import { openingSeasonId } from '../../../../lib/titulo/playable-state';
   import SeasonPicker from '../../../../lib/titulo/SeasonPicker.svelte';
   import Button from '../../../../lib/ui/Button.svelte';
   import EmptyState from '../../../../lib/ui/EmptyState.svelte';
@@ -21,7 +23,7 @@
   let status = $state<'loading' | 'ready' | 'missing' | 'error'>('loading');
   let errorText = $state('');
   let title = $state<TitleDetail | null>(null);
-  let seasons = $state<Season[]>([]);
+  let seasons = $state<SeasonListItem[]>([]);
   let seasonId = $state(0);
   let episodes = $state<EpisodeListItem[]>([]);
   let playableId = $state<number | null>(null);
@@ -29,6 +31,8 @@
   let dirty = $state(false);
 
   const episodic = $derived(!!title && title.playables.every((p) => p.episodeId !== null) && seasons.length > 0);
+  // fora do `episodic` de propósito: o caso principal do botão é a série do TMDB que ainda não tem temporada nenhuma
+  const tmdbSeries = $derived(!!title && title.kind === 'series' && title.tmdbKind === 'tv' && title.tmdbId !== null);
 
   $effect(() => {
     const id = data.id;
@@ -51,7 +55,7 @@
       if (mine !== seq) return;
       title = t;
       seasons = [...s].sort((a, b) => a.number - b.number);
-      seasonId = seasons[0]?.id ?? 0;
+      seasonId = openingSeasonId(seasons); // a primeira com arquivo, como na página da série
       playableId = movie?.id ?? t.playables[0]?.id ?? null;
       status = 'ready';
     } catch (e) {
@@ -69,20 +73,31 @@
     void epAttempt;
     if (id) untrack(() => loadEpisodes(id));
   });
-  async function loadEpisodes(id: number) {
+  async function loadEpisodes(id: number, keep = false) {
     const mine = ++epSeq;
     epStatus = 'loading';
     try {
       const r = await apiCall('listEpisodes', { params: { id }, query: { pageSize: 200 } });
       if (mine !== epSeq) return;
       episodes = [...r.items].sort((a, b) => a.number - b.number);
-      // ao trocar de temporada, o vídeo selecionado passa a ser o primeiro episódio com arquivo
-      playableId = episodes.find((e) => e.playableId)?.playableId ?? null;
+      // ao trocar de temporada, o vídeo selecionado passa a ser o primeiro episódio com arquivo; ao reler a mesma, fica o que está se ainda existe
+      if (!(keep && episodes.some((e) => e.playableId !== null && e.playableId === playableId))) playableId = episodes.find((e) => e.playableId)?.playableId ?? null;
       epStatus = 'ready';
     } catch {
       if (mine !== epSeq) return;
       epStatus = 'error';
     }
+  }
+
+  // depois da sincronização com o TMDB: só temporadas e episódios, sem `load()` (que zera o título e desmonta o formulário com a edição não salva)
+  async function reread() {
+    if (!title) return;
+    const id = title.id;
+    const items = (await apiCall('listSeasons', { params: { id }, query: { pageSize: 100 } })).items.toSorted((a, b) => a.number - b.number);
+    if (title?.id !== id) return;
+    seasons = items;
+    if (items.some((s) => s.id === seasonId)) await loadEpisodes(seasonId, true);
+    else seasonId = openingSeasonId(items); // a escolhida deixou de existir: o efeito carrega a de abertura
   }
 
   const onsaved = (t: Title) => title && (title = { ...title, ...t });
@@ -137,6 +152,9 @@
       </div>
 
       <div class="col">
+        {#if tmdbSeries}
+          <TmdbEpisodesSync titleId={title.id} onsynced={reread} />
+        {/if}
         {#if episodic}
           <Section title="Qual episódio">
             <div class="pick">

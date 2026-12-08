@@ -1,6 +1,7 @@
 import { IMAGES_PREFIX, MEDIA_PREFIX, routes } from '@friend-cine/shared';
 import { describe, expect, it } from 'vitest';
-import { fixtures } from './fixtures';
+import { localToday } from '../lib/ui/format';
+import { fixtures, seasonListItem } from './fixtures';
 
 const list = <T>(items: T[]) => ({ items, total: items.length });
 
@@ -8,13 +9,32 @@ describe('fixtures simuladas', () => {
   it('cada coleção passa no schema de resposta da rota', () => {
     expect(() => routes.listTitles.response.parse(list(fixtures.titles))).not.toThrow();
     for (const d of fixtures.titleDetails) routes.getTitle.response.parse(d);
-    expect(() => routes.listSeasons.response.parse(list(fixtures.seasons))).not.toThrow();
+    expect(() => routes.listSeasons.response.parse(list(fixtures.seasons.map(seasonListItem)))).not.toThrow();
     expect(() => routes.listEpisodes.response.parse(list(fixtures.episodes))).not.toThrow();
     for (const p of fixtures.playables) routes.getPlayable.response.parse(p);
     expect(() => routes.listIncoming.response.parse(list(fixtures.incoming))).not.toThrow();
     expect(() => routes.listJobs.response.parse(list(fixtures.jobs))).not.toThrow();
     expect(() => routes.listActivity.response.parse(list(fixtures.activity))).not.toThrow();
     expect(() => routes.listRooms.response.parse(list(fixtures.rooms))).not.toThrow();
+  });
+
+  it('a Entrada tem arquivos que apontam para um título do acervo, com e sem arquivo no episódio', () => {
+    const achados = fixtures.incoming.flatMap((f) => (f.existing ? [f.existing] : []));
+    expect(achados.map((e) => e.episodeHasFile).sort()).toEqual([false, true]);
+    // a API só aponta um título de mesmo TMDB da sugestão: o dublê não pode inventar um par que ela não produziria
+    for (const f of fixtures.incoming.filter((x) => x.existing)) {
+      const { tmdb } = f.suggestion;
+      expect(fixtures.titles.find((t) => t.id === f.existing!.titleId)).toMatchObject({ name: f.existing!.name, kind: f.existing!.kind, tmdbId: tmdb?.tmdbId, tmdbKind: tmdb?.tmdbKind });
+    }
+  });
+
+  it('a série com TMDB (título 5) tem um episódio sem arquivo com estreia futura e outro sem arquivo e sem data', () => {
+    const sem = fixtures.seasons.filter((s) => s.titleId === 5).flatMap((s) => fixtures.episodes.filter((e) => e.seasonId === s.id)).filter((e) => e.playableId === null);
+    const futuro = sem.find((e) => e.airDate !== null);
+    expect(futuro?.airDate && futuro.airDate > localToday()).toBe(true);
+    expect(sem.some((e) => e.airDate === null)).toBe(true);
+    // o arquivo 4 da Entrada aponta para o episódio 4, que existe sem arquivo
+    expect(sem.map((e) => e.number)).toContain(4);
   });
 
   it('toda URL de imagem e mídia começa pelo prefixo do backend', () => {

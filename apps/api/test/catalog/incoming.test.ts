@@ -4,7 +4,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../src/db/index.js';
 import { isUniqueViolation } from '../../src/catalog/conflict.js';
 import { insertIncoming, suggestFromFilename } from '../../src/catalog/incoming-store.js';
+import { syncSeasons } from '../../src/catalog/tmdb-sync.js';
 import { closeApps, makeApp, seedEpisode, seedMovie } from './helpers.js';
+
+// espião com a implementação real: os testes do gatilho do classify observam a CHAMADA, não o fetch (o sync de filme e de instalação sem chave falha antes dele)
+vi.mock('../../src/catalog/tmdb-sync.js', async (original) => {
+  const real = await original<typeof import('../../src/catalog/tmdb-sync.js')>();
+  return { ...real, syncSeasons: vi.fn(real.syncSeasons) };
+});
 
 // ready() antes: a varredura inicial apaga linhas de importar/ sem arquivo, e os testes as criam depois
 const mkApp = async (...a: Parameters<typeof makeApp>) => {
@@ -14,6 +21,7 @@ const mkApp = async (...a: Parameters<typeof makeApp>) => {
 };
 
 afterEach(closeApps);
+afterEach(() => vi.mocked(syncSeasons).mockClear());
 
 const IN = '/api/v1/incoming';
 
@@ -29,6 +37,22 @@ const versions = (db: Db) => db.version.findMany({ orderBy: { id: 'asc' }, selec
 const tmdbFetch = (results: unknown[] | 'erro') =>
   vi.fn(async () => (results === 'erro' ? new Response('x', { status: 500 }) : new Response(JSON.stringify({ results }))));
 const hit = { id: 438631, title: 'Duna', original_title: 'Dune', release_date: '2021-09-15', overview: 'o', poster_path: '/p.jpg' };
+
+/**
+ * Fetch falso por caminho (`/tv/ID`, `/tv/ID/season/N`, `/search/tv`...); `calls` guarda os caminhos pedidos.
+ * Corpo função: roda na hora do pedido (o teste segura a resposta). Caminho que o teste não prevê responde 500.
+ */
+const tmdbPorCaminho = (spec: Record<string, unknown | (() => Response | Promise<Response>)>) => {
+  const calls: string[] = [];
+  const fn = vi.fn(async (input: URL | string | Request) => {
+    const caminho = new URL(String(input)).pathname.replace('/3', '');
+    calls.push(caminho);
+    const body = spec[caminho];
+    if (typeof body === 'function') return (body as () => Response | Promise<Response>)();
+    return body === undefined ? new Response('{}', { status: 500 }) : new Response(JSON.stringify(body));
+  });
+  return { fetch: fn as unknown as typeof fetch, calls };
+};
 
 describe('listIncoming', () => {
   it('sem chave: sugestão do nome e tmdb null; pagina por id', async () => {
@@ -78,6 +102,76 @@ describe('caminhos exatos', () => {
       await insertIncoming(db, { path: p, originalName: p, size: 1, ...suggestFromFilename(p) });
     expect(await db.incomingFile.count()).toBe(3);
     expect(await db.incomingFile.findFirst({ where: { path: 'importar/amelie.mkv' } })).toBeNull();
+  });
+});
+
+describe('listIncoming: título do acervo com o mesmo TMDB', () => {
+  const tmdbDe = (tmdbId: number, tmdbKind: 'tv' | 'movie' = 'tv') => ({ tmdbId, tmdbKind, name: 'Cidade', originalName: null, year: 2022, overview: null, posterPath: null });
+  /** Entrada com a sugestão já trazendo o TMDB (sem depender de busca na rede). */
+  async function addComTmdb(db: Db, dataDir: string, name: string, tmdb: ReturnType<typeof tmdbDe> | null) {
+    const id = await addIncoming(db, dataDir, `importar/${name}`);
+    const row = await db.incomingFile.findUniqueOrThrow({ where: { id } });
+    await db.incomingFile.update({ where: { id }, data: { suggestion: { ...(row.suggestion as object), tmdb } } });
+    return id;
+  }
+  const existingDe = async (app: import('fastify').FastifyInstance) =>
+    (await app.inject({ url: `${IN}?pageSize=50` })).json().items.map((i: { filename: string; existing: unknown }) => [i.filename, i.existing]);
+
+  it('listagem aponta o título do acervo com o mesmo TMDB e diz se o episódio já tem arquivo', async () => {
+    const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0 });
+    const { titleId } = await seedEpisode(db, { name: 'Cidade', season: 1, episode: 1 });
+    await seedEpisode(db, { titleId, season: 1, episode: 2, withPlayable: false });
+    await db.title.update({ where: { id: titleId }, data: { tmdbId: 105248, tmdbKind: 'tv' } });
+    await addComTmdb(db, dataDir, 'Cidade.S01E01.mkv', tmdbDe(105248));
+    await addComTmdb(db, dataDir, 'Cidade.S01E02.mkv', tmdbDe(105248));
+    await addIncoming(db, dataDir, 'importar/Outra.S01E01.mkv');
+    expect(await existingDe(app)).toEqual([
+      ['Cidade.S01E01.mkv', { titleId, name: 'Cidade', kind: 'series', episodeHasFile: true }],
+      ['Cidade.S01E02.mkv', { titleId, name: 'Cidade', kind: 'series', episodeHasFile: false }],
+      ['Outra.S01E01.mkv', null],
+    ]);
+  });
+  it('mais de um título com o mesmo TMDB: o de menor id', async () => {
+    const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0 });
+    const a = (await seedEpisode(db, { name: 'Cidade', season: 1, episode: 1 })).titleId;
+    const b = (await seedEpisode(db, { name: 'Cidade Copia', season: 1, episode: 2 })).titleId;
+    await db.title.updateMany({ where: { id: { in: [a, b] } }, data: { tmdbId: 105248, tmdbKind: 'tv' } });
+    await addComTmdb(db, dataDir, 'Cidade.S01E01.mkv', tmdbDe(105248));
+    expect(await existingDe(app)).toEqual([['Cidade.S01E01.mkv', { titleId: Math.min(a, b), name: 'Cidade', kind: 'series', episodeHasFile: true }]]);
+  });
+  it('o tipo do TMDB conta: filme e série com o mesmo número não se confundem', async () => {
+    const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0 });
+    const { titleId } = await seedMovie(db, { name: 'Cidade' });
+    await db.title.update({ where: { id: titleId }, data: { tmdbId: 105248, tmdbKind: 'movie' } });
+    await addComTmdb(db, dataDir, 'Cidade.S01E01.mkv', tmdbDe(105248, 'tv'));
+    await addComTmdb(db, dataDir, 'Cidade.2022.mkv', tmdbDe(105248, 'movie'));
+    expect(await existingDe(app)).toEqual([
+      ['Cidade.S01E01.mkv', null],
+      ['Cidade.2022.mkv', { titleId, name: 'Cidade', kind: 'movie', episodeHasFile: false }],
+    ]);
+  });
+  it('a original de outra série ou de outro episódio não conta: só a do episódio sugerido', async () => {
+    const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0 });
+    const { titleId } = await seedEpisode(db, { name: 'Cidade', season: 1, episode: 1 });
+    await seedEpisode(db, { titleId, season: 2, episode: 1, withPlayable: false });
+    await seedEpisode(db, { name: 'Outra', season: 2, episode: 1 });
+    await db.title.update({ where: { id: titleId }, data: { tmdbId: 105248, tmdbKind: 'tv' } });
+    await addComTmdb(db, dataDir, 'Cidade.S02E01.mkv', tmdbDe(105248));
+    expect(await existingDe(app)).toEqual([['Cidade.S02E01.mkv', { titleId, name: 'Cidade', kind: 'series', episodeHasFile: false }]]);
+  });
+  it('playable do episódio sem fonte original (original trocada/apagada) não conta como arquivo, e o par com original conta', async () => {
+    const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0 });
+    const { titleId } = await seedEpisode(db, { name: 'Cidade', season: 1, episode: 1 });
+    const sem = await seedEpisode(db, { titleId, season: 1, episode: 2 });
+    await db.source.deleteMany({ where: { playableId: sem.playableId! } });
+    expect(await db.playable.count({ where: { id: sem.playableId! } })).toBe(1); // o playable segue, só a fonte saiu
+    await db.title.update({ where: { id: titleId }, data: { tmdbId: 105248, tmdbKind: 'tv' } });
+    await addComTmdb(db, dataDir, 'Cidade.S01E01.mkv', tmdbDe(105248));
+    await addComTmdb(db, dataDir, 'Cidade.S01E02.mkv', tmdbDe(105248));
+    expect(await existingDe(app)).toEqual([
+      ['Cidade.S01E01.mkv', { titleId, name: 'Cidade', kind: 'series', episodeHasFile: true }],
+      ['Cidade.S01E02.mkv', { titleId, name: 'Cidade', kind: 'series', episodeHasFile: false }],
+    ]);
   });
 });
 
@@ -230,6 +324,45 @@ describe('classifyIncoming', () => {
     expect(await db.version.findFirst({ where: { slot: 'original' }, select: { state: true, sourceId: true } })).toEqual({ state: 'queued', sourceId: src.id });
     expect(await db.version.count()).toBe(5);
   });
+  describe('conflito de gravação (P2002/P2034)', () => {
+    // dublê: só o $transaction falha `vezes` vezes; depois chama o de verdade
+    const comFalhas = (db: Db, codigo: string, vezes: number) => {
+      const real = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
+      let n = 0;
+      return vi.spyOn(db, '$transaction').mockImplementation(((...a: unknown[]) =>
+        n++ < vezes ? Promise.reject(Object.assign(new Error('conflito simulado'), { code: codigo })) : real(...a)) as never);
+    };
+    const novo = { newTitle: { kind: 'movie', name: 'X' } };
+
+    it('duas falhas seguidas e depois sucesso: 200 na terceira tentativa, com o arquivo movido', async () => {
+      const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+      const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+      const tx = comFalhas(db, 'P2034', 2);
+      const res = await classify(app, id, novo, actorHeaders);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(tx).toHaveBeenCalledTimes(3);
+      expect(await db.incomingFile.count()).toBe(0);
+      expect(existsSync(path.join(dataDir, 'importar/a.mkv'))).toBe(false);
+    });
+    it('três falhas: 409 e o arquivo continua na entrada', async () => {
+      const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+      const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+      const tx = comFalhas(db, 'P2002', 3);
+      const res = await classify(app, id, novo, actorHeaders);
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error.message).toBe('Outro pedido mexeu no mesmo item; tente de novo');
+      expect(tx).toHaveBeenCalledTimes(3);
+      expect(await db.incomingFile.count()).toBe(1);
+      expect(existsSync(path.join(dataDir, 'importar/a.mkv'))).toBe(true);
+    });
+    it('erro que não é P2002/P2034 não repete', async () => {
+      const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
+      const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+      const tx = comFalhas(db, 'P2003', 5);
+      expect((await classify(app, id, novo, actorHeaders)).statusCode).toBe(500);
+      expect(tx).toHaveBeenCalledTimes(1);
+    });
+  });
   it('gancho onSourceCreated que lança não derruba o classify; atividade sem caminho de disco', async () => {
     const { app, db, dataDir, actorHeaders } = await mkApp({ hooks: { onSourceCreated: () => { throw new Error('x'); } } });
     const id = await addIncoming(db, dataDir, 'importar/a.mkv');
@@ -271,6 +404,93 @@ describe('classifyIncoming', () => {
     expect((await classify(app, 999, { titleId: 1 }, actorHeaders)).statusCode).toBe(404);
     expect((await classify(app, id, { newTitle: { kind: 'movie', name: 'X' } })).statusCode).toBe(400);
     expect(await db.title.count()).toBe(0);
+  });
+
+  describe('sincroniza as temporadas pelo TMDB', () => {
+    const TMDB_ID = 105248;
+    const ep = (n: number, name = `Ep ${n}`) => ({ episode_number: n, name, overview: `Sinopse ${n}`, still_path: '/e.jpg', air_date: '2024-05-0' + n });
+    const temporada = (episodes: unknown[]) => ({ name: 'Temporada', overview: 'Sinopse da temporada', poster_path: '/p.jpg', episodes });
+    const serieDoTmdb = { [`/tv/${TMDB_ID}`]: { seasons: [{ season_number: 1 }] }, [`/tv/${TMDB_ID}/season/1`]: temporada([ep(1, 'Nome do TMDB'), ep(2), ep(3)]) };
+    const withToken = (fetch: typeof globalThis.fetch) => mkApp({ scanIntervalMs: 0, fetch }, { TMDB_API_TOKEN: 'k3y' });
+    const serie = async (db: Db) => {
+      const s = await seedEpisode(db, { season: 1, episode: 1, withPlayable: false });
+      await db.title.update({ where: { id: s.titleId }, data: { tmdbId: TMDB_ID, tmdbKind: 'tv' } });
+      return s;
+    };
+
+    it('episódio numa série com TMDB puxa as temporadas sozinho', async () => {
+      const { app, db, dataDir, actorHeaders } = await withToken(tmdbPorCaminho(serieDoTmdb).fetch);
+      const { titleId, episodeId } = await serie(db);
+      const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+      const res = await classify(app, id, { titleId, seasonNumber: 1, episodeNumber: 1 }, actorHeaders);
+      expect(res.statusCode).toBe(200);
+      await vi.waitFor(async () => expect(await db.episode.count()).toBe(3), { timeout: 5000 });
+      expect(await db.episode.findUniqueOrThrow({ where: { id: episodeId } })).toMatchObject({ name: 'Nome do TMDB' });
+    });
+    it('série nova escolhida do TMDB já nasce com todas as temporadas', async () => {
+      const { app, db, dataDir, actorHeaders } = await withToken(tmdbPorCaminho(serieDoTmdb).fetch);
+      const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+      const res = await classify(app, id, { newTitle: { kind: 'series', name: 'Cyberpunk', tmdbId: TMDB_ID, tmdbKind: 'tv' }, seasonNumber: 1, episodeNumber: 1 }, actorHeaders);
+      expect(res.statusCode).toBe(200);
+      await vi.waitFor(async () => expect(await db.episode.count()).toBe(3), { timeout: 5000 });
+      expect(await db.playable.count()).toBe(1);
+    });
+    it('dois classify com a primeira sincronização ainda rodando dividem uma só', async () => {
+      let soltar!: () => void;
+      const porta = new Promise<void>((r) => { soltar = r; });
+      const f = tmdbPorCaminho({ ...serieDoTmdb, [`/tv/${TMDB_ID}`]: async () => { await porta; return new Response(JSON.stringify({ seasons: [{ season_number: 1 }] })); } });
+      const { app, db, dataDir, actorHeaders } = await withToken(f.fetch);
+      const { titleId } = await serie(db);
+      const a = await addIncoming(db, dataDir, 'importar/a.mkv');
+      const b = await addIncoming(db, dataDir, 'importar/b.mkv');
+      expect((await classify(app, a, { titleId, seasonNumber: 1, episodeNumber: 1 }, actorHeaders)).statusCode).toBe(200);
+      expect((await classify(app, b, { titleId, seasonNumber: 1, episodeNumber: 2 }, actorHeaders)).statusCode).toBe(200);
+      soltar();
+      await vi.waitFor(async () => expect(await db.episode.count()).toBe(3), { timeout: 5000 });
+      expect(f.calls.filter((c) => c === `/tv/${TMDB_ID}`)).toHaveLength(1);
+    });
+    it('TMDB fora não atrapalha o classify', async () => {
+      const fetch = vi.fn(async () => { throw new Error('rede caiu'); });
+      const { app, db, dataDir, actorHeaders } = await withToken(fetch as never);
+      const { titleId } = await serie(db);
+      const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+      const res = await classify(app, id, { titleId, seasonNumber: 1, episodeNumber: 1 }, actorHeaders);
+      expect(res.statusCode).toBe(200);
+      expect(await db.playable.count()).toBe(1);
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalled()); // o fundo roda antes de o app fechar
+    });
+    it('filme não dispara a sincronização', async () => {
+      const { app, db, dataDir, actorHeaders } = await withToken(tmdbPorCaminho({}).fetch);
+      const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+      const res = await classify(app, id, { newTitle: { kind: 'movie', name: 'Duna', tmdbId: 438631, tmdbKind: 'movie' } }, actorHeaders);
+      expect(res.statusCode).toBe(200);
+      expect(syncSeasons).not.toHaveBeenCalled();
+    });
+    it('série sem TMDB não dispara a sincronização', async () => {
+      const { app, db, dataDir, actorHeaders } = await withToken(tmdbPorCaminho({}).fetch);
+      const { titleId } = await seedEpisode(db, { season: 1, episode: 1, withPlayable: false });
+      const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+      expect((await classify(app, id, { titleId, seasonNumber: 1, episodeNumber: 1 }, actorHeaders)).statusCode).toBe(200);
+      expect(syncSeasons).not.toHaveBeenCalled();
+    });
+    it('série com TMDB mas sem chave não dispara a sincronização', async () => {
+      const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0, fetch: tmdbPorCaminho({}).fetch });
+      const { titleId } = await serie(db);
+      const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+      expect((await classify(app, id, { titleId, seasonNumber: 1, episodeNumber: 1 }, actorHeaders)).statusCode).toBe(200);
+      expect(syncSeasons).not.toHaveBeenCalled();
+    });
+    it('a leitura do título falhando depois do commit não vira 500', async () => {
+      const { app, db, dataDir, actorHeaders } = await withToken(tmdbPorCaminho({}).fetch);
+      const { titleId } = await serie(db);
+      const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+      // a leitura do classify dentro da transação usa `tx`; a única chamada em `db.title` é a do gatilho
+      vi.spyOn(db.title, 'findUnique').mockRejectedValueOnce(new Error('banco caiu'));
+      const res = await classify(app, id, { titleId, seasonNumber: 1, episodeNumber: 1 }, actorHeaders);
+      expect(res.statusCode).toBe(200);
+      expect(await db.playable.count()).toBe(1);
+      expect(syncSeasons).not.toHaveBeenCalled();
+    });
   });
 });
 

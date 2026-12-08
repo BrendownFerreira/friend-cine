@@ -2,9 +2,10 @@
 import {
   ActivitySchema, AudioTrackSchema, CollectionSchema, EpisodeListItemSchema, IMAGES_PREFIX, IncomingFileSchema, JobSchema, MEDIA_PREFIX, PlayableDetailSchema,
   RoomSchema, SeasonSchema, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema,
-  type Activity, type CollectionRole, type EpisodeListItem, type Job, type Room, type Season, type Slot, type TitleKind, type VersionState,
+  type Activity, type CollectionRole, type EpisodeListItem, type Job, type Room, type Season, type SeasonListItem, type Slot, type TitleKind, type VersionState,
 } from '@friend-cine/shared';
 import type { z } from 'zod';
+import { localToday } from '../lib/ui/format';
 
 export type IncomingFile = z.infer<typeof IncomingFileSchema>;
 export type PlayableDetail = z.infer<typeof PlayableDetailSchema>;
@@ -61,8 +62,11 @@ const seasonSpecs: [number, number, (VersionState | null)[]][] = [
   [3, 1, ['ready', 'ready', 'processing', 'queued']],
   [3, 2, ['ready', 'failed', null]],
   [6, 1, ['ready', 'ready', 'ready']],
-  [5, 1, ['ready', 'ready', 'off']],
+  // o título 5 tem TMDB: o 4 (o arquivo 4 da Entrada aponta para ele) e o 5 existem sem arquivo, um com estreia futura e outro sem data
+  [5, 1, ['ready', 'ready', 'off', null, null]],
 ];
+// estreia do episódio 4 do título 5: daqui a 30 dias, calculada, para a tela nunca mostrar um "futuro" já vencido
+const inThirtyDays = localToday(new Date(Date.now() + 30 * 86_400_000));
 // filmes com arquivo: [titleId, estado da versão original]
 const movieStates: [number, VersionState][] = [[1, 'ready'], [2, 'ready'], [4, 'ready'], [7, 'processing'], [8, 'ready'], [9, 'ready'], [10, 'ready'], [11, 'ready']];
 
@@ -101,7 +105,8 @@ const titleBase = (s: Spec) => ({
   posterUrl: s.art ? `${IMAGES_PREFIX}/poster-${nn(s.id)}.jpg` : null, backdropUrl: s.art ? `${IMAGES_PREFIX}/backdrop-${nn(s.id)}.jpg` : null,
   categories: s.categories.map((slug) => categoryRef(categories.find((c) => c.slug === slug)!)),
   genres: s.genres.map((n) => genreRef(byName(genres, n))), tags: s.tags.map((n) => tagRef(byName(tags, n))), collections: collectionRefs(s.id),
-  tmdbId: null, tmdbKind: null, runtime: s.runtime, createdAt: ago(900 - s.id * 40), updatedAt: ago(100 - s.id),
+  // só o título 5 tem TMDB: a Entrada simulada aponta para ele (9002, o mesmo da sugestão dos arquivos 4 e 5)
+  tmdbId: s.id === 5 ? 9002 : null, tmdbKind: s.id === 5 ? 'tv' : null, runtime: s.runtime, createdAt: ago(900 - s.id * 40), updatedAt: ago(100 - s.id),
 });
 
 const seasons: Season[] = [];
@@ -119,7 +124,7 @@ seasonSpecs.forEach(([titleId, number, states], i) => {
     if (pid && state) playableSpecs.push({ id: pid, titleId, episodeId, state, season: number, ep: e + 1 });
     episodes.push(EpisodeListItemSchema.parse({
       id: episodeId, seasonId, number: e + 1, name: `Episódio ${e + 1} (SIMULADO)`, overview: 'Resumo simulado do episódio, só para ocupar espaço na tela.',
-      stillUrl: `${IMAGES_PREFIX}/still-${nn(episodeId)}.jpg`, airDate: `2021-0${e + 1}-1${number}`, createdAt: ago(800), updatedAt: ago(200),
+      stillUrl: `${IMAGES_PREFIX}/still-${nn(episodeId)}.jpg`, airDate: titleId === 5 && !state ? (e === 3 ? inThirtyDays : null) : `2021-0${e + 1}-1${number}`, createdAt: ago(800), updatedAt: ago(200),
       playableId: pid, state, previewUrl: state === 'ready' ? PREVIEW : null, posterUrl: null,
     }));
   });
@@ -237,11 +242,14 @@ const withSubs = playables.find((p) => p.subtitleTracks[0]?.state === 'ready');
 if (withSubs) withSubs.subtitleTracks.push(SubtitleTrackSchema.parse({ id: withSubs.playable.id * 10 + 9, sourceId: withSubs.playable.id, streamIndex: null, language: 'pt-BR', label: 'Enviada PT-BR', format: 'webvtt', forced: false, enabled: true, isDefault: false, supported: true, vttUrl: `${DEMO}/subs/pt.vtt`, state: 'ready', ...stamp }));
 for (const p of playables) p.activeJobs = jobs.filter((j) => j.playableId === p.playable.id && (j.state === 'queued' || j.state === 'running'));
 
+// os arquivos 4 e 5 apontam para o título 5: o episódio 4 existe nas temporadas sem arquivo (episodeHasFile false), o 2 já tem
 const incoming: IncomingFile[] = [
-  { id: 1, filename: 'Noites.de.Cobre.S02E03.1080p.WEB-DL.mkv', size: 2_100_000_000, suggestedKind: 'series', suggestion: { title: 'Noites de Cobre', year: 2021, season: 2, episode: 3, tmdb: null } },
-  { id: 2, filename: 'Nave Mae (2023) 2160p HDR.mkv', size: 14_800_000_000, suggestedKind: 'movie', suggestion: { title: 'Nave Mãe', year: 2023, season: null, episode: null, tmdb: { tmdbId: 9001, tmdbKind: 'movie', name: 'Nave Mãe (SIMULADO)', originalName: 'Mother Ship', year: 2023, overview: 'Resultado simulado do TMDB.', posterPath: '/simulado.jpg' } } },
-  { id: 3, filename: 'video-final-v2.mp4', size: 734_003_200, suggestedKind: 'movie', suggestion: { title: 'video final v2', year: null, season: null, episode: null, tmdb: null } },
-  { id: 4, filename: '[Grupo] Kaze no Tabi - 04 [720p].mkv', size: 410_000_000, suggestedKind: 'series', suggestion: { title: 'Kaze no Tabi', year: null, season: 1, episode: 4, tmdb: { tmdbId: 9002, tmdbKind: 'tv', name: 'Kaze no Tabi (SIMULADO)', originalName: '風の旅', year: 2022, overview: 'Série simulada do TMDB, de origem japonesa.', posterPath: '/simulado-2.jpg' } } },
+  { id: 1, filename: 'Noites.de.Cobre.S02E03.1080p.WEB-DL.mkv', size: 2_100_000_000, suggestedKind: 'series', suggestion: { title: 'Noites de Cobre', year: 2021, season: 2, episode: 3, tmdb: null }, existing: null },
+  { id: 2, filename: 'Nave Mae (2023) 2160p HDR.mkv', size: 14_800_000_000, suggestedKind: 'movie', suggestion: { title: 'Nave Mãe', year: 2023, season: null, episode: null, tmdb: { tmdbId: 9001, tmdbKind: 'movie', name: 'Nave Mãe (SIMULADO)', originalName: 'Mother Ship', year: 2023, overview: 'Resultado simulado do TMDB.', posterPath: '/simulado.jpg' } }, existing: null },
+  { id: 3, filename: 'video-final-v2.mp4', size: 734_003_200, suggestedKind: 'movie', suggestion: { title: 'video final v2', year: null, season: null, episode: null, tmdb: null }, existing: null },
+  { id: 4, filename: '[Grupo] Kaze no Tabi - 04 [720p].mkv', size: 410_000_000, suggestedKind: 'series', suggestion: { title: 'Kaze no Tabi', year: null, season: 1, episode: 4, tmdb: { tmdbId: 9002, tmdbKind: 'tv', name: 'Kaze no Tabi (SIMULADO)', originalName: '風の旅', year: 2022, overview: 'Série simulada do TMDB, de origem japonesa.', posterPath: '/simulado-2.jpg' } }, existing: { titleId: 5, name: 'Kaze no Tabi (SIMULADO)', kind: 'series', episodeHasFile: false } },
+  // o aviso de episódio com arquivo aparece desde o carregamento da linha
+  { id: 5, filename: '[Grupo] Kaze no Tabi - 02 [720p].mkv', size: 395_000_000, suggestedKind: 'series', suggestion: { title: 'Kaze no Tabi', year: null, season: 1, episode: 2, tmdb: { tmdbId: 9002, tmdbKind: 'tv', name: 'Kaze no Tabi (SIMULADO)', originalName: '風の旅', year: 2022, overview: 'Série simulada do TMDB, de origem japonesa.', posterPath: '/simulado-2.jpg' } }, existing: { titleId: 5, name: 'Kaze no Tabi (SIMULADO)', kind: 'series', episodeHasFile: true } },
 ].map((f, i) => IncomingFileSchema.parse({ ...f, createdAt: ago(5 + i * 7) }));
 
 const activity: Activity[] = [
@@ -276,3 +284,8 @@ export const fixtures = {
   rooms,
 };
 export type Fixtures = typeof fixtures;
+
+/** A temporada como a listagem a devolve: o número de episódios com arquivo é contado na hora (as rotas simuladas mexem nos episódios). */
+export const seasonListItem = (s: Season): SeasonListItem => ({
+  ...s, episodesWithFile: fixtures.episodes.filter((e) => e.seasonId === s.id && e.playableId !== null).length,
+});

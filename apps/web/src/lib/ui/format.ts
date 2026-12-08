@@ -21,6 +21,9 @@ export function formatBytes(bytes: number): string {
   return `${number(value, i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
+/** Hoje no relógio do aparelho, em AAAA-MM-DD (o `toISOString` é UTC e erra o dia à noite no Brasil). */
+export const localToday = (now = new Date()): string => new Intl.DateTimeFormat('en-CA').format(now);
+
 const relative = new Intl.RelativeTimeFormat('pt-BR', { numeric: 'auto' });
 /** "há 5 minutos", "ontem", "há 3 dias". */
 export function formatRelative(iso: string, now = Date.now()): string {

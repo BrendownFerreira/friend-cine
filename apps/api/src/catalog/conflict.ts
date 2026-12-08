@@ -10,6 +10,23 @@ export const isWriteConflict = (err: unknown): boolean => (err as { code?: unkno
 /** P2003: violação de chave estrangeira (ex.: a tag foi apagada por outra transação); numa corrida, repetir já enxerga o novo estado. */
 export const isForeignKeyViolation = (err: unknown): boolean => (err as { code?: unknown } | null)?.code === 'P2003';
 
+/**
+ * Repete a escrita que perdeu a corrida (P2002 ou P2034; a transação já voltou inteira): até 3 tentativas, com espera de
+ * 50 ms × número da tentativa antes de cada repetição, o tempo de o vencedor commitar (no MariaDB a nova transação, se
+ * começar já, ainda tira o retrato antes do commit dele e cai no mesmo erro). Esgotadas, repassa o último erro; outro erro
+ * passa direto. Combine com `orConflict` para virar 409.
+ */
+export async function retryOnConflict<T>(fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (attempt >= 3 || !(isUniqueViolation(err) || isWriteConflict(err))) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 50 * attempt));
+    }
+  }
+}
+
 /** Roda a escrita e converte violação de UNIQUE em 409 CONFLICT. */
 export async function orConflict<T>(message: string, fn: () => Promise<T>): Promise<T> {
   try {

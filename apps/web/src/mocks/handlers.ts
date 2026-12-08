@@ -2,7 +2,7 @@
 import { ACTOR_HEADER, MEDIA_PREFIX, decodeActor, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
 import { delay, http, HttpResponse } from 'msw';
 import {
-  buildPlayable, categoryRef, fixtures, genreRef, pick, stamp, syncTitles, tagRef, titleDetail, type CollectionItemRow, type MockCollection,
+  buildPlayable, categoryRef, fixtures, genreRef, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, type CollectionItemRow, type MockCollection,
 } from './fixtures';
 import { mockRoomPasswords } from './room-passwords';
 
@@ -182,7 +182,7 @@ function removePlayable(id: number, deleteOriginals: boolean, name: string) {
   if (!deleteOriginals) {
     fixtures.incoming.push({
       id: nextId(fixtures.incoming), filename: `${name}.mkv`, size: 2_400_000_000, suggestedKind: 'movie', createdAt: now(),
-      suggestion: { title: name, year: null, season: null, episode: null, tmdb: null },
+      suggestion: { title: name, year: null, season: null, episode: null, tmdb: null }, existing: null,
     });
   }
 }
@@ -245,7 +245,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     log(c, 'title', t.id, 'delete', `Título "${t.name}" apagado`, t, null);
     return ok;
   },
-  listSeasons: ({ params, query }) => (titleOf(params.id), page(fixtures.seasons.filter((s) => s.titleId === params.id).sort((a, b) => a.number - b.number), query)),
+  listSeasons: ({ params, query }) => (titleOf(params.id), page(fixtures.seasons.filter((s) => s.titleId === params.id).sort((a, b) => a.number - b.number).map(seasonListItem), query)),
   listEpisodes: ({ params, query }) => {
     must(fixtures.seasons.find((s) => s.id === params.id), 'Temporada não encontrada');
     return page(fixtures.episodes.filter((e) => e.seasonId === params.id).sort((a, b) => a.number - b.number), query);
@@ -255,6 +255,14 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     Object.assign(e, c.body, { updatedAt: now() });
     log(c, 'episode', e.id, 'update', `Episódio ${e.number} editado`);
     return e;
+  },
+  // simulado: sem série do TMDB é 409, como a API; com ela, atualiza o que as fixtures já têm (o dublê não inventa temporada nem episódio)
+  syncTitleTmdb: ({ params }) => {
+    const t = titleOf(params.id);
+    if (t.kind !== 'series' || t.tmdbKind !== 'tv' || t.tmdbId === null) throw new Fail('CONFLICT', 'Este título não tem série do TMDB', 409);
+    const own = fixtures.seasons.filter((s) => s.titleId === t.id);
+    const episodesUpdated = fixtures.episodes.filter((e) => own.some((s) => s.id === e.seasonId)).length;
+    return { seasonsCreated: 0, seasonsUpdated: own.length, episodesCreated: 0, episodesUpdated };
   },
   tmdbSearch: ({ query: q }) => ({
     items: [

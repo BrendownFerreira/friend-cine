@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { EpisodeListItem } from '@friend-cine/shared';
   import Icon from '../ui/Icon.svelte';
-  import { formatDuration } from '../ui/format';
+  import { formatDuration, localToday } from '../ui/format';
   import { HoverPreview, releaseVideo } from '../ui/hover-preview.svelte';
-  import { watchState } from './playable-state';
+  import { missingEpisodeLabel, watchState } from './playable-state';
 
   // shortcut: o contrato não traz duração por episódio; usa a duração do título (em minutos) como estimativa
   type Props = { episode: EpisodeListItem; runtime: number | null; onwatch: (episode: EpisodeListItem, trigger: HTMLElement) => void };
@@ -19,6 +19,8 @@
 
   const watch = $derived(watchState({ originalState: e.playableId ? e.state : null }));
   const status = $derived(states[e.state ?? 'off']);
+  // episódio que o TMDB conhece e o acervo ainda não tem: o texto toma o lugar do estado e é o motivo de o botão estar desligado
+  const missing = $derived(e.playableId === null ? missingEpisodeLabel(e.airDate, localToday()) : null);
   const name = $derived(e.name ?? `Episódio ${e.number}`);
   // a imagem do TMDB primeiro; sem ela, o quadro tirado do próprio vídeo
   const thumb = $derived(e.stillUrl ?? e.posterUrl);
@@ -36,7 +38,7 @@
     class="card"
     disabled={!watch.canWatch}
     aria-label={`Assistir junto: episódio ${e.number}, ${name}`}
-    aria-describedby={watch.reason ? `why-${e.id}` : undefined}
+    aria-describedby={missing ? `missing-${e.id}` : watch.reason ? `why-${e.id}` : undefined}
     {...preview.handlers}
     {onclick}
   >
@@ -55,12 +57,16 @@
       <span class="name"><span class="num">{e.number}</span>{name}</span>
       <span class="meta">
         {#if runtime}<span>{formatDuration(runtime * 60)}</span>{/if}
-        {#if e.state !== 'ready'}<span class="state {status.tone}">{status.text}</span>{/if}
+        {#if missing}
+          <span class="state off" id={`missing-${e.id}`}>{missing}</span>
+        {:else if e.state !== 'ready'}
+          <span class="state {status.tone}">{status.text}</span>
+        {/if}
       </span>
       {#if e.overview}<span class="overview">{e.overview}</span>{/if}
     </span>
   </button>
-  {#if watch.reason}<p class="why" id={`why-${e.id}`}>{watch.reason}</p>{/if}
+  {#if watch.reason && !missing}<p class="why" id={`why-${e.id}`}>{watch.reason}</p>{/if}
 </li>
 
 <style>

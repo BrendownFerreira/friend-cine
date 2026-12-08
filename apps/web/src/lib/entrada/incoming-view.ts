@@ -50,6 +50,11 @@ export type Row = {
   season: string;
   episode: string;
   tmdb: { tmdbId: number; tmdbKind: TmdbKind; name: string; year: number | null; posterPath: string | null } | null;
+  /** o título do acervo com o mesmo TMDB, como a API listou; a linha vira "existente" quando a tela o encontra */
+  existing: IncomingFile['existing'];
+  /** temporada e episódio que a API sugeriu: a validação só avisa se o dono os manteve */
+  suggestedSeason: number | null;
+  suggestedEpisode: number | null;
   useTmdb: boolean;
   titleId: number | null;
   titleKind: TitleKind | null;
@@ -89,6 +94,9 @@ export function toRow(f: IncomingFile): Row {
     season: text(s.season),
     episode: text(s.episode),
     tmdb: s.tmdb && { tmdbId: s.tmdb.tmdbId, tmdbKind: s.tmdb.tmdbKind, name: s.tmdb.name, year: s.tmdb.year, posterPath: s.tmdb.posterPath },
+    existing: f.existing,
+    suggestedSeason: s.season,
+    suggestedEpisode: s.episode,
     useTmdb: s.tmdb !== null,
     titleId: null,
     titleKind: null,
@@ -102,9 +110,12 @@ export function toRow(f: IncomingFile): Row {
 
 const norm = (v: string) => v.replace(/\([^)]*\)/g, '').normalize('NFD').replace(/\p{M}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
-/** Se algum título do acervo tem o mesmo nome da sugestão (sem acento, caixa nem observação entre parênteses, como o ano), a linha já vem apontando para ele. */
+/**
+ * A linha já vem apontando para o título do acervo: primeiro o que tem o mesmo TMDB (`existing`, se `titles` o traz, com a
+ * classificação que `existing` não tem), depois o de mesmo nome (sem acento, caixa nem observação entre parênteses, como o ano).
+ */
 export function matchExisting(row: Row, titles: ExistingTitle[]): Row {
-  const hit = titles.find((t) => norm(t.name) === norm(row.title));
+  const hit = titles.find((t) => t.id === row.existing?.titleId) ?? titles.find((t) => norm(t.name) === norm(row.title));
   return hit ? { ...row, mode: 'existing', ...existingOf(hit), title: hit.name } : row;
 }
 
@@ -162,6 +173,17 @@ export const hasEpisode = (r: Row) => effectiveKind(r) === 'series';
 
 const number = (v: string) => (v.trim() === '' ? null : /^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN);
 
+/**
+ * Aviso da linha em modo "existente" que mantém o título, a temporada e o episódio sugeridos quando o acervo já tem
+ * a original desse episódio; null nos outros casos. A tela o mostra desde o carregamento e `validateRow` o devolve.
+ */
+export function existingNotice(r: Row): string | null {
+  const e = r.existing;
+  if (r.mode !== 'existing' || e === null || !e.episodeHasFile) return null;
+  const same = r.titleId === e.titleId && number(r.season) === r.suggestedSeason && number(r.episode) === r.suggestedEpisode;
+  return same ? 'Esse episódio já tem arquivo; troque a original pelo editor.' : null;
+}
+
 /** Mensagem do primeiro problema, ou null se a linha pode ser enviada. */
 export function validateRow(r: Row): string | null {
   if (r.mode === 'existing' && r.titleId === null) return 'Escolha um título existente ou passe para novo título.';
@@ -169,7 +191,7 @@ export function validateRow(r: Row): string | null {
   if (r.mode === 'new' && Number.isNaN(number(r.year))) return 'O ano deve ter só números.';
   if (hasEpisode(r) && Number.isNaN(number(r.season))) return 'A temporada deve ter só números.';
   if (hasEpisode(r) && Number.isNaN(number(r.episode))) return 'O episódio deve ter só números.';
-  return null;
+  return existingNotice(r);
 }
 
 /** Corpo de classifyIncoming: titleId ou newTitle, nunca os dois. Chame depois de validateRow. */

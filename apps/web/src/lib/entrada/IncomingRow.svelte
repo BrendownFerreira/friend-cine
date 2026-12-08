@@ -6,7 +6,7 @@
   import Button from '../ui/Button.svelte';
   import ChipInput from '../ui/ChipInput.svelte';
   import Spinner from '../ui/Spinner.svelte';
-  import { applyTmdb, dropTmdb, existingOf, hasEpisode, idsOf, labelsOf, type Catalog, type CatalogState, type ExistingTitle, type Row } from './incoming-view';
+  import { applyTmdb, dropTmdb, existingNotice, existingOf, hasEpisode, idsOf, labelsOf, type Catalog, type CatalogState, type ExistingTitle, type Row } from './incoming-view';
   import { detailsOf } from './suggest';
 
   type Props = { row: Row; catalog: CatalogState; disabled: boolean };
@@ -80,6 +80,7 @@
   const genOptions = $derived(cat ? genreOptions(cat.genres, row.categories).map((g) => ({ label: cat.genLabels.get(g.id)! })) : []);
   const named = (ids: number[], names: Map<number, string> | undefined) => (names ? ids.flatMap((id) => (names.has(id) ? [{ id, label: names.get(id)! }] : [])) : []);
   const readOnly = $derived({ cats: named(row.titleCategories, cat?.catLabels), gens: named(row.titleGenres, cat?.genLabels) });
+  const notice = $derived(existingNotice(row));
   const chosenName = $derived(row.titleId === null ? '' : (results.find((r) => r.id === row.titleId)?.name ?? row.title));
 </script>
 
@@ -207,6 +208,10 @@
           <input id="{uid}-e" bind:value={row.episode} inputmode="numeric" maxlength="4" autocomplete="off" />
         </div>
       </div>
+    {/if}
+    <!-- status, não alert: é um estado da linha desde o carregamento (várias linhas não devem interromper a leitura de uma vez); o erro do confirmar, com o mesmo texto, sai como alert acima -->
+    {#if notice && !(row.status === 'error' && row.message === notice)}
+      <p class="notice" role="status"><strong>Atenção:</strong> {notice}</p>
     {/if}
   </fieldset>
 </li>
@@ -355,6 +360,14 @@
   .hint {
     color: var(--muted);
     font-size: var(--text-sm);
+  }
+  /* o texto carrega o aviso; a barra da cor só reforça */
+  .notice {
+    padding: 10px 14px;
+    border-left: 4px solid var(--warn);
+    border-radius: var(--radius);
+    background: var(--raised);
+    font-size: 0.9375rem;
   }
   .fields :global(.chips > label) {
     font-size: 0.9375rem;

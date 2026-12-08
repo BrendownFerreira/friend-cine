@@ -113,6 +113,12 @@ export const SeasonSchema = z.object({
 });
 export type Season = z.infer<typeof SeasonSchema>;
 
+export const SeasonListItemSchema = SeasonSchema.extend({
+  /** quantos episódios da temporada têm arquivo (playable com fonte `original`); calculado na listagem, não é coluna */
+  episodesWithFile: z.number().int().nonnegative(),
+});
+export type SeasonListItem = z.infer<typeof SeasonListItemSchema>;
+
 export const EpisodeSchema = z.object({
   id,
   seasonId: id,
