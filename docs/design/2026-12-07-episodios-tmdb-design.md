@@ -76,6 +76,30 @@ vem do TMDB; os episódios ficam vazios (só a miniatura e a prévia tiradas do 
   - se esse episódio já tem arquivo, a linha avisa antes de enviar ("Esse episódio já tem arquivo"), em vez
     de esperar o 409.
 
+## Como ficou (ajustes ao implementar)
+
+O que mudou no caminho, sem trocar o que foi decidido acima:
+
+- A lista de temporadas vem de `TmdbClient.tvSeasons(tvId)` (`/tv/{id}`; o `details` não devolve `seasons`) e cada
+  temporada de `season(tvId, número, idioma?)`. As duas leituras não usam o cache de 24 h, para a temporada nova de
+  série em lançamento aparecer no mesmo dia.
+- `syncSeasons(db, tmdb, titleId, actor)` e a rota moram em `apps/api/src/catalog/tmdb-sync.ts`.
+- 404 do TMDB numa temporada listada a pula; 404 em `/tv/{id}` vira 404 da rota.
+- Guarda por título: chamadas que se sobrepõem dividem a mesma sincronização (um processo só).
+- Conflito `P2002`/`P2034` repete até 2 vezes, com espera curta antes de cada repetição, e só depois dá 409 (o mesmo
+  vale no classify, por um helper só em `conflict.ts`).
+- O TMDB sem nome ou sinopse (nem em en-US) não apaga o texto local; imagem e data seguem o TMDB.
+- Só regrava o que muda, e "atualizado" conta o que mudou; a atividade só é gravada quando algo foi criado ou mudou.
+- A temporada 0 entra se já existe aqui (na prática nasce do classify de um arquivo especial).
+- Telas: botão "Atualizar pelo TMDB" na seção "Temporadas e episódios do TMDB" (aparece mesmo sem temporadas),
+  resultado "N episódios atualizados, M novos", data com ano ("Estreia em 12 de janeiro de 2027"); a página da série
+  e o editor abrem a primeira temporada com arquivo (a listagem traz `episodesWithFile`, calculado, sem coluna nova).
+- Entrada: `existing` é calculado em lote pela listagem; `matchExisting`, hoje em
+  `apps/web/src/lib/entrada/incoming-view.ts`, casa primeiro por ele; o aviso "Esse episódio já tem arquivo; troque
+  a original pelo editor." aparece desde o carregamento.
+- Medidas no MariaDB 12.2.2 local: 1000 episódios novos, transação de ~0,2 s; regravar 1000 já existentes, antes de
+  só regravar o que muda, ~1,6 a 2,9 s e ~3 comandos por linha.
+
 ## Fora deste trabalho (backlog)
 
 - Atualização periódica de séries em lançamento (hoje: a cada classify e pelo botão).
