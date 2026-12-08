@@ -71,6 +71,14 @@ describe('handlers simulados', () => {
     expect(kaze.categories.map((c) => c.slug)).toEqual(['anime']);
   });
 
+  it('sincronizar pelo TMDB: 404 sem título, 409 sem série do TMDB (filme ou série sem tmdbId)', async () => {
+    expect((await call('syncTitleTmdb', { params: { id: 99999 } })).status).toBe(404);
+    const filme = await call('syncTitleTmdb', { params: { id: 1 } });
+    expect(filme.status).toBe(409);
+    expect((filme.data as { error: { message: string } }).error.message).toBe('Este título não tem série do TMDB');
+    expect((await call('syncTitleTmdb', { params: { id: 5 } })).status).toBe(409); // série das fixtures, sem tmdbId
+  });
+
   it('gêneros: nome novo cria, filtro pelo pai traz os filhos', async () => {
     const genres = (await ok('listGenres')).items as { id: number; name: string; parentId: number | null; categoryId: number | null }[];
     const fantasia = genres.find((g) => g.name === 'Fantasia')!;

@@ -222,6 +222,11 @@ export const routes = {
     body: z.object({ name: z.string().nullable(), overview: z.string().nullable(), number: z.number().int().nonnegative() }).partial(),
     response: EpisodeSchema,
   },
+  /** Traz do TMDB todas as temporadas e episódios da série; o que veio do TMDB troca o que foi escrito à mão. Nunca apaga. */
+  syncTitleTmdb: {
+    method: 'POST', path: `${V1}/titles/:id/tmdb-sync`, params: idParams,
+    response: z.object({ seasonsCreated: z.number().int(), seasonsUpdated: z.number().int(), episodesCreated: z.number().int(), episodesUpdated: z.number().int() }),
+  },
   tmdbSearch: {
     method: 'GET', path: `${V1}/tmdb/search`,
     query: z.object({ q: z.string().min(1), kind: TmdbKind.optional(), year: z.coerce.number().int().optional() }),

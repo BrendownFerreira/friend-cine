@@ -35,6 +35,7 @@ await app.register(catalogPlugin, {
 | `GET/POST/PATCH/DELETE /api/v1/titles/:id` | `kind` é o formato: `movie`, `series` ou `other` (só `series` tem temporadas; Anime é categoria). `posterPath`/`backdropPath` aceitam caminho do TMDB (`/abc.jpg`) ou `/images/tmdb/<tam>/<arq>`; trocar filme/outro ↔ série com vídeo ou temporada → 409. O título traz `categories`, `genres`, `tags` e `collections` (com `kind`, `role` e `position`); o detalhe traz também `collectionPaths` (ver "Catálogo organizado") |
 | `GET /api/v1/titles/:id/similar` | até 12 títulos parecidos (ver "Parecidos") |
 | `GET /api/v1/titles/:id/seasons`, `GET /api/v1/seasons/:id/episodes`, `PATCH /api/v1/episodes/:id` | número de episódio repetido → 409 |
+| `POST /api/v1/titles/:id/tmdb-sync` | traz do TMDB todas as temporadas e episódios da série (ver "Temporadas e episódios pelo TMDB"); exige o apelido (`x-actor`). Resposta `{ seasonsCreated, seasonsUpdated, episodesCreated, episodesUpdated }`. Título que não existe → 404; filme, outro formato ou série sem `tmdbId`/`tmdbKind = tv` → 409 "Este título não tem série do TMDB"; TMDB fora ou sem chave → 503; série que o TMDB não conhece mais → 404 "Não encontrado no TMDB" |
 | `DELETE /api/v1/playables/:id`, `DELETE /api/v1/sources/:id` | ver "Apagar" |
 | `GET /api/v1/tmdb/search`, `GET /api/v1/tmdb/:kind/:id` | sem `TMDB_API_TOKEN` nem `TMDB_API_KEY` → 503 `TMDB_UNAVAILABLE` (modo manual). O detalhe traz `collection`, `suggested` (`categoryIds` e `genreIds` já traduzidos para o catálogo) e `keywords` (`tmdbId`, `name`, e `tagId`/`tagName` quando já ligada a uma tag) |
 | `GET /images/*` | serve `DATA_DIR/images`; `tmdb/<tam>/<arq>` ausente é baixado do TMDB uma vez e guardado. Busca/sugestão: o cliente usa `/images/tmdb/w185<posterPath>` |
@@ -95,6 +96,29 @@ O TMDB sugere categorias e gêneros (`suggested` em `tmdbDetails`): "Action & Ad
 
 `GET /titles/:id/similar` pontua cada outro título: categoria em comum vale 1 ponto, gênero em comum 1, tag em comum 2 (por item em comum). Ordem: mais pontos, depois ano mais próximo, depois nome. Sem nenhum ponto, devolve os mais novos do mesmo formato. Máximo de 12. Só os títulos de **franquia** e **saga** do título (e das franquias e sagas irmãs sob o mesmo pai, com as descendentes delas) ficam de fora; universo, tema e estúdio não excluem ninguém. A conta é feita em memória sobre o catálogo inteiro (atalho assumido, ver Pendências).
 
+## Temporadas e episódios pelo TMDB
+
+`syncSeasons` (`apps/api/src/catalog/tmdb-sync.ts`) é a regra por trás de `POST /api/v1/titles/:id/tmdb-sync`; a rota nasce no mesmo arquivo (`tmdbSyncRoutes`, registrada em `plugin.ts` ao lado de `tmdbRoutes`).
+
+- **Leitura antes da transação.** Lê `tvSeasons` e cada `season` (pt-BR); o TMDB fora (503) deixa o banco intacto. A temporada 0 (especiais) só é lida e gravada se já existir no título. Nome ou sinopse vazios em pt-BR (da temporada ou de algum episódio) fazem uma chamada `season(…, 'en-US')` por temporada, e o vazio cai para o inglês.
+- **Uma transação enxuta.** Por temporada: cria a que falta e regrava nome, sinopse e pôster; lê os episódios existentes (`findMany`), cria os novos (`createMany`, 500 por lote) e regrava nome, sinopse, imagem (`still`) e data (`airDate`, `AAAA-MM-DD`) dos existentes (`update`). **O TMDB troca o que foi escrito à mão**, mesmo um valor do TMDB vazio. Nunca apaga temporada nem episódio, e o arquivo (`playable`) do episódio fica onde está. "Atualizado" conta a linha que já existia, mesmo sem mudança de valor.
+- **Casos de borda.** Temporada que o TMDB lista mas responde 404 é pulada (nada gravado nela). `tvSeasons` vazio, ou sem nada lido, devolve quatro zeros e **não** grava atividade. Caminho de imagem fora do formato vira `null` só naquela imagem. Imagens usam `tmdb/w500/<arq>`.
+- **Atividade.** Uma por sincronização que gravou algo: `entity: 'title'`, `action: 'update'`, `after` com as contagens, resumo "Temporadas e episódios atualizados pelo TMDB".
+- **Concorrência.** Guarda em memória por título: se já há sincronização rodando, a chamada recebe a mesma promessa (um único conjunto de leituras ao TMDB); a guarda é liberada ao terminar, com sucesso ou erro. Conflito de unicidade (`P2002`) ou deadlock (`P2034`) na transação: uma repetição; persistindo, 409 "tente de novo", nunca 500. A guarda é por processo (serve enquanto a API é um processo só).
+
+```mermaid
+sequenceDiagram
+  participant E as editor / classify
+  participant S as syncSeasons
+  participant T as TMDB
+  participant B as banco
+  E->>S: título, apelido
+  S->>B: título é série com tmdbId? (404 / 409)
+  S->>T: tvSeasons, depois season por temporada (en-US só para o vazio)
+  S->>B: transação: temporadas, episódios (createMany + update), atividade
+  S-->>E: quatro contagens
+```
+
 ## Fluxos
 
 ```mermaid
@@ -138,7 +162,7 @@ ocupada), o arquivo vira item de entrada em vez de se perder.
 
 ## Testes
 
-`apps/api/test/catalog/`: `titles`, `categorias-generos`, `tags`, `tags-colecoes-banco`, `collections`, `colecoes-aninhadas`, `similar`, `activity`, `paths`, `delete`, `tmdb`, `images`, `scanner`, `incoming`, `uploads`
+`apps/api/test/catalog/`: `titles`, `categorias-generos`, `tags`, `tags-colecoes-banco`, `collections`, `colecoes-aninhadas`, `similar`, `activity`, `paths`, `delete`, `tmdb`, `tmdb-sync`, `images`, `scanner`, `incoming`, `uploads`
 (tus falado de verdade num servidor em porta aleatória). Rodam em SQLite; `npm run test:mysql` repete a suíte da API no MariaDB.
 
 ## Pendências

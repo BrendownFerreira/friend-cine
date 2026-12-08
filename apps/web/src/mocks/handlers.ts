@@ -256,6 +256,12 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     log(c, 'episode', e.id, 'update', `Episódio ${e.number} editado`);
     return e;
   },
+  // simulado mínimo (a tela refina com fixtures): sem série do TMDB é 409, como a API; com ela, nada a atualizar
+  syncTitleTmdb: ({ params }) => {
+    const t = titleOf(params.id);
+    if (t.kind !== 'series' || t.tmdbKind !== 'tv' || t.tmdbId === null) throw new Fail('CONFLICT', 'Este título não tem série do TMDB', 409);
+    return { seasonsCreated: 0, seasonsUpdated: 0, episodesCreated: 0, episodesUpdated: 0 };
+  },
   tmdbSearch: ({ query: q }) => ({
     items: [
       { tmdbId: 9001, tmdbKind: q.kind ?? 'movie', name: `${q.q} (SIMULADO)`, originalName: q.q, year: q.year ?? 2023, overview: 'Resultado simulado do TMDB.', posterPath: '/simulado-1.jpg' },
