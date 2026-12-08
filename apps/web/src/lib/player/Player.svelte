@@ -5,7 +5,7 @@
   import Icon, { type IconName } from '../ui/Icon.svelte';
   import Spinner from '../ui/Spinner.svelte';
   import { languageName } from '../editor/tracks';
-  import { decideLevel } from './abr';
+  import { decideLevel, startLevel } from './abr';
   import { createPlayerAdapter } from './adapter';
   import { castRemote, castTo, initCast, onCastSession } from './cast';
   import { completeSubtitle, initialSubtitle } from './subtitle-default';
@@ -31,6 +31,8 @@
   type Menu = 'audio' | 'subs' | 'quality';
   const HIDE_MS = 3000;
   const STALL_MS = 1500; // igual ao do abr.ts: reavalia quando a trava completa esse tempo
+  const SLOW_START_MS = 8000; // partida ou seek que não toca nesse tempo conta como trava: desce um nível e tenta de novo
+  const BAND_KEY = 'friend-cine:banda'; // última banda medida, para o próximo vídeo não partir do topo às cegas
   const MAX_RETRIES = 3;
 
   let root = $state<HTMLDivElement>();
@@ -112,14 +114,24 @@
     return 0;
   };
 
-  function evaluate() {
+  // partida e seek não passam pela trava comum (settled é falso); sem isto, o 4K numa rede fraca fica no spinner sem descer
+  function slowStart() {
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      if (!video || settled) return;
+      if (!video.paused && video.readyState < 3) evaluate(true); // pausado ou já com dados à frente: não é falta de banda
+      slowStart();
+    }, SLOW_START_MS);
+  }
+
+  function evaluate(slow = false) {
     if (!hls || !video || pinned !== null) return;
     const next = decideLevel({
       levels,
       current: target,
       bufferAhead: bufferAhead(),
-      stalledMs: stalledSince ? Date.now() - stalledSince : 0,
-      seeking: video.seeking,
+      stalledMs: slow ? SLOW_START_MS : stalledSince ? Date.now() - stalledSince : 0,
+      seeking: slow ? false : video.seeking,
       bandwidthEstimate: hls.bandwidthEstimate,
       msSinceDown: downAt ? Date.now() - downAt : Infinity,
       pinned,
@@ -173,16 +185,28 @@
     h.on(Hls.Events.MANIFEST_PARSED, (_e, d) => {
       levels = d.levels.map((l) => ({ width: l.width, height: l.height, bitrate: l.bitrate }));
       topLevel = levels.reduce((best, l, i) => (l.height > levels[best]!.height || (l.height === levels[best]!.height && l.bitrate > levels[best]!.bitrate) ? i : best), 0);
-      target = topLevel;
-      h.startLevel = topLevel;
-      h.loadLevel = topLevel; // modo manual: o "Auto" é o decideLevel, não o do hls.js
+      let band = 0;
+      try {
+        band = Number(localStorage.getItem(BAND_KEY)) || 0;
+      } catch {
+        // sem armazenamento: parte do topo
+      }
+      target = startLevel(levels, band);
+      h.startLevel = target;
+      h.loadLevel = target; // modo manual: o "Auto" é o decideLevel, não o do hls.js
       h.startLoad(startAt || -1);
+      slowStart();
       ready();
     });
     h.on(Hls.Events.LEVEL_SWITCHED, (_e, d) => (playingLevel = d.level));
     h.on(Hls.Events.FRAG_BUFFERED, () => {
       retries = 0;
       if (status === 'reconnecting') status = 'ready';
+      try {
+        localStorage.setItem(BAND_KEY, String(Math.round(h.bandwidthEstimate)));
+      } catch {
+        // sem armazenamento: o próximo vídeo parte do topo
+      }
       evaluate();
     });
     h.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_e, d) => {
@@ -590,13 +614,13 @@
     onseeking={() => {
       settled = false;
       stalledSince = 0;
-      clearTimeout(stallTimer);
+      slowStart();
     }}
     onwaiting={() => {
       buffering = true;
       if (!settled || video!.seeking || stalledSince) return;
       stalledSince = Date.now();
-      stallTimer = setTimeout(evaluate, STALL_MS + 50);
+      stallTimer = setTimeout(() => evaluate(), STALL_MS + 50);
     }}
     onplaying={() => {
       buffering = false;
