@@ -62,7 +62,7 @@
     });
   });
 
-  async function pickTitle(t: TitleListItem) {
+  async function pickTitle(t: TitleListItem, from?: HTMLElement) {
     busy = t.id;
     failures.delete(t.id);
     try {
@@ -74,9 +74,10 @@
     } finally {
       busy = null;
       await tick();
-      // o botão desabilita enquanto a consulta roda e o foco cai em body: devolve a ele
+      // o botão desabilita enquanto a consulta roda e o foco cai em body: devolve a ele; se a lista foi recriada, vai para a busca
       const at = document.activeElement;
-      if (!at || at === document.body) root?.querySelector<HTMLElement>(`[data-title="${t.id}"]`)?.focus({ preventScroll: true });
+      const back = from?.isConnected && !(from as HTMLButtonElement).disabled ? from : search; // sem versão pronta o botão fica desabilitado
+      if (!at || at === document.body) back?.focus({ preventScroll: true });
     }
   }
 
@@ -174,7 +175,7 @@
     {#if t.kind === 'series'}
       <Button data-series={t.id} aria-label={`Ver episódios de ${t.name}`} onclick={() => showEpisodes(t)}>Ver episódios</Button>
     {:else}
-      <Button data-title={t.id} loading={busy === t.id} disabled={reasons.has(t.id)} aria-label={`${verb} ${t.name}`} onclick={() => pickTitle(t)}>{verb}</Button>
+      <Button loading={busy === t.id} disabled={reasons.has(t.id)} aria-label={`${verb} ${t.name}`} onclick={(e: MouseEvent) => pickTitle(t, e.currentTarget as HTMLElement)}>{verb}</Button>
     {/if}
   </li>
 {/snippet}
