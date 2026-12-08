@@ -121,7 +121,8 @@ describe('parseTorrentFile', () => {
   });
 
   it('recusa torrent só da versão 2', () => {
-    recusa(makeTorrent({ name: 'v2.mkv', length: 1, pieces: false, fileTree: true }).buf, 'só da versão 2');
+    const msg = 'Este .torrent é só da versão 2 do BitTorrent, que o Friend Cine ainda não lê. Procure uma versão com a compatibilidade da versão 1.';
+    recusa(makeTorrent({ name: 'v2.mkv', length: 1, pieces: false, fileTree: true }).buf, msg);
   });
 
   it('recusa raiz que não é dicionário, sem info e name inválido', () => {

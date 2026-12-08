@@ -108,7 +108,7 @@ export function parseTorrentFile(buf: Buffer): ParsedTorrent {
   if (!isDict(info) || !infoBytes) throw fail('falta o dicionário info');
   if (!Buffer.isBuffer(info.pieces)) {
     if (info['file tree'] !== undefined)
-      throw new AppError('VALIDATION', 'Este .torrent é só da versão 2 do BitTorrent, que o Friend Cine ainda não lê. Use o link magnético.', 400);
+      throw new AppError('VALIDATION', 'Este .torrent é só da versão 2 do BitTorrent, que o Friend Cine ainda não lê. Procure uma versão com a compatibilidade da versão 1.', 400);
     throw fail('falta pieces');
   }
   const name = text(info['name.utf-8']) ?? text(info.name);
