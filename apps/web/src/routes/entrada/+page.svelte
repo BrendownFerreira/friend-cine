@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { TORRENT_FILE_MAX_BYTES } from '@friend-cine/shared';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { ApiClientError, apiCall } from '../../lib/api';
   import { startUpload } from '../../lib/editor/upload';
@@ -8,6 +9,10 @@
   import IncomingList from '../../lib/entrada/IncomingList.svelte';
   import { buildCatalog, matchExisting, mergeRows, smoothSpeed, toClassify, toRow, validateRow, type CatalogState, type ExistingTitle, type Row, type UploadItem } from '../../lib/entrada/incoming-view';
   import UploadList from '../../lib/entrada/UploadList.svelte';
+  import { jobsSocket } from '../../lib/socket-jobs';
+  import TorrentList from '../../lib/torrent/TorrentList.svelte';
+  import { isTorrentFile, type Disk } from '../../lib/torrent/torrent-view';
+  import { createTorrentsStore, loadTorrents } from '../../lib/torrent/torrents-store';
   import Button from '../../lib/ui/Button.svelte';
   import EmptyState from '../../lib/ui/EmptyState.svelte';
   import ErrorState from '../../lib/ui/ErrorState.svelte';
@@ -26,6 +31,18 @@
   // arquivo e função de cancelar não são estado de tela
   const handles = new SvelteMap<number, { file: File; stop?: { cancel: () => void; discard: () => void } }>();
   let seq = 0;
+
+  // torrents: lista ao vivo, disco do servidor (para o "Baixar") e o aviso de quem solta um .torrent
+  const torrentStore = createTorrentsStore({ socket: jobsSocket(), load: loadTorrents });
+  const { torrents, available: torrentAvailable } = torrentStore;
+  onDestroy(torrentStore.destroy);
+  let disk = $state<Disk | null>(null);
+  let torrentNotice = $state('');
+  const loadDisk = () =>
+    apiCall('getDisk', {}).then(
+      (d) => (disk = d),
+      () => (disk = null), // sem a leitura, o "Baixar" não bloqueia: o servidor ainda confere
+    );
 
   const message = (e: unknown) => (e instanceof ApiClientError ? e.message : 'Algo deu errado.');
 
@@ -81,7 +98,61 @@
   onMount(() => {
     void loadCatalog();
     void load();
+    void loadDisk();
     return () => handles.forEach((h) => h.stop?.cancel()); // o tus retoma depois; sair da tela só interrompe
+  });
+
+  // --- torrents ---
+  const readBase64 = (file: File) =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+  async function addTorrentFiles(files: File[]) {
+    torrentNotice = '';
+    if (!$torrentAvailable) return void (torrentNotice = 'O torrent não está disponível neste servidor');
+    for (const file of files) {
+      if (file.size > TORRENT_FILE_MAX_BYTES) torrentNotice = 'O arquivo .torrent passa de 10 MB';
+      else if (file.size === 0) torrentNotice = `${file.name} está vazio`;
+      else {
+        try {
+          await apiCall('addTorrentFile', { body: { filename: file.name, content: await readBase64(file) } });
+          notice = `${file.name} adicionado aos torrents.`;
+        } catch (e) {
+          torrentNotice = `${file.name}: ${message(e)}`;
+        }
+      }
+    }
+    await torrentStore.reload();
+  }
+  async function addMagnet(magnet: string): Promise<string | null> {
+    try {
+      await apiCall('addTorrentMagnet', { body: { magnet } });
+      await torrentStore.reload();
+      notice = 'Link magnético adicionado aos torrents.';
+      return null;
+    } catch (e) {
+      return message(e);
+    }
+  }
+  // o disco é lido de novo quando um torrent passa a esperar a escolha dos arquivos
+  const choosingKey = $derived($torrents.filter((t) => t.state === 'choosing').map((t) => t.id).join());
+  $effect(() => {
+    if (choosingKey) void loadDisk();
+  });
+  // os vídeos do torrent entram na lista de pendentes quando ele conclui
+  let lastState: Record<number, string> = {};
+  $effect(() => {
+    const next: Record<number, string> = {};
+    let finished = false;
+    for (const t of $torrents) {
+      next[t.id] = t.state;
+      if (t.state === 'done' && lastState[t.id] && lastState[t.id] !== 'done') finished = true;
+    }
+    lastState = next;
+    if (finished) void untrack(load);
   });
 
   // --- envios ---
@@ -115,7 +186,11 @@
       fail('Não foi possível iniciar o envio deste arquivo.');
     }
   }
-  function add(files: File[]) {
+  function add(all: File[]) {
+    const torrentFiles = all.filter(isTorrentFile);
+    if (torrentFiles.length) void addTorrentFiles(torrentFiles);
+    const files = all.filter((f) => !isTorrentFile(f));
+    if (!files.length) return;
     for (const file of files) {
       const id = ++seq;
       handles.set(id, { file });
@@ -213,7 +288,15 @@
 
   <div class="layout">
     <div class="send">
-      <DropZone onfiles={add} />
+      <DropZone onfiles={add} torrent={$torrentAvailable} onmagnet={addMagnet} />
+      {#if torrentNotice}<p class="alert notice" role="alert">{torrentNotice}</p>{/if}
+
+      {#if $torrents.length}
+        <section class="block" aria-labelledby="torrents">
+          <h2 id="torrents" tabindex="-1">Torrents</h2>
+          <TorrentList torrents={$torrents} {disk} onchange={torrentStore.reload} onnotice={(text) => (notice = text)} />
+        </section>
+      {/if}
 
       {#if uploads.length}
         <section class="block" aria-labelledby="envios">
@@ -299,6 +382,9 @@
   .skeletons {
     display: grid;
     gap: 12px;
+  }
+  .notice {
+    margin: 12px 0 0;
   }
   .alert {
     display: flex;

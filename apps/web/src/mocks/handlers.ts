@@ -6,6 +6,7 @@ import {
 } from './fixtures';
 import { mockDisk } from './disk';
 import { mockRoomPasswords } from './room-passwords';
+import { MockFail, addFile, addMagnet, controlTorrent, listTorrents, startTorrent } from './torrents';
 
 type Collection = MockCollection;
 type Names = Record<string, string>;
@@ -188,18 +189,14 @@ function removePlayable(id: number, deleteOriginals: boolean, name: string) {
   }
 }
 
-const naoSimulado = (): never => {
-  throw new Fail('INTERNAL', 'Torrent ainda não simulado', 500);
-};
-
 const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite' }),
   getDisk: () => mockDisk(),
-  getTorrents: () => ({ available: false, items: [] }),
-  addTorrentMagnet: naoSimulado,
-  addTorrentFile: naoSimulado,
-  startTorrent: naoSimulado,
-  controlTorrent: naoSimulado,
+  getTorrents: () => listTorrents(),
+  addTorrentMagnet: (c) => addMagnet(c.body.magnet, c.actor),
+  addTorrentFile: (c) => addFile(c.body.filename, c.body.content, c.actor),
+  startTorrent: (c) => startTorrent(c.params.id, c.body.fileIds),
+  controlTorrent: (c) => controlTorrent(c.params.id, c.params.action),
   // números que variam um pouco a cada leitura, para a tela mostrar a atualização
   metrics: () => {
     const wobble = (base: number, spread: number) => base + (Math.random() - 0.5) * spread;
@@ -646,7 +643,7 @@ export const handlers = (Object.keys(routes) as (keyof typeof routes)[]).map((na
       };
       return HttpResponse.json(impl[name](ctx) as never);
     } catch (e) {
-      if (e instanceof Fail) return fail(e.code, e.message, e.status);
+      if (e instanceof Fail || e instanceof MockFail) return fail(e.code, e.message, e.status);
       throw e;
     }
   });

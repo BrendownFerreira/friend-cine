@@ -1,12 +1,17 @@
 <script lang="ts">
+  import { tick } from 'svelte';
+  import MagnetField from '../torrent/MagnetField.svelte';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
 
   // Área de soltar: aceita arquivos arrastados para qualquer ponto da página e também o seletor.
-  type Props = { onfiles: (files: File[]) => void };
-  let { onfiles }: Props = $props();
+  // `onmagnet` devolve a mensagem de erro do servidor ou nulo; `torrent` falso desliga o magnet e o .torrent.
+  type Props = { onfiles: (files: File[]) => void; torrent?: boolean; onmagnet?: (magnet: string) => Promise<string | null> };
+  let { onfiles, torrent = true, onmagnet }: Props = $props();
 
+  const uid = $props.id();
   let input: HTMLInputElement | undefined = $state();
+  let magnetOpen = $state(false);
   let dragging = $state(false);
 
   const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
@@ -25,6 +30,12 @@
     const files = [...(e.dataTransfer?.files ?? [])];
     if (files.length) onfiles(files);
   }
+  // o foco só volta ao botão se se perdeu (o campo que o tinha saiu da tela)
+  async function closeMagnet() {
+    magnetOpen = false;
+    await tick();
+    if (document.activeElement === document.body) document.getElementById(`${uid}-btn`)?.focus({ preventScroll: true });
+  }
   function chosen() {
     const files = [...(input?.files ?? [])];
     if (input) input.value = '';
@@ -37,11 +48,28 @@
 <div class="zone" class:dragging data-dropzone>
   <span class="icon"><Icon name="inbox" size={32} /></span>
   <div class="text">
-    <h2>{dragging ? 'Solte para enviar' : 'Arraste vídeos para cá'}</h2>
+    <h2>{dragging ? 'Solte para enviar' : 'Arraste vídeos ou arquivos .torrent para cá'}</h2>
     <p>Pode soltar vários arquivos de uma vez, em qualquer parte da página.</p>
   </div>
-  <input bind:this={input} class="visually-hidden" type="file" multiple accept="video/*,.mkv" tabindex="-1" aria-hidden="true" data-file-input onchange={chosen} />
-  <Button variant="primary" icon="upload" onclick={() => input?.click()}>Escolher arquivos</Button>
+  <input bind:this={input} class="visually-hidden" type="file" multiple accept={torrent ? 'video/*,.mkv,.torrent' : 'video/*,.mkv'} tabindex="-1" aria-hidden="true" data-file-input onchange={chosen} />
+  <div class="actions">
+    <Button variant="primary" icon="upload" onclick={() => input?.click()}>Escolher arquivos</Button>
+    <Button
+      id="{uid}-btn"
+      variant="secondary"
+      disabled={!torrent}
+      aria-expanded={torrent ? magnetOpen : undefined}
+      aria-controls={magnetOpen ? `${uid}-magnet` : undefined}
+      aria-describedby={torrent ? undefined : `${uid}-off`}
+      onclick={() => (magnetOpen = !magnetOpen)}
+    >
+      Colar link magnético
+    </Button>
+  </div>
+  {#if !torrent}<p id="{uid}-off" class="off">O torrent não está disponível neste servidor</p>{/if}
+  {#if magnetOpen && onmagnet}
+    <div id="{uid}-magnet" class="panel"><MagnetField onadd={onmagnet} onclose={closeMagnet} /></div>
+  {/if}
 </div>
 
 <style>
@@ -80,7 +108,25 @@
     color: var(--muted);
   }
   /* deitada só quando o espaço em volta comporta; na coluna estreita da entrada fica em pé */
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+  .panel,
+  .off {
+    width: 100%;
+  }
+  .off {
+    margin: 0;
+    color: var(--muted);
+  }
   @container (min-width: 700px) {
+    .panel,
+    .off {
+      grid-column: 1 / -1;
+    }
     .zone {
       grid-template-columns: auto 1fr auto;
       justify-items: start;

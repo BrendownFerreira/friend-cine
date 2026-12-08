@@ -193,3 +193,25 @@ Na integração com a API real: trocar `src/lib/sala/sync.ts` para re-exportar `
 - Envio tus concluído de ponta a ponta não foi testado (o simulado não implementa o servidor tus).
 - Elenco ausente na página do título, por falta no contrato.
 - Pedidos de mudança no shared: seção "Pedidos ao shared" do [plano](../planos/2026-12-05-web-telas.md#pedidos-ao-shared).
+
+## Torrent na Entrada
+
+- Problema: trazer um filme de um link magnético ou de um `.torrent` sem baixar no computador e subir de novo.
+- Onde: página `/entrada`. O botão "Colar link magnético" fica ao lado de "Escolher arquivos" na área de soltar; um `.torrent` solto ou escolhido ali vira `addTorrentFile` (lido em base64, recusado acima de 10 MB antes de enviar).
+- Telas: `lib/torrent/` (`MagnetField`, `TorrentList`, `TorrentCard`, `FileTree`); funções puras em `torrent-view.ts`; lista ao vivo em `torrents-store.ts` (eventos `torrents:progress` e `torrents:changed` do socket de `/jobs`).
+- Card por torrent, conforme o estado: `metadata` busca o conteúdo (aviso de "ninguém compartilhando" depois de 20 s sem pares); `choosing` mostra a árvore de arquivos com o total escolhido e o espaço livre, e "Baixar" fica sem efeito, com o motivo escrito, quando nada está marcado ou o disco não comporta; `queued`, `downloading` e `paused` mostram a barra de progresso, velocidade, tempo restante e pares, com Pausar, Retomar e Cancelar (cancelar pede confirmação, porque apaga o que já veio); `delivering` (transitório) mostra só a frase do estado; `done`, `failed` e `canceled` mostram a frase e "Dispensar".
+- Erros: o do servidor, inclusive o 507 de falta de espaço, aparece na linha do próprio card; o do magnet, na linha do campo.
+- Torrent indisponível (`available` falso): o botão do magnet fica desabilitado, o `.torrent` é recusado e a tela diz "O torrent não está disponível neste servidor".
+- Ao concluir um torrent, a lista "Esperando classificação" recarrega e mostra os vídeos entregues.
+- Acessibilidade: pastas são `<details>`, cada arquivo é uma caixa de seleção rotulada, o botão sem efeito usa `aria-disabled` e `aria-describedby` (continua focável e o motivo é lido), a barra tem `aria-label`, o foco volta ao botão do magnet ao fechar o campo.
+
+### Torrent no modo simulado
+
+| URL | O que mostra |
+|---|---|
+| `/entrada` | cola um magnet (`magnet:?xt=urn:btih:` mais 40 hexadecimais, `&dn=` dá o nome): vira `choosing` em 3 s com 6 arquivos; baixar leva cerca de 10 s e entrega o vídeo à Entrada |
+| `/entrada?disco=baixo` | "Baixar" responde 507 com a mensagem de espaço |
+| `/entrada?torrent=semfontes` | o magnet fica em `metadata` com 0 pares |
+| `/entrada?torrent=indisponivel` | `available` falso |
+
+Estado e relógio do simulado: `src/mocks/torrents.ts` (`tickTorrents`, chamado a cada 1 s por `jobs-socket.ts`).
