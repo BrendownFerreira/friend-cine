@@ -13,11 +13,12 @@
 </ol>
 
 <style>
-  /* duas colunas no celular; da tablet em diante, quantos cards de ~250px couberem */
+  /* lista no celular (miniatura ao lado, resumo embaixo, como nos serviços de streaming); da tablet em diante, quantos
+     cards de ~250px couberem */
   .grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 20px 12px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
     margin: 0;
     padding: 0;
     list-style: none;

@@ -77,10 +77,14 @@
     gap: 6px;
     min-width: 0;
   }
+  /* celular: miniatura à esquerda com número, nome, duração e estado ao lado; o resumo ocupa a largura toda embaixo.
+     O .text some da caixa (display: contents) para os filhos entrarem na grade do cartão */
   .card {
     display: grid;
+    grid-template-columns: clamp(124px, 38%, 168px) minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
     align-content: start;
-    gap: 10px;
+    gap: 4px 12px;
     width: 100%;
     border-radius: var(--radius);
     color: inherit;
@@ -98,6 +102,8 @@
     opacity: 0.55;
   }
   .thumb {
+    grid-row: 1 / 4;
+    align-self: start;
     position: relative;
     display: block;
     aspect-ratio: 16 / 9;
@@ -143,8 +149,8 @@
     inset: 0;
     display: grid;
     place-items: center;
-    color: #fff;
-    background: radial-gradient(circle at center, rgb(0 0 0 / 0.5) 0 22px, transparent 23px);
+    color: var(--text);
+    background: radial-gradient(circle at center, color-mix(in srgb, var(--bg) 60%, transparent) 0 22px, transparent 23px);
     opacity: 0;
     transform: scale(0.85);
     transition:
@@ -161,12 +167,10 @@
     opacity: 0;
   }
   .text {
-    display: grid;
-    gap: 3px;
-    min-width: 0;
+    display: contents;
   }
   .name {
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
     font-weight: 700;
     letter-spacing: -0.01em;
     line-height: 1.3;
@@ -178,6 +182,7 @@
     font-variant-numeric: tabular-nums;
   }
   .meta {
+    align-self: start;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -211,8 +216,9 @@
     border: 1.5px solid currentColor;
   }
   .overview {
-    display: none;
-    margin-top: 2px;
+    grid-column: 1 / -1;
+    display: -webkit-box;
+    margin-top: 6px;
     color: var(--muted);
     font-size: var(--text-sm);
     line-height: 1.45;
@@ -227,11 +233,24 @@
     font-size: var(--text-sm);
   }
   @media (min-width: 560px) {
+    .card {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: none;
+      gap: 10px;
+    }
+    .thumb {
+      grid-row: auto;
+    }
+    .text {
+      display: grid;
+      gap: 3px;
+      min-width: 0;
+    }
     .name {
-      font-size: 1rem;
+      font-size: var(--text-md);
     }
     .overview {
-      display: -webkit-box;
+      margin-top: 2px;
     }
   }
   @media (prefers-reduced-motion: reduce) {

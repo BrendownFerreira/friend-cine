@@ -71,7 +71,7 @@
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scroll-snap-type: x mandatory;
-    scroll-padding-inline: var(--gutter);
+    scroll-padding-inline: var(--gutter-start) var(--gutter-end);
     scrollbar-width: none;
   }
   .track::-webkit-scrollbar {
@@ -112,7 +112,7 @@
     border-color: var(--muted);
   }
   .name {
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
     font-weight: 600;
     line-height: 1.25;
     text-underline-offset: 3px;
@@ -151,11 +151,11 @@
   }
   .prev {
     left: 0;
-    background: linear-gradient(to right, rgb(10 14 23 / 0.9), transparent);
+    background: linear-gradient(to right, color-mix(in srgb, var(--bg) 90%, transparent), transparent);
   }
   .next {
     right: 0;
-    background: linear-gradient(to left, rgb(10 14 23 / 0.9), transparent);
+    background: linear-gradient(to left, color-mix(in srgb, var(--bg) 90%, transparent), transparent);
   }
   @media (hover: hover) and (min-width: 720px) {
     .nav {
