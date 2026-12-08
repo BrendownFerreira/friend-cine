@@ -17,9 +17,16 @@ describe('parseMagnet', () => {
     expect(parseMagnet(`magnet:?xt=urn:btih:${b32.toLowerCase()}`).infoHash).toBe(HEX);
   });
 
-  it('btmh devolve os 64 hex', () => {
-    const h = 'ab'.repeat(32);
-    expect(parseMagnet(`magnet:?xt=urn:btmh:1220${h}`).infoHash).toBe(h);
+  it('magnet híbrido (btih e btmh) dá o hash do btih nas duas ordens', () => {
+    const v2 = `xt=urn:btmh:1220${'ab'.repeat(32)}`;
+    const v1 = `xt=urn:btih:${HEX}`;
+    expect(parseMagnet(`magnet:?${v2}&${v1}`).infoHash).toBe(HEX);
+    expect(parseMagnet(`magnet:?${v1}&${v2}`).infoHash).toBe(HEX);
+  });
+
+  it('magnet só com btmh (versão 2 pura) é recusado com mensagem clara', () => {
+    erro(`magnet:?xt=urn:btmh:1220${'ab'.repeat(32)}`, 'Este link magnético é só da versão 2 do BitTorrent, que o Friend Cine ainda não lê. Use um link com o identificador btih (xt=urn:btih:…)');
+    expect(() => parseMagnet(`magnet:?xt=urn:btmh:1220${'ab'.repeat(32)}`)).toThrow(expect.objectContaining({ status: 400, code: 'VALIDATION' }));
   });
 
   it('ignora xt de outro tipo quando há um válido e lê dn', () => {
@@ -37,7 +44,6 @@ describe('parseMagnet', () => {
     erro('magnet:?dn=x', 'O link magnético não traz o identificador do torrent (xt=urn:btih:…)');
     erro(`magnet:?xt=urn:sha1:${HEX}`, 'O link magnético não traz o identificador do torrent (xt=urn:btih:…)');
     erro('magnet:?xt=urn:btih:xyz', 'O identificador do torrent no link magnético é inválido');
-    erro(`magnet:?xt=urn:btmh:1220${'a'.repeat(10)}`, 'O identificador do torrent no link magnético é inválido');
   });
 });
 
@@ -51,6 +57,13 @@ describe('sanitizeMagnet', () => {
     const want = [`magnet:?xt=urn:btih:${HEX.toUpperCase()}`, 'dn=Meu%20Filme', ...trs.slice(0, 10)].join('&');
     expect(sanitizeMagnet(uri)).toBe(want);
     expect(sanitizeMagnet(uri)).not.toMatch(/ws=|xs=|as=|x\.pe|file:/);
+  });
+
+  it('magnet híbrido: o xt que vai ao motor é o btih, qualquer que seja a ordem', () => {
+    const v2 = `xt=urn:btmh:1220${'ab'.repeat(32)}`;
+    const v1 = `xt=urn:btih:${HEX}`;
+    expect(sanitizeMagnet(`magnet:?${v2}&${v1}`)).toBe(`magnet:?${v1}`);
+    expect(sanitizeMagnet(`magnet:?${v1}&${v2}`)).toBe(`magnet:?${v1}`);
   });
 
   it('sem dn nem tr devolve só o xt', () => {
