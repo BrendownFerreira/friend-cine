@@ -27,7 +27,7 @@
     width: 64px;
     height: 64px;
     margin-bottom: 8px;
-    border-radius: 50%;
+    border-radius: var(--radius-pill);
     background: var(--surface);
     border: 1px solid var(--line);
     color: var(--muted);

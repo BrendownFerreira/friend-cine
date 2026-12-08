@@ -98,10 +98,13 @@ table,
   padding-top: calc(var(--header-h) + 24px);
 }
 .page-x {
-  padding-inline: var(--gutter);
+  padding-inline: var(--gutter-start) var(--gutter-end);
 }
+/* top/left fixos: sem eles o elemento fica na posição estática e, dentro de uma fileira com overflow, escapa do recorte e alarga o documento */
 .visually-hidden {
   position: absolute;
+  top: 0;
+  left: 0;
   width: 1px;
   height: 1px;
   overflow: hidden;

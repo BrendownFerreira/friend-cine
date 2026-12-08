@@ -38,8 +38,8 @@
   .sm {
     width: 22px;
     height: 22px;
-    border-radius: 4px;
-    font-size: 0.75rem;
+    border-radius: var(--radius-xs);
+    font-size: var(--text-xs);
   }
   /* o 18 é preto: o anel claro o separa do fundo escuro do app e de pôster escuro */
   .dark {

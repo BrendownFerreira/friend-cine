@@ -47,11 +47,24 @@ Fonte única: Onest Variable (`@fontsource-variable/onest`), com `system-ui` de 
 
 ## Forma, espaço e foco
 
-- Raio padrão `--radius: 6px`; diálogos e cartões grandes usam 12px.
+- Raio: `--radius-xs` 4px (selos, itens de lista), `--radius-sm` 6px (controles; `--radius` é apelido dele), `--radius-md` 10px (menus e cartões), `--radius-lg` 12px (diálogos), `--radius-pill` (cápsulas e círculos).
+- Corpo pequeno: `--text-xs` 12px e `--text-ui` 15px (controles do cabeçalho), além da escala acima.
+- Sombras de camada flutuante: `--shadow-pop` (lista presa a um campo), `--shadow-float` (menus), `--shadow-modal` (diálogos).
+- Camadas: `--z-raised` 5 (acima do irmão), `--z-header` 20, `--z-menu` 30 (abre sobre a barra), `--z-modal` 50 (também o link "Ir para o conteúdo").
+- Margens seguras: `--safe-top/right/bottom/left` (`env(safe-area-inset-*)`, 0 onde não há). `viewport-fit=cover` no `app.html`. `--gutter-start`/`--gutter-end` valem `max(--gutter, margem segura)` e são usados pelo cabeçalho e por `.page-x`; `--header-h` já inclui a margem do entalhe. Quem fixa algo na borda de baixo soma `--safe-bottom`.
+- `.visually-hidden` fica ancorada em `top: 0; left: 0`: sem isso, dentro de fileira com `overflow-x: auto` ela escapa do recorte e alarga o documento.
 - Alvo de toque mínimo `--tap: 44px` (56px na TV).
-- Margem lateral `--gutter`: 16px (celular), 32px a partir de 720px, 5vw na TV. Cabeçalho fixo de `--header-h` 64px (80px na TV); páginas sem destaque usam a classe `.page-top`.
+- Margem lateral `--gutter`: 16px (celular), 32px a partir de 720px, 5vw na TV. Cabeçalho fixo de `--header-h` 64px (80px na TV, mais a margem do entalhe); páginas sem destaque usam a classe `.page-top`.
 - Foco visível em tudo: `:focus-visible` com contorno de 3px no acento e deslocamento de 2px. `--focus-ring` (anel duplo, fundo e acento) é usado onde o contorno seria cortado.
 - Barras de rolagem finas, na cor da borda.
+
+## Cabeçalho nas telas de player
+
+Em `/sala/*` e `/assistir/*` o layout põe `data-rota-player` no `<html>`. Abaixo de 720px o cabeçalho deixa de ser fixo (`position: absolute`, rola com a página) para não ficar sobre o vídeo; a tela do player pode usar o atributo para grudar o vídeo no topo. Do 720px para cima nada muda.
+
+## Erros de rota
+
+`routes/+error.svelte` cobre rota inexistente e falha de carga: 404 mostra "Página não encontrada" (`EmptyState`) com saídas para o início e o catálogo; outros códigos mostram `ErrorState` com "Tentar de novo". `ErrorState` traz título e orientação (`hint`) como texto principal; a mensagem do servidor fica como detalhe pequeno.
 
 ## Movimento
 

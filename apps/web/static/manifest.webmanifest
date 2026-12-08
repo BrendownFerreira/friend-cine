@@ -1,0 +1,11 @@
+{
+  "name": "Friend Cine",
+  "short_name": "Friend Cine",
+  "description": "Filmes e séries para assistir sozinho ou em sala com os amigos.",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0a0e17",
+  "theme_color": "#0a0e17"
+}

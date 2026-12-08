@@ -22,10 +22,39 @@
   --text-4xl: 3.0625rem; /* 49 */
   --text-5xl: 3.8125rem; /* 61 */
 
-  --radius: 6px;
+  --text-xs: 0.75rem; /* 12 */
+  --text-ui: 0.9375rem; /* 15 */
+
+  /* raio: xs selos e itens de lista, sm controles, md menus e cartões, lg diálogos, pill cápsulas */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius: var(--radius-sm);
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  /* camada flutuante: pop = lista presa ao campo, float = menus, modal = diálogos */
+  --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.4);
+  --shadow-float: 0 16px 40px rgb(0 0 0 / 0.5);
+  --shadow-modal: 0 24px 64px rgb(0 0 0 / 0.55);
+
+  /* camadas: raised acima do conteúdo irmão, header barra fixa, menu abre sobre a barra, skip link e modal acima de tudo */
+  --z-raised: 5;
+  --z-header: 20;
+  --z-menu: 30;
+  --z-modal: 50;
+
+  /* margens seguras (entalhe, barra de gestos, paisagem); 0 onde não há */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
   --tap: 44px;
   --gutter: 16px;
-  --header-h: 64px;
+  --gutter-start: max(var(--gutter), var(--safe-left));
+  --gutter-end: max(var(--gutter), var(--safe-right));
+  --header-h: calc(64px + var(--safe-top)); /* altura total, já com a margem do entalhe */
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --focus-ring: 0 0 0 2px var(--bg), 0 0 0 5px var(--accent);
 
@@ -44,12 +73,12 @@
     font-size: 112.5%;
     --tap: 56px;
     --gutter: 5vw;
-    --header-h: 80px;
+    --header-h: calc(80px + var(--safe-top));
   }
 }
 :root[data-tv] {
   font-size: 112.5%;
   --tap: 56px;
   --gutter: 5vw;
-  --header-h: 80px;
+  --header-h: calc(80px + var(--safe-top));
 }
