@@ -31,6 +31,13 @@ export type JobState = z.infer<typeof JobState>;
 export const TmdbKind = z.enum(['movie', 'tv']);
 export type TmdbKind = z.infer<typeof TmdbKind>;
 
+/** Faixa da classificação indicativa brasileira. */
+export const AgeRating = z.enum(['L', '10', '12', '14', '16', '18']);
+export type AgeRating = z.infer<typeof AgeRating>;
+/** De onde veio a faixa: do Brasil no TMDB, convertida da dos EUA, ou escolhida à mão no editor. */
+export const AgeRatingSource = z.enum(['br', 'us', 'manual']);
+export type AgeRatingSource = z.infer<typeof AgeRatingSource>;
+
 /** Tipos de alvo de um job (coluna `jobs.target_type`). */
 export const JobTargetType = z.enum(['source', 'version', 'audio_track', 'subtitle_track']);
 export type JobTargetType = z.infer<typeof JobTargetType>;

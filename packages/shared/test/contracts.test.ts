@@ -19,7 +19,7 @@ describe('contratos', () => {
     expect(routes.getTitle.path).toBe('/api/v1/titles/:id');
     expect(routes.activateVersion.method).toBe('POST');
     expect(routes.activateVersion.path).toBe('/api/v1/playables/:id/versions/:slot/activate');
-    expect(Object.keys(routes)).toHaveLength(52);
+    expect(Object.keys(routes)).toHaveLength(53);
     expect(routes.getRoom.path).toBe('/api/v1/rooms/:id');
     expect(routes.deletePlayable.method).toBe('DELETE');
     expect(routes.deleteSource.path).toBe('/api/v1/sources/:id');
@@ -125,8 +125,8 @@ describe('contratos', () => {
   });
   it('listTitles responde com previewUrl', () => {
     const t = { id: 1, kind: 'movie', name: 'X', originalName: null, year: null, overview: null, posterUrl: null, backdropUrl: null,
-      categories: [], genres: [], tags: [], collections: [], tmdbId: null, tmdbKind: null, runtime: null, createdAt: '2026-12-05T00:00:00.000Z', updatedAt: '2026-12-05T00:00:00.000Z' };
-    expect(routes.listTitles.response.safeParse({ items: [{ ...t, previewUrl: null }], total: 1 }).success).toBe(true);
+      categories: [], genres: [], tags: [], collections: [], tmdbId: null, tmdbKind: null, runtime: null, ageRating: null, ageRatingSource: null, voteAverage: null, voteCount: null, tagline: null, status: null, releaseDate: null, countries: [], createdAt: '2026-12-05T00:00:00.000Z', updatedAt: '2026-12-05T00:00:00.000Z' };
+    expect(routes.listTitles.response.safeParse({ items: [{ ...t, previewUrl: null, quality: '1080p' }], total: 1 }).success).toBe(true);
     expect(routes.listTitles.response.safeParse({ items: [t], total: 1 }).success).toBe(false);
     expect(TitleListItemSchema.shape.previewUrl).toBeDefined();
   });
