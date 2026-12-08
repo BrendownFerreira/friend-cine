@@ -89,11 +89,11 @@ sequenceDiagram
 ## Entrada (`/entrada`)
 
 - Problema: classificar arquivos novos sem digitar tudo.
-- Requisitos: área de soltar e botão "Escolher arquivos" (vários); lista de pendentes com sugestão (formato, nome, ano, temporada, episódio, TMDB); a sugestão que casa com título existente já vem apontando para ele; seleção e classificação em lote; descartar; lista de envios com progresso, velocidade e pausa.
+- Requisitos: área de soltar e botão "Escolher arquivos" (vários); lista de pendentes com sugestão (formato, nome, ano, temporada, episódio, TMDB); a sugestão que casa com título existente já vem apontando para ele, primeiro pelo TMDB (`existing` da listagem; a tela busca o título com `getTitle`, uma vez por título distinto, para mostrar categorias e gêneros) e depois pelo nome; a linha em "Título existente" que manteve o título, a temporada e o episódio sugeridos, quando esse episódio já tem arquivo, mostra desde o carregamento "Esse episódio já tem arquivo; troque a original pelo editor." (`role="status"`, texto com "Atenção:", não só cor), e confirmar a recusa com a mesma mensagem; seleção e classificação em lote; descartar; lista de envios com progresso, velocidade e pausa.
 - Estados: vazio ("nada pendente"), erro de carga, linha ocupada ou com erro (`role="alert"`).
 - Acessibilidade: campos agrupados em `fieldset` com legenda; checkbox com nome do arquivo.
 - Critérios: nunca mostra caminho de disco; classificar envia `titleId` ou `newTitle`, nunca os dois.
-- Rotas da API: `listIncoming`, `classifyIncoming`, `discardIncoming`, `listTitles`; envio tus.
+- Rotas da API: `listIncoming`, `classifyIncoming`, `discardIncoming`, `listTitles`, `getTitle`; envio tus.
 
 ## Coleções (`/colecoes`)
 

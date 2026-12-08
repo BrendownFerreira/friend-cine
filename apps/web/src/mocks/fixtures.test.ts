@@ -17,6 +17,12 @@ describe('fixtures simuladas', () => {
     expect(() => routes.listRooms.response.parse(list(fixtures.rooms))).not.toThrow();
   });
 
+  it('a Entrada tem arquivos que apontam para um título do acervo, com e sem arquivo no episódio', () => {
+    const achados = fixtures.incoming.flatMap((f) => (f.existing ? [f.existing] : []));
+    expect(achados.map((e) => e.episodeHasFile).sort()).toEqual([false, true]);
+    for (const e of achados) expect(fixtures.titles.find((t) => t.id === e.titleId)).toMatchObject({ name: e.name, kind: e.kind });
+  });
+
   it('toda URL de imagem e mídia começa pelo prefixo do backend', () => {
     const urls = [...JSON.stringify(fixtures).matchAll(/"((?:posterUrl|backdropUrl|stillUrl|masterUrl|thumbsUrl|previewUrl|vttUrl))":"([^"]*)"/g)].map((m) => m[2] as string);
     expect(urls.length).toBeGreaterThan(50);

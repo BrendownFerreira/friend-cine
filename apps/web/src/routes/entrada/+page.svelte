@@ -6,7 +6,7 @@
   import Confirm from '../../lib/editor/Confirm.svelte';
   import DropZone from '../../lib/entrada/DropZone.svelte';
   import IncomingList from '../../lib/entrada/IncomingList.svelte';
-  import { buildCatalog, matchExisting, mergeRows, smoothSpeed, toClassify, toRow, validateRow, type CatalogState, type Row, type UploadItem } from '../../lib/entrada/incoming-view';
+  import { buildCatalog, matchExisting, mergeRows, smoothSpeed, toClassify, toRow, validateRow, type CatalogState, type ExistingTitle, type Row, type UploadItem } from '../../lib/entrada/incoming-view';
   import UploadList from '../../lib/entrada/UploadList.svelte';
   import Button from '../../lib/ui/Button.svelte';
   import EmptyState from '../../lib/ui/EmptyState.svelte';
@@ -34,11 +34,23 @@
       const page = await apiCall('listIncoming', { query: { pageSize: 200 } });
       // só as linhas novas procuram título igual; a busca que falha deixa a linha como está
       const known = new Set(rows.map((r) => r.id));
+      // `existing` não traz categorias e gêneros: um getTitle por título distinto (arquivos da mesma série dividem a chamada)
+      const byId = new SvelteMap<number, Promise<ExistingTitle>>();
+      const titleOf = (id: number) => byId.get(id) ?? byId.set(id, apiCall('getTitle', { params: { id } })).get(id)!;
       const matched = await Promise.all(
         page.items
           .filter((f) => !known.has(f.id))
           .map(async (f) => {
             const r = toRow(f);
+            // o TMDB vem antes do nome, e vale mesmo com o título da sugestão vazio
+            if (r.existing) {
+              try {
+                const found = matchExisting(r, [await titleOf(r.existing.titleId)]);
+                if (found.mode === 'existing') return found;
+              } catch {
+                // sem o título, a busca por nome abaixo decide
+              }
+            }
             if (!r.title.trim()) return r;
             try {
               const { items } = await apiCall('listTitles', { query: { q: r.title, pageSize: 8 } });

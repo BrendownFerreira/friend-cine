@@ -128,6 +128,11 @@ export const IncomingFileSchema = z.object({
     episode: z.number().int().nullable(),
     tmdb: TmdbResultSchema.nullable(),
   }),
+  /**
+   * Título do acervo com o mesmo TMDB da sugestão (o de menor id); calculado a cada listagem, não gravado.
+   * `episodeHasFile`: a sugestão traz temporada e episódio e esse episódio já tem fonte original.
+   */
+  existing: z.object({ titleId: z.number().int(), name: z.string(), kind: TitleKind, episodeHasFile: z.boolean() }).nullable(),
   createdAt: z.string().datetime(),
 });
 

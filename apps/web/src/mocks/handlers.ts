@@ -182,7 +182,7 @@ function removePlayable(id: number, deleteOriginals: boolean, name: string) {
   if (!deleteOriginals) {
     fixtures.incoming.push({
       id: nextId(fixtures.incoming), filename: `${name}.mkv`, size: 2_400_000_000, suggestedKind: 'movie', createdAt: now(),
-      suggestion: { title: name, year: null, season: null, episode: null, tmdb: null },
+      suggestion: { title: name, year: null, season: null, episode: null, tmdb: null }, existing: null,
     });
   }
 }

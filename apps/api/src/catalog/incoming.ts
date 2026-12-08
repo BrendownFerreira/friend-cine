@@ -24,6 +24,10 @@ const incomingInfo = (r: { id: number; originalName: string; size: bigint }) => 
 
 const SLOTS = ['2160p', '1080p', '720p', '360p'] as const;
 
+type Incoming = z.infer<typeof IncomingFileSchema>;
+type Suggestion = Incoming['suggestion'];
+type Existing = Incoming['existing'];
+
 export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
   const { db, dataDir } = ctx;
   const typed = app.withTypeProvider<ZodTypeProvider>();
@@ -31,6 +35,36 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     const row = await db.incomingFile.findUnique({ where: { id } });
     if (!row) throw new AppError('NOT_FOUND', 'Arquivo da entrada não encontrado', 404);
     return row;
+  };
+
+  /**
+   * O título do acervo com o mesmo TMDB de cada sugestão (o de menor id) e se o episódio sugerido já tem original.
+   * Em lote: uma consulta de títulos e uma de episódios com arquivo por listagem, ligadas em memória.
+   */
+  const existingFor = async (suggestions: Suggestion[]): Promise<Existing[]> => {
+    const tmdbIds = [...new Set(suggestions.flatMap((s) => (s.tmdb ? [s.tmdb.tmdbId] : [])))];
+    if (!tmdbIds.length) return suggestions.map(() => null);
+    const titles = await db.title.findMany({ where: { tmdbId: { in: tmdbIds } }, orderBy: { id: 'asc' }, select: { id: true, name: true, kind: true, tmdbId: true, tmdbKind: true } });
+    const byTmdb = new Map<string, (typeof titles)[number]>();
+    for (const t of titles) if (!byTmdb.has(`${t.tmdbKind}:${t.tmdbId}`)) byTmdb.set(`${t.tmdbKind}:${t.tmdbId}`, t);
+    const hit = suggestions.map((s) => (s.tmdb ? byTmdb.get(`${s.tmdb.tmdbKind}:${s.tmdb.tmdbId}`) : undefined));
+    const withEpisode = suggestions.flatMap((s, i) => (hit[i] && s.season !== null && s.episode !== null ? [{ s, titleId: hit[i]!.id }] : []));
+    const files = withEpisode.length
+      ? await db.playable.findMany({
+          where: {
+            titleId: { in: [...new Set(withEpisode.map((x) => x.titleId))] },
+            sources: { some: { role: 'original' } },
+            // superconjunto barato (série longa não traz todos os episódios): a ligação exata é a de baixo
+            episode: { number: { in: withEpisode.map((x) => x.s.episode!) }, season: { number: { in: withEpisode.map((x) => x.s.season!) } } },
+          },
+          select: { titleId: true, episode: { select: { number: true, season: { select: { number: true } } } } },
+        })
+      : [];
+    const withFile = new Set(files.map((p) => `${p.titleId}:${p.episode!.season.number}:${p.episode!.number}`));
+    return suggestions.map((s, i) => {
+      const t = hit[i];
+      return t ? { titleId: t.id, name: t.name, kind: t.kind as NonNullable<Existing>['kind'], episodeHasFile: withFile.has(`${t.id}:${s.season}:${s.episode}`) } : null;
+    });
   };
 
   typed.get(routes.listIncoming.path, {
@@ -67,9 +101,10 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
       }
     };
     await Promise.all(Array.from({ length: Math.min(4, pending.length) }, worker));
-    const items = parsed.map(({ r, suggestion }) => ({
+    const existing = await existingFor(parsed.map((x) => x.suggestion));
+    const items = parsed.map(({ r, suggestion }, i) => ({
       id: r.id, filename: r.originalName, size: Number(r.size), suggestedKind: r.suggestedKind as z.infer<typeof IncomingFileSchema>['suggestedKind'], suggestion,
-      createdAt: r.createdAt.toISOString(),
+      existing: existing[i]!, createdAt: r.createdAt.toISOString(),
     }));
     return { items, total: n };
   });

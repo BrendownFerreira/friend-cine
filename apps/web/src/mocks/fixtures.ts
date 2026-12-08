@@ -238,10 +238,12 @@ if (withSubs) withSubs.subtitleTracks.push(SubtitleTrackSchema.parse({ id: withS
 for (const p of playables) p.activeJobs = jobs.filter((j) => j.playableId === p.playable.id && (j.state === 'queued' || j.state === 'running'));
 
 const incoming: IncomingFile[] = [
-  { id: 1, filename: 'Noites.de.Cobre.S02E03.1080p.WEB-DL.mkv', size: 2_100_000_000, suggestedKind: 'series', suggestion: { title: 'Noites de Cobre', year: 2021, season: 2, episode: 3, tmdb: null } },
-  { id: 2, filename: 'Nave Mae (2023) 2160p HDR.mkv', size: 14_800_000_000, suggestedKind: 'movie', suggestion: { title: 'Nave Mãe', year: 2023, season: null, episode: null, tmdb: { tmdbId: 9001, tmdbKind: 'movie', name: 'Nave Mãe (SIMULADO)', originalName: 'Mother Ship', year: 2023, overview: 'Resultado simulado do TMDB.', posterPath: '/simulado.jpg' } } },
-  { id: 3, filename: 'video-final-v2.mp4', size: 734_003_200, suggestedKind: 'movie', suggestion: { title: 'video final v2', year: null, season: null, episode: null, tmdb: null } },
-  { id: 4, filename: '[Grupo] Kaze no Tabi - 04 [720p].mkv', size: 410_000_000, suggestedKind: 'series', suggestion: { title: 'Kaze no Tabi', year: null, season: 1, episode: 4, tmdb: { tmdbId: 9002, tmdbKind: 'tv', name: 'Kaze no Tabi (SIMULADO)', originalName: '風の旅', year: 2022, overview: 'Série simulada do TMDB, de origem japonesa.', posterPath: '/simulado-2.jpg' } } },
+  { id: 1, filename: 'Noites.de.Cobre.S02E03.1080p.WEB-DL.mkv', size: 2_100_000_000, suggestedKind: 'series', suggestion: { title: 'Noites de Cobre', year: 2021, season: 2, episode: 3, tmdb: null }, existing: null },
+  { id: 2, filename: 'Nave Mae (2023) 2160p HDR.mkv', size: 14_800_000_000, suggestedKind: 'movie', suggestion: { title: 'Nave Mãe', year: 2023, season: null, episode: null, tmdb: { tmdbId: 9001, tmdbKind: 'movie', name: 'Nave Mãe (SIMULADO)', originalName: 'Mother Ship', year: 2023, overview: 'Resultado simulado do TMDB.', posterPath: '/simulado.jpg' } }, existing: null },
+  { id: 3, filename: 'video-final-v2.mp4', size: 734_003_200, suggestedKind: 'movie', suggestion: { title: 'video final v2', year: null, season: null, episode: null, tmdb: null }, existing: null },
+  { id: 4, filename: '[Grupo] Kaze no Tabi - 04 [720p].mkv', size: 410_000_000, suggestedKind: 'series', suggestion: { title: 'Kaze no Tabi', year: null, season: 1, episode: 4, tmdb: { tmdbId: 9002, tmdbKind: 'tv', name: 'Kaze no Tabi (SIMULADO)', originalName: '風の旅', year: 2022, overview: 'Série simulada do TMDB, de origem japonesa.', posterPath: '/simulado-2.jpg' } }, existing: { titleId: 5, name: 'Kaze no Tabi (SIMULADO)', kind: 'series', episodeHasFile: false } },
+  // o episódio 2 do título 5 já tem arquivo: a linha mostra o aviso desde o carregamento
+  { id: 5, filename: '[Grupo] Kaze no Tabi - 02 [720p].mkv', size: 395_000_000, suggestedKind: 'series', suggestion: { title: 'Kaze no Tabi', year: null, season: 1, episode: 2, tmdb: { tmdbId: 9002, tmdbKind: 'tv', name: 'Kaze no Tabi (SIMULADO)', originalName: '風の旅', year: 2022, overview: 'Série simulada do TMDB, de origem japonesa.', posterPath: '/simulado-2.jpg' } }, existing: { titleId: 5, name: 'Kaze no Tabi (SIMULADO)', kind: 'series', episodeHasFile: true } },
 ].map((f, i) => IncomingFileSchema.parse({ ...f, createdAt: ago(5 + i * 7) }));
 
 const activity: Activity[] = [

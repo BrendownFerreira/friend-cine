@@ -105,6 +105,62 @@ describe('caminhos exatos', () => {
   });
 });
 
+describe('listIncoming: título do acervo com o mesmo TMDB', () => {
+  const tmdbDe = (tmdbId: number, tmdbKind: 'tv' | 'movie' = 'tv') => ({ tmdbId, tmdbKind, name: 'Cidade', originalName: null, year: 2022, overview: null, posterPath: null });
+  /** Entrada com a sugestão já trazendo o TMDB (sem depender de busca na rede). */
+  async function addComTmdb(db: Db, dataDir: string, name: string, tmdb: ReturnType<typeof tmdbDe> | null) {
+    const id = await addIncoming(db, dataDir, `importar/${name}`);
+    const row = await db.incomingFile.findUniqueOrThrow({ where: { id } });
+    await db.incomingFile.update({ where: { id }, data: { suggestion: { ...(row.suggestion as object), tmdb } } });
+    return id;
+  }
+  const existingDe = async (app: import('fastify').FastifyInstance) =>
+    (await app.inject({ url: `${IN}?pageSize=50` })).json().items.map((i: { filename: string; existing: unknown }) => [i.filename, i.existing]);
+
+  it('listagem aponta o título do acervo com o mesmo TMDB e diz se o episódio já tem arquivo', async () => {
+    const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0 });
+    const { titleId } = await seedEpisode(db, { name: 'Cidade', season: 1, episode: 1 });
+    await seedEpisode(db, { titleId, season: 1, episode: 2, withPlayable: false });
+    await db.title.update({ where: { id: titleId }, data: { tmdbId: 105248, tmdbKind: 'tv' } });
+    await addComTmdb(db, dataDir, 'Cidade.S01E01.mkv', tmdbDe(105248));
+    await addComTmdb(db, dataDir, 'Cidade.S01E02.mkv', tmdbDe(105248));
+    await addIncoming(db, dataDir, 'importar/Outra.S01E01.mkv');
+    expect(await existingDe(app)).toEqual([
+      ['Cidade.S01E01.mkv', { titleId, name: 'Cidade', kind: 'series', episodeHasFile: true }],
+      ['Cidade.S01E02.mkv', { titleId, name: 'Cidade', kind: 'series', episodeHasFile: false }],
+      ['Outra.S01E01.mkv', null],
+    ]);
+  });
+  it('mais de um título com o mesmo TMDB: o de menor id', async () => {
+    const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0 });
+    const a = (await seedEpisode(db, { name: 'Cidade', season: 1, episode: 1 })).titleId;
+    const b = (await seedEpisode(db, { name: 'Cidade Copia', season: 1, episode: 2 })).titleId;
+    await db.title.updateMany({ where: { id: { in: [a, b] } }, data: { tmdbId: 105248, tmdbKind: 'tv' } });
+    await addComTmdb(db, dataDir, 'Cidade.S01E01.mkv', tmdbDe(105248));
+    expect(await existingDe(app)).toEqual([['Cidade.S01E01.mkv', { titleId: Math.min(a, b), name: 'Cidade', kind: 'series', episodeHasFile: true }]]);
+  });
+  it('o tipo do TMDB conta: filme e série com o mesmo número não se confundem', async () => {
+    const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0 });
+    const { titleId } = await seedMovie(db, { name: 'Cidade' });
+    await db.title.update({ where: { id: titleId }, data: { tmdbId: 105248, tmdbKind: 'movie' } });
+    await addComTmdb(db, dataDir, 'Cidade.S01E01.mkv', tmdbDe(105248, 'tv'));
+    await addComTmdb(db, dataDir, 'Cidade.2022.mkv', tmdbDe(105248, 'movie'));
+    expect(await existingDe(app)).toEqual([
+      ['Cidade.S01E01.mkv', null],
+      ['Cidade.2022.mkv', { titleId, name: 'Cidade', kind: 'movie', episodeHasFile: false }],
+    ]);
+  });
+  it('a original de outra série ou de outro episódio não conta: só a do episódio sugerido', async () => {
+    const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0 });
+    const { titleId } = await seedEpisode(db, { name: 'Cidade', season: 1, episode: 1 });
+    await seedEpisode(db, { titleId, season: 2, episode: 1, withPlayable: false });
+    await seedEpisode(db, { name: 'Outra', season: 2, episode: 1 });
+    await db.title.update({ where: { id: titleId }, data: { tmdbId: 105248, tmdbKind: 'tv' } });
+    await addComTmdb(db, dataDir, 'Cidade.S02E01.mkv', tmdbDe(105248));
+    expect(await existingDe(app)).toEqual([['Cidade.S02E01.mkv', { titleId, name: 'Cidade', kind: 'series', episodeHasFile: false }]]);
+  });
+});
+
 describe('listIncoming com muitas linhas', () => {
   const seed = async (db: Db, dataDir: string) => {
     for (let i = 0; i < 10; i++) await addIncoming(db, dataDir, `importar/Filme${i}.2020.mkv`);
