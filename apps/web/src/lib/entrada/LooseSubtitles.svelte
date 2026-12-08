@@ -4,7 +4,7 @@
   import { onMount, tick } from 'svelte';
   import { ApiClientError, apiCall } from '../api';
   import Confirm from '../editor/Confirm.svelte';
-  import Button from '../ui/Button.svelte';
+  import InlineError from '../ui/InlineError.svelte';
   import { formatBytes } from '../ui/format';
   import { focusAfterRemove, languageLabel, withoutGone } from './subtitle-choice';
 
@@ -59,7 +59,7 @@
   <section class="block" aria-labelledby="soltas">
     <h2 id="soltas" tabindex="-1">Legendas soltas</h2>
     {#if loadError}
-      <p class="err" role="alert">{loadError} <Button variant="ghost" onclick={load}>Tentar de novo</Button></p>
+      <InlineError title="Não foi possível carregar as legendas soltas." detail={loadError} onretry={load} />
     {:else}
       <p class="lede">Sobraram de torrents sem vídeo. Dá para ligá-las a um vídeo pelo editor, em Usar uma legenda solta.</p>
       <ul bind:this={list} aria-label="Legendas soltas">

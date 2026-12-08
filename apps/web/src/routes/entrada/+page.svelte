@@ -14,9 +14,9 @@
   import TorrentList from '../../lib/torrent/TorrentList.svelte';
   import { isTorrentFile, magnetNotice, type Disk } from '../../lib/torrent/torrent-view';
   import { createTorrentsStore, loadTorrents } from '../../lib/torrent/torrents-store';
-  import Button from '../../lib/ui/Button.svelte';
   import EmptyState from '../../lib/ui/EmptyState.svelte';
   import ErrorState from '../../lib/ui/ErrorState.svelte';
+  import InlineError from '../../lib/ui/InlineError.svelte';
   import Skeleton from '../../lib/ui/Skeleton.svelte';
 
   let rows = $state<Row[]>([]);
@@ -304,10 +304,7 @@
         <!-- sem a lista, quem tem um download em andamento precisa saber que ela não veio, e não achar que está vazia -->
         <section class="block" aria-labelledby="torrents">
           <h2 id="torrents" tabindex="-1">Torrents</h2>
-          <p class="alert" role="alert">
-            Não foi possível carregar os torrents. {$torrentError}
-            <Button variant="ghost" onclick={() => retryTo(torrentStore.reload, 'torrents')}>Tentar de novo</Button>
-          </p>
+          <InlineError title="Não foi possível carregar os torrents." detail={$torrentError} onretry={() => retryTo(torrentStore.reload, 'torrents')} />
         </section>
       {/if}
 
@@ -334,10 +331,7 @@
       {:else}
         {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
         {#if catalog === 'falhou'}
-          <p class="alert" role="alert">
-            Categorias e gêneros indisponíveis. Os arquivos ainda podem ser classificados, mas sem eles.
-            <Button variant="ghost" onclick={() => retry(loadCatalog)}>Tentar de novo</Button>
-          </p>
+          <InlineError title="Categorias e gêneros indisponíveis." detail="Os arquivos ainda podem ser classificados, mas sem eles." onretry={() => retry(loadCatalog)} />
         {/if}
         <IncomingList bind:rows {catalog} {working} onconfirm={confirmSelected} ondiscard={() => (asking = true)} />
       {/if}
@@ -408,5 +402,8 @@
     gap: 4px 12px;
     margin-bottom: 16px;
     color: var(--bad);
+  }
+  section :global(.inline-error:not(:last-child)) {
+    margin-bottom: 16px;
   }
 </style>

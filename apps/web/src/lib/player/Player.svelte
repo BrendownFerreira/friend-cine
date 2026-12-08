@@ -740,6 +740,10 @@
     pointer-events: auto;
     text-align: center;
   }
+  /* vídeo que não carregou não tem o que controlar; no player baixo a barra cortava o Tentar de novo */
+  .overlay.solid ~ .controls {
+    display: none;
+  }
   .pill,
   .badge,
   .toast:not(:empty) {
@@ -845,6 +849,12 @@
   @media (hover: none) {
     .center {
       display: grid;
+    }
+    /* player baixo (celular em pé): entre o botão do meio e a barra não cabe uma linha, então a legenda passa para cima do botão */
+    @container (max-height: 360px) {
+      .player:not(.idle) .cc {
+        bottom: calc(50% + 56px);
+      }
     }
   }
   .idle .center {
