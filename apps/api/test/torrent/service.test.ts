@@ -111,6 +111,36 @@ describe('addMagnet', () => {
     expect(await s.db.activity.count({ where: { entity: 'torrent' } })).toBe(0);
   });
 
+  it('motor que estoura o prazo do add: a linha some, a resposta é a de sempre e o torrent que pode ter ficado no motor é removido com os dados', async () => {
+    const s = await setup();
+    s.engine.failNext('fetchMetadata');
+    await expect(s.svc.addMagnet(magnetOf(), ME)).rejects.toMatchObject({ status: 503, code: 'TORRENT_UNAVAILABLE', message: 'Falha simulada do motor' });
+    expect(await s.db.torrent.count()).toBe(0);
+    expect(s.calls('remove')).toEqual([{ method: 'remove', args: [HASH, true] }]);
+  });
+
+  it('motor que estoura o prazo do add com outra linha ativa do mesmo hash: o motor não é tocado', async () => {
+    const s = await setup();
+    s.engine.failNext('fetchMetadata');
+    const release = s.engine.holdNext('fetchMetadata');
+    const adding = s.svc.addMagnet(magnetOf(), ME);
+    const settled = adding.catch((e: unknown) => e);
+    await vi.waitFor(() => expect(s.calls('fetchMetadata')).toHaveLength(1));
+    await addActiveTwin(s, HASH); // outra linha ativa com o hash chega durante a espera
+    release();
+    expect(await settled).toMatchObject({ status: 503 });
+    expect(s.calls('remove')).toEqual([]);
+    expect(await s.db.torrent.count({ where: { state: 'downloading' } })).toBe(1);
+  });
+
+  it('remove do órfão que também falha não troca o erro da resposta', async () => {
+    const s = await setup();
+    s.engine.failNext('fetchMetadata');
+    s.engine.failNext('remove');
+    await expect(s.svc.addMagnet(magnetOf(), ME)).rejects.toMatchObject({ status: 503, message: 'Falha simulada do motor' });
+    expect(await s.db.torrent.count()).toBe(0);
+  });
+
   it('a Atividade e o banco não guardam o magnet', async () => {
     const s = await setup();
     const uri = magnetOf();
@@ -325,6 +355,103 @@ describe('control', () => {
     s.engine.failNext('remove');
     expect((await s.svc.control(a.id, 'cancel', ME)).state).toBe('canceled');
   });
+
+  it('cancel de um failed cujo hash foi readicionado não tira o torrent novo do motor, mas apaga as pastas do cancelado', async () => {
+    const { s, id, hash, file } = await leftover('failed');
+    await addActiveTwin(s, hash);
+    expect((await s.svc.control(id, 'cancel', ME)).state).toBe('canceled');
+    expect(s.calls('remove')).toEqual([]);
+    expect(existsSync(s.dirOf(id))).toBe(false);
+    expect(existsSync(file)).toBe(false);
+  });
+});
+
+/** Um torrent com o que sobra no disco (pasta com um arquivo parcial e o .torrent) no estado dado, o motor já sem chamadas anotadas. */
+async function leftover(state: 'failed' | 'canceled' | 'done' | 'downloading') {
+  const s = await setup();
+  const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
+  await s.svc.start(a.id, videoAndSub(a), ME);
+  mkdirSync(path.join(s.dirOf(a.id), 'Filme'), { recursive: true });
+  writeFileSync(path.join(s.dirOf(a.id), 'Filme', 'Filme.mkv.part'), 'x');
+  const file = `${s.dirOf(a.id)}.torrent`;
+  const hash = fileTorrent().infoHash;
+  if (state === 'canceled') await s.svc.control(a.id, 'cancel', ME);
+  else await s.db.torrent.update({ where: { id: a.id }, data: { state, error: state === 'failed' ? 'Algo falhou' : null } });
+  if (state === 'canceled') {
+    // o cancel já limpou: o teste quer a sobra, então ela é recriada
+    mkdirSync(path.join(s.dirOf(a.id), 'Filme'), { recursive: true });
+    writeFileSync(path.join(s.dirOf(a.id), 'Filme', 'Filme.mkv.part'), 'x');
+    writeFileSync(file, 'x');
+  }
+  s.engine.calls.length = 0;
+  return { s, id: a.id, hash, file };
+}
+
+/** Outra linha ativa com o mesmo info hash (o torrent foi adicionado de novo depois de falhar). */
+const addActiveTwin = (s: Awaited<ReturnType<typeof setup>>, hash: string) => {
+  const t = new Date();
+  return s.db.torrent.create({ data: { infoHash: hash, name: 'Filme', origin: 'file', state: 'downloading', addedBy: ME, createdAt: t, updatedAt: t } });
+};
+
+describe('dismiss limpa o que sobrou', () => {
+  it('failed: apaga a pasta e o .torrent e tira o torrent do motor com os dados', async () => {
+    const { s, id, hash, file } = await leftover('failed');
+    const r = await s.svc.control(id, 'dismiss', ME);
+    expect(r.state).toBe('failed');
+    expect(existsSync(s.dirOf(id))).toBe(false);
+    expect(existsSync(file)).toBe(false);
+    expect(s.calls('remove')).toEqual([{ method: 'remove', args: [hash, true] }]);
+    expect(await s.svc.list()).toEqual([]);
+  });
+
+  it('failed: motor que falha no remove não impede o dismiss nem a limpeza das pastas', async () => {
+    const { s, id, file } = await leftover('failed');
+    s.engine.failNext('remove');
+    expect((await s.svc.control(id, 'dismiss', ME)).state).toBe('failed');
+    expect(existsSync(s.dirOf(id))).toBe(false);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('canceled: apaga o que sobrou sem chamar o motor (o cancel já o limpou)', async () => {
+    const { s, id, file } = await leftover('canceled');
+    expect((await s.svc.control(id, 'dismiss', ME)).state).toBe('canceled');
+    expect(s.calls('remove')).toEqual([]);
+    expect(existsSync(s.dirOf(id))).toBe(false);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('done: os arquivos entregues ficam e o motor não é chamado', async () => {
+    const { s, id } = await leftover('done');
+    expect((await s.svc.control(id, 'dismiss', ME)).state).toBe('done');
+    expect(s.calls('remove')).toEqual([]);
+    expect(existsSync(path.join(s.dirOf(id), 'Filme', 'Filme.mkv.part'))).toBe(true);
+  });
+
+  it('failed com outra linha ativa do mesmo hash: o torrent novo fica no motor e só as pastas do dispensado saem', async () => {
+    const { s, id, hash, file } = await leftover('failed');
+    await addActiveTwin(s, hash);
+    expect((await s.svc.control(id, 'dismiss', ME)).state).toBe('failed');
+    expect(s.calls('remove')).toEqual([]);
+    expect(existsSync(s.dirOf(id))).toBe(false);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('estado que não é dispensável continua dando 409 e não apaga nada', async () => {
+    const { s, id, file } = await leftover('downloading');
+    await expect(s.svc.control(id, 'dismiss', ME)).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+    expect(s.calls('remove')).toEqual([]);
+    expect(existsSync(path.join(s.dirOf(id), 'Filme', 'Filme.mkv.part'))).toBe(true);
+    expect(existsSync(file)).toBe(true);
+  });
+
+  it('failed já dispensado (a atualização não casou): 409 e nada é apagado', async () => {
+    const { s, id, file } = await leftover('failed');
+    await s.db.torrent.update({ where: { id }, data: { dismissedAt: new Date() } });
+    await expect(s.svc.control(id, 'dismiss', ME)).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+    expect(s.calls('remove')).toEqual([]);
+    expect(existsSync(path.join(s.dirOf(id), 'Filme', 'Filme.mkv.part'))).toBe(true);
+    expect(existsSync(file)).toBe(true);
+  });
 });
 
 describe('acompanhamento', () => {
@@ -529,6 +656,38 @@ describe('concorrência com o motor', () => {
     await s.svc.tick(); // queued -> downloading no banco
     release();
     expect((await pausing).state).toBe('paused');
+  });
+
+  it('resume × tick: o torrent já levado a downloading pelo tick não vira 409', async () => {
+    const s = await setup();
+    const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
+    await s.svc.start(a.id, videoAndSub(a), ME);
+    await s.svc.control(a.id, 'pause', ME); // banco e motor em paused
+    const release = s.engine.holdNext('resume');
+    const resuming = s.svc.control(a.id, 'resume', ME);
+    await vi.waitFor(() => expect(s.calls('resume')).toHaveLength(1));
+    // o motor já retomou e baixa: o tick leva paused -> downloading no banco antes de o resume gravar
+    s.engine.advance(fileTorrent().infoHash, 10);
+    await s.svc.tick();
+    expect((await s.db.torrent.findUniqueOrThrow({ where: { id: a.id } })).state).toBe('downloading');
+    release();
+    expect((await resuming).state).toBe('downloading');
+  });
+
+  it('resume × tick: o torrent que o tick falhou no meio continua dando 409', async () => {
+    const s = await setup();
+    const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
+    await s.svc.start(a.id, videoAndSub(a), ME);
+    await s.svc.control(a.id, 'pause', ME);
+    const release = s.engine.holdNext('resume');
+    const resuming = s.svc.control(a.id, 'resume', ME);
+    const settled = resuming.catch((e: unknown) => e);
+    await vi.waitFor(() => expect(s.calls('resume')).toHaveLength(1));
+    s.engine.fail(fileTorrent().infoHash, 'Sem permissão para gravar');
+    await s.svc.tick(); // erro do motor: paused -> failed
+    expect((await s.db.torrent.findUniqueOrThrow({ where: { id: a.id } })).state).toBe('failed');
+    release();
+    expect(await settled).toMatchObject({ status: 409, code: 'CONFLICT' });
   });
 });
 
