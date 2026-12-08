@@ -55,6 +55,19 @@ CREATE TABLE `loose_subtitles` (
     PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
+-- Listas fechadas, como jobs_state_ck
+ALTER TABLE `torrents`
+    ADD CONSTRAINT `torrents_state_ck` CHECK (state COLLATE utf8mb4_bin IN ('metadata','choosing','queued','downloading','paused','delivering','done','failed','canceled')),
+    ADD CONSTRAINT `torrents_origin_ck` CHECK (origin COLLATE utf8mb4_bin IN ('magnet','file'));
+ALTER TABLE `torrent_files` ADD CONSTRAINT `torrent_files_kind_ck` CHECK (kind COLLATE utf8mb4_bin IN ('video','subtitle','other'));
+
+-- activity passa a aceitar 'torrent' (entity) e 'download' (action)
+ALTER TABLE `activity`
+    DROP CONSTRAINT `activity_entity_ck`,
+    ADD CONSTRAINT `activity_entity_ck` CHECK (entity COLLATE utf8mb4_bin IN ('title','season','episode','playable','source','version','audio_track','subtitle_track','job','incoming','room','collection','category','genre','tag','torrent')),
+    DROP CONSTRAINT `activity_action_ck`,
+    ADD CONSTRAINT `activity_action_ck` CHECK (action COLLATE utf8mb4_bin IN ('create','update','delete','classify','discard','upload','replace','activate','deactivate','cancel','retry','download'));
+
 -- AddForeignKey
 ALTER TABLE `torrent_files` ADD CONSTRAINT `torrent_files_torrent_id_fkey` FOREIGN KEY (`torrent_id`) REFERENCES `torrents`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
 

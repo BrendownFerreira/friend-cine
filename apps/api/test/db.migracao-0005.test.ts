@@ -122,9 +122,44 @@ describe(`migração 0005 (${MYSQL ? 'MySQL' : 'SQLite'})`, () => {
     await gravar();
     await expect(
       banco.exec(`INSERT INTO torrent_files (torrent_id, file_index, path, size, kind, created_at) VALUES (1, 0, 'x', 1, 'other', ${D})`),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/UNIQUE|Duplicate/);
     await expect(
       banco.exec(`INSERT INTO loose_subtitles (path, original_name, language, size, created_at) VALUES ('torrents/1/a.srt', 'b.srt', 'en', 1, ${D})`),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/UNIQUE|Duplicate/);
+  });
+
+  it('cria os índices de busca', async () => {
+    const tabelas = "('torrents', 'torrent_files', 'loose_subtitles')";
+    const linhas = MYSQL
+      ? await banco.all<{ n: string }>(`SELECT DISTINCT index_name AS n FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name IN ${tabelas}`)
+      : await banco.all<{ n: string }>(`SELECT name AS n FROM sqlite_master WHERE type = 'index' AND tbl_name IN ${tabelas}`);
+    const nomes = linhas.map((l) => l.n);
+    for (const i of ['torrents_info_hash', 'torrents_state', 'torrent_files_incoming_id', 'loose_subtitles_torrent_id']) expect(nomes).toContain(i);
+  });
+
+  // MariaDB: "CONSTRAINT `x` failed"; SQLite: "CHECK constraint failed"
+  it('recusa valor fora da lista em state, origin e kind', async () => {
+    await gravar();
+    await expect(banco.exec("UPDATE torrents SET state = 'x' WHERE id = 1")).rejects.toThrow(/CHECK|CONSTRAINT/);
+    await expect(banco.exec("UPDATE torrents SET origin = 'x' WHERE id = 1")).rejects.toThrow(/CHECK|CONSTRAINT/);
+    await expect(banco.exec("UPDATE torrent_files SET kind = 'x' WHERE id = 1")).rejects.toThrow(/CHECK|CONSTRAINT/);
+    await banco.exec("UPDATE torrents SET state = 'delivering', origin = 'file' WHERE id = 1");
+  });
+
+  it('atividade aceita torrent e download e guarda a que já existia', async () => {
+    await banco.fechar();
+    banco = await abrir(); // sem a 0005: a linha antiga tem de sobreviver à recriação de activity
+    for (const m of ANTES) await banco.exec(sql(m));
+    const ins = (entity: string, action: string, resumo: string) =>
+      `INSERT INTO activity (at, actor, entity, entity_id, action, summary, created_at, updated_at) VALUES (${D}, 'ana', '${entity}', 1, '${action}', '${resumo}', ${D}, ${D})`;
+    await banco.exec(ins('tag', 'create', 'antiga'));
+    await banco.exec(sql('0005_torrent'));
+    expect(await banco.all('SELECT entity, summary FROM activity')).toEqual([{ entity: 'tag', summary: 'antiga' }]);
+    await banco.exec(ins('torrent', 'create', 'novo'));
+    await banco.exec(ins('torrent', 'download', 'baixa'));
+    await banco.exec(ins('incoming', 'download', 'baixa'));
+    expect(await contar('activity')).toBe(4);
+    await expect(banco.exec(ins('filme', 'create', 'x'))).rejects.toThrow(/CHECK|CONSTRAINT/);
+    await expect(banco.exec(ins('torrent', 'explodir', 'x'))).rejects.toThrow(/CHECK|CONSTRAINT/);
   });
 });
