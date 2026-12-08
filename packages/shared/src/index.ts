@@ -1,6 +1,7 @@
 export * from './domain/enums.js';
 export * from './domain/entities.js';
 export * from './rules/slots.js';
+export * from './rules/disk.js';
 export * from './rules/filename.js';
 export * from './rules/language.js';
 export * from './rules/sync.js';
@@ -10,5 +11,6 @@ export * from './api/errors.js';
 export * from './api/routes.js';
 export * from './socket/events.js';
 export * from './domain/room.js';
+export * from './domain/torrent.js';
 export * from './api/upload.js';
 export * from './api/prefixes.js';

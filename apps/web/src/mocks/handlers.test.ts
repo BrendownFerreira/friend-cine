@@ -2,6 +2,7 @@
 import { routes } from '@friend-cine/shared';
 import { setupServer } from 'msw/node';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { fixtures } from './fixtures';
 import { handlers } from './handlers';
 import { mockRoomPasswords } from './room-passwords';
 import { mockRoomStart } from './room-start';
@@ -30,6 +31,45 @@ const ok = async (name: Name, o?: Parameters<typeof call>[1]) => {
   expect(r.status, `${name} ${JSON.stringify(r.data)}`).toBe(200);
   return r.data as never as Record<string, unknown> & { items: Record<string, unknown>[] };
 };
+
+describe('legendas soltas simuladas', () => {
+  it('lista, liga mantendo a solta, apaga e responde 404 para o que não existe', async () => {
+    const before = (await ok('getLooseSubtitles')).items;
+    expect(before.length).toBeGreaterThanOrEqual(2);
+    const id = before[0]!.id as number;
+    const track = (await ok('attachLooseSubtitle', { params: { id: 2 }, body: { looseId: id, language: 'pt-BR', label: 'Minha' } })) as never as { streamIndex: number | null; state: string; label: string };
+    expect(track).toMatchObject({ streamIndex: null, state: 'ready', label: 'Minha' });
+    expect((await ok('getLooseSubtitles')).items).toHaveLength(before.length);
+    // a faixa ligada aparece no editor (getPlayable), com o idioma e o rótulo escolhidos
+    const shown = ((await ok('getPlayable', { params: { id: 2 } })) as never as { subtitleTracks: { id: number; language: string; label: string | null; streamIndex: number | null }[] }).subtitleTracks;
+    expect(shown.find((t) => (t as { id: number }).id === (track as never as { id: number }).id)).toMatchObject({ language: 'pt-BR', label: 'Minha', streamIndex: null });
+    expect((await call('attachLooseSubtitle', { params: { id: 99999 }, body: { looseId: id, language: 'en', label: null } })).status).toBe(404);
+    expect((await call('attachLooseSubtitle', { params: { id: 2 }, body: { looseId: 99999, language: 'en', label: null } })).status).toBe(404);
+    await ok('deleteLooseSubtitle', { params: { id } });
+    expect((await ok('getLooseSubtitles')).items).toHaveLength(before.length - 1);
+    expect((await call('deleteLooseSubtitle', { params: { id } })).status).toBe(404);
+  });
+});
+
+describe('classificar vídeo de torrent no simulado', () => {
+  const classify = async (id: number, subtitleFileIds: number[]) => {
+    const body = { newTitle: { kind: 'series', name: 'Série do torrent', year: null, categories: [], genres: [] }, seasonNumber: 1, episodeNumber: 5, subtitleFileIds };
+    const playable = (await ok('classifyIncoming', { params: { id }, body })) as never as { id: number };
+    const p = (await ok('getPlayable', { params: { id: playable.id } })) as never as { subtitleTracks: { language: string; streamIndex: number | null }[] };
+    return p.subtitleTracks.filter((t) => t.streamIndex === null).map((t) => t.language); // só as ligadas, não as do arquivo
+  };
+  it('liga uma faixa por id marcado, e só as marcadas', async () => {
+    expect(await classify(6, [901, 902])).toEqual(['pt-BR', 'en']);
+  });
+  it('lista vazia não liga nenhuma', async () => {
+    fixtures.incoming.push({ ...structuredClone(fixtures.incoming[0]!), id: 77, torrent: { id: 90, name: 'Pacote', subtitles: [{ fileId: 907, name: 'a.srt', language: 'pt-BR', size: 1, paired: true, usedIn: null }] } });
+    expect(await classify(77, [])).toEqual([]);
+  });
+  it('marcar só uma liga só ela', async () => {
+    fixtures.incoming.push({ ...structuredClone(fixtures.incoming[0]!), id: 78, torrent: { id: 90, name: 'Pacote', subtitles: [{ fileId: 905, name: 'a.srt', language: 'es', size: 1, paired: false, usedIn: null }, { fileId: 906, name: 'b.srt', language: 'fr', size: 1, paired: false, usedIn: null }] } });
+    expect(await classify(78, [906])).toEqual(['fr']);
+  });
+});
 
 describe('handlers simulados', () => {
   it('rotas de leitura respondem no formato do contrato', async () => {

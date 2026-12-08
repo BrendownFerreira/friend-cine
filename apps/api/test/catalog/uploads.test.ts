@@ -11,8 +11,8 @@ const b64 = (s: string) => Buffer.from(s).toString('base64');
 const metaHeader = (m: Record<string, string>) => Object.entries(m).map(([k, v]) => `${k} ${b64(v)}`).join(',');
 
 /** Sobe um servidor real: o tus lê o stream cru, então fetch é mais fiel que inject. */
-async function mk(opts: Parameters<typeof makeApp>[0] = {}) {
-  const t = await makeApp({ scanIntervalMs: 0, ...opts });
+async function mk(opts: Parameters<typeof makeApp>[0] = {}, env: Record<string, string> = {}, appOptions: Parameters<typeof makeApp>[2] = {}) {
+  const t = await makeApp({ scanIntervalMs: 0, ...opts }, env, appOptions);
   const base = await t.app.listen({ port: 0, host: '127.0.0.1' });
   const create = (meta: Record<string, string>, length: number, headers: Record<string, string> = t.actorHeaders) =>
     fetch(`${base}/uploads`, {
@@ -41,6 +41,45 @@ const versionsOf = async (db: Db, playableId: number) =>
     where: { playableId }, select: { slot: true, state: true, sourceId: true, origin: true },
   })).map((v) => [v.slot, v]));
 const incomingPaths = async (db: Db) => (await db.incomingFile.findMany({ select: { path: true } })).map((r) => r.path);
+
+describe('upload tus: reserva de disco', () => {
+  const MB = 1024 ** 2;
+  const ficaVazia = (dataDir: string) => expect(readdirSync(path.join(dataDir, 'incoming'))).toEqual([]);
+
+  it('sem espaço para a reserva → 507 em JSON e nada em incoming/', async () => {
+    const { create, dataDir } = await mk({}, { DISK_RESERVE_GB: '1000000' });
+    const res = await create({ filename: 'a.mkv' }, 3);
+    expect(res.status).toBe(507);
+    const body = (await res.json()) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe('INSUFFICIENT_STORAGE');
+    expect(body.error.message).toMatch(/^Sem espaço no servidor: faltam/);
+    ficaVazia(dataDir);
+  });
+  it('sem reserva o mesmo envio é aceito', async () => {
+    const { create } = await mk({}, { DISK_RESERVE_GB: '0' });
+    expect((await create({ filename: 'a.mkv' }, 3)).status).toBe(201);
+  });
+  it('sem Upload-Length (Upload-Defer-Length) → 400 VALIDATION', async () => {
+    const { base, actorHeaders } = await mk({}, { DISK_RESERVE_GB: '0' });
+    const res = await fetch(`${base}/uploads`, {
+      method: 'POST',
+      headers: { 'Tus-Resumable': '1.0.0', 'Upload-Defer-Length': '1', 'Upload-Metadata': metaHeader({ filename: 'a.mkv' }), ...actorHeaders },
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: { code: 'VALIDATION' } });
+  });
+  it('o que falta de um envio em andamento pesa no seguinte', async () => {
+    // a reserva é 0: cabe o que o disco tem livre menos o que os envios em curso ainda vão gravar
+    const { create, patch } = await mk({}, { DISK_RESERVE_GB: '0' }, { diskStatfs: async () => ({ bsize: 1, blocks: 100 * MB, bavail: MB }) });
+    const first = await create({ filename: 'a.mkv' }, MB);
+    expect(first.status).toBe(201);
+    const second = await create({ filename: 'b.mkv' }, 1);
+    expect(second.status).toBe(507);
+    expect((await patch(first.headers.get('location')!, Buffer.alloc(MB))).status).toBe(204);
+    // o primeiro está completo: não pesa mais (o statfs falso não muda, então o segundo cabe de novo só porque MB ≥ 1)
+    expect((await create({ filename: 'b.mkv' }, 1)).status).toBe(201);
+  });
+});
 
 describe('upload tus: criação', () => {
   it('sem x-actor → 400', async () => {

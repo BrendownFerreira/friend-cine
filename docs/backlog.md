@@ -84,6 +84,28 @@ processar a fila, e o projeto passa a rodar em peças que podem ficar juntas ou 
 4. Orquestração por pontuação.
 5. Codificação dividida em trechos entre trabalhadores.
 
+## Torrent e legendas soltas
+
+Do que sobrou da [entrega do torrent](features/torrent.md); cada item já tem limite e mitigação escritos lá.
+
+- Idioma da legenda: quando a faixa não tem rótulo, mostrar o idioma, tanto nas legendas ligadas no classify
+  quanto nas ligadas pelo editor (hoje o rótulo `.ass`/`.ssa` fica só "(sem estilo)", sem idioma).
+- Ampliar a lista de idiomas reconhecidos pelo nome do arquivo (faltam, por exemplo, `ice`, `msa`, `nob`,
+  `glg`) e tratar legenda UTF-16 com BOM, que hoje cai em windows-1252.
+- Conferir o caminho real (`realpath`) também na entrega do torrent e no move do vídeo do classify, como já
+  se faz na leitura e no DELETE das legendas, e ler e apagar pelo caminho real que a conferência devolve.
+- Registrar no log quando o DELETE de uma legenda solta pula o `rm` por o caminho real sair da pasta.
+- Dar tempo limite ao FFmpeg que converte `.ass`/`.ssa`.
+- Recarregar as legendas soltas junto com a lista de torrents, em vez de só ao abrir a página.
+- Anúncio por leitor de tela ao ligar uma solta no editor.
+- Firewall de saída do servidor para o Transmission não alcançar a rede interna (rastreador ou webseed
+  apontado para um endereço interno); hoje fica por conta de quem administra o servidor.
+- Reserva de disco também durante o crescimento do envio (hoje só na criação), se a folga de 10 GB não bastar.
+- A fila de conversão só olha o livre contra a reserva, não o compromisso dos torrents (decisão do desenho; o
+  dono reavalia se um torrent grande ainda não baixado chegar a terminar em falta de espaço).
+- `torrents` e `torrent_files` crescem sem limite (as linhas só são dispensadas, nunca apagadas); criar uma
+  limpeza das dispensadas quando as tabelas incomodarem.
+
 ## Outros itens
 
 - Login, cargos e permissões, e com isso proteger `/media` e o catálogo; convidado que só vê a sala

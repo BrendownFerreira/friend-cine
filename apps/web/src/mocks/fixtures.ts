@@ -1,6 +1,6 @@
 // Dados SIMULADOS do modo de desenvolvimento sem API. Cada item passa pelo schema do shared.
 import {
-  ActivitySchema, AudioTrackSchema, CollectionSchema, EpisodeListItemSchema, IMAGES_PREFIX, IncomingFileSchema, JobSchema, MEDIA_PREFIX, PlayableDetailSchema,
+  ActivitySchema, AudioTrackSchema, CollectionSchema, EpisodeListItemSchema, IMAGES_PREFIX, IncomingFileSchema, JobSchema, LooseSubtitleSchema, MEDIA_PREFIX, PlayableDetailSchema,
   CompanySchema, PersonSchema, RoomSchema, SeasonSchema, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema,
   type Activity, type AgeRating, type AgeRatingSource, type CollectionRole, type EpisodeListItem, type Job, type Room, type Season, type SeasonListItem, type Slot, type TitleKind,
   type VersionState,
@@ -9,7 +9,8 @@ import type { z } from 'zod';
 import { localToday } from '../lib/ui/format';
 
 export type IncomingFile = z.infer<typeof IncomingFileSchema>;
-export type PlayableDetail = z.infer<typeof PlayableDetailSchema>;
+export type LooseSubtitle = z.infer<typeof LooseSubtitleSchema>;
+export type PlayableDetail =z.infer<typeof PlayableDetailSchema>;
 
 const DEMO = `${MEDIA_PREFIX}/demo`;
 export const MOCK_MASTER = `${DEMO}/master.m3u8`;
@@ -345,7 +346,25 @@ const incoming: IncomingFile[] = [
   { id: 4, filename: '[Grupo] Kaze no Tabi - 04 [720p].mkv', size: 410_000_000, suggestedKind: 'series', suggestion: { title: 'Kaze no Tabi', year: null, season: 1, episode: 4, tmdb: { tmdbId: 9002, tmdbKind: 'tv', name: 'Kaze no Tabi (SIMULADO)', originalName: '風の旅', year: 2022, overview: 'Série simulada do TMDB, de origem japonesa.', posterPath: '/simulado-2.jpg' } }, existing: { titleId: 5, name: 'Kaze no Tabi (SIMULADO)', kind: 'series', episodeHasFile: false } },
   // o aviso de episódio com arquivo aparece desde o carregamento da linha
   { id: 5, filename: '[Grupo] Kaze no Tabi - 02 [720p].mkv', size: 395_000_000, suggestedKind: 'series', suggestion: { title: 'Kaze no Tabi', year: null, season: 1, episode: 2, tmdb: { tmdbId: 9002, tmdbKind: 'tv', name: 'Kaze no Tabi (SIMULADO)', originalName: '風の旅', year: 2022, overview: 'Série simulada do TMDB, de origem japonesa.', posterPath: '/simulado-2.jpg' } }, existing: { titleId: 5, name: 'Kaze no Tabi (SIMULADO)', kind: 'series', episodeHasFile: true } },
-].map((f, i) => IncomingFileSchema.parse({ ...f, createdAt: ago(5 + i * 7) }));
+  // vídeo de torrent: uma legenda do par, uma de outro idioma e uma já usada em outro episódio
+  {
+    id: 6, filename: 'Noites.de.Cobre.S01E05.1080p.mkv', size: 1_900_000_000, suggestedKind: 'series', suggestion: { title: 'Noites de Cobre', year: 2021, season: 1, episode: 5, tmdb: null }, existing: null,
+    torrent: {
+      id: 90, name: 'Noites de Cobre T1 completa',
+      subtitles: [
+        { fileId: 901, name: 'Noites.de.Cobre.S01E05.pt-BR.srt', language: 'pt-BR', size: 92_160, paired: true, usedIn: null },
+        { fileId: 902, name: 'Noites.de.Cobre.S01E05.en.srt', language: 'en', size: 87_040, paired: false, usedIn: null },
+        { fileId: 903, name: 'Noites.de.Cobre.S01E01.pt-BR.srt', language: 'pt-BR', size: 90_112, paired: true, usedIn: 'T1:E1' },
+      ],
+    },
+  },
+].map((f, i) => IncomingFileSchema.parse({ torrent: null, ...f, createdAt: ago(5 + i * 7) }));
+
+// legendas soltas: sobraram de torrents sem vídeo; a segunda perdeu o torrent de origem
+const looseSubtitles: LooseSubtitle[] = [
+  { id: 1, name: 'Nave.Mae.2023.pt-BR.srt', language: 'pt-BR', size: 101_376, torrentName: 'Nave Mãe (2023)' },
+  { id: 2, name: 'legenda-avulsa.srt', language: 'und', size: 45_056, torrentName: null },
+].map((l, i) => LooseSubtitleSchema.parse({ ...l, createdAt: ago(30 + i * 40) }));
 
 const activity: Activity[] = [
   { id: 1, actor: 'Dono', entity: 'title', entityId: 1, action: 'update', summary: 'Título "Rua das Acácias (SIMULADO)" editado', before: { year: 2018 }, after: { year: 2019 } },
@@ -374,6 +393,7 @@ export const fixtures = {
   episodes,
   playables,
   incoming,
+  looseSubtitles,
   jobs,
   activity,
   rooms,

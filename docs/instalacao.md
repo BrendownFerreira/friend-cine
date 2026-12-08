@@ -10,6 +10,7 @@ scripts/friend-cine.sh executar
 scripts/friend-cine.sh start | stop | restart | status
 scripts/friend-cine.sh update
 scripts/friend-cine.sh remover-servico
+scripts/friend-cine.sh torrent
 ```
 
 | Comando           | O que faz                                                                                                                       |
@@ -18,6 +19,7 @@ scripts/friend-cine.sh remover-servico
 | `executar`        | Roda no terminal, sem serviço. Ctrl+C encerra.                                                                                  |
 | `start`/`stop`/`restart`/`status` | Controlam o serviço.                                                                                    |
 | `update`          | `git pull --ff-only`, cópia do banco em `DATA_DIR/backups/`, `npm ci`, montagem e reinício do serviço (sem serviço, só avisa para reiniciar). |
+| `torrent`         | Instala e configura o Transmission no Alpine e grava as chaves `TRANSMISSION_*` no `.env` (seção Torrent). |
 | `remover-servico` | Tira o serviço do sistema. A pasta `data/` fica como está.                                                                      |
 
 Todos aceitam `--dry-run`: mostram o que fariam e não alteram nada. `update` só funciona numa pasta baixada com `git clone`; se o `git pull` não puder avançar (alterações locais), ele para sem mexer em nada. A cópia do banco é `fcine-AAAAMMDD-HHMMSS.sql` no MariaDB/MySQL (`mariadb-dump --single-transaction`, ou `mysqldump`; a senha vai por `MYSQL_PWD`, nunca na linha de comando; no Alpine, `apk add mariadb-client`) e `.db` no SQLite; se ela falhar, o `update` para antes do `npm ci`. As cópias antigas não são apagadas.
@@ -53,6 +55,29 @@ Cuidados:
 - **SELinux (Rocky, RHEL, Fedora):** o script avisa quando ele está ativo. O Node instalado em `~/.local` ou o projeto em `/home` podem ser barrados pelo SELinux; se o serviço não subir, veja `journalctl -u friend-cine` e `ausearch -m avc`. Esse caso não foi testado.
 - **Firewall:** o script só lembra o comando para liberar a porta, nunca altera o firewall.
 - **macOS:** é um LaunchAgent do usuário (sem root): sobe quando você entra na sessão.
+
+## Torrent
+
+`scripts/friend-cine.sh torrent [--dry-run]` instala e configura o Transmission, o motor de torrent do Friend Cine. Só o Alpine é automatizado; em outro sistema o comando explica a configuração e sai sem alterar nada.
+
+No Alpine ele, depois de perguntar:
+
+1. Instala o pacote: `apk add --no-cache transmission-daemon` (com `doas`/`sudo`, ou direto como root).
+2. Para o serviço, se já existir (o Transmission regrava o `settings.json` ao sair), e grava `<DATA_DIR>/transmission/settings.json` (modo 0600, também ao rodar de novo; a pasta `transmission/` nasce 0700) como o usuário que chamou o script, o mesmo do serviço do Friend Cine: RPC só em `127.0.0.1:9091` com usuário `friend-cine` e senha aleatória de 24 caracteres, `download-dir` em `<DATA_DIR>/torrents`, 2 downloads ao mesmo tempo, sem pré-alocação, `.part` nos incompletos, sem abrir a porta de pares no roteador (`port-forwarding-enabled` falso; a porta 51413 continua escutando no servidor, veja abaixo) e sem semear (`ratio-limit` 0). Chaves gravadas, sem a senha: `download-dir` = `<DATA_DIR>/torrents`, `download-queue-enabled` verdadeiro e `download-queue-size` 2, `incomplete-dir-enabled` falso (o incompleto fica na própria pasta, com `.part`), `rename-partial-files` verdadeiro, `port-forwarding-enabled` falso (só desliga UPnP e NAT-PMP), `preallocation` 0 (o espaço não é reservado de antemão: a reserva de disco do Friend Cine depende disso), `ratio-limit` 0 com `ratio-limit-enabled` verdadeiro, `rpc-enabled` e `rpc-authentication-required` verdadeiros, `rpc-bind-address` `127.0.0.1`, `rpc-username` `friend-cine`, `rpc-password` (a senha; o Transmission a troca por um hash no arquivo ao subir) e `umask` 2 (arquivos 0664 e pastas 0775; o Transmission roda como o mesmo usuário da API, que por isso já é dona do que ele grava, então não é o grupo que deixa a API mover e apagar).
+3. Instala o serviço OpenRC `friend-cine-torrent` (`/etc/init.d/friend-cine-torrent`, a partir de `scripts/unix/servico/friend-cine-torrent.openrc`), liga no boot e inicia. Log: `/var/log/friend-cine-torrent.log`.
+4. Grava no `.env` `TRANSMISSION_URL=http://127.0.0.1:9091/transmission/rpc`, `TRANSMISSION_USER=friend-cine` e `TRANSMISSION_PASSWORD`, trocando as linhas que já existirem. A senha nunca é impressa nem vai em argumento de comando; rodar de novo mantém a que já está no `.env`, se ela tiver o formato do script (24 ou mais letras e números, sem aspas nem espaço); senão o script avisa e gera outra.
+
+Depois rode `scripts/friend-cine.sh restart` para o Friend Cine ler o `.env`. Para conferir: `rc-service friend-cine-torrent status`. Sem `TRANSMISSION_URL`, o Friend Cine sobe normalmente, sem torrent.
+
+`DATA_DIR` com espaço, `$`, crase, aspas duplas, apóstrofo, barra invertida, `|` ou `&` faz o script parar com uma mensagem, antes de gravar qualquer coisa (o Transmission e o serviço não leriam o caminho direito).
+
+**Conferir a rede.** `ss -ltn` deve mostrar o RPC em `127.0.0.1:9091` e a porta de pares em `*:51413`: `port-forwarding-enabled` falso só impede o Transmission de pedir ao roteador que a abra, ela escuta no servidor do mesmo jeito. Para não receber conexões de fora, bloqueie a entrada na 51413 (TCP e UDP) no firewall do host; o script nunca mexe no firewall.
+
+**Serviço de fábrica.** O pacote também instala o serviço `transmission-daemon` (pelo `transmission-daemon-openrc`). Ele não deve ficar ligado no boot (`rc-update show` lista só `friend-cine-torrent`; se aparecer, `rc-update del transmission-daemon`), senão disputa as portas com o nosso.
+
+**Firewall de saída (recomendado).** O torrent é aberto a todos, e o Transmission faz buscas de saída a mando de quem envia o torrent ou o link: um rastreador `http` ou um webseed (`url-list`) pode apontar para um endereço da rede interna (é um GET cego: a resposta não volta à pessoa), e, com DHT e PEX ligados (o padrão, que o script não muda), ele conecta em pares de qualquer IP, inclusive internos que um par anuncie. Ponha no host uma regra de saída que impeça o usuário do Transmission de falar com a rede interna (faixas privadas e link-local), salvo o que você precisar. O que o Friend Cine já faz está em [torrent](features/torrent.md#limites-e-riscos-conhecidos).
+
+Em outro sistema, instale o Transmission, aplique as mesmas chaves do `settings.json` acima, rode-o como o usuário do Friend Cine e ponha as três chaves no `.env`.
 
 ## Backlog
 

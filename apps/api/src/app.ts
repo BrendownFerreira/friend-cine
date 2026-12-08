@@ -2,12 +2,14 @@ import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { BACKEND_PREFIXES } from '@friend-cine/shared';
+import { BACKEND_PREFIXES, GB } from '@friend-cine/shared';
 import { jsonSchemaTransform, serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import type { Config } from './config.js';
 import type { Server as SocketServer } from 'socket.io';
 import type { Db } from './db/index.js';
 import { errorHandler } from './errors.js';
+import { createDiskGate, type DiskGate } from './disk/gate.js';
+import { diskRoutes } from './routes/disk.js';
 import { healthRoutes } from './routes/health.js';
 import { metricsRoutes } from './routes/metrics.js';
 
@@ -23,6 +25,7 @@ declare module 'fastify' {
     db: Db;
     /** preenchido por attachSocket */
     io: SocketServer | null;
+    disk: DiskGate;
   }
 }
 
@@ -33,9 +36,11 @@ export interface BuildAppOptions {
   webDir?: string;
   /** codificador de hardware em uso (health); null = CPU ou ainda não detectado */
   hwEncoder?: () => string | null;
+  /** para testes: troca a leitura do disco (statfs) */
+  diskStatfs?: Parameters<typeof createDiskGate>[0]['statfs'];
 }
 
-export async function buildApp({ config, db, webDir, hwEncoder }: BuildAppOptions): Promise<FastifyInstance> {
+export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs }: BuildAppOptions): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: config.LOG_LEVEL } });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
@@ -43,6 +48,7 @@ export async function buildApp({ config, db, webDir, hwEncoder }: BuildAppOption
   app.decorate('config', config);
   app.decorate('db', db);
   app.decorate('io', null);
+  app.decorate('disk', createDiskGate({ dataDir: config.DATA_DIR, reserveBytes: config.DISK_RESERVE_GB * GB, statfs: diskStatfs }));
   // preClose: o server.close() do Fastify espera os websockets abertos, então o Socket.io cai antes dele.
   // io.close() também fecha o servidor HTTP; o Fastify o fecha em seguida sem problema
   app.addHook('preClose', async () => {
@@ -72,5 +78,6 @@ export async function buildApp({ config, db, webDir, hwEncoder }: BuildAppOption
 
   healthRoutes(app, config, hwEncoder);
   metricsRoutes(app, config, hwEncoder);
+  diskRoutes(app);
   return app;
 }

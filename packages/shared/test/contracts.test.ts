@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   routes, paginated, ApiErrorSchema, ACTOR_HEADER, ActorSchema, TitleSchema, UPLOAD_PATH, UploadMetadataSchema,
   masterPath, PlayableDetailSchema, TitleListItemSchema, ErrorCode, MEDIA_PREFIX, IMAGES_PREFIX, BACKEND_PREFIXES,
-  RoomClientEvents, RoomServerEvents, JobServerEvents, ChatMessageSchema, RoomStateSchema,
+  RoomClientEvents, RoomServerEvents, JobServerEvents, ChatMessageSchema, RoomStateSchema, IncomingFileSchema, IncomingSubtitleSchema, LooseSubtitleSchema,
 } from '../src/index.js';
 
 describe('contratos', () => {
@@ -27,12 +27,42 @@ describe('contratos', () => {
     expect(routes.getTitle.path).toBe('/api/v1/titles/:id');
     expect(routes.activateVersion.method).toBe('POST');
     expect(routes.activateVersion.path).toBe('/api/v1/playables/:id/versions/:slot/activate');
-    expect(Object.keys(routes)).toHaveLength(55);
+    expect(Object.keys(routes)).toHaveLength(64);
+    expect(routes.getDisk.response.safeParse({ free: null, total: null, reserve: 1, committed: 0 }).success).toBe(true);
+    expect(ErrorCode.options).toContain('INSUFFICIENT_STORAGE');
     expect(routes.getRoom.path).toBe('/api/v1/rooms/:id');
     expect(routes.deletePlayable.method).toBe('DELETE');
     expect(routes.deleteSource.path).toBe('/api/v1/sources/:id');
     expect(routes.discardIncoming.path).toBe('/api/v1/incoming/:id');
     expect(routes.updateEpisode.method).toBe('PATCH');
+  });
+  it('legendas do torrent: soltas, ligar a uma fonte e escolha na classificação', () => {
+    expect(routes.getLooseSubtitles.path).toBe('/api/v1/loose-subtitles');
+    expect(routes.deleteLooseSubtitle).toMatchObject({ method: 'DELETE', path: '/api/v1/loose-subtitles/:id' });
+    expect(routes.attachLooseSubtitle).toMatchObject({ method: 'POST', path: '/api/v1/sources/:id/loose-subtitle' });
+    const attach = routes.attachLooseSubtitle.body;
+    expect(attach.parse({ looseId: 3, language: 'pt-br', label: null })).toEqual({ looseId: 3, language: 'pt-BR', label: null });
+    expect(attach.safeParse({ looseId: 0, language: 'por', label: null }).success).toBe(false);
+    expect(attach.safeParse({ looseId: 3, language: 'xx_YY', label: null }).success).toBe(false);
+    expect(attach.safeParse({ looseId: 3, language: 'por', label: 'x'.repeat(61) }).success).toBe(false);
+    const loose = { id: 1, name: 'a.srt', language: 'por', size: 10, torrentName: null, createdAt: '2026-12-08T00:00:00.000Z' };
+    expect(routes.getLooseSubtitles.response.safeParse({ items: [loose] }).success).toBe(true);
+    expect(LooseSubtitleSchema.safeParse({ ...loose, torrentName: undefined }).success).toBe(false);
+    const sub = { fileId: 2, name: 'a.srt', language: 'por', size: 10, paired: true, usedIn: null };
+    expect(IncomingSubtitleSchema.safeParse(sub).success).toBe(true);
+    expect(IncomingSubtitleSchema.safeParse({ ...sub, usedIn: 'T1:E1' }).success).toBe(true);
+    expect(IncomingSubtitleSchema.safeParse({ ...sub, paired: 1 }).success).toBe(false);
+    const item = {
+      id: 1, filename: 'a.mkv', size: 1, suggestedKind: 'movie', existing: null, createdAt: '2026-12-08T00:00:00.000Z',
+      suggestion: { title: 'a', year: null, season: null, episode: null, tmdb: null },
+    };
+    expect(IncomingFileSchema.safeParse({ ...item, torrent: null }).success).toBe(true);
+    expect(IncomingFileSchema.safeParse({ ...item, torrent: { id: 1, name: 'T', subtitles: [sub] } }).success).toBe(true);
+    expect(IncomingFileSchema.safeParse(item).success).toBe(false);
+    const b = routes.classifyIncoming.body;
+    expect(b.safeParse({ titleId: 1, subtitleFileIds: [] }).success).toBe(true);
+    expect(b.safeParse({ titleId: 1, subtitleFileIds: [4, 5] }).success).toBe(true);
+    expect(b.safeParse({ titleId: 1, subtitleFileIds: [0] }).success).toBe(false);
   });
   it('todas as rotas começam em /api/v1', () => {
     for (const r of Object.values(routes)) expect(r.path.startsWith('/api/v1/')).toBe(true);

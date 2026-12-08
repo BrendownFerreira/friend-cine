@@ -1,0 +1,511 @@
+import { TORRENT_FILE_MAX_BYTES, type Torrent, type TorrentState } from '@friend-cine/shared';
+import type { FastifyBaseLogger } from 'fastify';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { recordActivity } from '../activity.js';
+import { insertIncoming, suggestFromFilename } from '../catalog/incoming-store.js';
+import { resolveInside } from '../catalog/paths.js';
+import type { Db } from '../db/index.js';
+import type { DiskGate } from '../disk/gate.js';
+import { AppError } from '../errors.js';
+import type { Prisma } from '../generated/mysql/client.js';
+import { parseTorrentFile } from './bencode.js';
+import { EngineError, type EngineStatus, type FileChoice, type TorrentEngine } from './engine.js';
+import { MAX_FILES, classifyFile, safeTorrentPath, uniquePath } from './files.js';
+import { settleLeftovers } from './leftovers.js';
+import { parseMagnet, sanitizeMagnet } from './magnet.js';
+
+export type TorrentEvent = 'torrents:progress' | 'torrents:changed';
+
+export type TorrentService = {
+  list(): Promise<Torrent[]>;
+  addMagnet(uri: string, actor: string): Promise<Torrent>;
+  addFile(filename: string, contentBase64: string, actor: string): Promise<Torrent>;
+  start(id: number, fileIds: number[], actor: string): Promise<Torrent>;
+  control(id: number, action: 'pause' | 'resume' | 'cancel' | 'dismiss', actor: string): Promise<Torrent>;
+  tick(): Promise<void>;
+  reconcile(): Promise<void>;
+  committed(): Promise<number>;
+  readonly available: boolean;
+};
+
+export interface TorrentServiceOptions {
+  db: Db;
+  dataDir: string;
+  engine: TorrentEngine;
+  disk: DiskGate;
+  emit: (event: TorrentEvent, payload: object) => void;
+  log: FastifyBaseLogger;
+  /** Sobrepõe a entrega dos arquivos de um torrent concluído (estado `delivering`); sem ela vale a entrega à Entrada. */
+  deliver?: (id: number) => Promise<void>;
+}
+
+type Row = Prisma.TorrentGetPayload<{ include: { files: true } }>;
+type Base = Prisma.TorrentGetPayload<object>;
+type Live = { rate: number; peers: number; etaSeconds: number | null };
+
+const ACTIVE = ['metadata', 'choosing', 'queued', 'downloading', 'paused', 'delivering'];
+const WATCHED = ['metadata', 'queued', 'downloading', 'paused'];
+const COMMITTED = ['queued', 'downloading', 'paused'];
+const LOST = 'O Transmission perdeu este torrent; adicione de novo';
+const NO_FILE = 'O arquivo .torrent deste torrent sumiu; adicione de novo';
+// lotes pequenos: o SQLite limita as variáveis por instrução
+const BATCH = 200;
+const unavailable = (message: string) => new AppError('TORRENT_UNAVAILABLE', message, 503);
+const int = (n: number) => Math.max(0, Math.round(n));
+const sizeText = (n: number) => {
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${i === 0 ? v : v.toFixed(1).replace('.', ',')} ${u[i]}`;
+};
+const baseName = (p: string) => p.slice(p.lastIndexOf('/') + 1);
+class Gone extends Error {}
+
+export function createTorrentService(opts: TorrentServiceOptions): TorrentService {
+  const { db, dataDir, engine, disk, emit, log } = opts;
+  const live = new Map<number, Live>();
+  // info hashes entre a gravação do estado e o fim da chamada ao motor: o motor ainda não tem o hash e o `poll` não pode tomá-lo por
+  // perdido. A chave é o hash (não o id) porque no addMagnet ela entra ANTES do `create`: no MariaDB uma leitura em outra conexão
+  // já vê a linha antes de o `create` resolver
+  const inFlight = new Set<string>();
+
+  const dirOf = (id: number) => resolveInside(dataDir, `torrents/${id}`);
+  const fileOf = (id: number) => resolveInside(dataDir, `torrents/${id}.torrent`);
+
+  // tudo que muda estado e fala com o motor (add, start, control) passa por esta fila: duas adições do mesmo hash, um cancel com um
+  // start em voo e a checagem de disco do start não se atropelam. Uma API por banco, então a fila vive aqui. O `tick` fica de fora.
+  let chain: Promise<unknown> = Promise.resolve();
+  const serial = <T>(fn: () => Promise<T>): Promise<T> => {
+    const p = chain.then(fn);
+    chain = p.catch(() => {});
+    return p;
+  };
+
+  /** Chamada ao motor: falha vira 503 com a mensagem do motor (fixa); erro que não é do motor não vaza texto. */
+  const viaEngine = async <T>(fn: () => Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (err) {
+      throw unavailable(err instanceof EngineError ? err.message : 'Falha ao falar com o Transmission');
+    }
+  };
+  const needEngine = () => {
+    if (!engine.available) throw unavailable('O torrent não está disponível neste servidor');
+  };
+
+  const toTorrent = (r: Row): Torrent => {
+    const v = live.get(r.id);
+    return {
+      id: r.id, infoHash: r.infoHash, name: r.name, origin: r.origin as Torrent['origin'], state: r.state as TorrentState,
+      totalSize: Number(r.totalSize), chosenSize: Number(r.chosenSize), downloaded: Number(r.downloaded),
+      rate: v?.rate ?? 0, peers: v?.peers ?? 0, etaSeconds: v?.etaSeconds ?? null, error: r.error,
+      videosInIncoming: r.files.filter((f) => f.incomingId !== null).length, addedBy: r.addedBy,
+      files: [...r.files].sort((a, b) => a.fileIndex - b.fileIndex).map((f) => ({
+        id: f.id, index: f.fileIndex, path: f.path, size: Number(f.size), kind: f.kind as Torrent['files'][number]['kind'],
+        chosen: f.chosen !== 0, lockedReason: f.lockedReason,
+      })),
+      createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString(),
+    };
+  };
+
+  const load = async (id: number): Promise<Row> => {
+    const r = await db.torrent.findUnique({ where: { id }, include: { files: true } });
+    if (!r) throw new AppError('NOT_FOUND', 'Torrent não encontrado', 404);
+    return r;
+  };
+  const get = async (id: number) => toTorrent(await load(id));
+  const changed = (torrentId: number) => emit('torrents:changed', { torrentId });
+
+  const activeByHash = async (infoHash: string) => {
+    const r = await db.torrent.findFirst({ where: { infoHash, state: { in: ACTIVE } }, include: { files: true } });
+    return r ? toTorrent(r) : null;
+  };
+
+  const logged = (id: number, name: string, infoHash: string, origin: string, actor: string, tx: Prisma.TransactionClient | Db = db) =>
+    recordActivity(tx, {
+      actor, entity: 'torrent', entityId: id, action: 'create', before: null, after: { infoHash, origin, name },
+      summary: `Torrent adicionado: ${name} (${infoHash})`,
+    });
+
+  /** Falha o torrent só se ele ainda está em `from` (nunca sobrescreve `canceled`); devolve se mudou. */
+  const fail = async (id: number, message: string, from: string, announce = true): Promise<boolean> => {
+    const r = await db.torrent.updateMany({ where: { id, state: from }, data: { state: 'failed', error: message, updatedAt: new Date() } });
+    if (r.count === 0) return false;
+    live.delete(id);
+    if (announce) changed(id);
+    return true;
+  };
+
+  async function insertFiles(tx: Prisma.TransactionClient, data: Prisma.TorrentFileCreateManyInput[]) {
+    for (let i = 0; i < data.length; i += BATCH) await tx.torrentFile.createMany({ data: data.slice(i, i + BATCH) });
+  }
+
+  async function addMagnet(uri: string, actor: string): Promise<Torrent> {
+    const { infoHash, name: dn } = parseMagnet(uri);
+    needEngine();
+    return serial(async () => {
+      const dup = await activeByHash(infoHash);
+      if (dup) return dup;
+      const now = new Date();
+      const name = dn ?? infoHash;
+      const held = [infoHash];
+      inFlight.add(infoHash);
+      let id: number;
+      try {
+        ({ id } = await db.torrent.create({
+          data: { infoHash, name, origin: 'magnet', state: 'metadata', addedBy: actor, createdAt: now, updatedAt: now },
+        }));
+        try {
+          const hash = (await viaEngine(() => engine.fetchMetadata(sanitizeMagnet(uri), dirOf(id)))).toLowerCase();
+          if (hash !== infoHash) {
+            inFlight.add(hash); // a linha passa a ter o hash do motor: ele também fica protegido até o fim
+            held.push(hash);
+            await db.torrent.update({ where: { id }, data: { infoHash: hash } });
+          }
+        } catch (err) {
+          await db.torrent.delete({ where: { id } });
+          // o `torrent-add` pode ter estourado o prazo depois de o motor já ter o torrent: sem isto ele ficaria lá, sem o limite de 1 KB/s
+          await removeFromEngine(id, infoHash).catch(() => {});
+          throw err;
+        }
+      } finally {
+        for (const h of held) inFlight.delete(h);
+      }
+      await logged(id, name, infoHash, 'magnet', actor);
+      changed(id);
+      return get(id);
+    });
+  }
+
+  async function addFile(_filename: string, contentBase64: string, actor: string): Promise<Torrent> {
+    if (contentBase64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(contentBase64))
+      throw new AppError('VALIDATION', 'O conteúdo do .torrent não está em base64 válido', 400);
+    const buf = Buffer.from(contentBase64, 'base64');
+    if (buf.length > TORRENT_FILE_MAX_BYTES) throw new AppError('VALIDATION', 'O arquivo .torrent passa de 10 MB', 400);
+    const parsed = parseTorrentFile(buf);
+    needEngine();
+    return serial(async () => {
+      const dup = await activeByHash(parsed.infoHash);
+      if (dup) return dup;
+      const now = new Date();
+      const { id } = await db.$transaction(async (tx) => {
+        const row = await tx.torrent.create({
+          data: {
+            infoHash: parsed.infoHash, name: parsed.name, origin: 'file', state: 'choosing', totalSize: BigInt(parsed.totalSize),
+            addedBy: actor, createdAt: now, updatedAt: now,
+          },
+        });
+        await insertFiles(
+          tx,
+          parsed.files.map((f) => {
+            const c = classifyFile(f.path, f.size);
+            return { torrentId: row.id, fileIndex: f.index, path: f.path, size: BigInt(f.size), kind: c.kind, chosen: c.chosen ? 1 : 0, lockedReason: c.lockedReason, createdAt: now };
+          }),
+        );
+        return row;
+      });
+      try {
+        await mkdir(path.dirname(fileOf(id)), { recursive: true });
+        await writeFile(fileOf(id), buf, { mode: 0o600 });
+      } catch (err) {
+        await db.torrent.delete({ where: { id } });
+        throw err;
+      }
+      await logged(id, parsed.name, parsed.infoHash, 'file', actor);
+      changed(id);
+      return get(id);
+    });
+  }
+
+  async function startNow(id: number, fileIds: number[]): Promise<Torrent> {
+    needEngine();
+    const row = await load(id);
+    if (row.state !== 'choosing') throw new AppError('CONFLICT', 'Este torrent não está esperando a escolha', 409);
+    const ids = new Set(fileIds);
+    const chosen = row.files.filter((f) => ids.has(f.id));
+    if (chosen.length === 0 || chosen.length !== ids.size || chosen.some((f) => f.lockedReason !== null))
+      throw new AppError('VALIDATION', 'Escolha só vídeos e legendas liberados', 400);
+    const chosenSize = chosen.reduce((a, f) => a + Number(f.size), 0);
+    await disk.check(chosenSize); // dentro da fila: o compromisso do start anterior já está gravado
+
+    let metainfo: Buffer | null = null;
+    if (row.origin === 'file') {
+      try {
+        metainfo = await readFile(fileOf(id));
+      } catch {
+        await fail(id, NO_FILE, 'choosing');
+        throw new AppError('CONFLICT', NO_FILE, 409);
+      }
+    }
+
+    const held = [row.infoHash];
+    inFlight.add(row.infoHash);
+    try {
+      await db.$transaction(async (tx) => {
+        const r = await tx.torrent.updateMany({
+          where: { id, state: 'choosing' }, data: { chosenSize: BigInt(chosenSize), state: 'queued', updatedAt: new Date() },
+        });
+        if (r.count === 0) throw new AppError('CONFLICT', 'Este torrent não está esperando a escolha', 409);
+        await tx.torrentFile.updateMany({ where: { torrentId: id }, data: { chosen: 0 } });
+        await tx.torrentFile.updateMany({ where: { torrentId: id, id: { in: [...ids] } }, data: { chosen: 1 } });
+      });
+
+      const choice: FileChoice = {
+        wanted: chosen.map((f) => f.fileIndex),
+        unwanted: row.files.filter((f) => !ids.has(f.id)).map((f) => f.fileIndex),
+      };
+      try {
+        if (metainfo) {
+          const mi = metainfo;
+          const hash = (await viaEngine(() => engine.addAndStart(mi, dirOf(id), choice))).toLowerCase();
+          if (hash !== row.infoHash) {
+            inFlight.add(hash);
+            held.push(hash);
+            await db.torrent.update({ where: { id }, data: { infoHash: hash } });
+          }
+        } else await viaEngine(() => engine.startWanted(row.infoHash, choice));
+      } catch (err) {
+        await fail(id, err instanceof AppError ? err.message : 'Falha ao falar com o Transmission', 'queued');
+        throw err;
+      }
+    } finally {
+      for (const h of held) inFlight.delete(h);
+    }
+    changed(id);
+    return get(id);
+  }
+
+  /**
+   * Tira o torrent do motor com os dados (melhor esforço: falha só avisa), exceto se OUTRA linha ativa tem o mesmo info hash
+   * (o torrent foi adicionado de novo depois de falhar): o motor guarda um torrent por hash e o `remove` apagaria o novo.
+   */
+  const removeFromEngine = async (id: number, infoHash: string) => {
+    const twins = await db.torrent.count({ where: { infoHash, id: { not: id }, state: { in: ACTIVE } } });
+    if (twins === 0) await engine.remove(infoHash, true).catch(() => log.warn('Falha ao remover o torrent do motor'));
+  };
+
+  /** O que um torrent encerrado deixa: o motor (se `fromEngine`), a pasta `torrents/<id>` e o `.torrent`. Qualquer falha do motor é só aviso; as pastas saem sempre. */
+  const cleanup = async (id: number, infoHash: string, fromEngine: boolean) => {
+    live.delete(id);
+    if (fromEngine) await removeFromEngine(id, infoHash);
+    await rm(dirOf(id), { recursive: true, force: true });
+    await rm(fileOf(id), { force: true });
+  };
+
+  const MOVE = {
+    pause: { from: ['queued', 'downloading'], to: 'paused', settled: ['paused'] },
+    // o `tick` pode já ter levado o torrent retomado adiante (paused -> downloading, ou concluído -> delivering)
+    resume: { from: ['paused'], to: 'queued', settled: ['queued', 'downloading', 'delivering'] },
+  } as const;
+  const CANCELABLE = ['metadata', 'choosing', 'queued', 'downloading', 'paused', 'failed'];
+  const DISMISSABLE = ['done', 'canceled', 'failed'];
+
+  async function controlNow(id: number, action: 'pause' | 'resume' | 'cancel' | 'dismiss', actor: string): Promise<Torrent> {
+    const row = await load(id);
+    const conflict = (m = 'Este torrent não admite esta ação agora') => new AppError('CONFLICT', m, 409);
+
+    if (action === 'pause' || action === 'resume') {
+      const { from, to, settled } = MOVE[action];
+      if (!(from as readonly string[]).includes(row.state)) throw conflict();
+      needEngine();
+      await viaEngine(() => (action === 'pause' ? engine.pause(row.infoHash) : engine.resume(row.infoHash)));
+      // o `tick` pode ter mudado o estado (queued -> downloading) durante a chamada ao motor: vale qualquer estado de origem
+      const r = await db.torrent.updateMany({ where: { id, state: { in: [...from] } }, data: { state: to, updatedAt: new Date() } });
+      if (r.count === 0 && !(settled as readonly string[]).includes((await load(id)).state)) throw conflict();
+    } else if (action === 'dismiss') {
+      if (!DISMISSABLE.includes(row.state)) throw conflict('Só dá para dispensar um torrent concluído, cancelado ou com erro');
+      const now = new Date();
+      const r = await db.torrent.updateMany({ where: { id, state: row.state, dismissedAt: null }, data: { dismissedAt: now, updatedAt: now } });
+      if (r.count === 0) throw conflict();
+      // o card some para todos: o que sobrou do download sai junto (`done` já entregou os arquivos; a pasta sai pelo `settleLeftovers`).
+      // `canceled` já saiu do motor no cancel
+      if (row.state === 'failed') await cleanup(id, row.infoHash, true);
+      else if (row.state === 'canceled') await cleanup(id, row.infoHash, false);
+    } else {
+      if (!CANCELABLE.includes(row.state)) throw conflict();
+      await db.$transaction(async (tx) => {
+        const r = await tx.torrent.updateMany({ where: { id, state: row.state }, data: { state: 'canceled', updatedAt: new Date() } });
+        if (r.count === 0) throw conflict();
+        await recordActivity(tx, {
+          actor, entity: 'torrent', entityId: id, action: 'cancel', before: { state: row.state }, after: { state: 'canceled' },
+          summary: `Torrent cancelado: ${row.name} (${row.infoHash})`,
+        });
+      });
+      await cleanup(id, row.infoHash, true);
+    }
+    changed(id);
+    return get(id);
+  }
+
+  /**
+   * Entrega à Entrada os vídeos escolhidos de um torrent em `delivering`. Idempotente (reinício da API no meio): só age em
+   * `delivering`, pula vídeo já ligado a uma linha da Entrada, e entrega, `incoming_id`, atividades e o estado `done` valem juntos
+   * numa transação. Nunca lança: falha vira `failed` (com a guarda de estado).
+   */
+  async function deliverNow(id: number): Promise<void> {
+    try {
+      const row = await db.torrent.findUnique({ where: { id }, include: { files: true } });
+      if (!row || row.state !== 'delivering') return;
+      // o motor para de semear e mantém os arquivos; falha dele é só aviso
+      await engine.remove(row.infoHash, false).catch(() => log.warn('Falha ao parar o torrent no motor'));
+
+      const dir = dirOf(id);
+      const videos = row.files.filter((f) => f.kind === 'video' && f.chosen !== 0 && f.incomingId === null).sort((a, b) => a.fileIndex - b.fileIndex);
+      for (const f of videos) {
+        let ok = false;
+        try {
+          ok = safeTorrentPath(f.path) && existsSync(resolveInside(dir, f.path)); // estritamente dentro de torrents/<id>
+        } catch {
+          // caminho recusado: ok continua falso
+        }
+        if (!ok) {
+          await fail(id, `Arquivo ausente: ${baseName(f.path)}`, 'delivering');
+          return;
+        }
+      }
+
+      await db.$transaction(async (tx) => {
+        const now = new Date();
+        // trava o estado primeiro: duas entregas simultâneas, a segunda desfaz tudo
+        const r = await tx.torrent.updateMany({ where: { id, state: 'delivering' }, data: { state: 'done', error: null, updatedAt: now } });
+        if (r.count === 0) throw new Gone();
+        for (const f of videos) {
+          const name = baseName(f.path);
+          const incomingId = await insertIncoming(tx, { path: `torrents/${id}/${f.path}`, originalName: name, size: Number(f.size), ...suggestFromFilename(name) });
+          await tx.torrentFile.update({ where: { id: f.id }, data: { incomingId } });
+          await recordActivity(tx, {
+            actor: row.addedBy, entity: 'incoming', entityId: incomingId, action: 'upload', before: null, after: { filename: name, size: Number(f.size) },
+            summary: `Arquivo "${name}" baixado do torrent para a entrada`,
+          });
+        }
+        await recordActivity(tx, {
+          actor: row.addedBy, entity: 'torrent', entityId: id, action: 'download', before: { state: 'delivering' }, after: { state: 'done' },
+          summary: `Torrent baixado: ${row.name} (${sizeText(Number(row.chosenSize))})`,
+        });
+      });
+      changed(id);
+      await settleLeftovers(db, dataDir, id, log);
+    } catch (err) {
+      if (err instanceof Gone) return;
+      log.error({ torrentId: id }, 'Falha ao entregar os arquivos do torrent');
+      await fail(id, 'Falha ao entregar os arquivos', 'delivering').catch(() => {});
+    }
+  }
+  const deliver = opts.deliver ?? deliverNow;
+
+  /** Lê o motor dos torrents em andamento e põe o banco em dia. */
+  async function poll(announce: boolean): Promise<void> {
+    const rows = await db.torrent.findMany({ where: { state: { in: WATCHED } } });
+    if (rows.length === 0) return;
+    // quem estava a caminho do motor quando a leitura começou: o retrato dele não tem esse hash, mesmo que a entrega termine antes do laço
+    const flying = new Set(inFlight);
+    let statuses: EngineStatus[];
+    try {
+      statuses = await engine.status(rows.map((r) => r.infoHash));
+    } catch {
+      log.warn('Falha ao ler o estado do torrent no motor'); // nunca o erro: pode trazer endereço
+      return;
+    }
+    const byHash = new Map(statuses.map((s) => [s.hash.toLowerCase(), s]));
+    for (const row of rows) {
+      if (flying.has(row.infoHash) || inFlight.has(row.infoHash)) continue; // o motor ainda não tem (ou acabou de receber) este hash
+      const st = byHash.get(row.infoHash);
+      const was = row.state;
+      if (!st) {
+        await fail(row.id, LOST, was, announce);
+        continue;
+      }
+      if (st.state === 'error') {
+        await fail(row.id, st.error ?? 'Erro no Transmission', was, announce);
+        continue;
+      }
+      const progress = (state: string, downloaded: number) => {
+        if (announce) emit('torrents:progress', { torrentId: row.id, state, downloaded, rate: int(st.rate), peers: int(st.peers), etaSeconds: st.etaSeconds });
+      };
+      const keepLive = () => live.set(row.id, { rate: int(st.rate), peers: int(st.peers), etaSeconds: st.etaSeconds });
+
+      if (was === 'metadata') {
+        if (!st.files) {
+          keepLive();
+          progress('metadata', 0);
+        } else if (st.files.length > MAX_FILES) {
+          if (await fail(row.id, 'Torrent com arquivos demais', was, announce))
+            await engine.remove(row.infoHash, true).catch(() => log.warn('Falha ao remover o torrent do motor'));
+        } else if (await promoteToChoosing(row, st.files, st.name)) {
+          keepLive();
+          progress('choosing', 0);
+          if (announce) changed(row.id);
+        }
+        continue;
+      }
+
+      const next = st.state === 'complete' ? 'delivering' : st.state === 'metadata' ? was : st.state;
+      const downloaded = int(st.downloaded);
+      const r = await db.torrent.updateMany({ where: { id: row.id, state: was }, data: { state: next, downloaded: BigInt(downloaded), updatedAt: new Date() } });
+      if (r.count === 0) continue; // mudou no meio da leitura (cancelado, pausado…): vale o que está no banco
+      if (next === 'delivering') live.delete(row.id);
+      else {
+        keepLive();
+        progress(next, downloaded);
+      }
+      if (announce && next !== was) changed(row.id);
+      if (next === 'delivering')
+        void deliver(row.id).catch(() => {
+          log.error({ torrentId: row.id }, 'Falha ao entregar os arquivos do torrent');
+          return fail(row.id, 'Falha ao entregar os arquivos', 'delivering').catch(() => {});
+        });
+    }
+  }
+
+  /** Metadados de um magnet chegaram: grava os arquivos com as mesmas travas da leitura do .torrent e pausa o motor. */
+  async function promoteToChoosing(row: Base, list: { index: number; path: string; size: number }[], name: string | null): Promise<boolean> {
+    const seen = new Set<string>();
+    const now = new Date();
+    const files = list.map((f) => {
+      const p = uniquePath(seen, f.path, f.index); // o mesmo tratamento do bencode.ts: repetido fica travado
+      const c = classifyFile(p, f.size);
+      return { torrentId: row.id, fileIndex: f.index, path: p, size: BigInt(f.size), kind: c.kind, chosen: c.chosen ? 1 : 0, lockedReason: c.lockedReason, createdAt: now };
+    });
+    const moved = await db.$transaction(async (tx) => {
+      const r = await tx.torrent.updateMany({
+        where: { id: row.id, state: 'metadata' },
+        data: { state: 'choosing', name: name ?? row.name, totalSize: files.reduce((a, f) => a + f.size, 0n), updatedAt: now },
+      });
+      if (r.count === 0) return false;
+      if ((await tx.torrentFile.count({ where: { torrentId: row.id } })) === 0) await insertFiles(tx, files);
+      return true;
+    });
+    // melhor esforço: sem pausa o motor só gasta o 1 KB/s do limite; o "Baixar" escolhe os arquivos de qualquer forma
+    if (moved) await engine.pause(row.infoHash).catch(() => {});
+    return moved;
+  }
+
+  return {
+    available: engine.available,
+    async list() {
+      const rows = await db.torrent.findMany({ where: { dismissedAt: null }, include: { files: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+      return rows.map(toTorrent);
+    },
+    addMagnet,
+    addFile,
+    start: (id, fileIds) => serial(() => startNow(id, fileIds)),
+    control: (id, action, actor) => serial(() => controlNow(id, action, actor)),
+    tick: () => poll(true),
+    async reconcile() {
+      await poll(false);
+      // a API caiu no meio de uma entrega: o `poll` não lê `delivering`, então retoma daqui
+      const rows = await db.torrent.findMany({ where: { state: 'delivering' }, select: { id: true } });
+      for (const r of rows) await deliver(r.id).catch(() => fail(r.id, 'Falha ao entregar os arquivos', 'delivering').catch(() => {}));
+    },
+    async committed() {
+      const rows = await db.torrent.findMany({ where: { state: { in: COMMITTED } }, select: { chosenSize: true, downloaded: true } });
+      return rows.reduce((a, r) => a + Math.max(0, Number(r.chosenSize) - Number(r.downloaded)), 0);
+    },
+  };
+}

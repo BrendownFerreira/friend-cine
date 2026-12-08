@@ -34,6 +34,7 @@ No accounts, no cloud, no subscription. Your files never leave your machine. The
 - **Synchronized rooms.** Play, pause and seek are shared. Drift is corrected smoothly by nudging the playback speed, and the whole room waits when someone stalls. The room owner can lock the controls so only they can pause or seek.
 - **GPU transcoding when available.** NVIDIA NVENC, Intel Quick Sync (QSV), AMD AMF, Apple VideoToolbox and Linux VAAPI, with the CPU as a fallback.
 - **Resumable uploads.** Drag many files at once (tus protocol), or just copy them into a watched folder.
+- **Torrent into the inbox.** Drop a `.torrent` file or paste a magnet link: the server shows what the torrent holds, you pick the files (video and subtitles only), and Transmission downloads them straight into the inbox, with matching subtitles attached when you classify. Optional: it needs Transmission (`scripts/friend-cine.sh torrent` sets it up on Alpine). The server also keeps a free-space reserve (`DISK_RESERVE_GB`) that uploads, torrents and conversions respect.
 - **Activity log.** Every catalog change is recorded with the nickname of who made it.
 - **Every screen.** PC, Android, iPhone and iPad, Smart TVs through the browser (a TV layout driven by the remote's arrow keys) and Chromecast.
 - **Your choice of database.** SQLite by default (a single file, nothing to install) or MariaDB/MySQL for a dedicated server, with versioned migrations.
@@ -63,7 +64,7 @@ scripts/friend-cine.sh instalar --servico   # Node, FFmpeg, dependencies, build,
 scripts/friend-cine.sh executar             # or run in the terminal instead (Ctrl+C stops)
 ```
 
-Once installed as a service: `scripts/friend-cine.sh start | stop | restart | status`, and `scripts/friend-cine.sh update` pulls the new version from GitHub, rebuilds and restarts it. Every command accepts `--dry-run`.
+Once installed as a service: `scripts/friend-cine.sh start | stop | restart | status`, and `scripts/friend-cine.sh update` pulls the new version from GitHub, rebuilds and restarts it. Every command accepts `--dry-run`. `scripts/friend-cine.sh torrent` (Alpine only) installs and configures Transmission for the torrent feature and writes the `TRANSMISSION_*` keys to `.env`.
 
 Before reinstalling, `update` backs up the database to `DATA_DIR/backups/fcine-YYYYMMDD-HHMMSS.sql` (MariaDB/MySQL, with `mariadb-dump --single-transaction`, or `mysqldump` when `mariadb-dump` is missing; the password goes through the `MYSQL_PWD` environment variable, never on the command line or in the log) or `.db` (SQLite, a consistent copy of the open file). If the backup fails, the update stops before `npm ci`, the build and the restart; fix the cause and run `update` again. With MariaDB the machine needs the client tools (Alpine: `apk add mariadb-client`). Old backups are not deleted.
 
@@ -88,6 +89,7 @@ The installer creates `.env` from `.env.example`:
 | ---------------- | ------------------- | ------------------------------------------------------------------------------ |
 | `PORT`           | `4000`              | HTTP port for the app                                                          |
 | `DATA_DIR`       | `./data`            | Videos, generated media and the SQLite database                                |
+| `DISK_RESERVE_GB`| `10`                | Free space (GB) the server keeps: uploads that do not fit are refused (507) and conversion only probes below it |
 | `DB_DRIVER`      | `sqlite`            | `sqlite` (a single file) or `mysql` (MariaDB/MySQL)                            |
 | `DB_FILE`        | `DATA_DIR/fcine.db` | SQLite file                                                                    |
 | `DB_HOST`        | empty               | MariaDB/MySQL host (required with `DB_DRIVER=mysql`)                           |
@@ -104,6 +106,9 @@ The installer creates `.env` from `.env.example`:
 | `DB_TEST_PERMITE_SERVIDOR_DA_PRODUCAO` | `false` | Dangerous, development only: `1` lets the test server be the production host and port (the tests empty the test database) |
 | `TMDB_API_TOKEN` | empty               | TMDB read access token (v4) for posters and synopses; preferred over the key   |
 | `TMDB_API_KEY`   | empty               | TMDB API key (v3), alternative to the token                                    |
+| `TRANSMISSION_URL` | empty             | RPC address of Transmission (e.g. `http://127.0.0.1:9091/transmission/rpc`); without it, torrent is unavailable and the rest of the site works |
+| `TRANSMISSION_USER` | empty            | Transmission RPC user, if it asks for a login (never logged, never in a response) |
+| `TRANSMISSION_PASSWORD` | empty        | Transmission RPC password, if it asks for a login (never logged, never in a response) |
 | `HW_ENCODER`     | `auto`              | `auto`, `nvenc`, `qsv`, `amf`, `videotoolbox`, `vaapi` or `cpu`                |
 | `LOG_LEVEL`      | `info`              | Log verbosity                                                                  |
 | `TRUST_CF_CONNECTING_IP` | `false`     | `true` only behind a Cloudflare tunnel: count wrong room passwords per visitor |

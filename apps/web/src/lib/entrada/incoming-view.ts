@@ -2,6 +2,7 @@ import type { Category, Genre, IncomingFileSchema, TitleKind, TmdbKind } from '@
 import type { z } from 'zod';
 import { genreLabel } from '../catalogo/genre-tree';
 import { formatBytes } from '../ui/format';
+import { defaultSubtitleIds } from './subtitle-choice';
 
 /** Categorias e gêneros do catálogo, com os rótulos já montados uma vez (o gênero sai como "Fantasia › Isekai"). */
 export type Catalog = { categories: Category[]; genres: Genre[]; catLabels: Map<number, string>; genLabels: Map<number, string> };
@@ -61,6 +62,10 @@ export type Row = {
   /** classificação do título existente escolhido, só para leitura */
   titleCategories: number[];
   titleGenres: number[];
+  /** o torrent de onde o vídeo veio e as legendas dele; null para arquivo enviado */
+  torrent: IncomingFile['torrent'];
+  /** ids das legendas do torrent marcadas para ligar ao classificar */
+  subtitleIds: number[];
   selected: boolean;
   status: 'idle' | 'busy' | 'error';
   message: string;
@@ -71,6 +76,8 @@ export type ClassifyBody = {
   newTitle?: { kind: TitleKind; name: string; year: number | null; categories: number[]; genres: number[]; tmdbId?: number; tmdbKind?: TmdbKind; posterPath?: string | null };
   seasonNumber?: number | null;
   episodeNumber?: number | null;
+  /** só em vídeo de torrent: as legendas marcadas */
+  subtitleFileIds?: number[];
 };
 
 /** O nome vem da API; se vier com pasta (de qualquer sistema), fica só o último pedaço. */
@@ -102,6 +109,8 @@ export function toRow(f: IncomingFile): Row {
     titleKind: null,
     titleCategories: [],
     titleGenres: [],
+    torrent: f.torrent,
+    subtitleIds: defaultSubtitleIds(f.torrent?.subtitles ?? []),
     selected: false,
     status: 'idle',
     message: '',
@@ -214,6 +223,7 @@ export function toClassify(r: Row, catalog: Catalog | null): ClassifyBody {
     body.seasonNumber = number(r.season);
     body.episodeNumber = number(r.episode);
   }
+  if (r.torrent !== null) body.subtitleFileIds = [...r.subtitleIds];
   return body;
 }
 

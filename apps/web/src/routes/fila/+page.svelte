@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { Job, JobResource } from '@friend-cine/shared';
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { ApiClientError, apiCall } from '../../lib/api';
+  import DiskStrip from '../../lib/fila/DiskStrip.svelte';
   import JobRow from '../../lib/fila/JobRow.svelte';
   import { createJobsStore, loadJobs } from '../../lib/fila/jobs-store';
   import ResourceLane from '../../lib/fila/ResourceLane.svelte';
@@ -16,6 +17,29 @@
   const store = createJobsStore({ socket: jobsSocket(), load: loadJobs });
   const { jobs, loading, error } = store;
   onDestroy(store.destroy);
+
+  // faixa de disco baixo: é aviso, então falha de leitura não mostra nada
+  let disk = $state<{ free: number | null; reserve: number } | null>(null);
+  async function readDisk() {
+    try {
+      disk = await apiCall('getDisk', {});
+    } catch {
+      disk = null;
+    }
+  }
+  onMount(() => {
+    void readDisk();
+    const timer = setInterval(() => document.hidden || void readDisk(), 30_000);
+    return () => clearInterval(timer);
+  });
+  // a lista mudou de jobs ou de estado (não a cada progresso): o disco pode ter mudado junto
+  const jobsKey = $derived($jobs.map((j) => `${j.id}:${j.state}`).join());
+  let firstLoad = true;
+  $effect(() => {
+    void jobsKey;
+    if (firstLoad) firstLoad = false;
+    else void readDisk();
+  });
 
   const lanes: { id: JobResource; name: string }[] = [
     { id: 'gpu', name: 'GPU' },
@@ -98,6 +122,8 @@
 <div class="page-top page-x wrap">
   <h1>Fila</h1>
   <p class="lede">O que o servidor está preparando agora e o que espera a vez. Atualiza sozinha.</p>
+
+  <DiskStrip free={disk?.free ?? null} reserve={disk?.reserve ?? 0} />
 
   {#if actionError && !target}<p class="alert" role="alert">{actionError}</p>{/if}
 

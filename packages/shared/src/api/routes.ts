@@ -4,6 +4,7 @@ import {
   NextEpisodeSchema, PlayableSchema, SeasonListItemSchema, SourceBase, SubtitleTrackSchema, TagSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema, sourceRoleRule,
 } from '../domain/entities.js';
 import { ActivityEntity, AgeRating, CollectionKind, CollectionRole, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
+import { MAGNET_MAX, TORRENT_FILE_MAX_BYTES, TorrentSchema } from '../domain/torrent.js';
 import { CreatedRoomSchema, RoomPassword, RoomSchema } from '../domain/room.js';
 import { LanguageCodeSchema } from '../rules/language.js';
 
@@ -117,6 +118,26 @@ export const TmdbResultSchema = z.object({
   posterPath: z.string().nullable(),
 });
 
+/** Legenda do mesmo torrent do vídeo; `paired`: casa com este vídeo pelo nome; `usedIn`: onde já foi ligada. */
+export const IncomingSubtitleSchema = z.object({
+  fileId: z.number().int().positive(),
+  name: z.string(),
+  language: z.string(),
+  size: z.number().int().nonnegative(),
+  paired: z.boolean(),
+  usedIn: z.string().nullable(),
+});
+
+/** Legenda de torrent que sobrou sem vídeo; o caminho do servidor não sai. */
+export const LooseSubtitleSchema = z.object({
+  id: z.number().int().positive(),
+  name: z.string(),
+  language: z.string(),
+  size: z.number().int().nonnegative(),
+  torrentName: z.string().nullable(),
+  createdAt: z.string().datetime(),
+});
+
 export const IncomingFileSchema = z.object({
   id: z.number().int().positive(),
   filename: z.string(),
@@ -135,6 +156,8 @@ export const IncomingFileSchema = z.object({
    * `episodeHasFile`: a sugestão traz temporada e episódio e esse episódio já tem fonte original.
    */
   existing: z.object({ titleId: z.number().int(), name: z.string(), kind: TitleKind, episodeHasFile: z.boolean() }).nullable(),
+  /** nulo quando o arquivo não veio de um torrent */
+  torrent: z.object({ id: z.number().int().positive(), name: z.string(), subtitles: z.array(IncomingSubtitleSchema) }).nullable(),
   createdAt: z.string().datetime(),
 });
 
@@ -159,6 +182,9 @@ export const PlayableDetailSchema = z.object({
   activeJobs: z.array(JobSchema),
 });
 
+/** Espaço do disco de DATA_DIR em bytes; `committed` = o que falta dos envios em curso. */
+export const DiskSchema = z.object({ free: z.number().nullable(), total: z.number().nullable(), reserve: z.number(), committed: z.number() });
+
 const V1 = '/api/v1';
 
 export const routes = {
@@ -168,6 +194,25 @@ export const routes = {
       status: z.literal('ok'), uptime: z.number(), version: z.string(),
       tmdbAvailable: z.boolean(), hwEncoder: z.string().nullable(), dbDriver: z.enum(['mysql', 'sqlite']),
     }),
+  },
+  getDisk: { method: 'GET', path: `${V1}/disk`, response: DiskSchema },
+  /** `available` falso: a API subiu sem o Transmission configurado (as outras rotas de torrent respondem 503). */
+  getTorrents: { method: 'GET', path: `${V1}/torrents`, response: z.object({ available: z.boolean(), items: z.array(TorrentSchema) }) },
+  addTorrentMagnet: {
+    method: 'POST', path: `${V1}/torrents/magnet`, body: z.object({ magnet: z.string().trim().min(1).max(MAGNET_MAX) }), response: TorrentSchema,
+  },
+  /** `content` em base64 */
+  addTorrentFile: {
+    method: 'POST', path: `${V1}/torrents/file`,
+    body: z.object({ filename: z.string().min(1).max(255), content: z.string().min(1).max(Math.ceil((TORRENT_FILE_MAX_BYTES * 4) / 3) + 4) }),
+    response: TorrentSchema,
+  },
+  startTorrent: {
+    method: 'POST', path: `${V1}/torrents/:id/start`, params: idParams, body: z.object({ fileIds: z.array(id).min(1) }), response: TorrentSchema,
+  },
+  controlTorrent: {
+    method: 'POST', path: `${V1}/torrents/:id/:action`,
+    params: z.object({ id: z.coerce.number().int().positive(), action: z.enum(['pause', 'resume', 'cancel', 'dismiss']) }), response: TorrentSchema,
   },
   /** Métricas do servidor e do processo da API, para a tela da fila. Bytes em números inteiros; cpu.usage de 0 a 100. */
   metrics: {
@@ -345,10 +390,20 @@ export const routes = {
       newTitle: TitleInput.optional(),
       seasonNumber: z.number().int().nonnegative().nullable().optional(),
       episodeNumber: z.number().int().nonnegative().nullable().optional(),
+      /** legendas do torrent a ligar: omitido, as do par; `[]`, nenhuma */
+      subtitleFileIds: z.array(id).optional(),
     }).refine((b) => (b.titleId === undefined) !== (b.newTitle === undefined), {
       message: 'Informe titleId ou newTitle (um dos dois)',
     }),
     response: PlayableSchema,
+  },
+  getLooseSubtitles: { method: 'GET', path: `${V1}/loose-subtitles`, response: z.object({ items: z.array(LooseSubtitleSchema) }) },
+  deleteLooseSubtitle: { method: 'DELETE', path: `${V1}/loose-subtitles/:id`, params: idParams, response: ok },
+  /** A legenda solta continua na lista depois de ligada. */
+  attachLooseSubtitle: {
+    method: 'POST', path: `${V1}/sources/:id/loose-subtitle`, params: idParams,
+    body: z.object({ looseId: id, language: LanguageCodeSchema, label: z.string().max(60).nullable() }),
+    response: SubtitleTrackSchema,
   },
   discardIncoming: { method: 'DELETE', path: `${V1}/incoming/:id`, params: idParams, response: ok },
   getPlayable: { method: 'GET', path: `${V1}/playables/:id`, params: idParams, response: PlayableDetailSchema },

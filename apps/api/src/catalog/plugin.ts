@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { tmdbCredential } from '../config.js';
 import type { Db } from '../db/index.js';
+import type { MediaService } from '../media/service.js';
 import { createTmdbClient, type TmdbClient } from '../tmdb/client.js';
 import { tmdbRoutes } from '../tmdb/routes.js';
 import { uploadRoutes } from '../uploads/tus.js';
@@ -33,6 +34,8 @@ export interface CatalogHooks {
   onSourceCreated?(source: {
     id: number; playableId: number; role: 'original' | 'custom'; slot: string | null; reactivate?: string[];
   }): void | Promise<void>;
+  /** a mídia grava uma legenda (.srt/.vtt/.ass/.ssa) lida de um arquivo, ligada a uma fonte já criada */
+  addSubtitleText?(sourceId: number, input: Parameters<MediaService['addSubtitleText']>[1], actor: string): Promise<unknown>;
 }
 
 export interface CatalogOptions {

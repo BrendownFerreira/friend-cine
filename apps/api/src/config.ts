@@ -1,11 +1,35 @@
 import path from 'node:path';
 import { z } from 'zod';
 
+/** http(s) sem usuário nem senha embutidos; quem chama nunca repete o valor na mensagem */
+function urlSemCredencial(v: string): boolean {
+  try {
+    const u = new URL(v);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+}
+
 const ConfigSchema = z.object({
   PORT: z.coerce.number().int().min(0).max(65535).default(4000),
   DATA_DIR: z.string().min(1).default('./data'),
+  /** espaço livre que o servidor guarda: envio que não cabe com ele é recusado e a conversão pausa abaixo dele */
+  DISK_RESERVE_GB: z.preprocess(
+    // " " seria coagido a 0 e desligaria a reserva em silêncio: só espaço vale como ausente (padrão 10); "0" explícito desliga
+    (v) => (typeof v === 'string' ? v.trim() || undefined : v),
+    z.coerce.number().min(0).default(10),
+  ),
   TMDB_API_KEY: z.string().min(1).optional(),
   TMDB_API_TOKEN: z.string().min(1).optional(),
+  /** Transmission (RPC) do torrent; sem a URL a API sobe sem torrent. Usuário e senha nunca vão para log, URL nem resposta */
+  TRANSMISSION_URL: z
+    .string()
+    .min(1)
+    .refine(urlSemCredencial, { message: 'TRANSMISSION_URL deve ser uma URL http ou https sem usuário nem senha (eles vão em TRANSMISSION_USER e TRANSMISSION_PASSWORD)' })
+    .optional(),
+  TRANSMISSION_USER: z.string().min(1).optional(),
+  TRANSMISSION_PASSWORD: z.string().min(1).optional(),
   HW_ENCODER: z.enum(['auto', 'nvenc', 'qsv', 'amf', 'videotoolbox', 'vaapi', 'cpu']).default('auto'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   /** atrás do túnel da Cloudflare: conta os erros de senha pelo CF-Connecting-IP (só de par loopback/privado) */

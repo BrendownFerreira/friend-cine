@@ -7,6 +7,9 @@ import { mediaPlugin } from './media/plugin.js';
 import { createMedia, type MediaOptions, type MediaService } from './media/service.js';
 import { bindRoomSocket, roomsPlugin } from './rooms/index.js';
 import { attachSocket } from './socket.js';
+import { unavailableEngine, type TorrentEngine } from './torrent/engine.js';
+import { torrentPlugin } from './torrent/plugin.js';
+import { createTransmissionEngine } from './torrent/transmission.js';
 import type { Slot } from '@friend-cine/shared';
 
 export interface ServerOptions {
@@ -17,6 +20,10 @@ export interface ServerOptions {
   encoder?: MediaOptions['encoder'];
   scanIntervalMs?: CatalogOptions['scanIntervalMs'];
   fetch?: CatalogOptions['fetch'];
+  /** motor do torrent; sem ele (sem TRANSMISSION_URL) a API sobe sem torrent */
+  torrentEngine?: TorrentEngine;
+  /** intervalo da leitura do motor (padrão 2 s) */
+  torrentPollMs?: number;
 }
 
 export interface Server {
@@ -40,7 +47,7 @@ export async function createServer(opts: ServerOptions): Promise<Server> {
       return e && e !== 'cpu' ? e : null;
     },
   });
-  const m = (ref.media = createMedia({ db: opts.db, config: opts.config, log: app.log, encoder: opts.encoder }));
+  const m = (ref.media = createMedia({ db: opts.db, config: opts.config, log: app.log, encoder: opts.encoder, lowDisk: () => app.disk.isLow() }));
 
   roomsPlugin(app); // na raiz: decora app.rooms
   await app.register(mediaPlugin, { media: m });
@@ -52,11 +59,16 @@ export async function createServer(opts: ServerOptions): Promise<Server> {
       onSourceCreated: async (s) => {
         await m.sourceAdded(s.id, { reactivate: s.reactivate as Slot[] | undefined });
       },
+      addSubtitleText: (id, input, actor) => m.addSubtitleText(id, input, actor),
       onPlayablesDeleted: (ids) => {
         for (const id of ids) app.rooms.closeByPlayable(id);
       },
     },
   });
+
+  const { TRANSMISSION_URL: url, TRANSMISSION_USER: user, TRANSMISSION_PASSWORD: password } = opts.config;
+  const engine = opts.torrentEngine ?? (url ? createTransmissionEngine({ url, user, password }) : unavailableEngine);
+  await app.register(torrentPlugin, { engine, pollMs: opts.torrentPollMs, addSubtitleText: (id, input, actor) => m.addSubtitleText(id, input, actor) });
 
   await app.ready();
   attachSocket(app.server, app);

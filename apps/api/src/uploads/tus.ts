@@ -175,9 +175,19 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
     return { id: newId, playableId, role: 'original', slot: null, reactivate: slots };
   }
 
+  const store = new SyncDirFileStore({ directory: incomingDir, expirationPeriodInMilliseconds: 24 * 3600_000 });
+  /** O que falta dos envios em andamento (tamanho declarado menos o recebido); entra na conta da reserva de disco. */
+  const uploadsCommitted = async () => {
+    const ids = (await store.configstore.list?.()) ?? [];
+    const left = await Promise.all(ids.map((id) =>
+      store.getUpload(id).then((u) => Math.max(0, (u.size ?? 0) - u.offset), () => 0))); // sumiu entre a listagem e a leitura
+    return left.reduce((a, b) => a + b, 0);
+  };
+  app.disk.addCommitment(uploadsCommitted);
+
   const server = new Server({
     path: UPLOAD_PATH,
-    datastore: new SyncDirFileStore({ directory: incomingDir, expirationPeriodInMilliseconds: 24 * 3600_000 }),
+    datastore: store,
     // remux 4K passa de 80 GB
     maxSize: 200 * 1024 ** 3,
     // o arquivo concluído é gerenciado pelo catálogo; DELETE do cliente não pode apagá-lo
@@ -200,6 +210,8 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
       const meta = parseMeta(upload.metadata);
       try {
         await check(meta);
+        if (upload.size === undefined) abort(400, 'VALIDATION', 'Informe o tamanho do arquivo no envio');
+        await app.disk.check(upload.size!);
       } catch (err) {
         if (err instanceof AppError) fromApp(err);
         throw err;

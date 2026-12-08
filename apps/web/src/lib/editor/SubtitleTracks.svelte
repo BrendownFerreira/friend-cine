@@ -2,6 +2,7 @@
   import type { SubtitleTrack } from '@friend-cine/shared';
   import { ApiClientError, apiCall } from '../api';
   import Confirm from './Confirm.svelte';
+  import LooseSubtitlePicker from './LooseSubtitlePicker.svelte';
   import SubtitleUpload from './SubtitleUpload.svelte';
   import TrackRow from './TrackRow.svelte';
 
@@ -59,6 +60,7 @@
 {/if}
 {#if error}<p class="err" role="alert">{error}</p>{/if}
 <SubtitleUpload {sources} {onadd} />
+<LooseSubtitlePicker {sources} {onadd} />
 <Confirm
   open={asking !== null}
   title="Apagar esta legenda?"

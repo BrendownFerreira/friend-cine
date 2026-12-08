@@ -151,8 +151,9 @@ sequenceDiagram
 - Estados: vazio por pista; erro de carga; reconexão sem perder a lista.
 - Critérios: evento do socket atualiza a linha sem recarregar.
 - Métricas (embaixo, `lib/fila/ServerMetrics.svelte`): cards do servidor (processador com % e núcleos, memória, disco da pasta de dados, carga média, ligado há) e da API (ligada há, memória do processo com rss e heap, tarefas em andamento e esperando, banco e codificador, versão e Node). Consulta `metrics` a cada 5 s, só com a aba visível (ao voltar, lê na hora), e mostra "Atualizado às" com a hora da leitura. A barra fica verde até 75%, amarela até 90% e vermelha acima.
+- Faixa de disco baixo (acima do quadro, `lib/fila/DiskStrip.svelte`, texto de `stripText` em `lib/fila/disk.ts`): quando o livre do servidor fica abaixo da reserva, mostra "Conversões paradas: pouco espaço no disco (6 GB livres, reserva de 10 GB)." num aviso em cor de aviso, `role="status"`, sem tirar o foco nem bloquear nada. Lê `getDisk` ao abrir, a cada 30 s (só com a aba visível) e quando a lista de jobs muda de tarefa ou de estado; sumiu o aviso quando o disco está bom ou a leitura falha. No modo simulado, `/fila?disco=baixo` mostra a faixa.
 - Estados das métricas: esqueleto; erro sem dados ("Tentando de novo a cada 5 segundos"); erro com dados mantém os últimos e troca o carimbo por "Sem resposta. Dados das …"; disco ou carga média ausentes mostram "—" com o porquê.
-- Rotas da API: `listJobs`, `cancelJob`, `retryJob`, `metrics`; socket `/jobs`.
+- Rotas da API: `listJobs`, `cancelJob`, `retryJob`, `metrics`, `getDisk`; socket `/jobs`.
 
 ## Atividade (`/atividade`)
 
@@ -222,3 +223,40 @@ Na integração com a API real: trocar `src/lib/sala/sync.ts` para re-exportar `
 - ABR não foi exercitado com rede lenta real.
 - Envio tus concluído de ponta a ponta não foi testado (o simulado não implementa o servidor tus).
 - Pedidos de mudança no shared: seção "Pedidos ao shared" do [plano](../planos/2026-12-05-web-telas.md#pedidos-ao-shared).
+
+## Torrent na Entrada
+
+- Problema: trazer um filme de um link magnético ou de um `.torrent` sem baixar no computador e subir de novo.
+- Onde: página `/entrada`. O botão "Colar link magnético" fica ao lado de "Escolher arquivos" na área de soltar; um `.torrent` solto ou escolhido ali vira `addTorrentFile` (lido em base64, recusado acima de 10 MB antes de enviar).
+- Telas: `lib/torrent/` (`MagnetField`, `TorrentList`, `TorrentCard`, `FileTree`); funções puras em `torrent-view.ts`; lista ao vivo em `torrents-store.ts` (eventos `torrents:progress` e `torrents:changed` do socket de `/jobs`).
+- Card por torrent, conforme o estado: `metadata` busca o conteúdo (aviso de "ninguém compartilhando" depois de 20 s sem pares); `choosing` mostra a árvore de arquivos com o total escolhido e o espaço livre, e "Baixar" fica sem efeito, com o motivo escrito, quando nada está marcado ou o disco não comporta; `queued`, `downloading` e `paused` mostram a barra de progresso, velocidade, tempo restante e pares, com Pausar, Retomar e Cancelar (cancelar pede confirmação, porque apaga o que já veio); `delivering` (transitório) mostra só a frase do estado; `done` e `canceled` mostram a frase e "Dispensar"; `failed` mostra o erro e só "Dispensar", com a frase "Dispensar apaga o que já foi baixado." (o dispensar apaga a pasta e o `.torrent` de um torrent com erro).
+- Erros: o do servidor, inclusive o 507 de falta de espaço, aparece na linha do próprio card; o do magnet, na linha do campo.
+- Torrent indisponível (`available` falso): o botão do magnet fica desabilitado, o `.torrent` é recusado e a tela diz "O torrent não está disponível neste servidor".
+- Ao concluir um torrent, a lista "Esperando classificação" recarrega e mostra os vídeos entregues.
+- Acessibilidade: pastas são `<details>`, cada arquivo é uma caixa de seleção rotulada, o botão sem efeito usa `aria-disabled` e `aria-describedby` (continua focável e o motivo é lido), a barra tem `aria-label`, o foco volta ao botão do magnet ao fechar o campo.
+
+### Torrent no modo simulado
+
+| URL | O que mostra |
+|---|---|
+| `/entrada` | cola um magnet (`magnet:?xt=urn:btih:` mais 40 hexadecimais, `&dn=` dá o nome): vira `choosing` em 3 s com 6 arquivos; baixar leva cerca de 10 s e entrega o vídeo à Entrada |
+| `/entrada?disco=baixo` | "Baixar" responde 507 com a mensagem de espaço |
+| `/entrada?torrent=semfontes` | o magnet fica em `metadata` com 0 pares |
+| `/entrada?torrent=indisponivel` | `available` falso |
+
+Estado e relógio do simulado: `src/mocks/torrents.ts` (`tickTorrents`, chamado a cada 1 s por `jobs-socket.ts`).
+
+## Legendas do torrent
+
+- Classificação (`IncomingRow`): a linha de um vídeo vindo de torrent que traz legendas mostra "Legendas do torrent", com uma caixa por legenda (nome, idioma, tamanho e, se já foi ligada, "Já usada em T1:E1"). Começam marcadas as do par que ainda não foram usadas (`defaultSubtitleIds`); a pessoa marca e desmarca à vontade. `toClassify` manda `subtitleFileIds` só em linha de torrent, com exatamente os ids marcados (`[]` quando nenhum); arquivo enviado não manda o campo. Com mais de três legendas, a seção começa recolhida em tela estreita (`<details>`).
+- Legendas soltas (`LooseSubtitles`, na coluna de envio da Entrada): lista nome, idioma, tamanho e torrent de origem, com "Apagar" (confirmação). A seção só existe quando há soltas; ao apagar, o foco vai para a vizinha ou, sem nenhuma, ao título "Esperando classificação".
+- Editor (`LooseSubtitlePicker`, abaixo de "Enviar legenda"): "Usar uma legenda solta" só aparece quando há soltas. Escolhe a legenda, edita idioma e rótulo, "Usar" liga e a faixa nova entra na lista; a solta continua disponível para outros vídeos.
+- Se a lista de soltas não carrega, a seção mostra o erro com "Tentar de novo". A lista só é lida ao abrir a página (não recarrega sozinha quando um torrent conclui nem junto com a lista de torrents); soltas novas aparecem ao recarregar.
+- O `<details>` das legendas da linha é decidido só ao montar a linha (aberto, ou recolhido com mais de três legendas em tela estreita); girar o aparelho depois não o reabre nem o recolhe.
+- Ao ligar uma solta no editor não há anúncio por leitor de tela: só o foco volta ao botão e a faixa nova entra na lista.
+- Lógica pura: `lib/entrada/subtitle-choice.ts`.
+
+| URL | O que mostra |
+|---|---|
+| `/entrada` | a linha "Noites.de.Cobre.S01E05" traz três legendas (a do par marcada, uma em inglês e uma "Já usada em T1:E1"); a seção "Legendas soltas" lista duas, uma sem torrent de origem |
+| `/titulo/<id>/editar` | na parte de legendas, "Usar uma legenda solta" liga a escolhida ao vídeo |
