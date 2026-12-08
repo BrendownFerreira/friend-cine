@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  ActivitySchema, AudioTrackSchema, CategorySchema, CollectionDetailSchema, CollectionSchema, EpisodeListItemSchema, EpisodeSchema, GenreSchema, JobSchema,
+  ActivitySchema, AudioTrackSchema, CategorySchema, CollectionDetailSchema, CollectionSchema, EpisodeListItemSchema, EpisodeSchema, GenreSchema, JobSchema, PersonSchema,
   PlayableSchema, SeasonListItemSchema, SourceBase, SubtitleTrackSchema, TagSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema, sourceRoleRule,
 } from '../domain/entities.js';
 import { ActivityEntity, AgeRating, CollectionKind, CollectionRole, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
@@ -203,6 +203,8 @@ export const routes = {
       tag: z.coerce.number().int().positive().optional(),
       /** traz também os títulos das coleções descendentes */
       collection: z.coerce.number().int().positive().optional(),
+      /** id da pessoa (nosso): títulos em que ela está no elenco, na direção ou na criação */
+      person: z.coerce.number().int().positive().optional(),
       q: z.string().optional(),
       year: z.coerce.number().int().optional(),
       sort: z.enum(['name', 'year', 'createdAt']).default('name'),
@@ -265,6 +267,8 @@ export const routes = {
    * Relê o título no TMDB (sem cache) e grava só o que é do TMDB: faixa automática, nota, frase, situação, estreia e países.
    * Nome, sinopse, imagens e a faixa escolhida à mão ficam como estão. Título sem vínculo no TMDB: 409.
    */
+  /** Pessoa do catálogo, para o cabeçalho do catálogo filtrado por ela. */
+  getPerson: { method: 'GET', path: `${V1}/people/:id`, params: idParams, response: PersonSchema },
   refreshTitleTmdb: { method: 'POST', path: `${V1}/titles/:id/tmdb-refresh`, params: idParams, response: TitleSchema },
   listCategories: { method: 'GET', path: `${V1}/categories`, response: z.object({ items: z.array(CategorySchema) }) },
   createCategory: { method: 'POST', path: `${V1}/categories`, body: z.object({ names: AxisNamesInput }), response: CategorySchema },

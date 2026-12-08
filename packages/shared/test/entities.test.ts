@@ -49,8 +49,8 @@ describe('revisão: entidades', () => {
     const t = { id: 1, kind: 'movie', name: 'X', originalName: null, year: null, overview: null, posterUrl: null,
       backdropUrl: null, categories: [], genres: [], tags: [], collections: [], tmdbId: null, tmdbKind: null, runtime: null, ageRating: null, ageRatingSource: null, voteAverage: null, voteCount: null, tagline: null, status: null, releaseDate: null, countries: [], createdAt: now, updatedAt: now };
     const p = { id: 2, episodeId: null, originalSourceId: null, originalState: null, posterUrl: null, previewUrl: null };
-    expect(TitleDetailSchema.safeParse({ ...t, quality: null, audio: { dubbed: false, subtitled: true, surround: false }, playables: [p], collectionPaths: [[{ id: 1, name: 'Marvel' }, { id: 2, name: 'Homem-Aranha' }]] }).success).toBe(true);
-    expect(TitleDetailSchema.safeParse({ ...t, quality: null, audio: { dubbed: false, subtitled: true, surround: false }, playables: [p] }).success).toBe(false);
+    expect(TitleDetailSchema.safeParse({ ...t, quality: null, audio: { dubbed: false, subtitled: true, surround: false }, credits: { directors: [], creators: [], cast: [{ id: 3, tmdbId: 30, name: 'Ana', photoUrl: null, character: 'Rosa' }] }, companies: { studios: [], networks: [] }, playables: [p], collectionPaths: [[{ id: 1, name: 'Marvel' }, { id: 2, name: 'Homem-Aranha' }]] }).success).toBe(true);
+    expect(TitleDetailSchema.safeParse({ ...t, quality: null, audio: { dubbed: false, subtitled: true, surround: false }, credits: { directors: [], creators: [], cast: [{ id: 3, tmdbId: 30, name: 'Ana', photoUrl: null, character: 'Rosa' }] }, companies: { studios: [], networks: [] }, playables: [p] }).success).toBe(false);
     expect(TitleDetailSchema.safeParse(t).success).toBe(false);
   });
   it('temporada da lista traz quantos episódios têm arquivo', () => {
