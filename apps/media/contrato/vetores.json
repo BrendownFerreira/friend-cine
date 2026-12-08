@@ -1,0 +1,468 @@
+{
+  "vetores": [
+    {
+      "descricao": "ok: chave atual, caminho dentro do prefixo",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":1,\"k\":\"2\",\"e\":1796821200,\"p\":\"12/\",\"s\":\"sala-7\",\"m\":\"r\"}",
+      "assinado_com": "2",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJzIjoic2FsYS03IiwibSI6InIifQ.LNSW0YPcFyqQ8JVTgIqE4Vz5cztIpFEIXzL2PUmQPQQ",
+      "caminho": "12/hls/seg-00001.m4s",
+      "agora": 1796817600,
+      "esperado": "ok"
+    },
+    {
+      "descricao": "ok: chave anterior",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":1,\"k\":\"1\",\"e\":1796821200,\"p\":\"12/\",\"s\":\"sala-7\",\"m\":\"r\"}",
+      "assinado_com": "1",
+      "token": "eyJ2IjoxLCJrIjoiMSIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJzIjoic2FsYS03IiwibSI6InIifQ.BdGQ380aQ81JEv_8KOBQDk-bNlNLVSdQEAcP7bA6gCc",
+      "caminho": "12/hls/master.m3u8",
+      "agora": 1796817600,
+      "esperado": "ok"
+    },
+    {
+      "descricao": "ok: caminho igual ao prefixo, sem sessão",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":1,\"k\":\"2\",\"e\":1796821200,\"p\":\"12/poster.jpg\",\"m\":\"r\"}",
+      "assinado_com": "2",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi9wb3N0ZXIuanBnIiwibSI6InIifQ.AoDTi11GMY6pSS5MhyctZ_SsLl8Ncqtz20XNw1banNY",
+      "caminho": "12/poster.jpg",
+      "agora": 1796817600,
+      "esperado": "ok"
+    },
+    {
+      "descricao": "ok: um segundo antes de vencer",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":1,\"k\":\"2\",\"e\":1796821200,\"p\":\"12/\",\"s\":\"sala-7\",\"m\":\"r\"}",
+      "assinado_com": "2",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJzIjoic2FsYS03IiwibSI6InIifQ.LNSW0YPcFyqQ8JVTgIqE4Vz5cztIpFEIXzL2PUmQPQQ",
+      "caminho": "12/a.m4s",
+      "agora": 1796821199,
+      "esperado": "ok"
+    },
+    {
+      "descricao": "formato: sem ponto",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "",
+      "assinado_com": "",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJzIjoic2FsYS03IiwibSI6InIifQ",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "formato"
+    },
+    {
+      "descricao": "formato: base64 com preenchimento",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "",
+      "assinado_com": "",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJzIjoic2FsYS03IiwibSI6InIifQ.LNSW0YPcFyqQ8JVTgIqE4Vz5cztIpFEIXzL2PUmQPQQ=",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "formato"
+    },
+    {
+      "descricao": "formato: assinatura vazia",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "",
+      "assinado_com": "",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJzIjoic2FsYS03IiwibSI6InIifQ.",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "formato"
+    },
+    {
+      "descricao": "formato: bits de sobra no último caractere da assinatura",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "",
+      "assinado_com": "",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJzIjoic2FsYS03IiwibSI6InIifQ.LNSW0YPcFyqQ8JVTgIqE4Vz5cztIpFEIXzL2PUmQPQR",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "formato"
+    },
+    {
+      "descricao": "formato: token maior que 1024 bytes",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "",
+      "assinado_com": "",
+      "token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.LNSW0YPcFyqQ8JVTgIqE4Vz5cztIpFEIXzL2PUmQPQQ",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "formato"
+    },
+    {
+      "descricao": "formato: JSON inválido com assinatura válida",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":1,\"k\":\"2\"",
+      "assinado_com": "2",
+      "token": "eyJ2IjoxLCJrIjoiMiI.jI9gCHnEvWqDvwB_UawneVt_oZuHA8qyVVgBaJNjqxU",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "formato"
+    },
+    {
+      "descricao": "formato: campo m faltando",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":1,\"k\":\"2\",\"e\":1796821200,\"p\":\"12/\"}",
+      "assinado_com": "2",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8ifQ.uvNCdclGjAFgoTOZnuwiHIYB4wIrZvgdSFCnKGG5epw",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "formato"
+    },
+    {
+      "descricao": "formato: campo desconhecido",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":1,\"k\":\"2\",\"e\":1796821200,\"p\":\"12/\",\"m\":\"r\",\"x\":1}",
+      "assinado_com": "2",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJtIjoiciIsIngiOjF9.yJ3Zuoo4Z_0QWE-0Mz_KtO9Vg7Bf1cENIvvUTuynAPY",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "formato"
+    },
+    {
+      "descricao": "formato: prefixo vazio",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":1,\"k\":\"2\",\"e\":1796821200,\"p\":\"\",\"s\":\"sala-7\",\"m\":\"r\"}",
+      "assinado_com": "2",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIiLCJzIjoic2FsYS03IiwibSI6InIifQ.U_Scm4YUfkz4JM10o7dOpBW4c0zkfcFz1V9f2whYoVA",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "formato"
+    },
+    {
+      "descricao": "versao: v=2",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":2,\"k\":\"2\",\"e\":1796821200,\"p\":\"12/\",\"s\":\"sala-7\",\"m\":\"r\"}",
+      "assinado_com": "2",
+      "token": "eyJ2IjoyLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJzIjoic2FsYS03IiwibSI6InIifQ.HlEmFX8ca8rOIV7t3v0bi6LaZs8l9m-pDT0O2FJFvSI",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "versao"
+    },
+    {
+      "descricao": "chave: k diz 9, assinado com a chave atual",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":1,\"k\":\"9\",\"e\":1796821200,\"p\":\"12/\",\"s\":\"sala-7\",\"m\":\"r\"}",
+      "assinado_com": "2",
+      "token": "eyJ2IjoxLCJrIjoiOSIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJzIjoic2FsYS03IiwibSI6InIifQ.omLygyeWTZfY0KBC_mh3i5hVfcnb0m93d23KO0v1U1M",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "chave"
+    },
+    {
+      "descricao": "assinatura: um caractere trocado na carga",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "",
+      "assinado_com": "",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsIAAiOiIxMi8iLCJzIjoic2FsYS03IiwibSI6InIifQ.LNSW0YPcFyqQ8JVTgIqE4Vz5cztIpFEIXzL2PUmQPQQ",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "assinatura"
+    },
+    {
+      "descricao": "assinatura: um caractere trocado na assinatura",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "",
+      "assinado_com": "",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJzIjoic2FsYS03IiwibSI6InIifQ.LNSW0YPcFAqQ8JVTgIqE4Vz5cztIpFEIXzL2PUmQPQQ",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "assinatura"
+    },
+    {
+      "descricao": "assinatura: assinado por chave que deixou de existir (id 3)",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "",
+      "assinado_com": "",
+      "token": "eyJ2IjoxLCJrIjoiMyIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJzIjoic2FsYS03IiwibSI6InIifQ.W722bYJnZxGbjUwqH6daqzz8l67hrddUT4pm6mcRSUs",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "assinatura"
+    },
+    {
+      "descricao": "vencido: agora igual à validade",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":1,\"k\":\"2\",\"e\":1796821200,\"p\":\"12/\",\"s\":\"sala-7\",\"m\":\"r\"}",
+      "assinado_com": "2",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJzIjoic2FsYS03IiwibSI6InIifQ.LNSW0YPcFyqQ8JVTgIqE4Vz5cztIpFEIXzL2PUmQPQQ",
+      "caminho": "12/a.m4s",
+      "agora": 1796821200,
+      "esperado": "vencido"
+    },
+    {
+      "descricao": "prefixo: outra pasta",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":1,\"k\":\"2\",\"e\":1796821200,\"p\":\"12/\",\"s\":\"sala-7\",\"m\":\"r\"}",
+      "assinado_com": "2",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJzIjoic2FsYS03IiwibSI6InIifQ.LNSW0YPcFyqQ8JVTgIqE4Vz5cztIpFEIXzL2PUmQPQQ",
+      "caminho": "13/a.m4s",
+      "agora": 1796817600,
+      "esperado": "prefixo"
+    },
+    {
+      "descricao": "prefixo: 12 sem barra não cobre 123/x",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":1,\"k\":\"2\",\"e\":1796821200,\"p\":\"12\",\"m\":\"r\"}",
+      "assinado_com": "2",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMiIsIm0iOiJyIn0.jXcxrVOBzZKO1Tnqxrzz_N64OF49DDq51TB2TPTUxyE",
+      "caminho": "123/x.m4s",
+      "agora": 1796817600,
+      "esperado": "prefixo"
+    },
+    {
+      "descricao": "modo: w recusa nesta versão",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":1,\"k\":\"2\",\"e\":1796821200,\"p\":\"12/\",\"s\":\"sala-7\",\"m\":\"w\"}",
+      "assinado_com": "2",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJzIjoic2FsYS03IiwibSI6IncifQ.PexfaggN_ibBvkzNdZWYCX7wMldyTxt4t3aZ39cwuXE",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "esperado": "modo"
+    },
+    {
+      "descricao": "revogado: sessão revogada até depois de agora",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":1,\"k\":\"2\",\"e\":1796821200,\"p\":\"12/\",\"s\":\"sala-7\",\"m\":\"r\"}",
+      "assinado_com": "2",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJzIjoic2FsYS03IiwibSI6InIifQ.LNSW0YPcFyqQ8JVTgIqE4Vz5cztIpFEIXzL2PUmQPQQ",
+      "caminho": "12/a.m4s",
+      "agora": 1796817600,
+      "revogar": {
+        "sessao": "sala-7",
+        "ate": 1796817660
+      },
+      "esperado": "revogado"
+    },
+    {
+      "descricao": "ok: revogação que já passou",
+      "chaves": [
+        {
+          "id": "2",
+          "segredo": "segredo-ficticio-de-teste-chave-B-0002"
+        },
+        {
+          "id": "1",
+          "segredo": "segredo-ficticio-de-teste-chave-A-0001"
+        }
+      ],
+      "carga_json": "{\"v\":1,\"k\":\"2\",\"e\":1796821200,\"p\":\"12/\",\"s\":\"sala-7\",\"m\":\"r\"}",
+      "assinado_com": "2",
+      "token": "eyJ2IjoxLCJrIjoiMiIsImUiOjE3OTY4MjEyMDAsInAiOiIxMi8iLCJzIjoic2FsYS03IiwibSI6InIifQ.LNSW0YPcFyqQ8JVTgIqE4Vz5cztIpFEIXzL2PUmQPQQ",
+      "caminho": "12/a.m4s",
+      "agora": 1796817660,
+      "revogar": {
+        "sessao": "sala-7",
+        "ate": 1796817660
+      },
+      "esperado": "ok"
+    }
+  ]
+}
