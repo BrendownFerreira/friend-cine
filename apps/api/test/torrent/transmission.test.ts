@@ -254,7 +254,7 @@ describe('status', () => {
   ];
   const stats = [{ wanted: true }, { wanted: false }, { wanted: true }];
   const base = {
-    hashString: HASH, name: 'Filme', status: 4, error: 0, errorString: '', leftUntilDone: 5, metadataPercentComplete: 1,
+    hashString: HASH, name: 'Filme', status: 4, error: 0, errorString: '', leftUntilDone: 5, sizeWhenDone: 1000, metadataPercentComplete: 1,
     rateDownload: 123, peersConnected: 7, eta: 30, files, fileStats: stats,
   };
 
@@ -266,7 +266,7 @@ describe('status', () => {
       method: 'torrent-get',
       arguments: {
         ids: [hash],
-        fields: ['hashString', 'name', 'status', 'error', 'errorString', 'leftUntilDone', 'metadataPercentComplete', 'rateDownload', 'peersConnected', 'eta', 'files', 'fileStats'],
+        fields: ['hashString', 'name', 'status', 'error', 'errorString', 'leftUntilDone', 'sizeWhenDone', 'metadataPercentComplete', 'rateDownload', 'peersConnected', 'eta', 'files', 'fileStats'],
       },
     });
     return out[0]!;
@@ -314,6 +314,32 @@ describe('status', () => {
     expect((await get({ status: 0 })).state).toBe('paused');
     for (const status of [1, 2, 3]) expect((await get({ status })).state).toBe('queued');
     expect((await get({ status: 4 })).state).toBe('downloading');
+  });
+
+  it('status 0 sem nada a baixar e com arquivos marcados: o Transmission parou o torrent concluído (ratio-limit 0) → complete', async () => {
+    expect((await get({ status: 0, leftUntilDone: 0, sizeWhenDone: 1000 })).state).toBe('complete');
+  });
+
+  it('status 0 sem nada a baixar porque nada está marcado (sizeWhenDone 0, ausente ou inválido) → paused', async () => {
+    expect((await get({ status: 0, leftUntilDone: 0, sizeWhenDone: 0 })).state).toBe('paused');
+    expect((await get({ status: 0, leftUntilDone: 0, sizeWhenDone: undefined })).state).toBe('paused');
+    expect((await get({ status: 0, leftUntilDone: 0, sizeWhenDone: 'x' })).state).toBe('paused');
+  });
+
+  it('status 0 com o que baixar ainda → paused', async () => {
+    expect((await get({ status: 0, leftUntilDone: 5, sizeWhenDone: 1000 })).state).toBe('paused');
+  });
+
+  it('error 1 e 2 são aviso e erro do rastreador: o torrent segue o status e não há erro', async () => {
+    for (const error of [1, 2]) {
+      const s = await get({ error, errorString: 'Tracker gave a warning', status: 4 });
+      expect(s.state).toBe('downloading');
+      expect(s.error).toBeNull();
+    }
+  });
+
+  it('error 1 e 2 com status 0 e nada a baixar também seguem o status (complete)', async () => {
+    expect((await get({ error: 2, status: 0, leftUntilDone: 0, sizeWhenDone: 1000 })).state).toBe('complete');
   });
 
   it('status 5 e 6: complete sem sobra, downloading com sobra', async () => {

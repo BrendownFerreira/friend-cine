@@ -14,14 +14,15 @@ const SESSION_HEADER = 'x-transmission-session-id';
 const DOWN = 'Transmission indisponível';
 const MAX_BODY = 16 * 1024 * 1024;
 const FIELDS = [
-  'hashString', 'name', 'status', 'error', 'errorString', 'leftUntilDone', 'metadataPercentComplete',
+  'hashString', 'name', 'status', 'error', 'errorString', 'leftUntilDone', 'sizeWhenDone', 'metadataPercentComplete',
   'rateDownload', 'peersConnected', 'eta', 'files', 'fileStats',
 ];
 
 type RawFile = { name: string; length: number; bytesCompleted: number };
 type RawTorrent = {
   hashString: string; name?: string; status: number; error: number; errorString?: string; leftUntilDone: number;
-  metadataPercentComplete: number; rateDownload?: number; peersConnected?: number; eta?: number;
+  /** bytes dos arquivos marcados; 0 quando nada está marcado */
+  sizeWhenDone?: number; metadataPercentComplete: number; rateDownload?: number; peersConnected?: number; eta?: number;
   files?: RawFile[]; fileStats?: { wanted: boolean }[];
 };
 type Args = { 'torrent-added'?: { hashString?: string }; 'torrent-duplicate'?: { hashString?: string }; torrents?: RawTorrent[] };
@@ -110,8 +111,11 @@ export function createTransmissionEngine(opts: TransmissionOptions): TorrentEngi
 
   const mapState = (t: RawTorrent): EngineState => {
     if (t.metadataPercentComplete < 1) return 'metadata';
-    if (t.error !== 0) return 'error';
-    if (t.status === 0) return 'paused';
+    // error 1 e 2 são aviso/erro do rastreador (o torrent segue baixando); só 3 é erro local
+    if (t.error === 3) return 'error';
+    // com ratio-limit 0 o Transmission PARA o torrent ao concluir: status 0 sem nada a baixar é concluído, não pausado.
+    // Sem `sizeWhenDone` (nada marcado) o `leftUntilDone` também é 0, e isso não é concluído
+    if (t.status === 0) return t.leftUntilDone === 0 && Number(t.sizeWhenDone) > 0 ? 'complete' : 'paused';
     if (t.status === 4) return 'downloading';
     if (t.status === 5 || t.status === 6) return t.leftUntilDone === 0 ? 'complete' : 'downloading';
     return 'queued';
