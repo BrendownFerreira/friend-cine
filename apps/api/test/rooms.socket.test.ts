@@ -12,7 +12,7 @@ import { addEpisode, makeRoomsApp, seedVideo } from './rooms.helpers.js';
 interface Client {
   socket: Socket;
   take<T = any>(event: string): Promise<T>;
-  /** espera o servidor processar tudo que este cliente já enviou */
+  /** espera o servidor processar o que este cliente já enviou, menos os handlers que leem o banco (room:switch, room:suggest, room:ended) */
   sync(): Promise<void>;
   seen(event: string): number;
   clear(): void;
@@ -864,6 +864,10 @@ describe('sala que continua: fim e contagem', () => {
     const { id, ownerKey } = await create(ctx.moviePlayable);
     const { c: dono } = await enter(id, 'Ana', { ownerKey });
     const { c: beto } = await enter(id, 'Beto');
+    // o handler lê o banco antes de chamar o registro e o sync() só espera o time:ping: sem esperar a chamada, o relógio do teste anda
+    // antes de o aviso ser julgado (no MariaDB o de 9,999 s era julgado aos 14,999 s)
+    const ended = vi.spyOn(ctx.app.rooms, 'ended');
+    const julgados = (n: number) => vi.waitFor(() => expect(ended).toHaveBeenCalledTimes(n), { timeout: 3000 });
     dono.socket.emit('room:controls', { open: false });
     dono.socket.emit('room:play');
     await beto.take('room:state');
@@ -873,12 +877,12 @@ describe('sala que continua: fim e contagem', () => {
     dono.clear();
     beto.clear();
     dono.socket.emit('room:ended'); // 9,999 s: abaixo do piso
-    await dono.sync();
+    await julgados(1);
     await beto.sync();
     expect(beto.seen('room:state')).toBe(0);
     ctx.clock.advance(5_000);
     beto.socket.emit('room:ended'); // passou do piso, mas Beto não controla
-    await beto.sync();
+    await julgados(2);
     await dono.sync();
     expect(dono.seen('room:state')).toBe(0);
     dono.socket.emit('room:ended');
