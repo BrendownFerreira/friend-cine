@@ -30,6 +30,22 @@ const tmdbFetch = (results: unknown[] | 'erro') =>
   vi.fn(async () => (results === 'erro' ? new Response('x', { status: 500 }) : new Response(JSON.stringify({ results }))));
 const hit = { id: 438631, title: 'Duna', original_title: 'Dune', release_date: '2021-09-15', overview: 'o', poster_path: '/p.jpg' };
 
+/**
+ * Fetch falso por caminho (`/tv/ID`, `/tv/ID/season/N`, `/search/tv`...); `calls` guarda os caminhos pedidos.
+ * Corpo função: roda na hora do pedido (o teste segura a resposta). Caminho que o teste não prevê responde 500.
+ */
+export const tmdbPorCaminho = (spec: Record<string, unknown | (() => Response | Promise<Response>)>) => {
+  const calls: string[] = [];
+  const fn = vi.fn(async (input: URL | string | Request) => {
+    const caminho = new URL(String(input)).pathname.replace('/3', '');
+    calls.push(caminho);
+    const body = spec[caminho];
+    if (typeof body === 'function') return (body as () => Response | Promise<Response>)();
+    return body === undefined ? new Response('{}', { status: 500 }) : new Response(JSON.stringify(body));
+  });
+  return { fetch: fn as unknown as typeof fetch, calls };
+};
+
 describe('listIncoming', () => {
   it('sem chave: sugestão do nome e tmdb null; pagina por id', async () => {
     const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0 });
@@ -271,6 +287,69 @@ describe('classifyIncoming', () => {
     expect((await classify(app, 999, { titleId: 1 }, actorHeaders)).statusCode).toBe(404);
     expect((await classify(app, id, { newTitle: { kind: 'movie', name: 'X' } })).statusCode).toBe(400);
     expect(await db.title.count()).toBe(0);
+  });
+
+  describe('sincroniza as temporadas pelo TMDB', () => {
+    const TMDB_ID = 105248;
+    const ep = (n: number, name = `Ep ${n}`) => ({ episode_number: n, name, overview: `Sinopse ${n}`, still_path: '/e.jpg', air_date: '2024-05-0' + n });
+    const temporada = (episodes: unknown[]) => ({ name: 'Temporada', overview: 'Sinopse da temporada', poster_path: '/p.jpg', episodes });
+    const serieDoTmdb = { [`/tv/${TMDB_ID}`]: { seasons: [{ season_number: 1 }] }, [`/tv/${TMDB_ID}/season/1`]: temporada([ep(1, 'Nome do TMDB'), ep(2), ep(3)]) };
+    const withToken = (fetch: typeof globalThis.fetch) => mkApp({ scanIntervalMs: 0, fetch }, { TMDB_API_TOKEN: 'k3y' });
+    const serie = async (db: Db) => {
+      const s = await seedEpisode(db, { season: 1, episode: 1, withPlayable: false });
+      await db.title.update({ where: { id: s.titleId }, data: { tmdbId: TMDB_ID, tmdbKind: 'tv' } });
+      return s;
+    };
+
+    it('episódio numa série com TMDB puxa as temporadas sozinho', async () => {
+      const { app, db, dataDir, actorHeaders } = await withToken(tmdbPorCaminho(serieDoTmdb).fetch);
+      const { titleId, episodeId } = await serie(db);
+      const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+      const res = await classify(app, id, { titleId, seasonNumber: 1, episodeNumber: 1 }, actorHeaders);
+      expect(res.statusCode).toBe(200);
+      await vi.waitFor(async () => expect(await db.episode.count()).toBe(3));
+      expect(await db.episode.findUniqueOrThrow({ where: { id: episodeId } })).toMatchObject({ name: 'Nome do TMDB' });
+    });
+    it('série nova escolhida do TMDB já nasce com todas as temporadas', async () => {
+      const { app, db, dataDir, actorHeaders } = await withToken(tmdbPorCaminho(serieDoTmdb).fetch);
+      const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+      const res = await classify(app, id, { newTitle: { kind: 'series', name: 'Cyberpunk', tmdbId: TMDB_ID, tmdbKind: 'tv' }, seasonNumber: 1, episodeNumber: 1 }, actorHeaders);
+      expect(res.statusCode).toBe(200);
+      await vi.waitFor(async () => expect(await db.episode.count()).toBe(3));
+      expect(await db.playable.count()).toBe(1);
+    });
+    it('dois classify em sequência dividem uma só sincronização', async () => {
+      let soltar!: () => void;
+      const porta = new Promise<void>((r) => { soltar = r; });
+      const f = tmdbPorCaminho({ ...serieDoTmdb, [`/tv/${TMDB_ID}`]: async () => { await porta; return new Response(JSON.stringify({ seasons: [{ season_number: 1 }] })); } });
+      const { app, db, dataDir, actorHeaders } = await withToken(f.fetch);
+      const { titleId } = await serie(db);
+      const a = await addIncoming(db, dataDir, 'importar/a.mkv');
+      const b = await addIncoming(db, dataDir, 'importar/b.mkv');
+      expect((await classify(app, a, { titleId, seasonNumber: 1, episodeNumber: 1 }, actorHeaders)).statusCode).toBe(200);
+      expect((await classify(app, b, { titleId, seasonNumber: 1, episodeNumber: 2 }, actorHeaders)).statusCode).toBe(200);
+      soltar();
+      await vi.waitFor(async () => expect(await db.episode.count()).toBe(3));
+      expect(f.calls.filter((c) => c === `/tv/${TMDB_ID}`)).toHaveLength(1);
+    });
+    it('TMDB fora não atrapalha o classify', async () => {
+      const fetch = vi.fn(async () => { throw new Error('rede caiu'); });
+      const { app, db, dataDir, actorHeaders } = await withToken(fetch as never);
+      const { titleId } = await serie(db);
+      const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+      const res = await classify(app, id, { titleId, seasonNumber: 1, episodeNumber: 1 }, actorHeaders);
+      expect(res.statusCode).toBe(200);
+      expect(await db.playable.count()).toBe(1);
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalled()); // o fundo roda antes de o app fechar
+    });
+    it('filme não chama o TMDB depois do classify', async () => {
+      const f = tmdbPorCaminho({});
+      const { app, db, dataDir, actorHeaders } = await withToken(f.fetch);
+      const id = await addIncoming(db, dataDir, 'importar/a.mkv');
+      const res = await classify(app, id, { newTitle: { kind: 'movie', name: 'Duna', tmdbId: 438631, tmdbKind: 'movie' } }, actorHeaders);
+      expect(res.statusCode).toBe(200);
+      expect(f.calls.filter((c) => c.startsWith('/tv/'))).toEqual([]);
+    });
   });
 });
 

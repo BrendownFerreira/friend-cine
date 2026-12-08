@@ -16,6 +16,7 @@ import { originalDestination } from './originals.js';
 import { resolveInside } from './paths.js';
 import { VIDEO_EXT } from './scanner.js';
 import { resolveGenres } from './genres.js';
+import { syncSeasons } from './tmdb-sync.js';
 import { checkTitleRefs, insertTitle } from './titles.js';
 
 // o caminho no servidor não sai pela API (nem pela atividade)
@@ -182,6 +183,11 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     } catch (err) {
       req.log.warn({ err, sourceId }, 'Gancho onSourceCreated falhou');
     }
+    // série do TMDB: traz as temporadas e episódios que faltam, sem a resposta esperar (o classify já valeu; falha só vira aviso)
+    const { titleId } = playable;
+    const title = await db.title.findUnique({ where: { id: titleId }, select: { kind: true, tmdbId: true, tmdbKind: true } });
+    if (title?.kind === 'series' && title.tmdbKind === 'tv' && title.tmdbId !== null && ctx.tmdb.available)
+      void syncSeasons(db, ctx.tmdb, titleId, actor).catch((err) => req.log.warn({ err, titleId }, 'Sincronização com o TMDB falhou depois do classify'));
     return playable;
   });
 
