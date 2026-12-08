@@ -14,9 +14,9 @@
   );
 </script>
 
-<section class="lane" aria-labelledby="lane-{id}">
+<section class="lane" class:idle={jobs.length === 0} aria-labelledby="lane-{id}">
   <header>
-    <h2 id="lane-{id}">{name}</h2>
+    <h3 id="lane-{id}">{name}</h3>
     <p>{summary}</p>
   </header>
   {#if jobs.length}
@@ -29,30 +29,46 @@
 
 <style>
   .lane {
-    display: grid;
-    grid-template-columns: 170px 1fr;
-    column-gap: 32px;
-    padding-block: 24px;
-    border-top: 1px solid var(--line);
+    min-width: 0;
+    padding: 16px 0 4px;
+    border-top: 2px solid var(--info);
+  }
+  .idle {
+    border-top-color: var(--line);
+  }
+  header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  h3 {
+    font-size: var(--text-lg);
   }
   header p {
     color: var(--muted);
     font-size: var(--text-sm);
   }
+  .idle h3 {
+    color: var(--muted);
+  }
   ul {
-    margin: -14px 0 0;
+    margin: 8px 0 0;
     padding: 0;
+    container-type: inline-size;
   }
   ul :global(.job:first-child) {
     border-top: 0;
   }
-  @media (max-width: 800px) {
-    .lane {
-      grid-template-columns: 1fr;
-      row-gap: 4px;
-    }
-    ul {
-      margin-top: 0;
-    }
+  /* o que roda agora se destaca do que espera a vez */
+  ul :global(.job[data-state='running']) {
+    margin-bottom: 6px;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--raised);
+  }
+  ul :global(.job[data-state='running'] + .job) {
+    border-top: 0;
   }
 </style>

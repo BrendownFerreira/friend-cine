@@ -6,6 +6,8 @@
   import DiskStrip from '../../lib/fila/DiskStrip.svelte';
   import JobRow from '../../lib/fila/JobRow.svelte';
   import { createJobsStore, loadJobs } from '../../lib/fila/jobs-store';
+  import { formatPercent, health } from '../../lib/fila/metrics';
+  import { createMetricsPoll, machineParts } from '../../lib/fila/metrics-poll.svelte';
   import ResourceLane from '../../lib/fila/ResourceLane.svelte';
   import ServerMetrics from '../../lib/fila/ServerMetrics.svelte';
   import { jobsSocket } from '../../lib/socket-jobs';
@@ -17,6 +19,9 @@
   const store = createJobsStore({ socket: jobsSocket(), load: loadJobs });
   const { jobs, loading, error } = store;
   onDestroy(store.destroy);
+
+  const metrics = createMetricsPoll();
+  onMount(metrics.start);
 
   // faixa de disco baixo: é aviso, então falha de leitura não mostra nada
   let disk = $state<{ free: number | null; reserve: number } | null>(null);
@@ -46,13 +51,41 @@
     { id: 'cpu', name: 'CPU' },
     { id: 'io', name: 'Disco' },
   ];
-  const recent = $derived(
+  const newest = (a: Job, b: Job) => (b.finishedAt ?? b.updatedAt).localeCompare(a.finishedAt ?? a.updatedAt);
+  const active = $derived($jobs.filter((j) => j.state === 'queued' || j.state === 'running'));
+  const failed = $derived($jobs.filter((j) => j.state === 'failed').toSorted(newest));
+  const finished = $derived(
     $jobs
-      .filter((j) => j.state === 'done' || j.state === 'failed' || j.state === 'canceled')
-      .toSorted((a, b) => (b.finishedAt ?? b.updatedAt).localeCompare(a.finishedAt ?? a.updatedAt))
-      .slice(0, 12),
+      .filter((j) => j.state === 'done' || j.state === 'canceled')
+      .toSorted(newest)
+      .slice(0, 10),
   );
-  const hasActive = $derived($jobs.some((j) => j.state === 'queued' || j.state === 'running'));
+  const nothing = $derived(active.length === 0 && failed.length === 0 && finished.length === 0);
+
+  // a frase do topo: o que importa agora, em uma linha
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const pulse = $derived.by(() => {
+    const running = active.filter((j) => j.state === 'running').length;
+    const queued = active.length - running;
+    const parts = [
+      running ? plural(running, 'tarefa em andamento', 'tarefas em andamento') : '',
+      queued ? plural(queued, 'esperando a vez', 'esperando a vez') : '',
+      failed.length ? plural(failed.length, 'falhou', 'falharam') : '',
+    ].filter(Boolean);
+    return parts.length ? `${parts.join(', ')}.` : 'Nada em andamento agora.';
+  });
+
+  // saúde do servidor de relance, ao lado do título; o painel completo fica no fim da página
+  const names = { cpu: 'processador', mem: 'memória', load: 'carga', disk: 'disco' } as const;
+  const vital = $derived.by(() => {
+    const m = metrics.state.data;
+    if (!m) return metrics.state.failed ? { level: 'bad' as const, text: 'Servidor sem resposta' } : null;
+    const p = machineParts(m);
+    const h = health((Object.keys(names) as (keyof typeof names)[]).map((k) => ({ name: names[k], p: p[k] })));
+    if (metrics.state.failed) return { level: 'warn' as const, text: 'Servidor sem resposta agora' };
+    if (!h.worst) return { level: 'ok' as const, text: 'Servidor tranquilo' };
+    return { level: h.level, text: `${h.level === 'bad' ? 'Servidor no limite' : 'Servidor sob carga'}: ${h.worst.name} em ${formatPercent(h.worst.p)}` };
+  });
 
   // cancelar: pede confirmação num diálogo; ao fechar, o foco volta a quem abriu
   let dialog: HTMLDialogElement | undefined = $state();
@@ -120,8 +153,15 @@
 <svelte:head><title>Fila | Friend Cine</title></svelte:head>
 
 <div class="page-top page-x wrap">
-  <h1>Fila</h1>
-  <p class="lede">O que o servidor está preparando agora e o que espera a vez. Atualiza sozinha.</p>
+  <header class="top">
+    <div>
+      <h1>Fila</h1>
+      <p class="pulse" aria-live="polite">{$loading ? 'Lendo a fila…' : pulse}</p>
+    </div>
+    {#if vital}
+      <a class="vital" href="#saude" data-level={vital.level}><span class="dot" aria-hidden="true"></span>{vital.text}</a>
+    {/if}
+  </header>
 
   <DiskStrip free={disk?.free ?? null} reserve={disk?.reserve ?? 0} />
 
@@ -135,31 +175,51 @@
     <ErrorState message={$error} onretry={store.reload} />
   {:else}
     {#if $error}<p class="alert" role="alert">{$error} Os dados abaixo podem estar desatualizados.</p>{/if}
-    {#if !hasActive && recent.length === 0}
+    {#if nothing}
       <EmptyState icon="queue" title="A fila está vazia" text="Quando um arquivo for classificado ou uma versão for ativada no editor, as tarefas aparecem aqui." />
     {:else}
-      <div class="board">
-        <div class="lanes">
-          {#each lanes as lane (lane.id)}
-            <ResourceLane id={lane.id} name={lane.name} jobs={$jobs.filter((j) => j.resource === lane.id && (j.state === 'queued' || j.state === 'running'))} oncancel={askCancel} />
-          {/each}
-        </div>
-
-        <section class="recent" aria-labelledby="recentes">
-          <h2 id="recentes">Concluídos e falhos recentes</h2>
-          {#if recent.length}
-            <ul>
-              {#each recent as job (job.id)}<JobRow {job} onretry={retry} retrying={retrying.has(job.id)} />{/each}
-            </ul>
-          {:else}
-            <p class="none">Nada terminou ainda.</p>
-          {/if}
+      {#if failed.length}
+        <section class="block attention" aria-labelledby="falhas">
+          <header class="block-head">
+            <h2 id="falhas">{failed.length === 1 ? 'Uma tarefa falhou' : `${failed.length} tarefas falharam`}</h2>
+            <p>Leia o erro e peça de novo. Se voltar a falhar, o arquivo de origem pode estar com problema.</p>
+          </header>
+          <ul class="list">
+            {#each failed as job (job.id)}<JobRow {job} onretry={retry} retrying={retrying.has(job.id)} />{/each}
+          </ul>
         </section>
-      </div>
+      {/if}
+
+      <section class="block" aria-labelledby="agora">
+        <header class="block-head">
+          <h2 id="agora">Agora</h2>
+          <p>Cada recurso faz uma tarefa por vez; as outras esperam na ordem em que chegaram.</p>
+        </header>
+        {#if active.length}
+          <div class="lanes">
+            {#each lanes as lane (lane.id)}
+              <ResourceLane id={lane.id} name={lane.name} jobs={active.filter((j) => j.resource === lane.id)} oncancel={askCancel} />
+            {/each}
+          </div>
+        {:else}
+          <p class="calm">GPU, CPU e disco estão livres. Nada esperando a vez.</p>
+        {/if}
+      </section>
+
+      {#if finished.length}
+        <section class="block" aria-labelledby="terminadas">
+          <header class="block-head">
+            <h2 id="terminadas">Terminadas há pouco</h2>
+          </header>
+          <ul class="list">
+            {#each finished as job (job.id)}<JobRow {job} onretry={retry} retrying={retrying.has(job.id)} />{/each}
+          </ul>
+        </section>
+      {/if}
     {/if}
   {/if}
 
-  <ServerMetrics />
+  <ServerMetrics poll={metrics.state} />
 </div>
 
 <dialog bind:this={dialog} aria-labelledby="cancel-title" data-nav-layer oncancel={(e) => (e.preventDefault(), closeDialog())}>
@@ -174,50 +234,152 @@
 </dialog>
 
 <style>
+  /* largura toda até 1440px de conteúdo; acima disso, centralizado */
   .wrap {
+    max-width: calc(1440px + var(--gutter-start) + var(--gutter-end));
+    margin-inline: auto;
     padding-bottom: 96px;
   }
-  /* tela larga: o que roda agora e o que já terminou lado a lado */
-  @media (min-width: 1400px) {
-    .board {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(380px, 34%);
-      gap: 48px;
-      align-items: start;
-    }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px 24px;
+    margin-bottom: 28px;
   }
-  .lede {
-    margin: 8px 0 32px;
+  .pulse {
+    margin-top: 8px;
     color: var(--muted);
+    font-size: var(--text-lg);
+  }
+  .vital {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-height: var(--tap);
+    padding: 0 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--text);
+    font-size: var(--text-ui);
+    font-weight: 600;
+    text-decoration: none;
+    --tone: var(--ok);
+  }
+  .vital[data-level='warn'] {
+    --tone: var(--warn);
+  }
+  .vital[data-level='bad'] {
+    --tone: var(--bad);
+  }
+  .vital:not([data-level='ok']) {
+    border-color: color-mix(in srgb, var(--tone) 45%, transparent);
+    background: color-mix(in srgb, var(--tone) 10%, var(--surface));
+  }
+  .vital:hover {
+    background: var(--raised);
+  }
+  .vital:focus-visible {
+    box-shadow: var(--focus-ring);
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: var(--radius-pill);
+    background: var(--tone);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 22%, transparent);
   }
   .loading {
     display: grid;
     gap: 16px;
+    margin-bottom: 48px;
   }
-  .recent {
-    padding-top: 24px;
-    border-top: 1px solid var(--line);
+
+  .block {
+    margin-bottom: 48px;
   }
-  .recent ul {
-    margin: 4px 0 0;
+  .block-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 16px;
+    margin-bottom: 12px;
+  }
+  .block-head p {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  /* o que travou vem primeiro, num quadro tingido de erro */
+  .attention {
+    padding: 20px 24px 8px;
+    border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent);
+    border-radius: var(--radius-lg);
+    background: color-mix(in srgb, var(--bad) 7%, var(--surface));
+  }
+  .attention h2 {
+    color: var(--bad);
+  }
+  .list {
+    margin: 0;
     padding: 0;
+    container-type: inline-size;
   }
-  .recent :global(.job) {
+  .list :global(.job) {
     grid-template-columns: 1fr auto;
   }
-  .recent :global(.pos) {
+  .list :global(.pos) {
     display: none;
   }
-  .recent :global(.act) {
+  .list :global(.act) {
     grid-column: 2;
+    margin-right: 0;
   }
-  .recent :global(.job:first-child) {
+  /* coluna estreita: "Tentar de novo" é um botão com borda; desce para baixo do texto em vez de espremer o nome */
+  @container (max-width: 520px) {
+    .list :global(.act) {
+      grid-column: 1 / -1;
+      grid-row: auto;
+      justify-self: start;
+      margin-top: 8px;
+    }
+  }
+  .list :global(.act:empty) {
+    display: none;
+  }
+  .list :global(.job:first-child) {
     border-top: 0;
   }
-  .none {
-    margin-top: 12px;
+  .attention .list :global(.job) {
+    border-top-color: color-mix(in srgb, var(--bad) 22%, var(--line));
+  }
+  .lanes {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 32px;
+    align-items: start;
+  }
+  .calm {
+    padding: 20px 0;
+    border-top: 1px solid var(--line);
     color: var(--muted);
   }
+  @media (max-width: 1099px) {
+    .lanes {
+      grid-template-columns: 1fr;
+      gap: 24px;
+    }
+  }
+  @media (max-width: 600px) {
+    .attention {
+      padding: 16px 16px 4px;
+    }
+    .pulse {
+      font-size: var(--text-md);
+    }
+  }
+
   .alert {
     margin-bottom: 16px;
     color: var(--bad);

@@ -114,8 +114,8 @@
     grid-column: 4;
     grid-row: 1;
   }
-  /* celular: o texto e a barra ganham a largura toda, o percentual fica na ponta da barra e o botão no alto, junto do nome */
-  @media (max-width: 600px) {
+  /* coluna estreita (celular ou raia no quadro largo): o texto e a barra ganham a largura toda, o percentual fica na ponta da barra e o botão no alto, junto do nome */
+  @container (max-width: 520px) {
     .job {
       grid-template-columns: minmax(0, 1fr) auto;
       align-items: start;

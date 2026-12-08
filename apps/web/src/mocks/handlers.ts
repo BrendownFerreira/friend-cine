@@ -197,6 +197,12 @@ function removePlayable(id: number, deleteOriginals: boolean, name: string) {
   }
 }
 
+// cenários da Fila no simulado: `?fila=vazia` mostra a fila sem nada; `?fila=sem-falha` tira as tarefas que falharam
+const mockQueue = () => {
+  const fila = new URLSearchParams(globalThis.location?.search ?? '').get('fila');
+  return fila === 'vazia' ? [] : fila === 'sem-falha' ? fixtures.jobs.filter((j) => j.state !== 'failed') : fixtures.jobs;
+};
+
 const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite' }),
   getDisk: () => mockDisk(),
@@ -220,7 +226,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   metrics: () => {
     const wobble = (base: number, spread: number) => base + (Math.random() - 0.5) * spread;
     const GB = 1024 ** 3;
-    const count = (state: string) => fixtures.jobs.filter((j) => j.state === state).length;
+    const count = (state: string) => mockQueue().filter((j) => j.state === state).length;
     return {
       at: now(),
       system: {
@@ -627,7 +633,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     log(c, 'source', c.params.id, 'update', `Pediu para refazer miniaturas e prévia de "${p.title.name}"`);
     return made;
   },
-  listJobs: ({ query: q }) => page(fixtures.jobs.filter((j) => (!q.state || j.state === q.state) && (!q.kind || j.kind === q.kind) && (!q.playableId || j.playableId === q.playableId)), q),
+  listJobs: ({ query: q }) => page(mockQueue().filter((j) => (!q.state || j.state === q.state) && (!q.kind || j.kind === q.kind) && (!q.playableId || j.playableId === q.playableId)), q),
   cancelJob: (c) => {
     const j = jobOf(c.params.id);
     if (j.state !== 'queued' && j.state !== 'running') throw new Fail('CONFLICT', 'A tarefa já terminou', 409);
