@@ -68,7 +68,7 @@
   .card:hover .poster,
   .card:focus-visible .poster {
     transform: scale(1.06);
-    box-shadow: 0 14px 32px rgb(0 0 0 / 0.55);
+    box-shadow: var(--shadow-float);
   }
   .card:focus-visible {
     outline: none;
@@ -137,7 +137,7 @@
     line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
     font-weight: 600;
     line-height: 1.3;
   }

@@ -21,6 +21,7 @@
   let errorText = $state('');
   let hero = $state<{ title: Title; ready: boolean } | null | undefined>(undefined);
   let rooms = $state<Room[]>([]);
+  let roomsStatus = $state<'loading' | 'error' | 'ready'>('loading');
   let collections = $state<Collection[]>([]);
   let categories = $state<Category[]>([]);
 
@@ -44,9 +45,16 @@
       hero = null;
     }
   }
+  function loadRooms() {
+    roomsStatus = 'loading';
+    apiCall('listRooms', { query: { pageSize: 50 } }).then(
+      (r) => ((rooms = r.items), (roomsStatus = 'ready')),
+      () => (roomsStatus = 'error'),
+    );
+  }
   $effect(() => {
     void load();
-    apiCall('listRooms', { query: { pageSize: 50 } }).then((r) => (rooms = r.items), () => (rooms = []));
+    loadRooms();
     // trilhos extras: sem eles o início segue completo. Só as coleções-raiz (as outras se abrem por dentro delas); coleção vazia não tem capa nem o que mostrar
     apiCall('listCollections', { query: { pageSize: 20, root: '1' } }).then((r) => (collections = r.items.filter((c) => c.count > 0)), () => (collections = []));
     apiCall('listCategories', {}).then((r) => (categories = r.items), () => (categories = []));
@@ -98,7 +106,7 @@
 {/if}
 
 <div class="body" class:page-top={hero === null}>
-  <RoomsRow {rooms} />
+  <RoomsRow {rooms} status={roomsStatus} onretry={loadRooms} />
 
   {#if titles === null}
     <div class="rail-sk page-x" aria-hidden="true">

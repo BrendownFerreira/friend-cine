@@ -60,7 +60,10 @@
   .more {
     flex: none;
     color: var(--muted);
-    font-size: 0.9375rem;
+    /* alvo de toque de 44 px sem mexer no desenho: o respiro vertical é devolvido pela margem negativa */
+    padding-block: 11px;
+    margin-block: -11px;
+    font-size: var(--text-ui);
     font-weight: 600;
     text-decoration: none;
     text-underline-offset: 4px;
@@ -84,7 +87,7 @@
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scroll-snap-type: x mandatory;
-    scroll-padding-inline: var(--gutter);
+    scroll-padding-inline: var(--gutter-start) var(--gutter-end);
     scrollbar-width: none;
   }
   .track::-webkit-scrollbar {

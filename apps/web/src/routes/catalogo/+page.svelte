@@ -154,7 +154,7 @@
   </header>
 
   <section class="titles" aria-label="Títulos">
-    <FilterBar {filters} categories={categoryOptions} genres={genreOptions} tags={tagOptions} {years} onchange={setFilters} oncategory={(slug) => setFilters(pickCategory(filters, slug, allGenres, allCategories))} />
+    <FilterBar {filters} categories={categoryOptions} genres={genreOptions} tags={tagOptions} {years} total={status === 'ready' ? total : null} onchange={setFilters} oncategory={(slug) => setFilters(pickCategory(filters, slug, allGenres, allCategories))} />
 
     {#if personMissing}
       <EmptyState title="Pessoa não encontrada" text="Ninguém com esse endereço está no catálogo. O link pode ser antigo ou estar errado." icon="search">
