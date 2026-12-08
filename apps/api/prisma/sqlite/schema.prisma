@@ -329,8 +329,66 @@ model IncomingFile {
   suggestion    Json
   createdAt     DateTime @map("created_at")
   updatedAt     DateTime @map("updated_at")
+  torrentFiles  TorrentFile[]
 
   @@map("incoming_files")
+}
+
+model Torrent {
+  id          Int            @id @default(autoincrement())
+  infoHash    String         @map("info_hash")
+  name        String
+  origin      String
+  state       String         @default("metadata")
+  totalSize   BigInt         @default(0) @map("total_size")
+  chosenSize  BigInt         @default(0) @map("chosen_size")
+  downloaded  BigInt         @default(0)
+  error       String?
+  addedBy     String         @map("added_by")
+  dismissedAt DateTime?      @map("dismissed_at")
+  createdAt   DateTime       @map("created_at")
+  updatedAt   DateTime       @map("updated_at")
+  files       TorrentFile[]
+  subtitles   LooseSubtitle[]
+
+  @@index([infoHash], map: "torrents_info_hash")
+  @@index([state], map: "torrents_state")
+  @@map("torrents")
+}
+
+model TorrentFile {
+  id           Int           @id @default(autoincrement())
+  torrentId    Int           @map("torrent_id")
+  fileIndex    Int           @map("file_index")
+  path         String
+  size         BigInt
+  kind         String
+  chosen       Int           @default(0)
+  lockedReason String?       @map("locked_reason")
+  incomingId   Int?          @map("incoming_id")
+  usedIn       String?       @map("used_in")
+  createdAt    DateTime      @map("created_at")
+  torrent      Torrent       @relation(fields: [torrentId], references: [id], onDelete: Cascade)
+  incoming     IncomingFile? @relation(fields: [incomingId], references: [id], onDelete: SetNull)
+
+  @@unique([torrentId, fileIndex])
+  @@index([incomingId], map: "torrent_files_incoming_id")
+  @@map("torrent_files")
+}
+
+model LooseSubtitle {
+  id           Int      @id @default(autoincrement())
+  torrentId    Int?     @map("torrent_id")
+  // 768 caracteres utf8mb4 = 3072 bytes, o máximo de chave do InnoDB
+  path         String   @unique
+  originalName String   @map("original_name")
+  language     String
+  size         Int
+  createdAt    DateTime @map("created_at")
+  torrent      Torrent? @relation(fields: [torrentId], references: [id], onDelete: SetNull)
+
+  @@index([torrentId], map: "loose_subtitles_torrent_id")
+  @@map("loose_subtitles")
 }
 
 model Tag {

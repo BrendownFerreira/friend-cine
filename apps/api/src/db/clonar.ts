@@ -5,6 +5,7 @@ import type { Db } from './index.js';
 
 /** Tabela do Prisma → delegate do cliente, filhas antes das mães (a ordem de apagar; a de inserir é a inversa). */
 const DELEGATES = {
+  loose_subtitles: 'looseSubtitle', torrent_files: 'torrentFile', torrents: 'torrent',
   title_tags: 'titleTag', tag_names: 'tagName', tag_tmdb_keywords: 'tagTmdbKeyword', collection_items: 'collectionItem',
   collection_names: 'collectionName', collection_refusals: 'collectionRefusal', title_genres: 'titleGenre', genre_names: 'genreName',
   title_categories: 'titleCategory', category_names: 'categoryName',

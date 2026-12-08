@@ -11,5 +11,6 @@ export * from './api/errors.js';
 export * from './api/routes.js';
 export * from './socket/events.js';
 export * from './domain/room.js';
+export * from './domain/torrent.js';
 export * from './api/upload.js';
 export * from './api/prefixes.js';
