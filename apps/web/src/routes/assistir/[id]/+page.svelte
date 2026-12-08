@@ -31,6 +31,10 @@
   // posição de onde o vídeo retomou; a faixa "Retomando de ..." vale por RESUME_NOTICE_MS
   let resumedAt = $state<number | null>(null);
   let adapter: PlayerAdapter | undefined;
+  // o Player entrega o adaptador uma vez por montagem (onready); trocar de vídeo só troca o src, e o vídeo novo se liga de novo no $effect abaixo
+  let player = $state<PlayerAdapter>();
+  let firstId: number | null = null; // vídeo que estava pronto quando o Player entregou o adaptador: esse não espera o `canplay`
+  let switching = $state(false); // há um vídeo novo a caminho; o quadro e o cabeçalho continuam os do antigo
   let stop: (() => void) | null = null;
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   // tela do fim: `endOpen` vale até fechar, recomeçar ou trocar de vídeo; `deadline` é o instante local em que a contagem acaba
@@ -76,6 +80,8 @@
   // Mesmo caminho (só hash ou query): a página continua e o rastreio também.
   beforeNavigate((nav) => {
     if (nav.willUnload || nav.to?.url.pathname === nav.from?.url.pathname) return;
+    // o Player segue montado até o vídeo novo chegar: o antigo para, já que o rastreio dele soltou
+    adapter?.pause();
     resetPlayback();
   });
   $effect(() => resetPlayback);
@@ -89,27 +95,41 @@
     resumedAt = null;
   }
 
-  let seq = 0;
-  async function load(id: number | null) {
-    const mine = ++seq;
-    resetPlayback();
-    // a tela do fim e a contagem são do vídeo: trocar de vídeo as zera (sair por navegação deixa a tela até a página trocar)
+  // a tela do fim e a contagem são do vídeo: trocar de vídeo as zera (sair por navegação deixa a tela até a página trocar)
+  function resetEnd() {
     endOpen = false;
     deadline = null;
     going = false;
     upNext = null;
-    detail = null;
-    if (id === null) return void (status = 'missing');
-    status = 'loading';
+  }
+
+  let seq = 0;
+  async function load(id: number | null) {
+    const mine = ++seq;
+    resetPlayback();
+    // vendo um vídeo: o próximo entra no mesmo Player (a tela cheia sobrevive), e o quadro continua o do antigo até a resposta chegar
+    const keep = id !== null && status === 'ready' && detail !== null;
+    switching = keep;
+    if (!keep) {
+      resetEnd();
+      detail = null;
+      if (id === null) return void (status = 'missing');
+      status = 'loading';
+    }
     try {
-      const d = await loadPlayable(id);
+      const d = await loadPlayable(id!);
       if (mine !== seq) return;
+      resetEnd();
+      switching = false;
       detail = d;
       status = 'ready';
       // em paralelo com o vídeo; nunca rejeita (o que falha vira vazio)
       void loadUpNext(d.playable.id, d.title).then((v) => mine === seq && (upNext = v));
     } catch (e) {
       if (mine !== seq) return;
+      resetEnd();
+      switching = false;
+      detail = null;
       if (e instanceof ApiClientError && e.code === 'NOT_FOUND') status = 'missing';
       else {
         errorText = e instanceof ApiClientError ? e.message : 'Algo deu errado';
@@ -118,11 +138,44 @@
     }
   }
 
-  // uma vez por montagem do Player: o {#key} remonta ao trocar de vídeo e isto roda de novo
+  // uma vez por montagem do Player; os vídeos seguintes entram pelo mesmo Player, e o $effect abaixo os liga
   function onready(a: PlayerAdapter) {
     if (!detail || !source) return;
-    const { title, playable } = detail;
-    stop?.(); // nunca duas ligações para o mesmo adaptador
+    firstId = detail.playable.id;
+    player = a;
+  }
+  // sem versão pronta o Player some, e o adaptador dele com ele
+  $effect(() => {
+    if (!source) player = undefined;
+  });
+  // por vídeo: retomada, play, rastreio e o ouvinte de `ended`. O primeiro já está pronto; os seguintes esperam o `canplay`, que é quando o src novo aceita seek e play.
+  $effect(() => {
+    const a = player;
+    const d = detail;
+    const src = source;
+    if (!a || !d || !src) return;
+    return untrack(() => {
+      const now = firstId === d.playable.id;
+      firstId = null;
+      if (now) return begin(a, d, src);
+      const off = a.on('canplay', () => {
+        off();
+        begin(a, d, src);
+        // o foco ficou onde a navegação o deixou (corpo ou #conteudo), fora do player, que pode estar em tela cheia: o teclado e o controle remoto voltam a ele
+        const at = document.activeElement;
+        if (!at || at === document.body || at.id === 'conteudo') focusPlayerNow();
+      });
+      return () => {
+        off();
+        release();
+      };
+    });
+  });
+
+  // liga um vídeo ao adaptador e devolve a função que o solta (a mesma é guardada em `stop`)
+  function begin(a: PlayerAdapter, d: NonNullable<typeof detail>, src: NonNullable<typeof source>) {
+    const { title, playable } = d;
+    release(); // nunca duas ligações para o mesmo adaptador
     adapter = a;
     ready = true;
     const startAt = resumeFrom(readProgress(title.id), playable.id);
@@ -134,12 +187,17 @@
     }
     // autoplay bloqueado: o player fica parado no play
     Promise.resolve(a.play()).catch(() => {});
-    const stopTrack = trackProgress(a, { titleId: title.id, playableId: playable.id, duration: source.duration });
+    const stopTrack = trackProgress(a, { titleId: title.id, playableId: playable.id, duration: src.duration });
     const offEnded = a.on('ended', () => onended(a));
     stop = () => {
       offEnded();
       stopTrack();
     };
+    return release;
+  }
+  function release() {
+    stop?.();
+    stop = null;
   }
 
   function onended(a: PlayerAdapter) {
@@ -224,33 +282,31 @@
   {#if source}
     <section class="watch page-x" aria-labelledby="assistir-titulo">
       <div class="col">
-        <div class="frame">
+        <div class="frame" aria-busy={switching}>
           {#if resumedAt !== null}
             <div class="resume" role="status">
               <span>Retomando de {formatClock(resumedAt)}</span>
               <button type="button" onclick={fromStart}>Começar do início</button>
             </div>
           {/if}
-          {#key detail.playable.id}
-            <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={detail.title.name} {onready}>
-              {#snippet layer()}
-                {#if endOpen}
-                  <EndScreen
-                    data={upNext ?? noData}
-                    secondsLeft={left}
-                    pickLabel="Assistir"
-                    onpick={watch}
-                    onpicktitle={openTitle}
-                    onreplay={replay}
-                    oncancel={cancelCount}
-                    onstartnow={nextId === null ? undefined : () => watch(nextId)}
-                    onbrowse={() => void goto('/catalogo')}
-                    onclose={closeEnd}
-                  />
-                {/if}
-              {/snippet}
-            </Player>
-          {/key}
+          <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={detail.title.name} {onready}>
+            {#snippet layer()}
+              {#if endOpen}
+                <EndScreen
+                  data={upNext ?? noData}
+                  secondsLeft={left}
+                  pickLabel="Assistir"
+                  onpick={watch}
+                  onpicktitle={openTitle}
+                  onreplay={replay}
+                  oncancel={cancelCount}
+                  onstartnow={nextId === null ? undefined : () => watch(nextId)}
+                  onbrowse={() => void goto('/catalogo')}
+                  onclose={closeEnd}
+                />
+              {/if}
+            {/snippet}
+          </Player>
         </div>
         <header class="info">
           <div class="heading">
