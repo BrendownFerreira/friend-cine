@@ -19,12 +19,12 @@
 {#if href && !disabled}
   <a {href} class="btn {variant} {klass}" {...rest as HTMLAnchorAttributes}>
     {#if icon}<Icon name={icon} />{/if}
-    {@render children()}
+    <span class="label">{@render children()}</span>
   </a>
 {:else}
   <button class="btn {variant} {klass}" disabled={disabled || loading} aria-busy={loading || undefined} {...rest as HTMLButtonAttributes}>
     {#if loading}<Spinner size={18} />{:else if icon}<Icon name={icon} />{/if}
-    {@render children()}
+    <span class="label">{@render children()}</span>
   </button>
 {/if}
 
@@ -45,6 +45,18 @@
       background-color 0.15s var(--ease),
       border-color 0.15s var(--ease),
       transform 0.15s var(--ease);
+  }
+  /* texto longo quebra em bloco alinhado à esquerda, ao lado do ícone, em vez de centrar cada linha */
+  .label {
+    min-width: 0;
+    text-align: start;
+    text-wrap: balance;
+  }
+  .btn > :global(svg) {
+    flex: none;
+  }
+  .btn {
+    padding-block: 8px;
   }
   .btn:active:not(:disabled) {
     transform: scale(0.98);

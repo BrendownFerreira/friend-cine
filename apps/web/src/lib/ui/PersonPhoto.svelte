@@ -29,7 +29,7 @@
     height: var(--size);
     overflow: hidden;
     border: 1px solid var(--line);
-    border-radius: 50%;
+    border-radius: var(--radius-pill);
     background: var(--raised);
     color: var(--muted);
     font-size: calc(var(--size) * 0.34);

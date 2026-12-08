@@ -20,6 +20,8 @@
 
   const path = $derived(page.url.pathname);
   const onSala = $derived(path === '/salas' || path.startsWith('/salas/') || path.startsWith('/sala/'));
+  // contrato com a área do player: em sala e assistir, abaixo de 720 px o cabeçalho rola com a página
+  const onPlayer = $derived(path.startsWith('/sala/') || path.startsWith('/assistir/'));
   const onHome = $derived(path === '/');
   const onCatalog = $derived(path.startsWith('/catalogo'));
   const initial = $derived(($nickname.trim()[0] ?? '?').toLocaleUpperCase('pt-BR'));
@@ -34,6 +36,10 @@
 
   $effect(() => {
     if (shell) return spatialNav(shell);
+  });
+  $effect(() => {
+    document.documentElement.toggleAttribute('data-rota-player', onPlayer);
+    return () => document.documentElement.removeAttribute('data-rota-player');
   });
   // ?tv=1 liga o layout de 10 pés e vale pela sessão (a mesma regra vale sozinha em telas de TV)
   $effect(() => {
@@ -148,7 +154,7 @@
     position: fixed;
     top: 8px;
     left: 8px;
-    z-index: 30;
+    z-index: var(--z-modal);
     padding: 10px 16px;
     border-radius: var(--radius);
     background: var(--accent);
@@ -162,13 +168,14 @@
   header {
     position: fixed;
     inset: 0 0 auto;
-    z-index: 20;
+    z-index: var(--z-header);
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
     height: var(--header-h);
-    padding-inline: var(--gutter);
+    padding-top: var(--safe-top);
+    padding-inline: var(--gutter-start) var(--gutter-end);
     background: linear-gradient(to bottom, rgb(10 14 23 / 0.85), transparent);
     transition:
       background-color 0.25s var(--ease),
@@ -209,7 +216,7 @@
     border-radius: var(--radius);
     background: none;
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
     font-weight: 600;
     text-decoration: none;
     cursor: pointer;
@@ -251,9 +258,10 @@
     min-width: 200px;
     padding: 6px;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    z-index: var(--z-menu);
+    border-radius: var(--radius-md);
     background: var(--surface);
-    box-shadow: 0 16px 40px rgb(0 0 0 / 0.5);
+    box-shadow: var(--shadow-float);
   }
   .menu a,
   .menu button {
@@ -285,7 +293,7 @@
     place-items: center;
     width: 36px;
     height: 36px;
-    border-radius: 50%;
+    border-radius: var(--radius-pill);
     background: var(--raised);
     border: 1px solid var(--line);
     color: var(--text);
@@ -309,6 +317,10 @@
   }
 
   @media (max-width: 719px) {
+    /* sala e assistir: o vídeo ocupa o topo, então a barra rola junto em vez de ficar sobre ele */
+    :global(html[data-rota-player]) header {
+      position: absolute;
+    }
     .wide {
       display: none;
     }

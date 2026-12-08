@@ -19,7 +19,7 @@
   .outline {
     padding: 2px 10px;
     border: 1px solid color-mix(in srgb, var(--text) 45%, transparent);
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     font-size: var(--text-sm);
   }
   .overlay {
@@ -28,7 +28,7 @@
     border-radius: 4px;
     background: rgb(10 14 23 / 0.78);
     color: var(--text);
-    font-size: 0.75rem;
+    font-size: var(--text-xs);
     font-weight: 700;
     letter-spacing: 0.01em;
     line-height: 1;

@@ -134,7 +134,7 @@
     align-items: center;
     gap: 6px;
     min-height: var(--tap);
-    padding: 5px 8px;
+    padding: 0 8px;
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--raised);
@@ -149,7 +149,7 @@
     min-height: 32px;
     padding: 0 4px 0 10px;
     border: 1px solid var(--line);
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     background: var(--surface);
     font-size: var(--text-sm);
     font-weight: 600;
@@ -161,7 +161,7 @@
     width: 28px;
     height: 28px;
     border: 0;
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     background: transparent;
     color: var(--muted);
     cursor: pointer;
@@ -183,7 +183,7 @@
   input {
     flex: 1 1 8rem;
     min-width: 8rem;
-    min-height: 34px;
+    min-height: var(--tap);
     padding: 0 6px;
     border: 0;
     background: transparent;
@@ -191,7 +191,7 @@
   }
   ul {
     position: absolute;
-    z-index: 5;
+    z-index: var(--z-raised);
     top: 100%;
     left: 0;
     right: 0;
@@ -203,14 +203,14 @@
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--raised);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+    box-shadow: var(--shadow-pop);
   }
   ul[hidden] {
     display: none;
   }
   .none {
     position: absolute;
-    z-index: 5;
+    z-index: var(--z-raised);
     top: 100%;
     left: 0;
     right: 0;
@@ -229,7 +229,7 @@
     align-items: center;
     min-height: 40px;
     padding: 0 10px;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     cursor: pointer;
   }
   li.on {
