@@ -104,11 +104,13 @@ describe('gravar o progresso enquanto assiste', () => {
     expect(readProgress(7)?.position).toBe(77);
   });
 
-  it('tempo inválido não grava', () => {
+  it('tempo inválido não grava nem sobrescreve o progresso já gravado', () => {
     const f = fakePlayer();
     track(f.player);
+    f.s.time = 30;
+    f.emit('pause');
     f.s.time = Number.NaN;
     f.emit('pause');
-    expect(readProgress(7)).toBeNull();
+    expect(readProgress(7)?.position).toBe(30);
   });
 });
