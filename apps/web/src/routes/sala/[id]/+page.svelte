@@ -9,7 +9,7 @@
   import Chat from '../../../lib/sala/Chat.svelte';
   import MembersPanel from '../../../lib/sala/MembersPanel.svelte';
   import RoomHeader from '../../../lib/sala/RoomHeader.svelte';
-  import { takeShareOnArrival } from '../../../lib/sala/arrival';
+  import { takePlayAfterShare, takeShareOnArrival } from '../../../lib/sala/arrival';
   import { forgetPassword, ownerKeyOf, passwordOf, savePassword } from '../../../lib/sala/owner';
   import { readPasswordFragment } from '../../../lib/sala/password';
   import { createRoomSync, type PlayerAdapter, type RoomSync, type SyncState } from '../../../lib/sala/sync';
@@ -49,6 +49,7 @@
   let typed = $state('');
   let password = $state<string>(); // a senha que vai para a janela de compartilhar
   let sharing = $state(false);
+  let playOnClose = $state(false); // sala aberta com startAt: ao fechar a janela de compartilhar da chegada, ela volta a tocar
 
   let tab = $state<'pessoas' | 'chat' | 'a-seguir'>('chat'); // a partir de 900 px 'pessoas' e 'chat' são a mesma aba
   let panelOpen = $state(false); // só vale na TV
@@ -154,6 +155,7 @@
     syncError = null;
     askPassword = null;
     typed = '';
+    playOnClose = false;
     // convite com #senha=: a senha fica nesta aba e o fragmento sai da barra (válido ou não)
     const fromLink = readPasswordFragment(location.hash);
     if (fromLink) savePassword(id, fromLink, 'tab');
@@ -170,6 +172,8 @@
       password = passwordOf(id);
       if (r.hasPassword && !ownerKeyOf(id) && !passwordOf(id)) askPassword = '';
       sharing = takeShareOnArrival(id);
+      // a marca é consumida na chegada (recarregar não repete o play) e só vale com a janela aberta por ela
+      playOnClose = takePlayAfterShare(id) && sharing;
       status = 'ready';
     } catch (e) {
       if (mine !== seq) return;
@@ -227,6 +231,13 @@
       offs.forEach((off) => off());
       s.destroy();
     };
+  });
+  // janela de compartilhar fechada (Fechar e Esc dão no mesmo): a sala aberta com startAt volta a tocar, uma vez. Se a janela fecha antes de o
+  // player ficar pronto, espera a sincronia existir e a pessoa estar na sala (antes disso a biblioteca real recusaria o play)
+  $effect(() => {
+    if (sharing || !playOnClose || !sync || !meId) return;
+    playOnClose = false;
+    sync.play();
   });
   // a sala acabou: avisa em /salas
   $effect(() => {
