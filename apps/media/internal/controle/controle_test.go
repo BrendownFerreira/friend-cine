@@ -485,3 +485,50 @@ func TestDirMidiaEhPasta(t *testing.T) {
 		t.Errorf("corpo = %s", w.Body.String())
 	}
 }
+
+func TestContextoPaiCancelaAquecimentoEPara(t *testing.T) {
+	pai, cancelarPai := context.WithCancel(context.Background())
+	cancelado := make(chan struct{})
+	iniciou := make(chan struct{})
+	a := novo(t, func(o *Opcoes) {
+		o.Contexto = pai
+		o.Aquecer = func(ctx context.Context, _ string) (int, int64, error) {
+			close(iniciou)
+			<-ctx.Done()
+			close(cancelado)
+			return 0, 0, ctx.Err()
+		}
+	})
+	esperar(t, a.ctl("POST", "/controle/aquecer", `{"prefixo":"12/"}`), http.StatusAccepted)
+	<-iniciou
+	cancelarPai()
+	select {
+	case <-cancelado:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelar o contexto pai não parou o aquecimento")
+	}
+	esperar(t, a.ctl("POST", "/controle/aquecer", `{"prefixo":"13/"}`), http.StatusServiceUnavailable)
+}
+
+func TestPanicoNoAquecimentoNaoDerruba(t *testing.T) {
+	feito := make(chan struct{})
+	a := novo(t, func(o *Opcoes) {
+		o.Aquecer = func(context.Context, string) (int, int64, error) {
+			defer close(feito)
+			panic("falha de teste")
+		}
+	})
+	esperar(t, a.ctl("POST", "/controle/aquecer", `{"prefixo":"12/"}`), http.StatusAccepted)
+	<-feito
+	// depois do pânico o próximo aquecimento volta a ser aceito
+	for i := 0; ; i++ {
+		r := a.ctl("POST", "/controle/aquecer", `{"prefixo":"12/"}`)
+		if r.Code == http.StatusAccepted {
+			break
+		}
+		if i > 100 {
+			t.Fatalf("aquecimento travado depois do pânico: %d", r.Code)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

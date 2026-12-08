@@ -10,6 +10,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -48,6 +49,9 @@ type Opcoes struct {
 	Aquecer func(ctx context.Context, prefixo string) (int, int64, error)
 	// Encerrar para o servidor; o canal o chama no máximo uma vez.
 	Encerrar func()
+	// Contexto pai dos aquecimentos: cancelá-lo (sinal, modo vigiado) para os que estiverem rodando.
+	// nil vale context.Background().
+	Contexto context.Context
 }
 
 type servidor struct {
@@ -65,7 +69,11 @@ func Novo(o Opcoes) http.Handler {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
 	s := &servidor{Opcoes: o, hashToken: sha256.Sum256([]byte(o.Token))}
-	s.ctx, s.cancelar = context.WithCancel(context.Background())
+	pai := o.Contexto
+	if pai == nil {
+		pai = context.Background()
+	}
+	s.ctx, s.cancelar = context.WithCancel(pai)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /controle/saude", s.saude)
@@ -231,6 +239,10 @@ func (s *servidor) aquecer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "aquecimento indisponível", http.StatusNotImplemented)
 		return
 	}
+	if s.ctx.Err() != nil {
+		http.Error(w, "encerrando", http.StatusServiceUnavailable)
+		return
+	}
 	if !s.aquecendo.CompareAndSwap(false, true) {
 		http.Error(w, "já existe um aquecimento em andamento", http.StatusConflict)
 		return
@@ -241,6 +253,12 @@ func (s *servidor) aquecer(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer s.aquecendo.Store(false)
 		defer cancelar()
+		// panic aqui mataria o processo inteiro (o net/http só recupera a goroutine do handler)
+		defer func() {
+			if v := recover(); v != nil {
+				s.Log.Error("controle: aquecimento entrou em pânico", "prefixo", prefixo, "panico", fmt.Sprint(v))
+			}
+		}()
 		inicio := time.Now()
 		arquivos, bytes, err := s.Aquecer(ctx, prefixo)
 		if err != nil {
