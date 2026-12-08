@@ -268,6 +268,6 @@ func (m *Metricas) EscreverPrometheus(w io.Writer) error {
 }
 
 // Prometheus só escapa \, " e quebra de linha nos valores de rótulo; %q escaparia também tab e Unicode.
-var escRotulo = strings.NewReplacer(`\`, `\\`,`"`, `\"`, "\n", `\n`)
+var escRotulo = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
 
 func rot(s string) string { return `"` + escRotulo.Replace(s) + `"` }

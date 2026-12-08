@@ -403,3 +403,43 @@ func TestLeituraEstritaDaCarga(t *testing.T) {
 		}
 	}
 }
+
+func TestConferirCache(t *testing.T) {
+	tok := emitir(t, cargaOK(), chaveB)
+	cf := NovoConferidor(chaveB, nil, 16)
+	for i, quer := range []bool{false, true, true} {
+		if _, m, acerto := cf.ConferirCache(tok, "12/hls/seg-00001.m4s", agoraTeste); m != MotivoOK || acerto != quer {
+			t.Fatalf("pedido %d: motivo %v, acerto %v", i, m, acerto)
+		}
+	}
+	// Acerto do cache com caminho fora do prefixo: recusa, mas conta como acerto.
+	if _, m, acerto := cf.ConferirCache(tok, "13/x.m4s", agoraTeste); m != MotivoPrefixo || !acerto {
+		t.Fatalf("fora do prefixo: motivo %v, acerto %v", m, acerto)
+	}
+	sem := NovoConferidor(chaveB, nil, 0)
+	for i := 0; i < 2; i++ {
+		if _, m, acerto := sem.ConferirCache(tok, "12/hls/seg-00001.m4s", agoraTeste); m != MotivoOK || acerto {
+			t.Fatalf("cache desligado: motivo %v, acerto %v", m, acerto)
+		}
+	}
+	if _, m, acerto := cf.ConferirCache("", "12/x", agoraTeste); m != MotivoFormato || acerto {
+		t.Fatalf("token vazio: motivo %v, acerto %v", m, acerto)
+	}
+}
+
+func TestConferirCacheNaoAlocaNoAcerto(t *testing.T) {
+	tok := emitir(t, cargaOK(), chaveB)
+	cf := NovoConferidor(chaveB, &chaveA, 16)
+	cf.Revogar("outra", time.Now().Unix()+3600)
+	caminho := "/s/" + tok + "/12/hls/seg-00001.m4s"
+	sub := caminho[3 : 3+len(tok)]
+	cf.ConferirCache(sub, "12/hls/seg-00001.m4s", agoraTeste)
+	n := testing.AllocsPerRun(1000, func() {
+		if _, m, acerto := cf.ConferirCache(sub, "12/hls/seg-00001.m4s", agoraTeste); m != MotivoOK || !acerto {
+			t.Fatal(m, acerto)
+		}
+	})
+	if n != 0 {
+		t.Fatalf("%v alocações no acerto do cache", n)
+	}
+}

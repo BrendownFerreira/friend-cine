@@ -123,7 +123,8 @@ func (s *Servidor) servir(w *resposta, r *http.Request) (string, assinatura.Resu
 		return "", assinatura.Resultado{}
 	}
 	agora := s.agora()
-	res, motivo := s.conf.Conferir(tok, rel, agora.Unix())
+	res, motivo, acerto := s.conf.ConferirCache(tok, rel, agora.Unix())
+	s.met.Cache(metricas.CacheToken, acerto)
 	if motivo != assinatura.MotivoOK {
 		s.met.Recusa(motivo.String())
 		erro(w, http.StatusForbidden, corpoProibido)
@@ -158,7 +159,7 @@ func erro(w http.ResponseWriter, status int, corpo []byte) {
 }
 
 // servirPequeno entrega da memória. Sem Range a resposta sai direto; com Range, http.ServeContent
-// cuida de Content-Range e If-Range (o gzip só vale sem Range).
+// cuida de Content-Range e If-Range (o gzip só vale sem Range; a data vem de dataIfRange).
 func servirPequeno(w *resposta, r *http.Request, m *meta) {
 	h := w.Header()
 	dados, etag, tamanho := m.dados, m.etag, m.tamanhoStr
@@ -180,7 +181,7 @@ func servirPequeno(w *resposta, r *http.Request, m *meta) {
 	}
 	h["Content-Type"] = m.tipo.contentType
 	if temRange {
-		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(dados))
+		http.ServeContent(w, r, "", dataIfRange(r, m), bytes.NewReader(dados))
 		return
 	}
 	h["Accept-Ranges"] = cabBytes
@@ -192,8 +193,8 @@ func servirPequeno(w *resposta, r *http.Request, m *meta) {
 }
 
 // servirGrande abre o arquivo por pedido e entrega por http.ServeContent com o *os.File: é o único
-// caminho em que o Go usa o envio do kernel (sendfile). A data vai zerada para o ServeContent não
-// formatar Last-Modified de novo; If-Modified-Since é tratado em naoModificado.
+// caminho em que o Go usa o envio do kernel (sendfile). If-Modified-Since é tratado antes, em
+// naoModificado; a data para o ServeContent vem de dataIfRange.
 func (s *Servidor) servirGrande(w *resposta, r *http.Request, rel string, m *meta) {
 	h := w.Header()
 	h["Etag"] = m.etag
@@ -214,7 +215,18 @@ func (s *Servidor) servirGrande(w *resposta, r *http.Request, rel string, m *met
 		s.adiantar(rel)
 	}
 	h["Content-Type"] = m.tipo.contentType
-	http.ServeContent(w, r, "", time.Time{}, f)
+	http.ServeContent(w, r, "", dataIfRange(r, m), f)
+}
+
+// dataIfRange dá ao ServeContent a data do arquivo só quando If-Range traz exatamente o Last-Modified
+// pronto (a RFC 9110 pede igualdade exata); aí ele entrega o pedaço e formata Last-Modified de novo
+// (2 alocações, só nesse caso). Nos demais pedidos vai zerada: sem alocar, e If-Range com outra data
+// entrega o arquivo inteiro. If-Range com ETag não depende da data.
+func dataIfRange(r *http.Request, m *meta) time.Time {
+	if r.Header.Get("If-Range") == m.lastMod[0] {
+		return m.mtime
+	}
+	return time.Time{}
 }
 
 // naoModificado: If-None-Match decide quando vem (comparação fraca, como manda a RFC 9110);

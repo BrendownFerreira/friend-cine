@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -493,5 +494,126 @@ func TestTetoDoCache(t *testing.T) {
 	}
 	if m := a.s.cache.itens["12/a.vtt"]; len(a.s.cache.itens) != 1 || m == nil || a.s.cache.usados != m.custo() {
 		t.Fatalf("contabilidade: usados %d, itens %d", a.s.cache.usados, len(a.s.cache.itens))
+	}
+}
+
+// condicionais: um pedaço grande (caminho do ServeContent com o arquivo) e um pequeno (memória).
+func (a *ambiente) condicionais() (alvos map[string]string, lastMod map[string]string) {
+	a.t.Helper()
+	a.escrever("12/a.m4s", bytesSeq(1<<20))
+	a.escrever("12/b.m4s", bytesSeq(5000))
+	tok := a.token("12/")
+	alvos, lastMod = map[string]string{}, map[string]string{}
+	for nome, rel := range map[string]string{"grande": "12/a.m4s", "pequeno": "12/b.m4s"} {
+		fi, err := os.Stat(filepath.Join(a.dir, filepath.FromSlash(rel)))
+		if err != nil {
+			a.t.Fatal(err)
+		}
+		alvos[nome] = "/s/" + tok + "/" + rel
+		lastMod[nome] = fi.ModTime().UTC().Format(http.TimeFormat)
+	}
+	return alvos, lastMod
+}
+
+func TestLastModifiedPresente(t *testing.T) {
+	a := novoAmbiente(t, nil)
+	alvos, lastMod := a.condicionais()
+	for nome, alvo := range alvos {
+		for _, cab := range []map[string]string{nil, {"Range": "bytes=0-9"}, {"If-Modified-Since": lastMod[nome]}} {
+			w := a.pedir("GET", alvo, cab)
+			if got := w.Header().Get("Last-Modified"); got != lastMod[nome] || len(w.Header()["Last-Modified"]) != 1 {
+				t.Fatalf("%s %v: status %d, Last-Modified %q, quer %q", nome, cab, w.Code, got, lastMod[nome])
+			}
+		}
+	}
+}
+
+func TestIfModifiedSince(t *testing.T) {
+	a := novoAmbiente(t, nil)
+	alvos, lastMod := a.condicionais()
+	for nome, alvo := range alvos {
+		t0, _ := http.ParseTime(lastMod[nome])
+		antes := t0.Add(-time.Hour).Format(http.TimeFormat)
+		depois := t0.Add(time.Hour).Format(http.TimeFormat)
+		casos := []struct {
+			cab    map[string]string
+			status int
+		}{
+			{map[string]string{"If-Modified-Since": lastMod[nome]}, 304},
+			{map[string]string{"If-Modified-Since": depois}, 304},
+			{map[string]string{"If-Modified-Since": antes}, 200},
+			{map[string]string{"If-Modified-Since": "data inválida"}, 200},
+			// If-None-Match presente decide sozinho (RFC 9110): ETag diferente vence a data exata.
+			{map[string]string{"If-None-Match": `"outro"`, "If-Modified-Since": lastMod[nome]}, 200},
+		}
+		for _, c := range casos {
+			w := a.pedir("GET", alvo, c.cab)
+			if w.Code != c.status {
+				t.Fatalf("%s %v: status %d, quer %d", nome, c.cab, w.Code, c.status)
+			}
+			if c.status == 304 && w.Body.Len() != 0 {
+				t.Fatalf("%s %v: 304 com corpo", nome, c.cab)
+			}
+		}
+	}
+}
+
+// If-Range com data vale só se for exatamente o Last-Modified (RFC 9110, 13.1.5).
+func TestIfRangePorData(t *testing.T) {
+	a := novoAmbiente(t, nil)
+	alvos, lastMod := a.condicionais()
+	for nome, alvo := range alvos {
+		t0, _ := http.ParseTime(lastMod[nome])
+		w := a.pedir("GET", alvo, map[string]string{"Range": "bytes=10-19", "If-Range": lastMod[nome]})
+		if w.Code != 206 || w.Body.Len() != 10 {
+			t.Fatalf("%s: If-Range com a data exata deu %d (%d bytes)", nome, w.Code, w.Body.Len())
+		}
+		antes := t0.Add(-time.Hour).Format(http.TimeFormat)
+		w = a.pedir("GET", alvo, map[string]string{"Range": "bytes=10-19", "If-Range": antes})
+		if w.Code != 200 || w.Body.Len() <= 10 {
+			t.Fatalf("%s: If-Range com data antiga deu %d (%d bytes)", nome, w.Code, w.Body.Len())
+		}
+		etag := a.pedir("GET", alvo, nil).Header().Get("Etag")
+		w = a.pedir("GET", alvo, map[string]string{"Range": "bytes=10-19", "If-Range": etag})
+		if w.Code != 206 {
+			t.Fatalf("%s: If-Range com ETag deu %d", nome, w.Code)
+		}
+	}
+}
+
+// O 304 por If-Modified-Since sai sem alocar, no pequeno e no grande.
+func TestIfModifiedSinceNaoAloca(t *testing.T) {
+	a := novoAmbiente(t, func(o *Opcoes) { o.Log = nil })
+	alvos, lastMod := a.condicionais()
+	for nome, alvo := range alvos {
+		r := httptest.NewRequest("GET", alvo, nil)
+		r.Header.Set("If-Modified-Since", lastMod[nome])
+		w := &descarte{h: http.Header{}}
+		a.s.ServeHTTP(w, r) // aquece os caches
+		n := testing.AllocsPerRun(200, func() {
+			clear(w.h)
+			w.status = 0
+			a.s.ServeHTTP(w, r)
+			if w.status != 304 {
+				t.Fatalf("%s: status %d", nome, w.status)
+			}
+		})
+		if n != 0 {
+			t.Fatalf("%s: %v alocações no 304", nome, n)
+		}
+	}
+}
+
+func TestMetricaCacheToken(t *testing.T) {
+	a := novoAmbiente(t, nil)
+	a.escrever("12/a.m4s", bytesSeq(100))
+	alvo := "/s/" + a.token("12/") + "/12/a.m4s"
+	for i := 0; i < 2; i++ {
+		if w := a.pedir("GET", alvo, nil); w.Code != 200 {
+			t.Fatalf("status %d", w.Code)
+		}
+	}
+	if got := a.met.Retrato().Caches["token"]; got.Acertos != 1 || got.Falhas != 1 {
+		t.Fatalf("cache de token %+v, quer 1 acerto e 1 falha", got)
 	}
 }

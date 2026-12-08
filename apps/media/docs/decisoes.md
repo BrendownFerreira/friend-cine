@@ -35,10 +35,15 @@ O log por pedido (só em `debug`) leva caminho relativo validado, sessão, id da
   o cache, e o desenho ("arquivo aberto uma vez") foi ajustado para "metadado guardado uma vez".
 - Quem embrulha a escrita repassa `ReadFrom`: o `ResponseWriter` que conta bytes e o `net.Conn` de
   `LimitarPorIP` (que também repassa `CloseWrite`). Sem isso o `net/http` cai na cópia pelo processo.
-- O `ServeContent` recebe data zerada, para não formatar `Last-Modified` de novo a cada pedido; o
-  servidor põe o `Last-Modified` pronto e trata `If-None-Match` (comparação fraca) e
-  `If-Modified-Since` antes. Efeito colateral aceito: `If-Range` com data (em vez de ETag) devolve o
-  arquivo inteiro, o que a RFC permite.
+- O servidor põe o `Last-Modified` pronto (`http.TimeFormat`, UTC, guardado no meta) e trata
+  `If-None-Match` (comparação fraca) e, só sem ele, `If-Modified-Since` antes do `ServeContent`
+  (`TestIfModifiedSince`, `TestLastModifiedPresente`). O `http.ParseTime` não aloca (medido), então o
+  304 por data sai com zero alocações (`TestIfModifiedSinceNaoAloca`) e aceita também data posterior.
+- O `ServeContent` recebe data zerada, salvo quando `If-Range` traz exatamente o `Last-Modified` pronto
+  (a RFC 9110 pede igualdade exata para `If-Range` com data): aí recebe a data do arquivo e entrega o
+  pedaço (`TestIfRangePorData`). Passar a data sempre custaria 2 alocações por pedido (o `ServeContent`
+  formata e grava `Last-Modified` de novo: 22 → 24 no pedaço grande com `Range`), por isso só nesse
+  caso. `If-Range` com outra data devolve o arquivo inteiro; com ETag, decide o ETag.
 - Cabeçalhos são atribuídos direto ao mapa (`h["Etag"] = m.etag`) com fatias de `cap == len`, que
   ninguém altera: não alocam por pedido.
 - Revalidação: depois de `MEDIA_META_TTL` o primeiro pedido faz um `stat`; se tamanho e data não
@@ -49,8 +54,9 @@ O log por pedido (só em `debug`) leva caminho relativo validado, sessão, id da
   metadado dos pedaços grandes também caber nele. Ao encher, esvazia tudo (atalho comentado no código;
   trocar por LRU se as métricas mostrarem falhas com o teto cheio).
 - Métricas de cache: `pequeno` e `meta` contam acerto quando o pedido não foi ao disco (quem esperou a
-  carga de outro pedido conta como acerto). O cache de tokens fica no `assinatura.Conferidor`, que não
-  diz se acertou; a métrica `token` fica zerada até ele expor isso.
+  carga de outro pedido conta como acerto). `token` vem de `assinatura.Conferidor.ConferirCache`, que diz
+  se o token saiu do cache; conta em todo pedido que chega à conferência, então token inválido e cache
+  desligado contam como falha (`TestMetricaCacheToken`).
 
 ### Leitura antecipada
 
@@ -114,6 +120,11 @@ põe ~83% no `os.Root.Open` do Windows (conversões UTF-16 e limpeza do caminho)
 `http.ServeContent` (`Content-Length`, `Accept-Ranges`, `io.LimitReader`). São o preço de abrir por
 pedido, que é o que preserva o `sendfile`. Medir de novo no Linux, onde o `os.Root.Open` aloca menos, com
 a ferramenta de carga (`friend-cine-carga`), e registrar em `docs/medidas.md`.
+
+Depois de `If-Range` por data e da métrica de token (mesma máquina, 2026-12-08, `-count 3`): alocações
+idênticas em todas as linhas (0 nos acertos de playlist e pedaço pequeno, 24 no pedaço grande); mínimos
+de `com_caches` em 214 ns (playlist) e 229 ns (pedaço pequeno), dentro da faixa acima. O pedaço grande
+seguiu com faixa larga pelo mesmo motivo (abertura de arquivo no Windows disputada).
 
 A leitura antecipada não entra na tabela: no Windows ela não faz nada. Continua desligada por padrão até
 a medição no Linux.

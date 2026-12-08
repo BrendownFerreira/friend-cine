@@ -102,8 +102,15 @@ func (c *Conferidor) Revogar(sessao string, ate int64) {
 // Conferir decide se token autoriza ler caminho no instante agora (segundos Unix). No acerto do cache
 // não aloca: só refaz validade, prefixo e revogação.
 func (c *Conferidor) Conferir(token, caminho string, agora int64) (Resultado, Motivo) {
+	res, m, _ := c.ConferirCache(token, caminho, agora)
+	return res, m
+}
+
+// ConferirCache é Conferir dizendo também se o token veio do cache (acerto), para a métrica.
+// Token de forma inválida ou cache desligado dão sempre falso.
+func (c *Conferidor) ConferirCache(token, caminho string, agora int64) (Resultado, Motivo, bool) {
 	if len(token) == 0 || len(token) > TamanhoMaximoToken {
-		return Resultado{}, MotivoFormato
+		return Resultado{}, MotivoFormato, false
 	}
 	est := c.estado.Load()
 	if c.maxCache > 0 {
@@ -111,18 +118,20 @@ func (c *Conferidor) Conferir(token, caminho string, agora int64) (Resultado, Mo
 		en, ok := est.cache[token]
 		est.mu.RUnlock()
 		if ok {
-			return c.validar(en, caminho, agora)
+			res, m := c.validar(en, caminho, agora)
+			return res, m, true
 		}
 	}
 	en, m := est.verificar(token)
 	if m != MotivoOK {
-		return Resultado{}, m
+		return Resultado{}, m, false
 	}
 	if c.maxCache > 0 && agora < en.e {
 		// Clone: o token costuma ser um pedaço do caminho do pedido, que não deve ficar preso no cache.
 		est.guardar(strings.Clone(token), en, c.maxCache)
 	}
-	return c.validar(en, caminho, agora)
+	res, m := c.validar(en, caminho, agora)
+	return res, m, false
 }
 
 func (c *Conferidor) validar(en entrada, caminho string, agora int64) (Resultado, Motivo) {
