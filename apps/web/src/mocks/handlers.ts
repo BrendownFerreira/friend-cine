@@ -188,9 +188,18 @@ function removePlayable(id: number, deleteOriginals: boolean, name: string) {
   }
 }
 
+const naoSimulado = (): never => {
+  throw new Fail('INTERNAL', 'Torrent ainda não simulado', 500);
+};
+
 const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite' }),
   getDisk: () => mockDisk(),
+  getTorrents: () => ({ available: false, items: [] }),
+  addTorrentMagnet: naoSimulado,
+  addTorrentFile: naoSimulado,
+  startTorrent: naoSimulado,
+  controlTorrent: naoSimulado,
   // números que variam um pouco a cada leitura, para a tela mostrar a atualização
   metrics: () => {
     const wobble = (base: number, spread: number) => base + (Math.random() - 0.5) * spread;

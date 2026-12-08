@@ -4,6 +4,7 @@ import {
   PlayableSchema, SeasonListItemSchema, SourceBase, SubtitleTrackSchema, TagSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema, sourceRoleRule,
 } from '../domain/entities.js';
 import { ActivityEntity, CollectionKind, CollectionRole, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
+import { MAGNET_MAX, TORRENT_FILE_MAX_BYTES, TorrentSchema } from '../domain/torrent.js';
 import { CreatedRoomSchema, RoomPassword, RoomSchema } from '../domain/room.js';
 import { LanguageCodeSchema } from '../rules/language.js';
 
@@ -169,6 +170,24 @@ export const routes = {
     }),
   },
   getDisk: { method: 'GET', path: `${V1}/disk`, response: DiskSchema },
+  /** `available` falso: a API subiu sem o Transmission configurado (as outras rotas de torrent respondem 503). */
+  getTorrents: { method: 'GET', path: `${V1}/torrents`, response: z.object({ available: z.boolean(), items: z.array(TorrentSchema) }) },
+  addTorrentMagnet: {
+    method: 'POST', path: `${V1}/torrents/magnet`, body: z.object({ magnet: z.string().trim().min(1).max(MAGNET_MAX) }), response: TorrentSchema,
+  },
+  /** `content` em base64 */
+  addTorrentFile: {
+    method: 'POST', path: `${V1}/torrents/file`,
+    body: z.object({ filename: z.string().min(1).max(255), content: z.string().min(1).max(Math.ceil((TORRENT_FILE_MAX_BYTES * 4) / 3) + 4) }),
+    response: TorrentSchema,
+  },
+  startTorrent: {
+    method: 'POST', path: `${V1}/torrents/:id/start`, params: idParams, body: z.object({ fileIds: z.array(id).min(1) }), response: TorrentSchema,
+  },
+  controlTorrent: {
+    method: 'POST', path: `${V1}/torrents/:id/:action`,
+    params: z.object({ id: z.coerce.number().int().positive(), action: z.enum(['pause', 'resume', 'cancel', 'dismiss']) }), response: TorrentSchema,
+  },
   /** Métricas do servidor e do processo da API, para a tela da fila. Bytes em números inteiros; cpu.usage de 0 a 100. */
   metrics: {
     method: 'GET', path: `${V1}/metrics`,

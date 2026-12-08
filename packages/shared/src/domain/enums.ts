@@ -46,12 +46,21 @@ export type CollectionRole = z.infer<typeof CollectionRole>;
 /** Entidade registrada na atividade (coluna `activity.entity`). */
 export const ActivityEntity = z.enum([
   'title', 'season', 'episode', 'playable', 'source', 'version', 'audio_track', 'subtitle_track', 'job', 'incoming', 'room', 'collection',
-  'category', 'genre', 'tag',
+  'category', 'genre', 'tag', 'torrent',
 ]);
 export type ActivityEntity = z.infer<typeof ActivityEntity>;
 
 /** Ação registrada na atividade (coluna `activity.action`). */
 export const ActivityAction = z.enum([
-  'create', 'update', 'delete', 'classify', 'discard', 'upload', 'replace', 'activate', 'deactivate', 'cancel', 'retry',
+  'create', 'update', 'delete', 'classify', 'discard', 'upload', 'replace', 'activate', 'deactivate', 'cancel', 'retry', 'download',
 ]);
 export type ActivityAction = z.infer<typeof ActivityAction>;
+
+export const TorrentState = z.enum(['metadata', 'choosing', 'queued', 'downloading', 'paused', 'delivering', 'done', 'failed', 'canceled']);
+export type TorrentState = z.infer<typeof TorrentState>;
+
+export const TorrentFileKind = z.enum(['video', 'subtitle', 'other']);
+export type TorrentFileKind = z.infer<typeof TorrentFileKind>;
+
+export const TorrentOrigin = z.enum(['magnet', 'file']);
+export type TorrentOrigin = z.infer<typeof TorrentOrigin>;

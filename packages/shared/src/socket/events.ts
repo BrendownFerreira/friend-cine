@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { JobState, JobTargetType } from '../domain/enums.js';
+import { JobState, JobTargetType, TorrentState } from '../domain/enums.js';
 import { ChatMessageSchema, MemberSchema, RoomPassword, RoomSchema, RoomStateSchema } from '../domain/room.js';
 
 const empty = z.object({});
@@ -49,4 +49,13 @@ export const JobServerEvents = {
     etaSeconds: z.number().nullable(),
   }),
   'jobs:changed': z.object(jobLink),
+  'torrents:progress': z.object({
+    torrentId: z.number().int().positive(),
+    state: TorrentState,
+    downloaded: z.number().int().nonnegative(),
+    rate: z.number().int().nonnegative(),
+    peers: z.number().int().nonnegative(),
+    etaSeconds: z.number().nullable(),
+  }),
+  'torrents:changed': z.object({ torrentId: z.number().int().positive() }),
 } as const;
