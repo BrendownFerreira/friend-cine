@@ -5,7 +5,8 @@ import { io as connect, type Socket } from 'socket.io-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attachSocket } from '../src/socket.js';
 import { bindRoomSocket } from '../src/rooms/index.js';
-import { PASSWORD_LOCK_MS, WAIT_TIMEOUT_MS } from '../src/rooms/registry.js';
+import { PASSWORD_LOCK_MS, UPNEXT_MS, WAIT_TIMEOUT_MS } from '../src/rooms/registry.js';
+import { loadRoomVideo } from '../src/rooms/video.js';
 import { addEpisode, makeRoomsApp, seedVideo } from './rooms.helpers.js';
 
 interface Client {
@@ -794,5 +795,203 @@ describe('sala que continua: trocar e sugerir', () => {
     await b.take('room:chat'); // o cartão da sugestão
     a.socket.emit('room:chat', { text: 'ainda aqui' });
     expect((await b.take('room:chat')).text).toBe('ainda aqui');
+  });
+});
+
+describe('sala que continua: fim e contagem', () => {
+  let pronto: number; // T1:E4, o seguinte do episódio da sala
+  beforeEach(async () => {
+    await seedVideo(ctx.db, ctx.moviePlayable, { duration: 100 });
+    await seedVideo(ctx.db, ctx.episodePlayable, { duration: 100 });
+    pronto = (await addEpisode(ctx.db, ctx.seriesId, 1, 4)).playableId!;
+    await seedVideo(ctx.db, pronto, { duration: 50 });
+  });
+
+  const create = async (playableId = ctx.episodePlayable) =>
+    (await ctx.app.inject({
+      method: 'POST', url: '/api/v1/rooms', headers: { [ACTOR_HEADER]: encodeActor('Ana') },
+      payload: { playableId, name: 'Sessão' },
+    })).json() as { id: string; ownerKey: string };
+
+  async function enter(roomId: string, nickname: string, extra: Record<string, string> = {}) {
+    const c = await client();
+    c.socket.emit('room:join', { roomId, nickname, ...extra });
+    const w = await c.take('room:welcome');
+    await c.sync();
+    return { c, w };
+  }
+
+  /** Sala tocando há `ms`, com a (dono) e b; os logs dos dois ficam limpos. */
+  async function playing(ms: number, playableId = ctx.episodePlayable) {
+    const { id, ownerKey } = await create(playableId);
+    const { c: a } = await enter(id, 'Ana', { ownerKey });
+    const { c: b } = await enter(id, 'Beto');
+    a.socket.emit('room:play');
+    await b.take('room:state');
+    ctx.clock.advance(ms);
+    await a.sync();
+    a.clear();
+    b.clear();
+    return { id, ownerKey, a, b };
+  }
+
+  it('fim aceito só a até 10 s da duração; o relógio para no fim e arma a contagem do próximo pronto', async () => {
+    const { a, b } = await playing(89_999);
+    expect(ctx.app.rooms.ended(a.socket.id!, ctx.episodePlayable, null)).toBe(true); // 89,999 s de 100: recusado
+    await b.sync();
+    expect(b.seen('room:state')).toBe(0);
+    ctx.clock.advance(1);
+    a.socket.emit('room:ended');
+    expect(await b.take('room:state')).toMatchObject({
+      playing: false, position: 100, finished: true, upNext: { playableId: pronto, label: 'T1:E4', at: ctx.clock.now() + UPNEXT_MS },
+    });
+    expect(ctx.clock.pendingCount()).toBe(1);
+    ctx.clock.advance(UPNEXT_MS);
+    expect((await b.take('room:switched')).room).toMatchObject({ playableId: pronto, episodeLabel: 'T1:E4' });
+    expect(await b.take('room:state')).toMatchObject({ playing: false, position: 0, finished: false, upNext: null });
+  });
+
+  it('sem duração conhecida, aceita em qualquer posição; filme não arma contagem', async () => {
+    await ctx.db.source.updateMany({ where: { playableId: ctx.moviePlayable }, data: { duration: null } });
+    const { id } = await create(ctx.moviePlayable);
+    const { c: a } = await enter(id, 'Ana');
+    a.clear();
+    a.socket.emit('room:ended');
+    expect(await a.take('room:state')).toMatchObject({ playing: false, position: 0, finished: true, upNext: null });
+    expect(ctx.clock.pendingCount()).toBe(0);
+  });
+
+  it('próximo episódio sem versão pronta: fim sem contagem', async () => {
+    await addEpisode(ctx.db, ctx.seriesId, 1, 5); // T1:E5 sem versão
+    const { a, b } = await playing(45_000, pronto);
+    b.socket.emit('room:ended');
+    expect(await a.take('room:state')).toMatchObject({ finished: true, position: 50, upNext: null });
+    expect(ctx.clock.pendingCount()).toBe(0);
+  });
+
+  it('dois avisos de fim: um fim só, uma contagem só', async () => {
+    const { a, b } = await playing(95_000);
+    const video = (await loadRoomVideo(ctx.db, pronto))!;
+    ctx.app.rooms.ended(a.socket.id!, ctx.episodePlayable, { label: 'T1:E4', video });
+    ctx.app.rooms.ended(b.socket.id!, ctx.episodePlayable, { label: 'T1:E4', video });
+    await b.sync();
+    expect(b.seen('room:state')).toBe(1);
+    expect(ctx.clock.pendingCount()).toBe(1);
+  });
+
+  it('aviso de fim de um vídeo que já foi trocado é ignorado', async () => {
+    const { a, b } = await playing(95_000);
+    a.socket.emit('room:switch', { playableId: pronto });
+    await b.take('room:switched');
+    await b.take('room:state');
+    ctx.app.rooms.ended(b.socket.id!, ctx.episodePlayable, null);
+    await b.sync();
+    expect(b.seen('room:state')).toBe(0);
+  });
+
+  it('cancelar a contagem: só quem controla; o fim continua; quem não controla avisa o fim', async () => {
+    const { id, ownerKey } = await create();
+    const { c: dono } = await enter(id, 'Ana', { ownerKey });
+    const { c: beto } = await enter(id, 'Beto');
+    dono.socket.emit('room:controls', { open: false });
+    dono.socket.emit('room:play');
+    await beto.take('room:state');
+    await beto.take('room:state');
+    await dono.sync();
+    dono.clear();
+    beto.clear();
+    ctx.clock.advance(95_000);
+    beto.socket.emit('room:ended');
+    expect(await dono.take('room:state')).toMatchObject({ finished: true, upNext: { playableId: pronto } });
+    await beto.take('room:state'); // a cópia do estado do fim, para o próximo take ser o do cancelamento
+    beto.socket.emit('room:upnext-cancel');
+    expect((await beto.take('room:error')).code).toBe('FORBIDDEN');
+    dono.socket.emit('room:upnext-cancel');
+    expect(await beto.take('room:state')).toMatchObject({ finished: true, upNext: null });
+    expect(ctx.clock.pendingCount()).toBe(0);
+  });
+
+  it('room:play no fim não muda nada; room:seek desfaz o fim e a contagem', async () => {
+    const { a, b } = await playing(95_000);
+    a.socket.emit('room:ended');
+    await b.take('room:state');
+    a.socket.emit('room:play');
+    await a.sync();
+    await b.sync();
+    expect(b.seen('room:state')).toBe(0);
+    a.socket.emit('room:seek', { position: 80 });
+    expect(await b.take('room:state')).toMatchObject({ playing: false, position: 80, finished: false, upNext: null });
+    expect(ctx.clock.pendingCount()).toBe(0);
+  });
+
+  it('pausa, espera, ready e chat não mexem no fim nem na contagem', async () => {
+    const { a, b } = await playing(95_000);
+    a.socket.emit('room:ended');
+    await b.take('room:state');
+    a.socket.emit('room:pause');
+    expect(await b.take('room:state')).toMatchObject({ finished: true, upNext: { playableId: pronto } });
+    b.socket.emit('room:buffering');
+    b.socket.emit('room:ready');
+    a.socket.emit('room:chat', { text: 'acabou' });
+    await b.take('room:chat');
+    await b.sync();
+    expect(b.seen('room:state')).toBe(0);
+    expect(ctx.clock.pendingCount()).toBe(1);
+  });
+
+  it('trocar durante a contagem desarma a contagem', async () => {
+    const { a, b } = await playing(95_000);
+    a.socket.emit('room:ended');
+    await b.take('room:state');
+    a.socket.emit('room:switch', { playableId: ctx.moviePlayable });
+    await b.take('room:switched');
+    expect(await b.take('room:state')).toMatchObject({ finished: false, upNext: null });
+    expect(ctx.clock.pendingCount()).toBe(2); // só as duas esperas da troca
+    ctx.clock.advance(UPNEXT_MS);
+    await b.sync();
+    expect(b.seen('room:switched')).toBe(0);
+  });
+
+  it('a sala fecha no meio da contagem, ou o vídeo da contagem é apagado: o timer some', async () => {
+    const armar = async () => {
+      const sala = await playing(95_000);
+      sala.a.socket.emit('room:ended');
+      await sala.b.take('room:state');
+      expect(ctx.clock.pendingCount()).toBe(1);
+      return sala;
+    };
+    const encerrada = await armar();
+    await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${encerrada.id}`, headers: { [ACTOR_HEADER]: encodeActor('Ana') }, payload: { ownerKey: encerrada.ownerKey } });
+    expect(ctx.app.rooms.get(encerrada.id)).toBeUndefined();
+    expect(ctx.clock.pendingCount()).toBe(0);
+    await armar();
+    expect(ctx.app.rooms.closeByPlayable(ctx.episodePlayable)).toBe(1);
+    expect(ctx.clock.pendingCount()).toBe(0);
+    const alvo = await armar();
+    expect(ctx.app.rooms.closeByPlayable(pronto)).toBe(0); // a sala fica, no fim, sem contagem
+    expect(await alvo.b.take('room:state')).toMatchObject({ finished: true, upNext: null });
+    expect(ctx.clock.pendingCount()).toBe(0);
+    await armar();
+    ctx.app.rooms.dispose();
+    expect(ctx.clock.pendingCount()).toBe(0);
+  });
+
+  it('quem entra na tela do fim recebe o fim, a mesma contagem e as sugestões', async () => {
+    const { id, a, b } = await playing(95_000);
+    b.socket.emit('room:suggest', { playableId: ctx.moviePlayable });
+    await a.take('room:chat');
+    a.socket.emit('room:ended');
+    const { upNext } = await b.take('room:state');
+    const late = await enter(id, 'Caio');
+    expect(late.w.state).toMatchObject({ finished: true, upNext });
+    expect(late.w.suggestions.map((s: { playableId: number }) => s.playableId)).toEqual([ctx.moviePlayable]);
+  });
+
+  it('fim e cancelar de quem não está na sala: INVALID', async () => {
+    const c = await client();
+    for (const ev of ['room:ended', 'room:upnext-cancel'] as const) {
+      c.socket.emit(ev, {});
+      expect((await c.take('room:error')).code).toBe('INVALID');
+    }
   });
 });

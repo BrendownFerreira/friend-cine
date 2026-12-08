@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Socket } from 'socket.io';
 import type { z } from 'zod';
 import { clientAddress } from './address.js';
-import { loadRoomVideo } from './video.js';
+import { loadRoomVideo, nextEpisode } from './video.js';
 
 type ClientEvent = keyof typeof RoomClientEvents;
 type Payload<E extends ClientEvent> = z.infer<(typeof RoomClientEvents)[E]>;
@@ -90,6 +90,15 @@ export function bindRoomSocket(app: FastifyInstance): void {
       const video = await readyVideo(playableId);
       if (video) run(rooms.switchTo(socket.id, video));
     });
+    on('room:ended', async () => {
+      const roomId = rooms.roomOf(socket.id);
+      const playableId = roomId && rooms.get(roomId)?.playableId;
+      if (!playableId) return void fail('INVALID');
+      const next = await nextEpisode(app.db, playableId);
+      const video = next?.ready && next.playableId ? await loadRoomVideo(app.db, next.playableId) : null;
+      run(rooms.ended(socket.id, playableId, next && video ? { label: next.label, video } : null));
+    });
+    on('room:upnext-cancel', () => run(rooms.cancelUpNext(socket.id)));
     on('room:suggest', async ({ playableId }) => {
       if (!rooms.roomOf(socket.id)) return void fail('INVALID');
       const video = await readyVideo(playableId);

@@ -4,6 +4,9 @@ import type { RoomVideo } from './video.js';
 
 export const WAIT_TIMEOUT_MS = 15_000;
 export const EMPTY_GRACE_MS = 60_000;
+export const UPNEXT_MS = 10_000;
+/** O aviso de fim só vale a até esta folga da duração (relógios e players não batem ao segundo). */
+export const ENDED_SLACK_S = 10;
 const CHAT_KEEP = 100;
 const CHAT_WELCOME = 20;
 const CHAT_LIMIT = 5;
@@ -66,8 +69,8 @@ interface RoomRec {
   controlsOpen: boolean;
   /** o vídeo acabou e a sala espera a próxima escolha */
   finished: boolean;
-  /** contagem para o próximo episódio; `timer` nunca sai do servidor */
-  upNext: (UpNext & { timer: unknown }) | null;
+  /** contagem para o próximo episódio; `timer` e `video` nunca saem do servidor */
+  upNext: (UpNext & { timer: unknown; video: RoomVideo }) | null;
   suggestions: OpenSuggestion[];
   /** duração do vídeo em segundos, quando a fonte original a tem */
   duration: number | null;
@@ -188,6 +191,7 @@ export class RoomRegistry {
   play(memberId: string): true | ActionError {
     return this.act(memberId, (rec) => {
       if (!this.allowed(rec, memberId)) return 'FORBIDDEN';
+      if (rec.finished) return;
       for (const id of [...rec.waiting.keys()]) this.dropWait(rec, id);
       rec.autoResume = false;
       this.setClock(rec, true);
@@ -208,6 +212,8 @@ export class RoomRegistry {
     return this.act(memberId, (rec) => {
       if (!this.allowed(rec, memberId)) return 'FORBIDDEN';
       rec.clock = { ...rec.clock, position, at: this.now() };
+      rec.finished = false;
+      this.disarmUpNext(rec);
       this.emitState(rec);
     });
   }
@@ -293,12 +299,43 @@ export class RoomRegistry {
     });
   }
 
+  /** Primeiro aviso aceito marca o fim; `forPlayableId` é o vídeo que o socket leu antes do banco. */
+  ended(memberId: string, forPlayableId: number, upNext: { label: string; video: RoomVideo } | null): true | ActionError {
+    return this.act(memberId, (rec) => {
+      const now = this.now();
+      if (rec.finished || rec.info.playableId !== forPlayableId) return;
+      if (rec.duration !== null && roomPosition(rec.clock, now) < rec.duration - ENDED_SLACK_S) return;
+      rec.finished = true;
+      rec.autoResume = false;
+      for (const id of [...rec.waiting.keys()]) this.dropWait(rec, id);
+      rec.clock = { playing: false, position: rec.duration ?? roomPosition(rec.clock, now), at: now, rate: 1 };
+      if (upNext) {
+        const entry = { playableId: upNext.video.playableId, label: upNext.label, at: now + UPNEXT_MS, video: upNext.video, timer: null as unknown };
+        entry.timer = this.timers.set(() => {
+          if (this.rooms.get(rec.info.id) === rec && rec.upNext === entry) this.applySwitch(rec, entry.video);
+        }, UPNEXT_MS);
+        rec.upNext = entry;
+      }
+      this.emitState(rec);
+    });
+  }
+
+  /** Quem controla desiste da contagem; a sala continua no fim. */
+  cancelUpNext(memberId: string): true | ActionError {
+    return this.act(memberId, (rec) => {
+      if (!this.allowed(rec, memberId)) return 'FORBIDDEN';
+      this.disarmUpNext(rec);
+      this.emitState(rec);
+    });
+  }
+
   close(id: string, reason: CloseReason): boolean {
     const rec = this.rooms.get(id);
     if (!rec) return false;
     this.rooms.delete(id);
     this.clearTimer(rec.grace);
     for (const h of rec.waiting.values()) this.clearTimer(h);
+    this.disarmUpNext(rec);
     this.sink.toRoom(id, 'room:closed', { reason });
     for (const memberId of rec.members.keys()) {
       this.memberRoom.delete(memberId);
@@ -310,6 +347,12 @@ export class RoomRegistry {
   closeByPlayable(playableId: number): number {
     const ids = [...this.rooms].filter(([, r]) => r.info.playableId === playableId).map(([id]) => id);
     for (const id of ids) this.close(id, 'video_deleted');
+    // o vídeo apagado era o próximo: a sala fica no fim, sem contagem
+    for (const rec of this.rooms.values()) {
+      if (rec.upNext?.playableId !== playableId) continue;
+      this.disarmUpNext(rec);
+      this.emitState(rec);
+    }
     return ids.length;
   }
 
@@ -318,6 +361,7 @@ export class RoomRegistry {
     for (const rec of this.rooms.values()) {
       this.clearTimer(rec.grace);
       for (const h of rec.waiting.values()) this.clearTimer(h);
+      this.disarmUpNext(rec);
     }
     this.rooms.clear();
     this.memberRoom.clear();
@@ -381,8 +425,7 @@ export class RoomRegistry {
     Object.assign(rec.info, { playableId, titleName, episodeLabel, posterUrl });
     rec.duration = video.duration;
     rec.finished = false;
-    if (rec.upNext) this.clearTimer(rec.upNext.timer);
-    rec.upNext = null;
+    this.disarmUpNext(rec);
     rec.suggestions = [];
     for (const id of [...rec.waiting.keys()]) this.dropWait(rec, id);
     rec.clock = { playing: false, position: 0, at: this.now(), rate: 1 };
@@ -398,6 +441,11 @@ export class RoomRegistry {
     this.sink.toRoom(roomId, 'room:switched', { room: this.view(rec) });
     this.emitMembers(rec);
     this.emitState(rec);
+  }
+
+  private disarmUpNext(rec: RoomRec): void {
+    if (rec.upNext) this.clearTimer(rec.upNext.timer);
+    rec.upNext = null;
   }
 
   private view(rec: RoomRec): Room {
