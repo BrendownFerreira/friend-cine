@@ -4,7 +4,18 @@ import { AppError } from '../errors.js';
 
 export type TmdbResult = z.infer<typeof TmdbResultSchema>;
 /** O que o TMDB dá; a sugestão para o catálogo (`suggested`) quem monta é a rota. */
-export type TmdbDetails = Omit<z.infer<(typeof routes.tmdbDetails)['response']>, 'suggested'>;
+export type TmdbDetails = Omit<z.infer<(typeof routes.tmdbDetails)['response']>, 'suggested'> & TmdbCredits;
+
+export interface TmdbPerson { tmdbId: number; name: string; profilePath: string | null }
+export interface TmdbCompany { tmdbId: number; name: string; logoPath: string | null }
+/** Elenco, direção, criação e empresas: só o refresh usa; a rota `tmdbDetails` não os envia (o zod da resposta descarta). */
+export interface TmdbCredits {
+  cast: (TmdbPerson & { character: string | null })[];
+  directors: TmdbPerson[];
+  creators: TmdbPerson[];
+  studios: TmdbCompany[];
+  networks: TmdbCompany[];
+}
 
 export interface TmdbSeasonRef { number: number }
 export interface TmdbEpisode { number: number; name: string | null; overview: string | null; stillPath: string | null; airDate: string | null }
@@ -80,6 +91,41 @@ function countriesOf(r: Raw): string[] {
   const origin = Array.isArray(r.origin_country) ? r.origin_country.filter(code) : [];
   if (origin.length) return origin;
   return (Array.isArray(r.production_countries) ? r.production_countries : []).flatMap((c) => (isObj(c) && code(c.iso_3166_1) ? [c.iso_3166_1] : []));
+}
+
+const CAST_LIMIT = 20;
+const list = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isObj) : []);
+/** Item com id inteiro e nome, sem repetir o id; o resto é descartado, como os gêneros. */
+function distinct<T>(items: Raw[], pick: (x: Raw) => T & { tmdbId: number }): T[] {
+  const seen = new Set<number>();
+  return items.flatMap((x) => {
+    if (!Number.isInteger(x.id) || !str(x.name) || seen.has(x.id as number)) return [];
+    seen.add(x.id as number);
+    return [pick(x)];
+  });
+}
+const personOf = (x: Raw): TmdbPerson => ({ tmdbId: x.id as number, name: x.name as string, profilePath: str(x.profile_path) });
+const companyOf = (x: Raw): TmdbCompany => ({ tmdbId: x.id as number, name: x.name as string, logoPath: str(x.logo_path) });
+
+// série: o personagem é o do papel com mais episódios
+const characterOf = (kind: 'movie' | 'tv', x: Raw): string | null => {
+  if (kind === 'movie') return str(x.character);
+  const roles = list(x.roles).sort((a, b) => (Number(b.episode_count) || 0) - (Number(a.episode_count) || 0));
+  return str(roles[0]?.character);
+};
+
+function creditsOf(kind: 'movie' | 'tv', r: Raw): TmdbCredits {
+  const block = r[kind === 'movie' ? 'credits' : 'aggregate_credits'];
+  const order = (x: Raw) => (typeof x.order === 'number' ? x.order : Infinity);
+  const cast = isObj(block) ? list(block.cast).sort((a, b) => order(a) - order(b)) : [];
+  const crew = isObj(block) ? list(block.crew).filter((x) => x.job === 'Director') : [];
+  return {
+    cast: distinct(cast, (x) => ({ ...personOf(x), character: characterOf(kind, x) })).slice(0, CAST_LIMIT),
+    directors: kind === 'movie' ? distinct(crew, personOf) : [],
+    creators: kind === 'tv' ? distinct(list(r.created_by), personOf) : [],
+    studios: distinct(list(r.production_companies), companyOf),
+    networks: kind === 'tv' ? distinct(list(r.networks), companyOf) : [],
+  };
 }
 
 function mapSeason(r: Raw, number: number): TmdbSeason {
@@ -184,7 +230,7 @@ export function createTmdbClient(opts: {
       );
     },
     async details(kind, id, o) {
-      const r = await get(`/${kind}/${id}`, { append_to_response: kind === 'movie' ? 'keywords,release_dates' : 'keywords,content_ratings' }, { fresh: o?.fresh });
+      const r = await get(`/${kind}/${id}`, { append_to_response: kind === 'movie' ? 'keywords,release_dates,credits' : 'keywords,content_ratings,aggregate_credits' }, { fresh: o?.fresh });
       if (typeof r !== 'object' || r === null) throw unavailable();
       const eps = Array.isArray(r.episode_run_time) ? (r.episode_run_time as unknown[]) : [];
       const runtime = kind === 'movie' ? r.runtime : eps[0];
@@ -207,6 +253,7 @@ export function createTmdbClient(opts: {
         status: str(r.status),
         releaseDate: isoDate(kind === 'movie' ? r.release_date : r.first_air_date),
         countries: countriesOf(r),
+        ...creditsOf(kind, r),
       };
     },
     async tvSeasons(id) {

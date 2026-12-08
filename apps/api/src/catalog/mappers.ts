@@ -38,7 +38,7 @@ export type TitleRow = TitleModel & {
   collectionItems: { role: string; position: number; collection: { id: number; kind: string } & Names }[];
 };
 
-const imageUrl = (p: string | null): string | null => (p ? `${IMAGES_PREFIX}/${p}` : null);
+export const imageUrl = (p: string | null): string | null => (p ? `${IMAGES_PREFIX}/${p}` : null);
 const byName = (a: { id: number; name: string }, b: { id: number; name: string }) =>
   a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }) || a.id - b.id;
 
