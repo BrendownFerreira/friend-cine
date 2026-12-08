@@ -4,7 +4,44 @@ Decisões de construção de `apps/media`, por pacote, com os números que as su
 `docs/design/2026-12-08-servidor-de-midia-design.md` e o plano em
 `docs/planos/2026-12-08-servidor-de-midia-nucleo.md` (na raiz do repositório).
 
-## Assinatura
+## Assinatura (`internal/assinatura`)
+
+O formato do token e as regras de conferência estão em `contrato/token.md`; aqui ficam as escolhas de
+construção.
+
+- **Chave escolhida sem ler o JSON.** O HMAC é tentado contra a chave atual e, se não bater, contra a
+  anterior; só depois de uma bater o JSON é lido e `k` precisa ser o id dela (com a outra tentada se as
+  duas tiverem o mesmo segredo). Assim nada do conteúdo não autenticado é interpretado. Custo: um HMAC a
+  mais para token da chave anterior. Token de chave que já saiu recusa com `assinatura`, não `chave`.
+- **Leitura estrita no frio.** Base64 canônico (`Strict`), só caracteres `A-Za-z0-9-_.`, token até
+  1024 bytes, campos só com os nomes exatos `v,k,e,p,s,m`, sem repetição e sem `null`. O
+  `encoding/json` sozinho aceitaria `"P"` como `p` e ficaria com a última chave repetida.
+- **Segredo com menos de 32 bytes nunca confere**, mesmo que chegue ao conferidor por engano.
+- **Estado imutável trocado por `atomic.Pointer`.** Chaves e cache de tokens formam um estado só; trocar
+  as chaves troca o cache inteiro de uma vez, então nenhum resultado sobrevive à troca. Revogações num
+  mapa imutável, copiado a cada `Revogar` e lido sem trava a cada pedido.
+- **Cache de tokens:** mapa sob `sync.RWMutex`, chave = o próprio token (a busca com a substring do
+  caminho não aloca). No acerto só se refazem validade, prefixo e revogação. Token vencido ou com
+  assinatura ruim nunca entra. Ao encher, esvazia (atalho comentado no código).
+
+### Números (Ryzen 7 3700X, 16 threads, Windows 11, Go 1.27.4, 2026-12-08, `-count 5`, mínimo e faixa)
+
+A máquina estava carregada por outras compilações; as faixas mostram isso.
+
+| Benchmark | ns/op | B/op | allocs/op |
+|---|---|---|---|
+| Conferir frio (cache desligado, chave atual) | 4289 (4289–6624) | 1336 | 21 |
+| Conferir frio, chave anterior (dois HMACs) | 6519 (6519–8081) | 1848 | 27 |
+| Conferir com acerto do cache | 69 (69–157) | 0 | 0 |
+| Paralelo, mesmo token, `-cpu 1` / `-cpu 16` | 50 / 50 | 0 | 0 |
+| Paralelo, tokens diferentes, `-cpu 1` / `-cpu 16` | 86 / 49 | 0 | 0 |
+
+- O cache dá cerca de 60× (4,3 µs e 21 alocações contra 69 ns e nenhuma). Fica.
+- O paralelo não escala com os núcleos: o contador de leitores do único `RWMutex` vira o teto, perto de
+  20 milhões de conferências por segundo no processo. A 100 mil pedidos por segundo isso é 0,5% do teto,
+  e um pedido HTTP custa dezenas de µs. Fatiar o cache não ajudaria a sala (todos no mesmo token), e um
+  mapa sem trava custaria uma cópia por token novo sem ganho medido. Fica o `RWMutex`; reabrir só se
+  `Conferir` aparecer no perfil da carga.
 
 ## Servir (`internal/servir`)
 
