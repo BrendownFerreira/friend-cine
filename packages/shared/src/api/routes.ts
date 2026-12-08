@@ -263,12 +263,12 @@ export const routes = {
       status: z.string().nullable(), releaseDate: z.string().nullable(), countries: z.array(z.string()),
     }),
   },
-  /**
-   * Relê o título no TMDB (sem cache) e grava só o que é do TMDB: faixa automática, nota, frase, situação, estreia e países.
-   * Nome, sinopse, imagens e a faixa escolhida à mão ficam como estão. Título sem vínculo no TMDB: 409.
-   */
   /** Pessoa do catálogo, para o cabeçalho do catálogo filtrado por ela. */
   getPerson: { method: 'GET', path: `${V1}/people/:id`, params: idParams, response: PersonSchema },
+  /**
+   * Relê o título no TMDB (sem cache) e grava só o que é do TMDB: faixa automática, nota, frase, situação, estreia, países,
+   * elenco, direção, criação e empresas. Nome, sinopse, imagens e a faixa escolhida à mão ficam como estão. Sem vínculo: 409.
+   */
   refreshTitleTmdb: { method: 'POST', path: `${V1}/titles/:id/tmdb-refresh`, params: idParams, response: TitleSchema },
   listCategories: { method: 'GET', path: `${V1}/categories`, response: z.object({ items: z.array(CategorySchema) }) },
   createCategory: { method: 'POST', path: `${V1}/categories`, body: z.object({ names: AxisNamesInput }), response: CategorySchema },
