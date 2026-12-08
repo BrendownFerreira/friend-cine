@@ -3,7 +3,7 @@
   import { untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../lib/api';
   import { DEFAULT_FILTERS, toQuery } from '../../../lib/catalogo/filters';
-  import { mainAction } from '../../../lib/assistir/main-action';
+  import { mainAction, usableProgress } from '../../../lib/assistir/main-action';
   import { type Progress, readProgress } from '../../../lib/assistir/progress';
   import { roleNote } from '../../../lib/catalogo/roles';
   import TitleRail from '../../../lib/catalogo/TitleRail.svelte';
@@ -76,7 +76,7 @@
       const t = await apiCall('getTitle', { params: { id } });
       const movie = t.playables.find((p) => p.episodeId === null);
       const saved = readProgress(t.id);
-      const usable = saved && t.playables.some((p) => p.id === saved.playableId) ? saved : null; // vídeo que sumiu: ignora, sem apagar
+      const usable = usableProgress(saved, t.playables); // vídeo que sumiu ou episódio que não está pronto: ignora, sem apagar
       const [p, s, code] = await Promise.all([
         movie ? apiCall('getPlayable', { params: { id: movie.id } }).catch(() => null) : null, // sem o detalhe, o estado do original basta
         !movie && t.kind === 'series' ? apiCall('listSeasons', { params: { id }, query: { pageSize: 100 } }).then((r) => r.items) : [],

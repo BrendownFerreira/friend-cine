@@ -1,3 +1,5 @@
+import type { VersionState } from '@friend-cine/shared';
+import { watchState } from '../titulo/playable-state';
 import { formatClock } from '../ui/format';
 import type { Progress } from './progress';
 
@@ -33,3 +35,14 @@ export function mainAction(i: {
   }
   return start && { kind: 'play', playableId: start.playableId, label: `Assistir, ${start.code}`, code: start.code };
 }
+
+/**
+ * O registro só vale se o vídeo dele ainda é do título e, sendo episódio, ainda dá para assistir (em preparo ou sem versão
+ * pronta, "Continuar" levaria a um beco). Filme: a página já confere as versões dele ao montar o botão.
+ */
+export function usableProgress(
+  saved: Progress | null,
+  playables: { id: number; episodeId: number | null; originalState: VersionState | null }[],
+): Progress | null {
+  const p = saved && playables.find((x) => x.id === saved.playableId);
+  return p && (p.episodeId === null || watchState({ originalState: p.originalState }).canWatch) ? saved : null;}
