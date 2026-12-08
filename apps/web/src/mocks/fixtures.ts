@@ -2,7 +2,8 @@
 import {
   ActivitySchema, AudioTrackSchema, CollectionSchema, EpisodeListItemSchema, IMAGES_PREFIX, IncomingFileSchema, JobSchema, MEDIA_PREFIX, PlayableDetailSchema,
   RoomSchema, SeasonSchema, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema,
-  type Activity, type CollectionRole, type EpisodeListItem, type Job, type Room, type Season, type SeasonListItem, type Slot, type TitleKind, type VersionState,
+  type Activity, type AgeRating, type AgeRatingSource, type CollectionRole, type EpisodeListItem, type Job, type Room, type Season, type SeasonListItem, type Slot, type TitleKind,
+  type VersionState,
 } from '@friend-cine/shared';
 import type { z } from 'zod';
 import { localToday } from '../lib/ui/format';
@@ -57,6 +58,44 @@ const specs: Spec[] = [
 ];
 for (const name of new Set(specs.flatMap((s) => s.tags))) tags.push({ id: tags.length + 1, names: { 'pt-BR': name }, tmdbKeywordIds: [] });
 
+// dados do TMDB por título, variados para a tela mostrar todos os badges: as seis faixas, a convertida dos EUA (2, 5, 11), a escolhida à mão (6),
+// sem classificação (7, 12); 4K, 1080p, 720p e sem qualidade; áudio d = dublado, l = legendado, 5 = 5.1. `auto`: a faixa que a regra daria (a do 6
+// é nula: sem TMDB, limpar a manual deixa sem classificação). O 6 e o 12 não têm TMDB.
+type Facts = {
+  tmdb: number | null; rating: [AgeRating, AgeRatingSource] | null; auto?: [AgeRating, 'br' | 'us'] | null; quality: string | null; audio: string;
+  vote?: [number, number]; tagline?: string; status?: string; release?: string; countries?: string[];
+};
+const facts: Record<number, Facts> = {
+  1: { tmdb: 9101, rating: ['12', 'br'], quality: '1080p', audio: 'dl5', vote: [7.4, 1832], tagline: 'Toda casa guarda um último verão.', status: 'Released', release: '2019-08-22', countries: ['BR'] },
+  2: { tmdb: 9102, rating: ['14', 'us'], quality: '4K', audio: 'l', vote: [8.1, 12034], tagline: 'A rota mais longa é a que ninguém escolheu.', status: 'Released', release: '2023-04-13', countries: ['US', 'GB'] },
+  3: { tmdb: 9103, rating: ['16', 'br'], quality: '1080p', audio: 'dl', vote: [7.9, 654], status: 'Returning Series', release: '2021-03-04', countries: ['BR', 'PT'] },
+  4: { tmdb: 9104, rating: ['18', 'br'], quality: '720p', audio: 'l', vote: [6.2, 1411], tagline: 'Não há volta.', status: 'Released', release: '2017-10-05', countries: ['AR', 'BR'] },
+  5: { tmdb: 9002, rating: ['L', 'us'], quality: '1080p', audio: 'l', vote: [8.6, 2290], tagline: 'Siga o vento.', status: 'Returning Series', release: '2022-01-09', countries: ['JP'] },
+  6: { tmdb: null, rating: ['14', 'manual'], auto: null, quality: '720p', audio: '' },
+  7: { tmdb: 9107, rating: null, quality: null, audio: '', vote: [6.8, 97], status: 'Released', release: '2020-11-12', countries: ['PT'] },
+  8: { tmdb: 9108, rating: ['12', 'br'], quality: '1080p', audio: 'd', vote: [5.9, 312], status: 'Released', release: '2015-01-15', countries: ['BR'] },
+  9: { tmdb: 9109, rating: ['L', 'br'], quality: '1080p', audio: 'l5', vote: [7.1, 48], status: 'Released', release: '2024-06-05', countries: ['BR', 'PE', 'CO'] },
+  10: { tmdb: 9110, rating: ['10', 'br'], quality: '720p', audio: 'dl', vote: [6.5, 803], tagline: 'Previsão: amor com pancadas de chuva.', status: 'Released', release: '2012-02-17', countries: ['BR'] },
+  11: { tmdb: 9111, rating: ['12', 'us'], quality: '1080p', audio: 'l5', vote: [7.7, 1205], status: 'Released', release: '2019-07-19', countries: ['JP'] },
+  12: { tmdb: null, rating: null, quality: null, audio: '' },
+};
+/** Faixa automática de cada título (a que volta quando o dono limpa a escolha à mão). */
+export const autoRatings = new Map(
+  Object.entries(facts).map(([id, f]) => [Number(id), f.auto !== undefined ? f.auto : f.rating && f.rating[1] !== 'manual' ? (f.rating as [AgeRating, 'br' | 'us']) : null]),
+);
+const tmdbFields = (id: number) => {
+  const f = facts[id]!;
+  return {
+    tmdbId: f.tmdb, tmdbKind: f.tmdb === null ? null : specs.find((s) => s.id === id)!.kind === 'series' ? 'tv' : 'movie',
+    ageRating: f.rating?.[0] ?? null, ageRatingSource: f.rating?.[1] ?? null, voteAverage: f.vote?.[0] ?? null, voteCount: f.vote?.[1] ?? null,
+    tagline: f.tagline ?? null, status: f.status ?? null, releaseDate: f.release ?? null, countries: f.countries ?? [], quality: f.quality,
+  };
+};
+const audioOf = (id: number) => {
+  const a = facts[id]?.audio ?? '';
+  return { dubbed: a.includes('d'), subtitled: a.includes('l'), surround: a.includes('5') };
+};
+
 // temporadas e episódios: [titleId, número da temporada, estados dos episódios; null = sem arquivo]
 const seasonSpecs: [number, number, (VersionState | null)[]][] = [
   [3, 1, ['ready', 'ready', 'processing', 'queued']],
@@ -105,8 +144,8 @@ const titleBase = (s: Spec) => ({
   posterUrl: s.art ? `${IMAGES_PREFIX}/poster-${nn(s.id)}.jpg` : null, backdropUrl: s.art ? `${IMAGES_PREFIX}/backdrop-${nn(s.id)}.jpg` : null,
   categories: s.categories.map((slug) => categoryRef(categories.find((c) => c.slug === slug)!)),
   genres: s.genres.map((n) => genreRef(byName(genres, n))), tags: s.tags.map((n) => tagRef(byName(tags, n))), collections: collectionRefs(s.id),
-  // só o título 5 tem TMDB: a Entrada simulada aponta para ele (9002, o mesmo da sugestão dos arquivos 4 e 5)
-  tmdbId: s.id === 5 ? 9002 : null, tmdbKind: s.id === 5 ? 'tv' : null, runtime: s.runtime, createdAt: ago(900 - s.id * 40), updatedAt: ago(100 - s.id),
+  // o título 5 é o da Entrada simulada (9002, o mesmo da sugestão dos arquivos 4 e 5); os outros códigos não colidem com as sugestões
+  ...tmdbFields(s.id), runtime: s.runtime, createdAt: ago(900 - s.id * 40), updatedAt: ago(100 - s.id),
 });
 
 const seasons: Season[] = [];
@@ -203,6 +242,7 @@ const playables: PlayableDetail[] = playableSpecs.map((p) => buildPlayable(p));
 export const titleDetail = (titleId: number) =>
   TitleDetailSchema.parse({
     ...titles.find((t) => t.id === titleId),
+    audio: audioOf(titleId),
     playables: playables
       .filter((p) => p.playable.titleId === titleId)
       .map((p) => {

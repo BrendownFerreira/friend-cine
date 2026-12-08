@@ -558,7 +558,8 @@
     {:else}
       <ul class="grid">
         {#each ordered as it (itemKey(it))}
-          <li><PosterCard href={hrefOf(it)} name={nameOf(it)} posterUrl={posterOf(it)} previewUrl={it.type === 'title' ? it.title.previewUrl : null} /></li>
+          {@const t = it.type === 'title' ? it.title : null}
+          <li><PosterCard href={hrefOf(it)} name={nameOf(it)} posterUrl={posterOf(it)} previewUrl={t?.previewUrl} ageRating={t?.ageRating} ageRatingSource={t?.ageRatingSource} quality={t?.quality} /></li>
         {/each}
       </ul>
     {/if}

@@ -18,7 +18,7 @@ const showRating = async (results: unknown[]) => (await client(showBody(results)
 
 describe('leitura do TMDB: classificação indicativa', () => {
   it('filme dos EUA converte pela tabela', async () => {
-    for (const [us, br] of [['G', 'L'], ['PG', '10'], ['PG-13', '12'], ['R', '16'], ['NC-17', '18']])
+    for (const [us, br] of [['G', 'L'], ['PG', '10'], ['PG-13', '12'], ['R', '16'], ['NC-17', '18']] as const)
       expect(await movieRating([{ iso_3166_1: 'US', release_dates: [cinema(us)] }])).toEqual({ value: br, source: 'us' });
   });
 
@@ -55,10 +55,10 @@ describe('leitura do TMDB: classificação indicativa', () => {
   it('pede release_dates no filme e content_ratings na série', async () => {
     const m = client(movieBody([]));
     await m.tmdb.details('movie', 1);
-    expect(new URL(String(m.f.mock.calls[0]![0] as string)).searchParams.get('append_to_response')).toBe('keywords,release_dates');
+    expect(new URL(String((m.f.mock.calls[0] as unknown[])[0])).searchParams.get('append_to_response')).toBe('keywords,release_dates');
     const s = client(showBody([]));
     await s.tmdb.details('tv', 2);
-    expect(new URL(String(s.f.mock.calls[0]![0] as string)).searchParams.get('append_to_response')).toBe('keywords,content_ratings');
+    expect(new URL(String((s.f.mock.calls[0] as unknown[])[0])).searchParams.get('append_to_response')).toBe('keywords,content_ratings');
   });
 });
 
@@ -127,7 +127,7 @@ describe('POST /titles/:id/tmdb-refresh', () => {
       name: 'Nome editado', overview: 'Sinopse editada', ageRating: '14', ageRatingSource: 'br', voteAverage: 8.1, voteCount: 50,
       tagline: 'Frase', status: 'Released', releaseDate: '2021-10-22', countries: ['US'],
     });
-    expect(new URL(String(f.mock.calls[0]![0] as string)).pathname).toBe(`/3/movie/${TID}`);
+    expect(new URL(String((f.mock.calls[0] as unknown[])[0])).pathname).toBe(`/3/movie/${TID}`);
     const row = await db.title.findUniqueOrThrow({ where: { id: titleId } });
     expect(row).toMatchObject({ ageRating: '14', ageRatingSource: 'br', ageRatingManual: null, countries: 'US' });
     const log = () => db.activity.count({ where: { entity: 'title', entityId: titleId, action: 'update' } });
@@ -342,7 +342,7 @@ describe('vínculo com o TMDB no PATCH e no refresh', () => {
     const { titleId } = await vinculado(db);
     await app.inject({ method: 'PATCH', url: `/api/v1/titles/${titleId}`, headers: actorHeaders, payload: { tmdbId: TID, tmdbKind: 'tv' } });
     await vi.waitFor(() => expect(f).toHaveBeenCalledTimes(1));
-    expect(new URL(String(f.mock.calls[0]![0] as string)).pathname).toBe(`/3/tv/${TID}`);
+    expect(new URL(String((f.mock.calls[0] as unknown[])[0])).pathname).toBe(`/3/tv/${TID}`);
   });
 
   it('se o vínculo muda durante a leitura do TMDB, descarta sem gravar nem registrar atividade', async () => {

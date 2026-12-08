@@ -8,6 +8,8 @@
   import EpisodeList from '../../../lib/titulo/EpisodeList.svelte';
   import { openingSeasonId, seasonWhy, versionLabel, watchState } from '../../../lib/titulo/playable-state';
   import SeasonPicker from '../../../lib/titulo/SeasonPicker.svelte';
+  import TitleBadges from '../../../lib/titulo/TitleBadges.svelte';
+  import TitleFacts from '../../../lib/titulo/TitleFacts.svelte';
   import WatchTogether from '../../../lib/titulo/WatchTogether.svelte';
   import Button from '../../../lib/ui/Button.svelte';
   import EmptyState from '../../../lib/ui/EmptyState.svelte';
@@ -174,8 +176,9 @@
         <h1 id="titulo">{title.name}</h1>
         <p class="meta">
           {#if title.year}<span>{title.year}</span>{/if}
-          <span class="kind">{kinds[title.kind]}</span>
           {#if title.runtime}<span>{formatDuration(title.runtime * 60)}</span>{/if}
+          <span class="kind">{kinds[title.kind]}</span>
+          <TitleBadges {title} />
         </p>
         {#if title.collectionPaths.length}
           <nav class="trail" aria-label="Coleções">
@@ -199,7 +202,9 @@
         {/if}
       </div>
       <div class="body">
-        {#if title.overview}<p class="overview">{title.overview}</p>{/if}
+        <TitleFacts {title}>
+          {#if title.overview}<p class="overview">{title.overview}</p>{/if}
+        </TitleFacts>
         {#if !isEpisodic && (moviePlayable || title.kind === 'movie' || title.kind === 'other')}
           <div class="actions">
             <Button variant="primary" icon="play" disabled={!movieWatch.canWatch} onclick={(e) => watchMovie(e.currentTarget as HTMLElement)}>Assistir junto</Button>

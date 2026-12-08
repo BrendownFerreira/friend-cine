@@ -51,4 +51,16 @@ describe('fixtures simuladas', () => {
     expect(fixtures.rooms.filter((r) => r.hasPassword).map((r) => r.id)).toEqual(['sala-trancada']);
     expect(fixtures.titles.every((t) => t.name.includes('SIMULADO'))).toBe(true);
   });
+
+  it('badges: as seis faixas, as três origens, sem classificação, qualidades variadas e áudio variado', () => {
+    const ts = fixtures.titles;
+    expect(new Set(ts.map((t) => t.ageRating))).toEqual(new Set(['L', '10', '12', '14', '16', '18', null]));
+    expect(new Set(ts.map((t) => t.ageRatingSource))).toEqual(new Set(['br', 'us', 'manual', null]));
+    expect(new Set(ts.map((t) => t.quality))).toEqual(new Set(['4K', '1080p', '720p', null]));
+    // faixa e origem andam juntas
+    expect(ts.every((t) => (t.ageRating === null) === (t.ageRatingSource === null))).toBe(true);
+    const audios = fixtures.titleDetails.map((d) => d.audio);
+    expect(audios).toContainEqual({ dubbed: true, subtitled: true, surround: true });
+    expect(audios).toContainEqual({ dubbed: false, subtitled: true, surround: false });
+  });
 });

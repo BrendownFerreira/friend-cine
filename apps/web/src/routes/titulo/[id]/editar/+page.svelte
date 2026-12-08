@@ -9,6 +9,7 @@
   import RemoveTitle from '../../../../lib/editor/RemoveTitle.svelte';
   import Section from '../../../../lib/editor/Section.svelte';
   import TmdbEpisodesSync from '../../../../lib/editor/TmdbEpisodesSync.svelte';
+  import TmdbRefresh from '../../../../lib/editor/TmdbRefresh.svelte';
   import { openingSeasonId } from '../../../../lib/titulo/playable-state';
   import SeasonPicker from '../../../../lib/titulo/SeasonPicker.svelte';
   import Button from '../../../../lib/ui/Button.svelte';
@@ -152,6 +153,9 @@
       </div>
 
       <div class="col">
+        {#if title.tmdbId !== null}
+          <TmdbRefresh titleId={title.id} onrefreshed={onsaved} />
+        {/if}
         {#if tmdbSeries}
           <TmdbEpisodesSync titleId={title.id} onsynced={reread} />
         {/if}
