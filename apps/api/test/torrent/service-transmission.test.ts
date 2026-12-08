@@ -66,4 +66,37 @@ describe('serviço com o cliente Transmission', () => {
     expect(row.error).toBeNull();
     expect(Number(row.downloaded)).toBe(600);
   });
+
+  it('resposta torta de um torrent não aborta a passada: o seguinte da lista é atualizado', async () => {
+    const s = await setup('metadata'); // o primeiro: metadados chegam com nome, tamanho e bytes tortos
+    const other = 'b'.repeat(40);
+    const now = new Date();
+    const { id: second } = await s.db.torrent.create({
+      data: { infoHash: other, name: 'Outro', origin: 'file', state: 'downloading', chosenSize: 1000n, addedBy: ME, createdAt: now, updatedAt: now },
+    });
+    const torta = [
+      { name: 7, length: 100, bytesCompleted: 1 },
+      { name: 'Filme/b.mkv', length: 'x', bytesCompleted: 1 },
+      { name: 'Filme/c.mkv', length: 1.5 },
+    ];
+    const bom = {
+      hashString: other, name: 'Outro', status: 4, error: 0, errorString: '', leftUntilDone: 400, sizeWhenDone: 1000, metadataPercentComplete: 1,
+      files: [{ name: 'Outro/o.mkv', length: 1000, bytesCompleted: 600 }], fileStats: [{ wanted: true }],
+    };
+    s.f.respond('torrent-get', {
+      torrents: [
+        { hashString: HASH, name: 'Filme', status: 4, error: 0, errorString: '', leftUntilDone: 400, metadataPercentComplete: 1, files: torta, fileStats: torta.map(() => ({ wanted: true })) },
+        bom,
+      ],
+    });
+    await s.svc.tick();
+    const next = await s.db.torrent.findUniqueOrThrow({ where: { id: second } });
+    expect(next.state).toBe('downloading');
+    expect(Number(next.downloaded)).toBe(600);
+    const first = await s.db.torrent.findUniqueOrThrow({ where: { id: s.id }, include: { files: true } });
+    expect(first.state).toBe('choosing');
+    expect(first.files).toHaveLength(3);
+    expect(first.files.find((f) => f.fileIndex === 0)).toMatchObject({ path: '', lockedReason: 'Nome de arquivo inválido' }); // nome que não é texto: travado
+    expect(first.files.find((f) => f.fileIndex === 2)!.size).toBe(0n); // tamanho torto vira 0
+  });
 });

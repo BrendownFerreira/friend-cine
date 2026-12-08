@@ -284,6 +284,37 @@ describe('status', () => {
     });
   });
 
+  it('resposta torta do daemon é normalizada em vez de lançar: nome que não é texto, tamanho inválido, bytesCompleted ausente', async () => {
+    const torta = [
+      { name: 7, length: 100, bytesCompleted: 40 },
+      { name: 'a/b.mkv', length: 'x', bytesCompleted: 40 },
+      { name: 'a/c.mkv', length: 1.5, bytesCompleted: 40 },
+      { name: 'a/d.mkv', length: -3, bytesCompleted: 40 },
+      { name: 'a/e.mkv', length: 10 },
+      { name: 'a/f.mkv', length: 10, bytesCompleted: 'x' },
+      { name: 'a/g.mkv', length: 10, bytesCompleted: 2.5 },
+      null,
+    ];
+    const s = await get({ files: torta, fileStats: torta.map(() => ({ wanted: true })) });
+    expect(s.files).toEqual([
+      { index: 0, path: '', size: 100 },
+      { index: 1, path: 'a/b.mkv', size: 0 },
+      { index: 2, path: 'a/c.mkv', size: 0 },
+      { index: 3, path: 'a/d.mkv', size: 0 },
+      { index: 4, path: 'a/e.mkv', size: 10 },
+      { index: 5, path: 'a/f.mkv', size: 10 },
+      { index: 6, path: 'a/g.mkv', size: 10 },
+      { index: 7, path: '', size: 0 },
+    ]);
+    expect(Number.isSafeInteger(s.downloaded)).toBe(true);
+    expect(s.downloaded).toBe(40 * 4 + 3); // 160 dos quatro primeiros + 2,5 arredondado; os inválidos valem 0
+  });
+
+  it('rate e peers que não são números finitos viram 0; fileStats ou files que não são lista, também', async () => {
+    const s = await get({ rateDownload: 'x', peersConnected: null, files: 'x', fileStats: 7 });
+    expect(s).toMatchObject({ rate: 0, peers: 0, files: [], downloaded: 0 });
+  });
+
   it('eta negativa vira null', async () => {
     expect((await get({ eta: -1 })).etaSeconds).toBeNull();
   });
@@ -308,6 +339,40 @@ describe('status', () => {
     const s = await get({ error: 3, errorString: 'sem espaço' });
     expect(s.state).toBe('error');
     expect(s.error).toBe('sem espaço');
+  });
+
+  it('erro local: o texto não leva caminho do servidor (POSIX nem Windows), mas guarda o resto', async () => {
+    const s = await get({ error: 3, errorString: "Couldn't open '/opt/friend-cine/data/torrents/12/Filme.mkv': Permission denied" });
+    expect(s.state).toBe('error');
+    expect(s.error).not.toContain('/opt');
+    expect(s.error).not.toContain('torrents/');
+    expect(s.error).not.toContain('Filme.mkv');
+    expect(s.error).toContain('Permission denied');
+    const aberto = await get({ error: 3, errorString: 'Falha em /srv/dados/torrents/3/Meu Filme.mkv por Permission denied' });
+    expect(aberto.error).not.toContain('/srv');
+    expect(aberto.error).not.toContain('torrents');
+    expect(aberto.error).toContain('Permission denied');
+    for (const texto of ['No space left on D:\\friend-cine\\data\\x.mkv agora', 'No space left on D:/friend-cine/data/x.mkv agora']) {
+      const win = await get({ error: 3, errorString: texto });
+      expect(win.error).not.toContain('D:');
+      expect(win.error).not.toContain('friend-cine');
+      expect(win.error).toContain('No space left on');
+    }
+  });
+
+  it('erro local: texto sem caminho passa como está; sem texto vira a mensagem fixa', async () => {
+    expect((await get({ error: 3, errorString: 'No space left on device' })).error).toBe('No space left on device');
+    expect((await get({ error: 3, errorString: '' })).error).toBe('Erro no Transmission');
+    expect((await get({ error: 3, errorString: "'/opt/a/b'" })).error).not.toBe('');
+  });
+
+  it('erro local: o texto tem no máximo 200 caracteres', async () => {
+    const s = await get({ error: 3, errorString: 'x'.repeat(500) });
+    expect(s.error).toHaveLength(200);
+    // o corte vem depois da troca dos caminhos: um caminho comprido não deixa metade para trás
+    const longo = await get({ error: 3, errorString: `${'y'.repeat(190)} /opt/friend-cine/data/torrents/12/Filme.mkv` });
+    expect(longo.error).not.toContain('/opt');
+    expect(longo.error!.length).toBeLessThanOrEqual(200);
   });
 
   it('status 0 pausado; 1, 2, 3 na fila; 4 baixando', async () => {

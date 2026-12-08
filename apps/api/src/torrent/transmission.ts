@@ -34,13 +34,22 @@ export function createTransmissionEngine(opts: TransmissionOptions): TorrentEngi
   let sessionId = '';
 
   // O texto do motor entra na mensagem só depois de trocar URL, usuário e senha por ***.
-  const scrub = (text: string) => {
+  const redact = (text: string) => {
     let out = text;
     // da mais longa para a mais curta: uma senha que contém o usuário não pode sobrar pela metade
     const secrets = [opts.url, opts.user, opts.password].filter((s): s is string => !!s).sort((a, b) => b.length - a.length);
     for (const secret of secrets) out = out.split(secret).join('***');
-    return out.slice(0, 200);
+    return out;
   };
+  const scrub = (text: string) => redact(text).slice(0, 200);
+
+  // errorString do erro local vai a `torrents.error` e a `GET /torrents` (aberta a todos): sem caminho do servidor e com teto.
+  // Caminho absoluto: POSIX com ao menos uma barra interna ou letra de unidade; entre aspas vai inteiro, mesmo com espaço.
+  // shortcut: caminho com espaço fora de aspas deixa o resto do nome, e o Transmission quase sempre cita o caminho; revisar se o texto real mostrar outro formato
+  const QUOTED_PATH = /(["'])(?:[A-Za-z]:[\\/]|\/[^"'\s/]+\/)[^"']*\1/g;
+  const BARE_PATH = /(?<![^\s([=,])(?:[A-Za-z]:[\\/][^\s'"]*|\/[^\s'"/]+\/[^\s'"]*)/g;
+  const localError = (text: unknown): string =>
+    redact(typeof text === 'string' ? text : '').replace(QUOTED_PATH, '…').replace(BARE_PATH, '…').slice(0, 200) || 'Erro no Transmission';
 
   const readBody = async (res: Response): Promise<string> => {
     const reader = res.body?.getReader();
@@ -121,20 +130,24 @@ export function createTransmissionEngine(opts: TransmissionOptions): TorrentEngi
     return 'queued';
   };
 
+  // O daemon é de fora: resposta torta vira valor neutro em vez de derrubar a passada dos torrents seguintes
+  const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
+  const bytes = (v: unknown): number => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0);
+
   const toStatus = (t: RawTorrent): EngineStatus => {
     const state = mapState(t);
-    const raw = t.files ?? [];
-    const stats = t.fileStats ?? [];
+    const raw: Partial<RawFile>[] = Array.isArray(t.files) ? t.files : [];
+    const stats: ({ wanted?: boolean } | null)[] = Array.isArray(t.fileStats) ? t.fileStats : [];
     return {
       hash: String(t.hashString).toLowerCase(),
-      name: t.name ?? null,
+      name: typeof t.name === 'string' ? t.name : null,
       state,
-      files: state === 'metadata' ? null : raw.map((f, index) => ({ index, path: f.name, size: f.length })),
-      downloaded: raw.reduce((sum, f, i) => (stats[i]?.wanted ? sum + f.bytesCompleted : sum), 0),
-      rate: t.rateDownload ?? 0,
-      peers: t.peersConnected ?? 0,
+      files: state === 'metadata' ? null : raw.map((f, index) => ({ index, path: typeof f?.name === 'string' ? f.name : '', size: bytes(f?.length) })),
+      downloaded: Math.min(Number.MAX_SAFE_INTEGER, Math.round(raw.reduce((sum, f, i) => (stats[i]?.wanted ? sum + count(f?.bytesCompleted) : sum), 0))),
+      rate: count(t.rateDownload),
+      peers: count(t.peersConnected),
       etaSeconds: typeof t.eta === 'number' && t.eta >= 0 ? t.eta : null,
-      error: state === 'error' ? String(t.errorString ?? '') : null,
+      error: state === 'error' ? localError(t.errorString) : null,
     };
   };
 
