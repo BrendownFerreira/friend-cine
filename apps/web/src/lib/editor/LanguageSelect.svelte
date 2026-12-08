@@ -96,6 +96,6 @@
   .err {
     margin-top: 4px;
     color: var(--bad);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
 </style>

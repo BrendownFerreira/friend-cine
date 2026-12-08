@@ -90,7 +90,7 @@
     min-height: var(--tap);
     padding: 0 16px;
     border: 1px solid var(--line);
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     background: transparent;
     color: var(--bad);
     font-weight: 600;

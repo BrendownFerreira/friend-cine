@@ -56,13 +56,13 @@
   <ErrorState message={error} onretry={() => attempt++} />
 {:else if detail}
   <div class="stack">
-    <Section title="Versões" hint="Cada posição é uma qualidade que a sala pode usar. Ative as que quiser gerar ou envie um arquivo próprio.">
+    <Section id="versoes" title="Versões" hint="Cada posição é uma qualidade que a sala pode usar. Ative as que quiser gerar ou envie um arquivo próprio.">
       <VersionSlots {playableId} versions={detail.versions} activeJobs={detail.activeJobs} onversion={(v) => detail && (detail.versions = detail.versions.map((x) => (x.id === v.id ? v : x)))} onreload={reload} />
     </Section>
-    <Section title="Áudios" hint="Só uma faixa é a padrão. O rótulo aparece no seletor do player.">
+    <Section id="audios" title="Áudios" hint="Só uma faixa é a padrão. O rótulo aparece no seletor do player.">
       <AudioTracks tracks={detail.audioTracks} onupdate={(t) => detail && (detail.audioTracks = applyTrackUpdate(detail.audioTracks, t))} />
     </Section>
-    <Section title="Legendas" hint="Forçada toca sozinha, só com as falas em outra língua. Envie um .srt ou .vtt se faltar alguma.">
+    <Section id="legendas" title="Legendas" hint="Forçada toca sozinha, só com as falas em outra língua. Envie um .srt ou .vtt se faltar alguma.">
       <SubtitleTracks
         tracks={detail.subtitleTracks}
         sources={detail.sources}
@@ -71,7 +71,7 @@
         onremove={(id) => detail && (detail.subtitleTracks = detail.subtitleTracks.filter((x) => x.id !== id))}
       />
     </Section>
-    <Section title="Arquivos de origem">
+    <Section id="origem" title="Arquivos de origem">
       <SourcesInfo sources={detail.sources} subtitleTracks={detail.subtitleTracks} activeJobs={detail.activeJobs} onreload={reload} />
       <ReplaceOriginal {playableId} onreload={reload} />
     </Section>

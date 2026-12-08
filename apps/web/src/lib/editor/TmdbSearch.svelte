@@ -135,11 +135,11 @@
   }
   .muted {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .err {
     color: var(--bad);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .results {
     display: grid;
@@ -180,7 +180,7 @@
     display: grid;
     place-items: center;
     aspect-ratio: 2 / 3;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     background: linear-gradient(160deg, var(--surface), var(--bg));
     color: var(--muted);
     font-weight: 800;
@@ -196,7 +196,7 @@
   }
   .sub {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .ov {
     display: -webkit-box;

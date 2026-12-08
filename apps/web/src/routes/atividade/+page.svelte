@@ -131,8 +131,7 @@
     .filters {
       position: sticky;
       top: calc(var(--header-h) + 24px);
-      flex-direction: column;
-      align-items: stretch;
+      grid-template-columns: minmax(0, 1fr);
       margin-bottom: 0;
     }
     .feed > section:first-child {
@@ -143,17 +142,18 @@
     margin: 8px 0 24px;
     color: var(--muted);
   }
+  /* lado a lado também no celular: empilhados, os dois filtros tomavam a primeira tela antes do histórico */
   .filters {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 220px));
     align-items: end;
-    gap: 12px 16px;
+    gap: 12px;
     margin-bottom: 24px;
   }
   .field {
     display: grid;
     gap: 4px;
-    min-width: 180px;
+    min-width: 0;
     color: var(--muted);
     font-size: var(--text-sm);
   }

@@ -184,7 +184,7 @@
     margin-inline-start: 12px;
     padding: 2px 10px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--raised);
     font-size: var(--text-sm);
   }

@@ -28,7 +28,7 @@
   }
 </script>
 
-<Section title="Dados do TMDB" hint="Relê classificação, nota, frase, situação, estreia e países. Nome, sinopse, imagens e a classificação escolhida à mão ficam como estão.">
+<Section id="tmdb" title="Dados do TMDB" hint="Relê classificação, nota, frase, situação, estreia e países. Nome, sinopse, imagens e a classificação escolhida à mão ficam como estão.">
   <div class="act">
     <Button type="button" icon={running ? undefined : 'refresh'} aria-busy={running ? 'true' : undefined} onclick={refresh}>
       {#if running}<Spinner size={18} />Atualizando…{:else}Atualizar dados do TMDB{/if}

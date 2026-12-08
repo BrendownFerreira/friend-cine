@@ -14,6 +14,7 @@
   import SeasonPicker from '../../../../lib/titulo/SeasonPicker.svelte';
   import Button from '../../../../lib/ui/Button.svelte';
   import EmptyState from '../../../../lib/ui/EmptyState.svelte';
+  import Icon from '../../../../lib/ui/Icon.svelte';
   import ErrorState from '../../../../lib/ui/ErrorState.svelte';
   import Skeleton from '../../../../lib/ui/Skeleton.svelte';
 
@@ -101,6 +102,25 @@
     else seasonId = openingSeasonId(items); // a escolhida deixou de existir: o efeito carrega a de abertura
   }
 
+  // índice do topo: só as seções que esta página mostra agora
+  const sections = $derived(
+    title
+      ? [
+          { id: 'dados', label: 'Dados' },
+          ...(title.tmdbId !== null ? [{ id: 'tmdb', label: 'TMDB' }] : []),
+          ...(playableId !== null
+            ? [
+                { id: 'versoes', label: 'Versões' },
+                { id: 'audios', label: 'Áudios' },
+                { id: 'legendas', label: 'Legendas' },
+                { id: 'origem', label: 'Arquivos de origem' },
+              ]
+            : []),
+          { id: 'remover', label: 'Remover' },
+        ]
+      : [],
+  );
+
   const onsaved = (t: Title) => title && (title = { ...title, ...t });
   // o título sumiu: nada a salvar, então a saída não pergunta
   const removed = () => {
@@ -126,7 +146,7 @@
 <svelte:head><title>{title ? `Editar ${title.name} | Friend Cine` : 'Editar título | Friend Cine'}</title></svelte:head>
 <svelte:window onbeforeunload={(e) => dirty && e.preventDefault()} />
 
-<div class="page-top page-x wrap">
+<div class="page-top page-x wrap" class:dirty>
   {#if status === 'loading'}
     <div aria-busy="true" class="sk"><Skeleton width="40%" height="2.4rem" /><Skeleton height="320px" /></div>
   {:else if status === 'missing'}
@@ -137,14 +157,20 @@
     <ErrorState message={errorText} onretry={() => attempt++} />
   {:else if title}
     <header class="head">
-      <a class="back" href={`/titulo/${title.id}`}>Voltar ao título</a>
+      <a class="back" href={`/titulo/${title.id}`}><Icon name="chevron-left" size={18} />Voltar ao título</a>
       <h1>Editar título</h1>
       <p class="sub">{title.name}</p>
     </header>
 
+    <nav class="toc" aria-label="Seções do editor">
+      <ul>
+        {#each sections as s (s.id)}<li><a href="#{s.id}">{s.label}</a></li>{/each}
+      </ul>
+    </nav>
+
     <div class="cols">
       <div class="col">
-        <Section title="Dados do título">
+        <Section id="dados" title="Dados do título">
           {#key title.id}
             <MetadataForm {title} bind:dirty {onsaved} />
           {/key}
@@ -211,6 +237,10 @@
     padding-bottom: 64px;
     align-content: start;
   }
+  /* a barra de salvar presa ao rodapé não cobre o fim da página */
+  .wrap.dirty {
+    padding-bottom: calc(64px + var(--tap) + 24px + var(--safe-bottom));
+  }
   .head {
     display: grid;
     gap: 4px;
@@ -219,9 +249,14 @@
     justify-self: start;
     display: inline-flex;
     align-items: center;
+    gap: 2px;
     min-height: var(--tap);
+    margin-left: -6px;
+    padding-right: 8px;
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    text-decoration: none;
   }
   .back:hover {
     color: var(--text);
@@ -232,6 +267,36 @@
   .sub {
     color: var(--muted);
     overflow-wrap: anywhere;
+  }
+  /* no celular a fileira rola na horizontal até a borda da tela, como as prateleiras */
+  .toc {
+    margin-inline: calc(var(--gutter-start) * -1) calc(var(--gutter-end) * -1);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .toc ul {
+    display: flex;
+    gap: 8px;
+    width: max-content;
+    margin: 0;
+    padding: 0 var(--gutter-end) 0 var(--gutter-start);
+    list-style: none;
+  }
+  .toc a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--tap);
+    padding: 0 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    color: var(--muted);
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .toc a:hover {
+    color: var(--text);
+    border-color: var(--muted);
   }
   .cols {
     display: grid;
@@ -244,6 +309,9 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
     min-width: 0;
+  }
+  /* só a coluna dos vídeos é contêiner: contêiner cria bloco de contenção, e a barra de salvar (position: fixed) da outra coluna ficaria presa nela */
+  .col:last-child {
     container: editor / inline-size;
   }
   .sk {

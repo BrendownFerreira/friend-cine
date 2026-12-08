@@ -115,13 +115,13 @@
   .chip {
     padding: 1px 8px;
     border: 1px solid var(--line);
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     color: var(--muted);
     font-size: var(--text-sm);
   }
   .meta {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .off .lang {
     color: var(--muted);
@@ -147,7 +147,7 @@
     min-height: var(--tap);
     padding: 0 16px;
     border: 1px solid var(--line);
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     background: transparent;
     color: var(--muted);
     font-weight: 600;
@@ -170,12 +170,12 @@
   .hint,
   .why {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .state {
     min-height: 1.4em;
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .state.bad {
     color: var(--bad);

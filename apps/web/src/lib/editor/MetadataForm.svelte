@@ -172,6 +172,8 @@
   }
 
   function reset() {
+    // o Desfazer some junto com a barra presa: o foco passa antes ao Salvar, que fica (sem isso a navegação espacial o leva ao vizinho mais próximo da tela)
+    if (root?.contains(document.activeElement)) root.querySelector<HTMLElement>('[data-save]')?.focus({ preventScroll: true });
     const s = JSON.parse(saved) as { f: Fields; extra: Extra };
     f = s.f;
     extra = s.extra;
@@ -317,12 +319,15 @@
       <p id="m-col-h" class="hint">Escolha da lista ou digite um nome: a coleção nova é criada ao salvar, como Franquia. O papel diz o que este título é nela.</p>
     </div>
 
-    <div class="bar">
-      <Button type="submit" variant="primary" data-save loading={status === 'saving'}>Salvar</Button>
-      {#if dirty}<Button type="button" variant="ghost" onclick={reset}>Desfazer</Button>{/if}
-      <p class="state" class:warn={dirty} class:bad={status === 'error' && !!error} role={status === 'error' ? 'alert' : 'status'}>
-        {#if status === 'error'}{error}{:else if dirty}Alterações não salvas{:else if status === 'saved'}Salvo{:else}Sem alterações{/if}
-      </p>
+    <!-- com alteração não salva a barra fica presa ao rodapé da tela; o encaixe guarda o lugar dela no formulário -->
+    <div class="slot">
+      <div class="bar" class:float={dirty || status === 'saving'}>
+        {#if dirty}<Button type="button" variant="ghost" onclick={reset}>Desfazer</Button>{/if}
+        <Button type="submit" variant="primary" data-save loading={status === 'saving'}>Salvar</Button>
+        <p class="state" class:warn={dirty} class:bad={status === 'error' && !!error} role={status === 'error' ? 'alert' : 'status'}>
+          {#if status === 'error'}{error}{:else if dirty}Alterações não salvas{:else if status === 'saved'}Salvo{:else}Sem alterações{/if}
+        </p>
+      </div>
     </div>
   </form>
 </div>
@@ -386,7 +391,7 @@
     min-height: var(--tap);
     padding: 0 13px;
     border: 1px solid var(--line);
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     background: transparent;
     color: var(--muted);
     font-weight: 600;
@@ -418,21 +423,28 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 14px 6px;
   }
   .kw-l {
     color: var(--muted);
     font-size: var(--text-sm);
   }
+  /* 32 px de desenho; a área de toque chega a --tap por cima e por baixo, sem invadir a fileira vizinha (gap de 14) */
   .kw button {
+    position: relative;
     min-height: 32px;
     padding: 0 11px;
     border: 1px dashed var(--line);
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     background: transparent;
     color: var(--muted);
     font-size: var(--text-sm);
     cursor: pointer;
+  }
+  .kw button::after {
+    content: '';
+    position: absolute;
+    inset: -7px 0; /* conta a partir de dentro da borda: 30 + 14 = --tap */
   }
   .kw button:hover {
     color: var(--text);
@@ -443,12 +455,14 @@
     color: var(--text);
   }
   /* papel da coleção dentro da etiqueta: sem borda, para ler como parte dela e não como outro campo */
+  /* ocupa a altura toda da etiqueta (30 px por dentro da borda), não os 28 do select */
   .role {
+    align-self: stretch;
     min-height: 28px;
     max-width: 9.5rem;
     padding: 0 4px;
     border: 0;
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     background: var(--raised);
     color: var(--muted);
     font: inherit;
@@ -471,14 +485,17 @@
   }
   .err {
     color: var(--bad);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .note {
     padding: 10px 14px;
     border: 1px solid color-mix(in srgb, var(--info) 45%, var(--line));
     border-radius: var(--radius);
     background: color-mix(in srgb, var(--info) 10%, var(--surface));
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
+  }
+  .slot {
+    min-height: var(--tap);
   }
   .bar {
     display: flex;
@@ -486,9 +503,26 @@
     align-items: center;
     gap: 8px 12px;
   }
+  .bar.float {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: var(--z-header);
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    padding: 12px var(--gutter-end) calc(12px + var(--safe-bottom)) var(--gutter-start);
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: var(--shadow-float);
+  }
+  /* no celular estreito o aviso quebra em duas linhas e os botões ficam na mesma fileira */
+  .bar.float .state {
+    order: -1;
+    min-width: 0;
+    margin-right: auto;
+  }
   .state {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .state.warn {
     color: var(--warn);

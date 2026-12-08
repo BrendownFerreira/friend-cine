@@ -29,7 +29,7 @@
   }
 </script>
 
-<Section title="Remover do catálogo" hint={`Apaga ${what}. Salas abertas com ele fecham.`}>
+<Section id="remover" title="Remover do catálogo" hint={`Apaga ${what}. Salas abertas com ele fecham.`}>
   <fieldset>
     <legend>E os arquivos de vídeo?</legend>
     <label>
@@ -90,7 +90,7 @@
   }
   small {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .err {
     color: var(--bad);
