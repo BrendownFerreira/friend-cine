@@ -13,7 +13,8 @@
   import { readPasswordFragment } from '../../../lib/sala/password';
   import { createRoomSync, type PlayerAdapter, type RoomSync, type SyncState } from '../../../lib/sala/sync';
   import { connectSocket } from '../../../lib/socket';
-  import { loadUpNext, type UpNextData } from '../../../lib/a-seguir/up-next';
+  import EndScreen from '../../../lib/a-seguir/EndScreen.svelte';
+  import { loadUpNext, secondsLeft, type UpNextData } from '../../../lib/a-seguir/up-next';
   import UpNextPanel from '../../../lib/a-seguir/UpNextPanel.svelte';
   import { pickRoomSource } from '../../../lib/titulo/playable-state';
   import Button from '../../../lib/ui/Button.svelte';
@@ -81,6 +82,36 @@
       live = false;
     };
   });
+
+  // tela do fim: o "fechei" vale até o fim sumir ou o vídeo mudar
+  let endClosed = $state(false);
+  let clock = $state(Date.now());
+  let panel = $state<UpNextPanel>();
+  const finished = $derived(!!syncState?.finished); // booleano: um estado novo com o mesmo valor não reabre a tela
+  const showEnd = $derived(finished && !endClosed && !!upNext);
+  const left = $derived(syncState?.upNext ? secondsLeft(syncState.upNext.at, clock + syncState.offsetMs) : null);
+  $effect(() => {
+    void finished;
+    void room?.playableId;
+    untrack(() => (endClosed = false));
+  });
+  $effect(() => {
+    if (!syncState?.upNext) return;
+    clock = Date.now();
+    const timer = setInterval(() => (clock = Date.now()), 250);
+    return () => clearInterval(timer);
+  });
+  async function browseFromEnd(act: (p: UpNextPanel) => void) {
+    tab = 'a-seguir';
+    panelOpen = true;
+    await tick();
+    if (panel) act(panel);
+  }
+  async function closeEnd() {
+    endClosed = true;
+    await tick();
+    document.querySelector<HTMLElement>('[aria-label="Player de vídeo"]')?.focus();
+  }
 
   $effect(() => {
     const id = data.id;
@@ -312,7 +343,25 @@
       {/if}
       {#if source}
         <div class="frame">
-          <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={room.titleName} notice={waiting} {onready} />
+          <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={room.titleName} notice={waiting} {onready}>
+            {#snippet layer()}
+              {#if showEnd && upNext}
+                <EndScreen
+                  data={upNext}
+                  secondsLeft={left}
+                  suggestions={suggestions.filter((s) => s.playableId !== room?.playableId)}
+                  pickLabel={locked ? 'Sugerir' : 'Começar'}
+                  {onpick}
+                  onpicktitle={(t) => browseFromEnd((p) => p.openTitle(t))}
+                  onreplay={locked || !room ? undefined : () => sync?.switchTo(room!.playableId)}
+                  oncancel={locked ? undefined : () => sync?.cancelUpNext()}
+                  onstartnow={locked || !syncState?.upNext ? undefined : () => sync?.switchTo(syncState!.upNext!.playableId)}
+                  onbrowse={() => browseFromEnd((p) => p.focusSearch())}
+                  onclose={closeEnd}
+                />
+              {/if}
+            {/snippet}
+          </Player>
         </div>
       {:else}
         <EmptyState title="Este vídeo ainda não tem uma versão pronta" text="Assim que a conversão terminar, entre de novo na sala." icon="alert">
@@ -356,7 +405,7 @@
       </div>
       <div class="panel seguir" id="p-a-seguir" role="tabpanel" aria-labelledby="t-a-seguir" hidden={tab !== 'a-seguir'}>
         <h2>A seguir</h2>
-        <UpNextPanel data={upNext} {suggestions} canStart={!locked} currentPlayableId={room.playableId} {onpick} />
+        <UpNextPanel bind:this={panel} data={upNext} {suggestions} canStart={!locked} currentPlayableId={room.playableId} {onpick} />
       </div>
     </aside>
   </section>

@@ -1,6 +1,6 @@
 <script lang="ts">
   import Hls from 'hls.js';
-  import { untrack } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import Button from '../ui/Button.svelte';
   import Icon, { type IconName } from '../ui/Icon.svelte';
   import Spinner from '../ui/Spinner.svelte';
@@ -23,8 +23,10 @@
     adapter?: PlayerAdapter;
     /** Dispara uma vez por montagem, na primeira vez que o vídeo fica pronto; "Tentar de novo" não dispara de novo. */
     onready?: (adapter: PlayerAdapter) => void;
+    /** Camada sobre o vídeo e os controles, dentro da raiz (aparece também em tela cheia); o teclado dela não mexe no player. */
+    layer?: Snippet;
   };
-  let { src, thumbs = null, poster = null, title = '', notice = '', adapter = $bindable(), onready }: Props = $props();
+  let { src, thumbs = null, poster = null, title = '', notice = '', adapter = $bindable(), onready, layer }: Props = $props();
 
   type Menu = 'audio' | 'subs' | 'quality';
   const HIDE_MS = 3000;
@@ -34,6 +36,7 @@
   let root = $state<HTMLDivElement>();
   let video = $state<HTMLVideoElement>();
   let bar = $state<HTMLDivElement>();
+  let layerEl = $state<HTMLDivElement>();
 
   let status = $state<'loading' | 'ready' | 'reconnecting' | 'error'>('loading');
   let attempt = $state(0);
@@ -414,6 +417,7 @@
   function onkeydown(e: KeyboardEvent) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target as HTMLElement;
+    if (layerEl?.contains(t)) return;
     if (t.closest('[role="menu"]')) return menuKey(e);
     const wasVisible = visible;
     wake();
@@ -671,6 +675,7 @@
       {@render ctl(fullscreen ? 'shrink' : 'expand', fullscreen ? 'Sair da tela cheia' : 'Tela cheia', toggleFullscreen)}
     </div>
   </div>
+  {#if layer}<div class="layer" bind:this={layerEl}>{@render layer()}</div>{/if}
 </div>
 
 <style>
@@ -704,6 +709,10 @@
     object-fit: contain;
   }
   .surface {
+    position: absolute;
+    inset: 0;
+  }
+  .layer {
     position: absolute;
     inset: 0;
   }
