@@ -2,9 +2,12 @@ package carga
 
 import (
 	"context"
+	"friend-cine/apps/media/internal/assinatura"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -34,7 +37,11 @@ func servidorCom(t *testing.T, filtro func(w http.ResponseWriter, r *http.Reques
 
 func TestReferenciaAceitaPrefixoDeToken(t *testing.T) {
 	srv, m := servidorDeTeste(t)
-	tok := Emitir([]byte("chave-de-teste-com-32-bytes-ou-mais!"), Carga{K: "a", E: time.Now().Add(time.Hour).Unix(), P: "1/"})
+	ch := assinatura.Chave{ID: "a", Segredo: []byte("chave-de-teste-com-32-bytes-ou-mais!")}
+	tok, err := assinatura.Emitir(assinatura.Carga{V: 1, K: "a", E: time.Now().Add(time.Hour).Unix(), P: "1/", M: "r"}, ch)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, u := range []string{srv.URL + "/" + m.Itens[0].Playlist, srv.URL + "/s/" + tok + "/" + m.Itens[0].Playlist} {
 		r, err := http.Get(u)
 		if err != nil || r.StatusCode != 200 {
@@ -156,5 +163,30 @@ func TestRodarNaoSegueRedirecionamentoParaOutroHost(t *testing.T) {
 	defer srv.Close()
 	if _, err := Rodar(context.Background(), Config{Base: srv.URL, Playlist: "x.m3u8"}); err == nil {
 		t.Fatal("seguiu o redirecionamento")
+	}
+}
+
+func TestBasePessoaUmTokenPorPessoa(t *testing.T) {
+	var mu sync.Mutex
+	vistos := map[string]bool{}
+	srv, m := servidorCom(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if partes := strings.SplitN(r.URL.Path, "/", 4); len(partes) == 4 && partes[1] == "s" {
+			mu.Lock()
+			vistos[partes[2]] = true
+			mu.Unlock()
+		}
+		return false
+	})
+	cfg := Config{Base: srv.URL + "/s/comum", Playlist: m.Itens[0].Playlist, Salas: 2, Pessoas: 2, Pedacos: 1,
+		BasePessoa: func(i int) string { return srv.URL + "/s/p" + strconv.Itoa(i) }}
+	if _, err := Rodar(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, k := range []string{"comum", "p0", "p1", "p2", "p3"} {
+		if !vistos[k] {
+			t.Errorf("token %q não foi usado; vistos: %v", k, vistos)
+		}
 	}
 }

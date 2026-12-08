@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"friend-cine/apps/media/internal/assinatura"
 	"friend-cine/apps/media/internal/carga"
 )
 
@@ -104,6 +105,8 @@ func rodar(args []string) error {
 	fs.StringVar(&c.Playlist, "playlist", "1/1/video/index.m3u8", "playlist de mídia, relativa à base")
 	token := fs.String("token", "", "token já pronto; vazio = servidor que não assina")
 	chave := fs.String("chave", "", "chave de assinatura (≥32 bytes): emite o token da rodada em vez de -token")
+	chaveID := fs.String("chave-id", "1", "id da chave no token emitido (o MEDIA_SIGNING_KEY_ID do servidor)")
+	porPessoa := fs.Bool("token-por-pessoa", false, "com -chave, emite um token (sessão) diferente por pessoa")
 	prefixo := fs.String("prefixo", "", "prefixo autorizado no token emitido (padrão: pasta do playable da playlist, ex.: 1/)")
 	fs.IntVar(&c.Salas, "salas", 1, "salas ao mesmo tempo")
 	fs.IntVar(&c.Pessoas, "pessoas", 10, "pessoas por sala")
@@ -132,7 +135,24 @@ func rodar(args []string) error {
 		}
 		// validade de 1 h, arredondada para a hora cheia como o desenho manda
 		e := time.Now().Add(time.Hour).Truncate(time.Hour).Add(time.Hour).Unix()
-		*token = carga.Emitir([]byte(*chave), carga.Carga{K: "carga", E: e, P: p, S: "carga", M: "r"})
+		ch := assinatura.Chave{ID: *chaveID, Segredo: []byte(*chave)}
+		emitir := func(sessao string) (string, error) {
+			return assinatura.Emitir(assinatura.Carga{V: 1, K: ch.ID, E: e, P: p, S: sessao, M: "r"}, ch)
+		}
+		var err error
+		if *token, err = emitir("carga"); err != nil {
+			return err
+		}
+		if *porPessoa {
+			base := strings.TrimRight(c.Base, "/")
+			tokens := make([]string, c.Salas*c.Pessoas)
+			for i := range tokens {
+				if tokens[i], err = emitir(fmt.Sprintf("carga-%d", i)); err != nil {
+					return err
+				}
+			}
+			c.BasePessoa = func(i int) string { return base + "/s/" + tokens[i] }
+		}
 	}
 	if *token != "" {
 		c.Base = strings.TrimRight(c.Base, "/") + "/s/" + *token

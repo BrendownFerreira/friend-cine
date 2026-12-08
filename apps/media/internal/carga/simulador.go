@@ -36,6 +36,10 @@ type Config struct {
 	LentoKBs  int // velocidade de leitura delas, KiB/s (padrão 256)
 
 	Limite time.Duration // para a rodada depois disto (0 = sem limite)
+
+	// BasePessoa, se não for nil, dá a base de cada pessoa (por exemplo, um token por pessoa, para medir o
+	// cache de tokens frio). Recebe o índice global da pessoa, de 0 a salas*pessoas-1.
+	BasePessoa func(idx int) string
 }
 
 const tetoAtrasoCliente = 50 * time.Millisecond
@@ -136,10 +140,14 @@ func Rodar(ctx context.Context, cfg Config) (*Relatorio, error) {
 				entra += cfg.EntradaPessoas * time.Duration(p) / time.Duration(cfg.Pessoas)
 			}
 			lento := rng.IntN(100) < cfg.LentosPct
+			bp := base
+			if cfg.BasePessoa != nil {
+				bp = strings.TrimRight(cfg.BasePessoa(idx), "/")
+			}
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				pessoa{cfg: cfg, cli: cli, base: base, pl: pl, n: n, a: a, rng: rng, lento: lento}.assistir(ctx, entra)
+				pessoa{cfg: cfg, cli: cli, base: bp, pl: pl, n: n, a: a, rng: rng, lento: lento}.assistir(ctx, entra)
 			}()
 		}
 	}
