@@ -1,8 +1,8 @@
 // Handlers do MSW: uma implementação por rota do contrato. As mutações alteram `fixtures` em memória.
-import { ACTOR_HEADER, MEDIA_PREFIX, decodeActor, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
+import { ACTOR_HEADER, IMAGES_PREFIX, MEDIA_PREFIX, decodeActor, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
 import { delay, http, HttpResponse } from 'msw';
 import {
-  autoRatings, buildPlayable, categoryRef, fixtures, genreRef, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, type CollectionItemRow, type MockCollection,
+  autoRatings, buildPlayable, categoryRef, fixtures, genreRef, people, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, titlesWithPerson, type CollectionItemRow, type MockCollection,
 } from './fixtures';
 import { mockRoomPasswords } from './room-passwords';
 import { mockNextEpisode } from './room-video';
@@ -167,6 +167,7 @@ function createTitle(body: any) {
     posterUrl: null, backdropUrl: null, categories: [], genres: [], tags: [], collections: [],
     tmdbId: body.tmdbId ?? null, tmdbKind: body.tmdbKind ?? null, runtime: body.runtime ?? null, ...stamp, previewUrl: null, quality: null,
     ageRating: body.ageRating ?? null, ageRatingSource: body.ageRating ? 'manual' : null, voteAverage: null, voteCount: null, tagline: null, status: null, releaseDate: null, countries: [],
+    trailerKey: null, logoUrl: null,
   };
   classify(t, body); // antes do push: um 404 aqui não deixa o título na lista
   fixtures.titles.push(t);
@@ -217,14 +218,16 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const text = q.q?.toLowerCase();
     const genreIds = q.genre ? genreTree(q.genre) : null;
     const inCollection = q.collection ? titlesUnder(q.collection) : null;
+    const withPerson = q.person ? titlesWithPerson(q.person) : null;
     const list = fixtures.titles
       .filter((t) => (!q.kind || t.kind === q.kind) && (!q.category || t.categories.some((c) => c.slug === q.category)) && (!genreIds || t.genres.some((g) => genreIds.has(g.id)))
-        && (!q.tag || t.tags.some((x) => x.id === q.tag)) && (!inCollection || inCollection.has(t.id)) && (!q.year || t.year === q.year) && (!text || t.name.toLowerCase().includes(text)))
+        && (!q.tag || t.tags.some((x) => x.id === q.tag)) && (!inCollection || inCollection.has(t.id)) && (!withPerson || withPerson.has(t.id)) && (!q.year || t.year === q.year) && (!text || t.name.toLowerCase().includes(text)))
       .sort((a, b) => (q.sort === 'year' ? (b.year ?? 0) - (a.year ?? 0) : q.sort === 'createdAt' ? b.createdAt.localeCompare(a.createdAt) : a.name.localeCompare(b.name, 'pt-BR')));
     return page(list, q);
   },
   getTitle: ({ params }) => must(fixtures.titleDetails.find((d) => d.id === params.id) && titleDetail(params.id), 'Título não encontrado'),
   createTitle: ({ body }) => createTitle(body),
+  getPerson: ({ params }) => must(people.find((p) => p.id === params.id), 'Pessoa não encontrada'),
   updateTitle: (c) => {
     const t = titleOf(c.params.id);
     const patch = { ...c.body }; // as imagens vêm do TMDB pela API; aqui só os campos de texto
@@ -232,6 +235,11 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const before = { ...t };
     classify(t, c.body);
     Object.assign(t, patch, { updatedAt: now() });
+    // sem vínculo os dados automáticos do TMDB somem, como na API; a faixa só se não for manual (créditos e empresas saem do detalhe)
+    if (c.body.tmdbId === null) {
+      if (before.ageRatingSource !== 'manual') [t.ageRating, t.ageRatingSource] = [null, null];
+      Object.assign(t, { voteAverage: null, voteCount: null, tagline: null, status: null, releaseDate: null, countries: [], trailerKey: null, logoUrl: null });
+    }
     // faixa à mão grava a origem manual; null volta na hora à automática, sem pedido ao TMDB
     if (c.body.ageRating !== undefined) {
       const auto = autoRatings.get(t.id) ?? null;
@@ -636,7 +644,19 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
 
 const fail = (code: ErrorCode, message: string, status: number) => HttpResponse.json({ error: { code, message } }, { status });
 
-export const handlers = (Object.keys(routes) as (keyof typeof routes)[]).map((name) => {
+// logo SIMULADO: a mídia simulada não tem logo, então o SVG é desenhado aqui com o nome atual do título
+const xml = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+const logoHandler = http.get(`${IMAGES_PREFIX}/logo-:id.svg`, ({ params }) => {
+  const t = fixtures.titles.find((x) => x.id === Number(params.id));
+  if (!t) return new HttpResponse(null, { status: 404 });
+  const name = xml(t.name.replace(/ \(SIMULADO\)$/, '').toUpperCase());
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="180" viewBox="0 0 600 180">`
+    + `<text x="4" y="112" textLength="592" lengthAdjust="spacingAndGlyphs" font-family="Georgia, serif" font-size="96" font-weight="700" fill="#f4e7c5" stroke="#5a3d12" stroke-width="3" paint-order="stroke">${name}</text>`
+    + `<text x="6" y="164" font-family="Arial, sans-serif" font-size="26" letter-spacing="10" fill="#f4e7c5" opacity="0.7">LOGO SIMULADO</text></svg>`;
+  return new HttpResponse(svg, { headers: { 'Content-Type': 'image/svg+xml' } });
+});
+
+const routeHandlers = (Object.keys(routes) as (keyof typeof routes)[]).map((name) => {
   const route: RouteDef = routes[name];
   const method = route.method.toLowerCase() as 'get' | 'post' | 'patch' | 'delete';
   return http[method](route.path, async ({ request, params }) => {
@@ -661,3 +681,5 @@ export const handlers = (Object.keys(routes) as (keyof typeof routes)[]).map((na
     }
   });
 });
+
+export const handlers = [...routeHandlers, logoHandler];

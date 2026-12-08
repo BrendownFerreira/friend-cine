@@ -34,19 +34,19 @@ Migração `0005_dados_tmdb` (MySQL e SQLite): colunas novas em `titles`.
 
 ## Parte 2: elenco, direção, criação e empresas
 
-Migração `0006_pessoas_empresas`: `people` (id do TMDB, nome, foto), `title_credits` (título, pessoa, papel `cast` /
+Migração `0007_pessoas_empresas`: `people` (id do TMDB, nome, foto), `title_credits` (título, pessoa, papel `cast` /
 `director` / `creator`, personagem, ordem), `companies` (id do TMDB, nome, logo) e `title_companies` (título, empresa, tipo
 `studio` / `network`).
 
 | Tarefa | Arquivos | Teste primeiro |
 |---|---|---|
 | 2.1 Leitura | `client.ts`: `credits` (filme) ou `aggregate_credits` (série), 20 primeiros do elenco, direção ou criadores, produtoras e canais | recorte do elenco, direção só de `job: Director`, criadores da série, personagem da série vindo de `roles` |
-| 2.2 Banco e catálogo | schema, migração 0006, refresh grava pessoas e empresas, detalhe traz créditos e empresas, filtro `person` na lista | refresh troca os créditos sem duplicar pessoa; filtro por pessoa |
+| 2.2 Banco e catálogo | schema, migração 0007, refresh grava pessoas e empresas, detalhe traz créditos e empresas, filtro `person` na lista | refresh troca os créditos sem duplicar pessoa; filtro por pessoa |
 | 2.3 Telas | ficha com direção ou criação, faixa do elenco com foto, estúdios e canal; pessoa abre o catálogo filtrado | mocks e rótulos |
 
 ## Parte 3: trailer e logo
 
-Migração `0007_trailer_logo`: `trailer_key` e `logo_path` em `titles`.
+Migração `0008_trailer_logo`: `trailer_key` e `logo_path` em `titles`.
 
 | Tarefa | Arquivos | Teste primeiro |
 |---|---|---|

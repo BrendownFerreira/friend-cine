@@ -11,6 +11,7 @@ import { deleteRoutes } from './delete.js';
 import { genreRoutes } from './genres.js';
 import { imageRoutes } from './images.js';
 import { incomingRoutes } from './incoming.js';
+import { peopleRoutes } from './pessoas.js';
 import { createImportScanner } from './scanner.js';
 import { tagRoutes } from './tags.js';
 import { titleRoutes } from './titles.js';
@@ -59,6 +60,7 @@ export const catalogPlugin: FastifyPluginAsync<CatalogOptions> = async (app, opt
     tmdb: createTmdbClient({ apiKey: tmdbCredential(app.config), fetch: opts.fetch }),
   };
   titleRoutes(app, ctx.tmdb);
+  peopleRoutes(app);
   tagRoutes(app);
   genreRoutes(app);
   categoryRoutes(app);

@@ -1,7 +1,7 @@
 // Dados SIMULADOS do modo de desenvolvimento sem API. Cada item passa pelo schema do shared.
 import {
   ActivitySchema, AudioTrackSchema, CollectionSchema, EpisodeListItemSchema, IMAGES_PREFIX, IncomingFileSchema, JobSchema, MEDIA_PREFIX, PlayableDetailSchema,
-  RoomSchema, SeasonSchema, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema,
+  CompanySchema, PersonSchema, RoomSchema, SeasonSchema, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema,
   type Activity, type AgeRating, type AgeRatingSource, type CollectionRole, type EpisodeListItem, type Job, type Room, type Season, type SeasonListItem, type Slot, type TitleKind,
   type VersionState,
 } from '@friend-cine/shared';
@@ -60,23 +60,26 @@ for (const name of new Set(specs.flatMap((s) => s.tags))) tags.push({ id: tags.l
 
 // dados do TMDB por título, variados para a tela mostrar todos os badges: as seis faixas, a convertida dos EUA (2, 5, 11), a escolhida à mão (6),
 // sem classificação (7, 12); 4K, 1080p, 720p e sem qualidade; áudio d = dublado, l = legendado, 5 = 5.1. `auto`: a faixa que a regra daria (a do 6
-// é nula: sem TMDB, limpar a manual deixa sem classificação). O 6 e o 12 não têm TMDB.
+// é nula: sem TMDB, limpar a manual deixa sem classificação). O 6 e o 12 não têm TMDB. Trailer no 1, 2, 3 e 11; logo no 2, 7 e 11 (o destaque do
+// início); o resto sem nenhum dos dois.
 type Facts = {
   tmdb: number | null; rating: [AgeRating, AgeRatingSource] | null; auto?: [AgeRating, 'br' | 'us'] | null; quality: string | null; audio: string;
   vote?: [number, number]; tagline?: string; status?: string; release?: string; countries?: string[];
+  // trailer: chave de formato válido (o vídeo não existe no YouTube); logo: SVG com o nome, servido pelo handler do mock
+  trailer?: string; logo?: boolean;
 };
 const facts: Record<number, Facts> = {
-  1: { tmdb: 9101, rating: ['12', 'br'], quality: '1080p', audio: 'dl5', vote: [7.4, 1832], tagline: 'Toda casa guarda um último verão.', status: 'Released', release: '2019-08-22', countries: ['BR'] },
-  2: { tmdb: 9102, rating: ['14', 'us'], quality: '4K', audio: 'l', vote: [8.1, 12034], tagline: 'A rota mais longa é a que ninguém escolheu.', status: 'Released', release: '2023-04-13', countries: ['US', 'GB'] },
-  3: { tmdb: 9103, rating: ['16', 'br'], quality: '1080p', audio: 'dl', vote: [7.9, 654], status: 'Returning Series', release: '2021-03-04', countries: ['BR', 'PT'] },
+  1: { tmdb: 9101, rating: ['12', 'br'], quality: '1080p', audio: 'dl5', vote: [7.4, 1832], tagline: 'Toda casa guarda um último verão.', status: 'Released', release: '2019-08-22', countries: ['BR'], trailer: 'SimAcacias1' },
+  2: { tmdb: 9102, rating: ['14', 'us'], quality: '4K', audio: 'l', vote: [8.1, 12034], tagline: 'A rota mais longa é a que ninguém escolheu.', status: 'Released', release: '2023-04-13', countries: ['US', 'GB'], trailer: 'SimNaveMae2', logo: true },
+  3: { tmdb: 9103, rating: ['16', 'br'], quality: '1080p', audio: 'dl', vote: [7.9, 654], status: 'Returning Series', release: '2021-03-04', countries: ['BR', 'PT'], trailer: 'SimCobre_03' },
   4: { tmdb: 9104, rating: ['18', 'br'], quality: '720p', audio: 'l', vote: [6.2, 1411], tagline: 'Não há volta.', status: 'Released', release: '2017-10-05', countries: ['AR', 'BR'] },
   5: { tmdb: 9002, rating: ['L', 'us'], quality: '1080p', audio: 'l', vote: [8.6, 2290], tagline: 'Siga o vento.', status: 'Returning Series', release: '2022-01-09', countries: ['JP'] },
   6: { tmdb: null, rating: ['14', 'manual'], auto: null, quality: '720p', audio: '' },
-  7: { tmdb: 9107, rating: null, quality: null, audio: '', vote: [6.8, 97], status: 'Released', release: '2020-11-12', countries: ['PT'] },
+  7: { tmdb: 9107, rating: null, quality: null, audio: '', vote: [6.8, 97], status: 'Released', release: '2020-11-12', countries: ['PT'], logo: true },
   8: { tmdb: 9108, rating: ['12', 'br'], quality: '1080p', audio: 'd', vote: [5.9, 312], status: 'Released', release: '2015-01-15', countries: ['BR'] },
   9: { tmdb: 9109, rating: ['L', 'br'], quality: '1080p', audio: 'l5', vote: [7.1, 48], status: 'Released', release: '2024-06-05', countries: ['BR', 'PE', 'CO'] },
   10: { tmdb: 9110, rating: ['10', 'br'], quality: '720p', audio: 'dl', vote: [6.5, 803], tagline: 'Previsão: amor com pancadas de chuva.', status: 'Released', release: '2012-02-17', countries: ['BR'] },
-  11: { tmdb: 9111, rating: ['12', 'us'], quality: '1080p', audio: 'l5', vote: [7.7, 1205], status: 'Released', release: '2019-07-19', countries: ['JP'] },
+  11: { tmdb: 9111, rating: ['12', 'us'], quality: '1080p', audio: 'l5', vote: [7.7, 1205], status: 'Released', release: '2019-07-19', countries: ['JP'], trailer: 'SimHoshi-11', logo: true },
   12: { tmdb: null, rating: null, quality: null, audio: '' },
 };
 /** Faixa automática de cada título (a que volta quando o dono limpa a escolha à mão). */
@@ -89,12 +92,59 @@ const tmdbFields = (id: number) => {
     tmdbId: f.tmdb, tmdbKind: f.tmdb === null ? null : specs.find((s) => s.id === id)!.kind === 'series' ? 'tv' : 'movie',
     ageRating: f.rating?.[0] ?? null, ageRatingSource: f.rating?.[1] ?? null, voteAverage: f.vote?.[0] ?? null, voteCount: f.vote?.[1] ?? null,
     tagline: f.tagline ?? null, status: f.status ?? null, releaseDate: f.release ?? null, countries: f.countries ?? [], quality: f.quality,
+    trailerKey: f.trailer ?? null, logoUrl: f.logo ? `${IMAGES_PREFIX}/logo-${id}.svg` : null,
   };
 };
 const audioOf = (id: number) => {
   const a = facts[id]?.audio ?? '';
   return { dubbed: a.includes('d'), subtitled: a.includes('l'), surround: a.includes('5') };
 };
+
+// elenco, direção, criação e empresas do TMDB, com ids nossos estáveis. Sem foto (as iniciais aparecem): 3, 6, 9 e 12. A Helena (1) está em
+// quatro títulos e o Pedro (13) dirige dois, para o catálogo filtrado por pessoa; o 2 tem elenco comprido (a faixa rola), o 9 não tem elenco,
+// o 3 tem dois criadores, o 10 dois diretores, o 5 dois canais e o 7 três produtoras. O 6 e o 12 (sem TMDB) e o 8 não têm empresa.
+const NO_PHOTO = new Set([3, 6, 9, 12]);
+export const people = [
+  'Helena Prado', 'Caio Menezes', 'Marta Ribeiro', 'Jonas Albuquerque', 'Lia Takahashi', 'Rafael Duarte', 'Beatriz Nogueira', 'Otávio Lins',
+  'Sofia Campos', 'Tiago Moura', 'Yuki Morita', 'Ana Clara Vieira', 'Pedro Henrique Sá', 'Kenji Arai', 'Haruka Sato', 'Nuno Ferraz',
+  'Luíza Bastos', 'Davi Okonkwo', 'Irene Calado', 'Gustavo Teles', 'Mirela Antunes', 'Ícaro Dias',
+].map((name, i) => PersonSchema.parse({ id: i + 1, tmdbId: 7000 + i + 1, name, photoUrl: NO_PHOTO.has(i + 1) ? null : `${IMAGES_PREFIX}/poster-${nn(i + 1)}.jpg` }));
+type Credits = { directors?: number[]; creators?: number[]; cast?: [number, string | null][] };
+const credits: Record<number, Credits> = {
+  1: { directors: [7], cast: [[1, 'Dona Lúcia'], [2, 'Tavinho'], [3, 'Rita'], [6, 'Seu Armando'], [12, 'Cecília']] },
+  2: {
+    directors: [8],
+    cast: [[4, 'Comandante Ribas'], [1, 'Dra. Ivone Sales'], [5, 'Aiko'], [17, 'Engenheira Tânia'], [18, 'Piloto Okafor'], [6, 'Voz de BÓRA'], [19, 'Mãe de Ribas'],
+      [20, 'Cadete Nunes'], [21, 'Oficial de rota'], [22, 'Mecânico'], [2, null], [9, 'Controladora da base']],
+  },
+  3: { creators: [9, 10], cast: [[3, 'Perita Joana Leal'], [2, 'Mateus / Homem sem nome'], [12, 'Delegada Íris'], [16, 'Contrabandista']] },
+  4: { directors: [13], cast: [[2, 'Bruno'], [6, 'Téo'], [3, 'Lívia'], [21, 'Barqueiro']] },
+  5: { creators: [11], cast: [[14, 'Rin'], [15, 'Sora'], [5, 'Narradora']] },
+  7: { directors: [13], cast: [[16, 'Dário, o faroleiro'], [1, 'Irmã Clotilde']] },
+  8: { directors: [20], cast: [[1, 'Marina'], [4, 'Fábio']] },
+  9: { directors: [7] },
+  10: { directors: [7, 13], cast: [[12, 'Glória'], [4, 'Vicente'], [1, 'Tia Zezé']] },
+  11: { directors: [11], cast: [[15, 'Hoshi'], [14, 'Tomo']] },
+};
+const companies = ['Sobrado Filmes', 'Órbita Produções', 'Maré Alta Conteúdo', 'Kumo Animation', 'Farol Pictures', 'Lume Documentários', 'Canal Porto', 'Kaze TV', 'Tela Viva']
+  .map((name, i) => CompanySchema.parse({ id: i + 1, tmdbId: 8000 + i + 1, name, logoUrl: i % 3 === 0 ? `${IMAGES_PREFIX}/logo-${nn(i + 1)}.png` : null }));
+const titleCompanies: Record<number, { studios?: number[]; networks?: number[] }> = {
+  1: { studios: [1] }, 2: { studios: [2, 1] }, 3: { studios: [3], networks: [7] }, 4: { studios: [2] }, 5: { studios: [4], networks: [8, 9] },
+  7: { studios: [5, 3, 1] }, 9: { studios: [6] }, 10: { studios: [1] }, 11: { studios: [4] },
+};
+const byId = <T extends { id: number }>(list: T[]) => (id: number) => list.find((x) => x.id === id)!;
+const creditsOf = (titleId: number) => {
+  const c = credits[titleId] ?? {};
+  const person = byId(people);
+  return { directors: (c.directors ?? []).map(person), creators: (c.creators ?? []).map(person), cast: (c.cast ?? []).map(([id, character]) => ({ ...person(id), character })) };
+};
+const companiesOf = (titleId: number) => {
+  const c = titleCompanies[titleId] ?? {};
+  return { studios: (c.studios ?? []).map(byId(companies)), networks: (c.networks ?? []).map(byId(companies)) };
+};
+/** Títulos em que a pessoa está no elenco, na direção ou na criação (o filtro `person` da lista). */
+export const titlesWithPerson = (personId: number) =>
+  new Set(Object.entries(credits).flatMap(([id, c]) => ([...(c.directors ?? []), ...(c.creators ?? []), ...(c.cast ?? []).map((x) => x[0])].includes(personId) ? [Number(id)] : [])));
 
 // temporadas e episódios: [titleId, número da temporada, estados dos episódios; null = sem arquivo]
 const seasonSpecs: [number, number, (VersionState | null)[]][] = [
@@ -246,6 +296,8 @@ export const titleDetail = (titleId: number) =>
   TitleDetailSchema.parse({
     ...titles.find((t) => t.id === titleId),
     audio: audioOf(titleId),
+    credits: titles.find((t) => t.id === titleId)?.tmdbId === null ? creditsOf(0) : creditsOf(titleId),
+    companies: titles.find((t) => t.id === titleId)?.tmdbId === null ? companiesOf(0) : companiesOf(titleId),
     playables: playables
       .filter((p) => p.playable.titleId === titleId)
       .map((p) => {

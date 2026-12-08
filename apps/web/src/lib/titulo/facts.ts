@@ -41,5 +41,10 @@ export const countryNames = (codes: string[]): string[] =>
     }
   });
 
+/** O que vem depois do item `i` de `n` numa lista em português: ", " no meio, " e " antes do último, nada no fim. */
+export const listSep = (i: number, n: number): string => (i >= n - 1 ? '' : i === n - 2 ? ' e ' : ', ');
+/** "A", "A e B", "A, B e C". */
+export const joinNames = (names: string[]): string => names.map((x, i) => x + listSep(i, names.length)).join('');
+
 const SOURCE: Record<AgeRatingSource, string> = { br: 'Classificação do Brasil', us: 'Aproximada, pela classificação dos EUA', manual: 'Escolhida à mão' };
 export const ratingSourceText = (s: AgeRatingSource): string => SOURCE[s];

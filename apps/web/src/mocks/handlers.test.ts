@@ -354,6 +354,16 @@ describe('handlers simulados', () => {
     expect((await ok('getTitle', { params: { id: 11 } })).ageRating).toBe('12');
   });
 
+  it('desvincular do TMDB zera os dados automáticos e esvazia créditos e empresas; a faixa manual fica', async () => {
+    const t = (await ok('updateTitle', { params: { id: 10 }, body: { tmdbId: null, tmdbKind: null } })) as never as Record<string, unknown>;
+    expect(t).toMatchObject({ tmdbId: null, ageRating: null, ageRatingSource: null, voteAverage: null, voteCount: null, tagline: null, status: null, releaseDate: null, countries: [], trailerKey: null, logoUrl: null });
+    const d = (await ok('getTitle', { params: { id: 10 } })) as never as { credits: { cast: unknown[] }; companies: { studios: unknown[] } };
+    expect(d.credits.cast).toEqual([]);
+    expect(d.companies.studios).toEqual([]);
+    await ok('updateTitle', { params: { id: 9 }, body: { ageRating: '16' } });
+    expect(rated(await ok('updateTitle', { params: { id: 9 }, body: { tmdbId: null, tmdbKind: null } }))).toMatchObject({ ageRating: '16', ageRatingSource: 'manual', voteCount: null });
+  });
+
   it('atualizar pelo TMDB: preserva a manual, 409 sem vínculo, erro do TMDB no título 7', async () => {
     await ok('updateTitle', { params: { id: 8 }, body: { ageRating: '16' } });
     const before = rated(await ok('getTitle', { params: { id: 8 } }));
@@ -362,6 +372,16 @@ describe('handlers simulados', () => {
     expect((await call('refreshTitleTmdb', { params: { id: 12 } })).status).toBe(409);
     expect((await call('refreshTitleTmdb', { params: { id: 7 } })).status).toBe(503);
     expect((await call('refreshTitleTmdb', { params: { id: 99999 } })).status).toBe(404);
+  });
+
+  it('trailer e logo: o destaque tem os dois, o logo é um SVG com o nome e o título sem logo dá null', async () => {
+    const t = await ok('getTitle', { params: { id: 11 } });
+    expect(t).toMatchObject({ trailerKey: 'SimHoshi-11', logoUrl: '/images/logo-11.svg' });
+    const res = await fetch(new URL(t.logoUrl as string, location.href));
+    expect(res.headers.get('content-type')).toBe('image/svg+xml');
+    expect(await res.text()).toContain('>HOSHI NO KAKERA<');
+    expect((await fetch(new URL('/images/logo-99999.svg', location.href))).status).toBe(404);
+    expect(await ok('getTitle', { params: { id: 4 } })).toMatchObject({ trailerKey: null, logoUrl: null });
   });
 
   it('detalhes do TMDB trazem classificação, nota, frase, situação, estreia e países', async () => {
@@ -373,5 +393,19 @@ describe('handlers simulados', () => {
     expect(await ok('getNextEpisode', { params: { id: 12 } })).toMatchObject({ next: { label: 'T2:E1', playableId: 13, ready: true } });
     expect(await ok('getNextEpisode', { params: { id: 8 } })).toEqual({ next: null });
     expect((await call('getNextEpisode', { params: { id: 999 } })).status).toBe(404);
+  });
+
+  it('pessoa: o detalhe traz créditos e empresas, a lista filtra por ela e a pessoa desconhecida dá 404', async () => {
+    const t = (await ok('getTitle', { params: { id: 3 } })) as unknown as { credits: { creators: { id: number }[]; cast: { character: string | null }[] }; companies: { networks: unknown[] } };
+    expect(t.credits.creators.map((p) => p.id)).toEqual([9, 10]);
+    expect(t.credits.cast[0]?.character).toBe('Perita Joana Leal');
+    expect(t.companies.networks).toHaveLength(1);
+    const ids = (await ok('listTitles', { query: { person: 13 } })).items.map((x) => x.id as number);
+    expect(ids.sort((x, y) => x - y)).toEqual([4, 7, 10]); // direção do 4, do 7 e do 10
+    expect((await ok('listTitles', { query: { person: 13, kind: 'series' } })).items).toEqual([]);
+    expect(await ok('getPerson', { params: { id: 13 } })).toMatchObject({ id: 13, name: 'Pedro Henrique Sá', photoUrl: expect.any(String) });
+    const missing = await call('getPerson', { params: { id: 9999 } });
+    expect(missing.status).toBe(404);
+    expect((missing.data as { error: { message: string } }).error.message).toBe('Pessoa não encontrada');
   });
 });

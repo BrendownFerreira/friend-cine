@@ -55,10 +55,10 @@ describe('leitura do TMDB: classificação indicativa', () => {
   it('pede release_dates no filme e content_ratings na série', async () => {
     const m = client(movieBody([]));
     await m.tmdb.details('movie', 1);
-    expect(new URL(String((m.f.mock.calls[0] as unknown[])[0])).searchParams.get('append_to_response')).toBe('keywords,release_dates');
+    expect(new URL(String((m.f.mock.calls[0] as unknown[])[0])).searchParams.get('append_to_response')).toBe('keywords,release_dates,credits,videos,images');
     const s = client(showBody([]));
     await s.tmdb.details('tv', 2);
-    expect(new URL(String((s.f.mock.calls[0] as unknown[])[0])).searchParams.get('append_to_response')).toBe('keywords,content_ratings');
+    expect(new URL(String((s.f.mock.calls[0] as unknown[])[0])).searchParams.get('append_to_response')).toBe('keywords,content_ratings,aggregate_credits,videos,images');
   });
 });
 
@@ -353,6 +353,7 @@ describe('vínculo com o TMDB no PATCH e no refresh', () => {
         await db.title.update({ where: { id: titleId }, data: { tmdbId: 777 } });
         return {
           ageRating: { value: '12', source: 'br' }, voteAverage: 5, voteCount: 1, tagline: 'Velha', status: 'x', releaseDate: null, countries: [], originalLanguage: 'en',
+          cast: [], directors: [], creators: [], studios: [], networks: [],
         };
       },
     };

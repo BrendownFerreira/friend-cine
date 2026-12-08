@@ -12,6 +12,7 @@ import {
 } from './collections.js';
 import { setTitleCategories } from './categories.js';
 import { genreWithDescendants, resolveGenres, setTitleGenres, type GenreInput } from './genres.js';
+import { clearLinks, linksOfTitle } from './pessoas.js';
 import { audioOfTitle, qualityByTitle } from './quality.js';
 import { ensureTags, setTitleTags } from './tags.js';
 import { refreshTitleTmdb } from './tmdb-refresh.js';
@@ -25,7 +26,7 @@ const OWN_URL = /^\/images\/(tmdb\/(?:w92|w154|w185|w342|w500|w780|w1280|origina
 export const fold = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 /** Entrada (caminho do TMDB ou nossa URL) → caminho relativo a DATA_DIR/images; a imagem é baixada sob demanda por /images. */
-export function imageRel(input: string | null, size: 'w500' | 'w1280'): string | null {
+export function imageRel(input: string | null, size: 'w185' | 'w500' | 'w1280'): string | null {
   if (input === null) return null;
   const tmdb = TMDB_PATH.exec(input);
   if (tmdb) return `tmdb/${size}/${tmdb[1]}`;
@@ -110,12 +111,14 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
   typed.get(routes.listTitles.path, {
     schema: { querystring: routes.listTitles.query, response: { 200: routes.listTitles.response } },
   }, async (req) => {
-    const { page, pageSize, kind, category, genre, tag, collection, q, year, sort } = req.query;
+    const { page, pageSize, kind, category, genre, tag, collection, person, q, year, sort } = req.query;
     const where: Prisma.TitleWhereInput = { kind, year };
     if (category) where.categories = { some: { category: { slug: category } } };
     // gênero e tag por id (o nome muda com o idioma); gênero e coleção trazem os descendentes
     if (genre) where.genres = { some: { genreId: { in: await genreWithDescendants(db, genre) } } };
     if (tag) where.tags = { some: { tagId: tag } };
+    // qualquer crédito: elenco, direção ou criação
+    if (person) where.credits = { some: { personId: person } };
     // a coleção e as descendentes; o `some` não repete o título que está em mais de uma
     if (collection) where.collectionItems = { some: { collectionId: { in: [...await selfAndDescendants(db, collection)] } } };
     if (q) {
@@ -178,11 +181,12 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
     // o primeiro com fonte original dá o pôster de reserva do título (mesma ordem de mediaOfTitle)
     const first = playables.find((p) => p.sources.length > 0);
     const title = toTitle(row, playableMediaUrls(first?.sources[0]).posterUrl);
-    const [quality, audio] = await Promise.all([qualityByTitle(db, [row.id]), audioOfTitle(db, row.id, row.originalLanguage)]);
+    const [quality, audio, links] = await Promise.all([qualityByTitle(db, [row.id]), audioOfTitle(db, row.id, row.originalLanguage), linksOfTitle(db, row.id)]);
     return {
       ...title,
       quality: quality.get(row.id) ?? null,
       audio,
+      ...links,
       playables: playables.map((p) => ({
         id: p.id, episodeId: p.episodeId, originalSourceId: p.sources[0]?.id ?? null,
         originalState: (p.versions[0]?.state ?? null) as never, ...playableMediaUrls(p.sources[0]),
@@ -265,8 +269,10 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
         }
         const before = await titleOut(tx, row);
         linked = b.tmdbId != null && (b.tmdbId !== row.tmdbId || (b.tmdbKind !== undefined && b.tmdbKind !== row.tmdbKind));
-        // sem vínculo, os dados automáticos do TMDB não têm de onde vir; a faixa manual fica
-        const unlink = b.tmdbId === null ? { ageRating: null, ageRatingSource: null, voteAverage: null, voteCount: null, tagline: null, status: null, releaseDate: null, countries: null, originalLanguage: null } : {};
+        // sem vínculo, ou com outro, os dados automáticos do TMDB anterior não valem (o refresh em segundo plano repõe os novos); a faixa manual fica
+        const reset = b.tmdbId === null || linked;
+        const unlink = reset ? { ageRating: null, ageRatingSource: null, voteAverage: null, voteCount: null, tagline: null, status: null, releaseDate: null, countries: null, originalLanguage: null, trailerKey: null, logoPath: null } : {};
+        if (reset) await clearLinks(tx, row.id);
         await tx.title.update({
           where: { id: row.id },
           data: {

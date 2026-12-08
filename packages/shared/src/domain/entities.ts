@@ -63,6 +63,10 @@ export const TitleSchema = z.object({
   releaseDate: z.string().nullable(),
   /** países de origem, códigos ISO 3166-1 */
   countries: z.array(z.string()),
+  /** chave do vídeo do YouTube do trailer; a tela monta o quadro em youtube-nocookie.com só no clique */
+  trailerKey: z.string().nullable(),
+  /** imagem do nome do título (logo), sob /images; sem logo, a tela usa o nome em texto */
+  logoUrl: z.string().nullable(),
   ...timestamps,
 });
 export type Title = z.infer<typeof TitleSchema>;
@@ -74,7 +78,21 @@ const quality = z.string().nullable();
 export const TitleListItemSchema = TitleSchema.extend({ previewUrl: z.string().nullable(), quality });
 export type TitleListItem = z.infer<typeof TitleListItemSchema>;
 
+/** Pessoa do TMDB guardada no catálogo; `id` é o nosso, usado no filtro do catálogo por pessoa. */
+export const PersonSchema = z.object({ id, tmdbId: z.number().int(), name: z.string(), photoUrl: z.string().nullable() });
+export type Person = z.infer<typeof PersonSchema>;
+/** Empresa do TMDB: produtora (`studio`) ou canal/serviço original da série (`network`). */
+export const CompanySchema = z.object({ id, tmdbId: z.number().int(), name: z.string(), logoUrl: z.string().nullable() });
+export type Company = z.infer<typeof CompanySchema>;
+
 export const TitleDetailSchema = TitleSchema.extend({
+  /** direção (filme) ou criação (série) e os 20 primeiros do elenco na ordem do TMDB */
+  credits: z.object({
+    directors: z.array(PersonSchema),
+    creators: z.array(PersonSchema),
+    cast: z.array(PersonSchema.extend({ character: z.string().nullable() })),
+  }),
+  companies: z.object({ studios: z.array(CompanySchema), networks: z.array(CompanySchema) }),
   quality,
   /**
    * Badges de áudio, sobre as faixas prontas e ligadas (na série, o conjunto dos episódios): `dubbed`, faixa em português que

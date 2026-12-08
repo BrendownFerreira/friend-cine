@@ -4,7 +4,21 @@ import { AppError } from '../errors.js';
 
 export type TmdbResult = z.infer<typeof TmdbResultSchema>;
 /** O que o TMDB dá; a sugestão para o catálogo (`suggested`) quem monta é a rota. */
-export type TmdbDetails = Omit<z.infer<(typeof routes.tmdbDetails)['response']>, 'suggested'>;
+export type TmdbDetails = Omit<z.infer<(typeof routes.tmdbDetails)['response']>, 'suggested'> & TmdbCredits & TmdbMedia;
+
+/** Trailer e logo: só o refresh usa; a rota `tmdbDetails` não os envia. */
+export interface TmdbMedia { trailerKey: string | null; logoPath: string | null }
+
+export interface TmdbPerson { tmdbId: number; name: string; profilePath: string | null }
+export interface TmdbCompany { tmdbId: number; name: string; logoPath: string | null }
+/** Elenco, direção, criação e empresas: só o refresh usa; a rota `tmdbDetails` não os envia (o zod da resposta descarta). */
+export interface TmdbCredits {
+  cast: (TmdbPerson & { character: string | null })[];
+  directors: TmdbPerson[];
+  creators: TmdbPerson[];
+  studios: TmdbCompany[];
+  networks: TmdbCompany[];
+}
 
 export interface TmdbSeasonRef { number: number }
 export interface TmdbEpisode { number: number; name: string | null; overview: string | null; stillPath: string | null; airDate: string | null }
@@ -82,6 +96,69 @@ function countriesOf(r: Raw): string[] {
   return (Array.isArray(r.production_countries) ? r.production_countries : []).flatMap((c) => (isObj(c) && code(c.iso_3166_1) ? [c.iso_3166_1] : []));
 }
 
+const CAST_LIMIT = 20;
+const list = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isObj) : []);
+/** Item com id inteiro e nome, sem repetir o id; o resto é descartado, como os gêneros. */
+function distinct<T>(items: Raw[], pick: (x: Raw) => T & { tmdbId: number }): T[] {
+  const seen = new Set<number>();
+  return items.flatMap((x) => {
+    if (!Number.isInteger(x.id) || !str(x.name) || seen.has(x.id as number)) return [];
+    seen.add(x.id as number);
+    return [pick(x)];
+  });
+}
+// nome em VARCHAR(255): corta por caractere (não parte par substituto)
+const cut = (s: string) => Array.from(s).slice(0, 255).join('');
+const personOf = (x: Raw): TmdbPerson => ({ tmdbId: x.id as number, name: cut(x.name as string), profilePath: str(x.profile_path) });
+const companyOf = (x: Raw): TmdbCompany => ({ tmdbId: x.id as number, name: cut(x.name as string), logoPath: str(x.logo_path) });
+
+// série: o personagem é o do papel com mais episódios
+const characterOf = (kind: 'movie' | 'tv', x: Raw): string | null => {
+  if (kind === 'movie') return str(x.character);
+  const roles = list(x.roles).sort((a, b) => (Number(b.episode_count) || 0) - (Number(a.episode_count) || 0));
+  return str(roles[0]?.character);
+};
+
+function creditsOf(kind: 'movie' | 'tv', r: Raw): TmdbCredits {
+  const block = r[kind === 'movie' ? 'credits' : 'aggregate_credits'];
+  const order = (x: Raw) => (typeof x.order === 'number' ? x.order : Infinity);
+  const cast = isObj(block) ? list(block.cast).sort((a, b) => order(a) - order(b)) : [];
+  const crew = isObj(block) ? list(block.crew).filter((x) => x.job === 'Director') : [];
+  return {
+    cast: distinct(cast, (x) => ({ ...personOf(x), character: characterOf(kind, x) })).slice(0, CAST_LIMIT),
+    directors: kind === 'movie' ? distinct(crew, personOf) : [],
+    creators: kind === 'tv' ? distinct(list(r.created_by), personOf) : [],
+    studios: distinct(list(r.production_companies), companyOf),
+    networks: kind === 'tv' ? distinct(list(r.networks), companyOf) : [],
+  };
+}
+
+// a chave vai para uma URL: só o formato do YouTube passa
+const YT_KEY = /^[A-Za-z0-9_-]{6,20}$/;
+// o caminho tem de passar na rota de imagens, que não aceita svg
+const LOGO_PATH = /^\/[A-Za-z0-9_-]+\.png$/;
+const rank = (lang: unknown, order: unknown[]) => order.indexOf(lang ?? null);
+
+/** Trailer do YouTube: português antes de inglês; no idioma, oficial antes e depois o mais recente. Sem trailer, null (teaser não vale). */
+function trailerOf(r: Raw): string | null {
+  const best = list(isObj(r.videos) ? r.videos.results : undefined)
+    .filter((v) => v.site === 'YouTube' && v.type === 'Trailer' && typeof v.key === 'string' && YT_KEY.test(v.key) && rank(v.iso_639_1, ['pt', 'en']) >= 0)
+    .sort((a, b) =>
+      rank(a.iso_639_1, ['pt', 'en']) - rank(b.iso_639_1, ['pt', 'en'])
+      || Number(b.official === true) - Number(a.official === true)
+      || (str(b.published_at) ?? '').localeCompare(str(a.published_at) ?? ''))[0];
+  return best ? (best.key as string) : null;
+}
+
+/** Logo do título: pt, depois en, depois sem idioma; no idioma, a maior nota. Só png. */
+function logoOf(r: Raw): string | null {
+  const order = ['pt', 'en', null];
+  const best = list(isObj(r.images) ? r.images.logos : undefined)
+    .filter((l) => typeof l.file_path === 'string' && LOGO_PATH.test(l.file_path) && rank(l.iso_639_1, order) >= 0)
+    .sort((a, b) => rank(a.iso_639_1, order) - rank(b.iso_639_1, order) || (Number(b.vote_average) || 0) - (Number(a.vote_average) || 0))[0];
+  return best ? (best.file_path as string) : null;
+}
+
 function mapSeason(r: Raw, number: number): TmdbSeason {
   const eps = Array.isArray(r.episodes) ? r.episodes : [];
   return {
@@ -111,6 +188,35 @@ function mapResult(kind: 'movie' | 'tv', r: Raw): TmdbResult {
   };
 }
 
+function mapDetails(kind: 'movie' | 'tv', id: number, r: Raw): TmdbDetails {
+  if (typeof r !== 'object' || r === null) throw new AppError('TMDB_UNAVAILABLE', UNAVAILABLE, 503);
+  const eps = Array.isArray(r.episode_run_time) ? (r.episode_run_time as unknown[]) : [];
+  const runtime = kind === 'movie' ? r.runtime : eps[0];
+  return {
+    ...mapResult(kind, { ...r, id }),
+    genres: Array.isArray(r.genres)
+      ? (r.genres as Raw[]).flatMap((g) => (isObj(g) && Number.isInteger(g.id) && typeof g.name === 'string' ? [{ tmdbId: g.id as number, name: g.name }] : []))
+      : [],
+    originalLanguage: str(r.original_language),
+    // o TMDB manda 0 quando não sabe
+    runtime: Number.isInteger(runtime) && (runtime as number) > 0 ? (runtime as number) : null,
+    backdropPath: str(r.backdrop_path),
+    collection: collectionOf(r.belongs_to_collection),
+    keywords: keywordsOf(kind, r.keywords),
+    ageRating: ageRatingOf(kind, r),
+    // sem voto o TMDB manda 0 nos dois
+    voteAverage: Number(r.vote_count) > 0 && typeof r.vote_average === 'number' ? r.vote_average : null,
+    voteCount: Number.isInteger(r.vote_count) && (r.vote_count as number) > 0 ? (r.vote_count as number) : null,
+    tagline: str(r.tagline),
+    status: str(r.status),
+    releaseDate: isoDate(kind === 'movie' ? r.release_date : r.first_air_date),
+    countries: countriesOf(r),
+    ...creditsOf(kind, r),
+    trailerKey: trailerOf(r),
+    logoPath: logoOf(r),
+  };
+}
+
 export function createTmdbClient(opts: {
   apiKey?: string;
   fetch?: typeof fetch;
@@ -124,7 +230,8 @@ export function createTmdbClient(opts: {
   const cache = new Map<string, { at: number; value: unknown }>();
   const unavailable = () => new AppError('TMDB_UNAVAILABLE', UNAVAILABLE, 503);
 
-  async function get(pathname: string, params: Record<string, string | number | undefined>, { fresh = false }: { fresh?: boolean } = {}): Promise<Raw> {
+  // `map` roda antes do cache: guarda-se o resultado já mapeado, não a resposta bruta (com créditos ela chega a megabytes)
+  async function get<T = Raw>(pathname: string, params: Record<string, string | number | undefined>, { fresh = false, map }: { fresh?: boolean; map?: (r: Raw) => T } = {}): Promise<T> {
     if (!apiKey) throw unavailable();
     const url = new URL(BASE + pathname);
     url.searchParams.set('language', 'pt-BR');
@@ -132,7 +239,7 @@ export function createTmdbClient(opts: {
     // a chave não entra na URL de cache nem em log
     const key = url.toString();
     const hit = fresh ? undefined : cache.get(key);
-    if (hit && Date.now() - hit.at < ttlMs) return hit.value as Raw;
+    if (hit && Date.now() - hit.at < ttlMs) return hit.value as T;
 
     const headers: Record<string, string> = {};
     if (apiKey.startsWith('eyJ')) headers.Authorization = `Bearer ${apiKey}`;
@@ -146,10 +253,12 @@ export function createTmdbClient(opts: {
     }
     if (res.status === 404) throw new AppError('NOT_FOUND', 'Não encontrado no TMDB', 404);
     if (!res.ok) throw unavailable();
-    let value: Raw;
+    let value: T;
     try {
-      value = (await res.json()) as Raw;
-    } catch {
+      const raw = (await res.json()) as Raw;
+      value = map ? map(raw) : (raw as T);
+    } catch (err) {
+      if (err instanceof AppError) throw err;
       throw unavailable();
     }
     if (!fresh) {
@@ -183,31 +292,10 @@ export function createTmdbClient(opts: {
           .filter((x) => o.year === undefined || x.year === o.year),
       );
     },
-    async details(kind, id, o) {
-      const r = await get(`/${kind}/${id}`, { append_to_response: kind === 'movie' ? 'keywords,release_dates' : 'keywords,content_ratings' }, { fresh: o?.fresh });
-      if (typeof r !== 'object' || r === null) throw unavailable();
-      const eps = Array.isArray(r.episode_run_time) ? (r.episode_run_time as unknown[]) : [];
-      const runtime = kind === 'movie' ? r.runtime : eps[0];
-      return {
-        ...mapResult(kind, { ...r, id }),
-        genres: Array.isArray(r.genres)
-          ? (r.genres as Raw[]).flatMap((g) => (isObj(g) && Number.isInteger(g.id) && typeof g.name === 'string' ? [{ tmdbId: g.id as number, name: g.name }] : []))
-          : [],
-        originalLanguage: str(r.original_language),
-        // o TMDB manda 0 quando não sabe
-        runtime: Number.isInteger(runtime) && (runtime as number) > 0 ? (runtime as number) : null,
-        backdropPath: str(r.backdrop_path),
-        collection: collectionOf(r.belongs_to_collection),
-        keywords: keywordsOf(kind, r.keywords),
-        ageRating: ageRatingOf(kind, r),
-        // sem voto o TMDB manda 0 nos dois
-        voteAverage: Number(r.vote_count) > 0 && typeof r.vote_average === 'number' ? r.vote_average : null,
-        voteCount: Number.isInteger(r.vote_count) && (r.vote_count as number) > 0 ? (r.vote_count as number) : null,
-        tagline: str(r.tagline),
-        status: str(r.status),
-        releaseDate: isoDate(kind === 'movie' ? r.release_date : r.first_air_date),
-        countries: countriesOf(r),
-      };
+    details(kind, id, o) {
+      // o pedido é em pt-BR, que sozinho filtraria vídeos e logos: os idiomas entram à parte
+      const append = (kind === 'movie' ? 'keywords,release_dates,credits' : 'keywords,content_ratings,aggregate_credits') + ',videos,images';
+      return get(`/${kind}/${id}`, { append_to_response: append, include_video_language: 'pt,en', include_image_language: 'pt,en,null' }, { fresh: o?.fresh, map: (r) => mapDetails(kind, id, r) });
     },
     async tvSeasons(id) {
       const r = await get(`/tv/${id}`, {}, { fresh: true });

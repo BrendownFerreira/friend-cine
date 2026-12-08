@@ -7,11 +7,14 @@
   import { type Progress, readProgress } from '../../../lib/assistir/progress';
   import { roleNote } from '../../../lib/catalogo/roles';
   import TitleRail from '../../../lib/catalogo/TitleRail.svelte';
+  import CastRail from '../../../lib/titulo/CastRail.svelte';
   import EpisodeList from '../../../lib/titulo/EpisodeList.svelte';
   import { episodeLabel, openingSeasonId, seasonWhy, versionLabel, watchState } from '../../../lib/titulo/playable-state';
   import SeasonPicker from '../../../lib/titulo/SeasonPicker.svelte';
   import TitleBadges from '../../../lib/titulo/TitleBadges.svelte';
   import TitleFacts from '../../../lib/titulo/TitleFacts.svelte';
+  import TitleName from '../../../lib/titulo/TitleName.svelte';
+  import Trailer from '../../../lib/titulo/Trailer.svelte';
   import WatchTogether from '../../../lib/titulo/WatchTogether.svelte';
   import Button from '../../../lib/ui/Button.svelte';
   import EmptyState from '../../../lib/ui/EmptyState.svelte';
@@ -193,7 +196,7 @@
         {/if}
       </div>
       <div class="head">
-        <h1 id="titulo">{title.name}</h1>
+        <h1 id="titulo"><TitleName name={title.name} logoUrl={title.logoUrl} /></h1>
         <p class="meta">
           {#if title.year}<span>{title.year}</span>{/if}
           {#if title.runtime}<span>{formatDuration(title.runtime * 60)}</span>{/if}
@@ -233,14 +236,17 @@
             {:else}
               <Button variant="primary" icon="play" aria-disabled="true" aria-describedby={whyNot ? 'play-why' : undefined} onclick={(e) => e.preventDefault()}>Assistir</Button>
               <Button disabled>Assistir junto</Button>
-              {#if whyNot}<p class="why" id="play-why" role="status">{whyNot}</p>{/if}
             {/if}
+            <Trailer name={title.name} trailerKey={title.trailerKey} />
+            {#if !action && whyNot}<p class="why" id="play-why" role="status">{whyNot}</p>{/if}
           </div>
           {#if !isEpisodic && versionChips.length}
             <ul class="versions" aria-label="Versões">
               {#each versionChips as chip (chip)}<li>{chip}</li>{/each}
             </ul>
           {/if}
+        {:else}
+          <Trailer name={title.name} trailerKey={title.trailerKey} />
         {/if}
         <a class="edit" href={`/titulo/${title.id}/editar`}>Editar</a>
       </div>
@@ -266,8 +272,9 @@
   {:else if title.kind !== 'movie' && title.kind !== 'other' && !moviePlayable}
     <div class="page-x"><EmptyState title="Nenhum episódio ainda" text="Envie arquivos em Gerenciar › Entrada." icon="play" /></div>
   {/if}
-  {#if colRails.length || similar.length}
+  {#if title.credits.cast.length || colRails.length || similar.length}
     <div class="similar">
+      <CastRail cast={title.credits.cast} />
       {#each colRails as c (c.id)}
         <TitleRail id={`colecao-${c.id}`} title={c.name} items={c.titles} more={`/colecao/${c.id}`} />
       {/each}
@@ -356,6 +363,7 @@
     gap: 8px;
   }
   h1 {
+    --logo-h: 80px;
     font-size: clamp(var(--text-xl), 7.5vw, var(--text-2xl));
     line-height: 1.05;
     letter-spacing: -0.035em;
@@ -539,6 +547,8 @@
       align-self: start;
     }
     h1 {
+      --logo-w: 460px;
+      --logo-h: clamp(96px, 11vw, 150px);
       font-size: clamp(var(--text-3xl), 4vw, var(--text-4xl));
     }
     .sk-head {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, formatClock, formatDuration, formatRelative, localToday } from './format';
+import { formatBytes, formatClock, formatDuration, formatRelative, initials, localToday } from './format';
 
 describe('format', () => {
   it('formata o relógio (posição de vídeo)', () => {
@@ -26,5 +26,11 @@ describe('format', () => {
   it('a data de hoje é a local, em AAAA-MM-DD, mesmo à noite (em UTC já seria o dia seguinte no Brasil)', () => {
     expect(localToday(new Date(2026, 11, 7, 23, 30))).toBe('2026-12-07');
     expect(localToday(new Date(2027, 0, 2, 0, 5))).toBe('2027-01-02');
+  });
+  it('iniciais: primeira e última palavra, em maiúscula; sem nome, "?"', () => {
+    expect(initials('Ana Souza Lima')).toBe('AL');
+    expect(initials('  édson  ')).toBe('É');
+    expect(initials('Zendaya')).toBe('Z');
+    expect(initials('   ')).toBe('?');
   });
 });

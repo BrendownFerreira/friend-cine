@@ -42,6 +42,9 @@ model Title {
   countries        String?
   // idioma original do título (código do TMDB, ex. `pt`); decide o "Dublado"; não vai para o contrato
   originalLanguage String?      @map("original_language")
+  // chave do trailer no YouTube e logo do título (caminho relativo, como o pôster); vêm do TMDB
+  trailerKey       String?      @map("trailer_key")
+  logoPath         String?      @map("logo_path")
   createdAt        DateTime     @map("created_at")
   updatedAt        DateTime     @map("updated_at")
   genres           TitleGenre[]
@@ -51,10 +54,69 @@ model Title {
   tags             TitleTag[]
   collectionItems  CollectionItem[]
   categories       TitleCategory[]
+  credits          TitleCredit[]
+  companies        TitleCompany[]
 
   @@index([nameFold])
   @@index([originalNameFold])
   @@map("titles")
+}
+
+// pessoa do TMDB (elenco, direção, criação); só nasce pelo refresh e fica mesmo sem nenhum crédito
+model Person {
+  id        Int           @id @default(autoincrement())
+  tmdbId    Int           @unique @map("tmdb_person_id")
+  name      String
+  photoPath String?       @map("photo_path")
+  createdAt DateTime      @map("created_at")
+  updatedAt DateTime      @map("updated_at")
+  credits   TitleCredit[]
+
+  @@map("people")
+}
+
+model TitleCredit {
+  id        Int    @id @default(autoincrement())
+  titleId   Int    @map("title_id")
+  personId  Int    @map("person_id")
+  // cast | director | creator (CHECK na 0007)
+  role      String
+  character String?
+  position  Int
+  title     Title  @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  person    Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@unique([titleId, personId, role])
+  @@index([personId])
+  @@map("title_credits")
+}
+
+// empresa do TMDB: produtora (`studio`) ou canal/serviço da série (`network`)
+model Company {
+  id        Int            @id @default(autoincrement())
+  tmdbId    Int            @unique @map("tmdb_company_id")
+  name      String
+  logoPath  String?        @map("logo_path")
+  createdAt DateTime       @map("created_at")
+  updatedAt DateTime       @map("updated_at")
+  titles    TitleCompany[]
+
+  @@map("companies")
+}
+
+model TitleCompany {
+  id        Int     @id @default(autoincrement())
+  titleId   Int     @map("title_id")
+  companyId Int     @map("company_id")
+  // studio | network (CHECK na 0007)
+  kind      String
+  position  Int
+  title     Title   @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([titleId, companyId, kind])
+  @@index([companyId])
+  @@map("title_companies")
 }
 
 model TitleGenre {

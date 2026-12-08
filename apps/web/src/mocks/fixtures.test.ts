@@ -38,7 +38,7 @@ describe('fixtures simuladas', () => {
   });
 
   it('toda URL de imagem e mídia começa pelo prefixo do backend', () => {
-    const urls = [...JSON.stringify(fixtures).matchAll(/"((?:posterUrl|backdropUrl|stillUrl|masterUrl|thumbsUrl|previewUrl|vttUrl))":"([^"]*)"/g)].map((m) => m[2] as string);
+    const urls = [...JSON.stringify(fixtures).matchAll(/"((?:posterUrl|backdropUrl|stillUrl|masterUrl|thumbsUrl|previewUrl|vttUrl|photoUrl|logoUrl))":"([^"]*)"/g)].map((m) => m[2] as string);
     expect(urls.length).toBeGreaterThan(50);
     for (const u of urls) expect(u.startsWith(MEDIA_PREFIX + '/') || u.startsWith(IMAGES_PREFIX + '/')).toBe(true);
   });
@@ -62,5 +62,22 @@ describe('fixtures simuladas', () => {
     const audios = fixtures.titleDetails.map((d) => d.audio);
     expect(audios).toContainEqual({ dubbed: true, subtitled: true, surround: true });
     expect(audios).toContainEqual({ dubbed: false, subtitled: true, surround: false });
+  });
+
+  it('créditos e empresas: filme com direção e elenco, série com criação e canal, pessoa sem foto, personagem vazio, título sem nada', () => {
+    const d = (id: number) => fixtures.titleDetails.find((x) => x.id === id)!;
+    expect(d(1).credits.directors).toHaveLength(1);
+    expect(d(1).credits.cast.length).toBeGreaterThan(3);
+    expect(d(3).credits.creators).toHaveLength(2);
+    expect(d(3).companies.networks).toHaveLength(1);
+    expect(d(2).credits.cast.length).toBeLessThanOrEqual(20);
+    const cast = fixtures.titleDetails.flatMap((x) => x.credits.cast);
+    expect(cast.some((p) => p.photoUrl === null)).toBe(true);
+    expect(cast.some((p) => p.character === null)).toBe(true);
+    expect(d(12)).toMatchObject({ credits: { directors: [], creators: [], cast: [] }, companies: { studios: [], networks: [] } });
+    // a mesma pessoa é o mesmo objeto em todo título: id estável para o filtro
+    const helena = cast.filter((p) => p.name === 'Helena Prado');
+    expect(helena.length).toBeGreaterThan(2);
+    expect(new Set(helena.map((p) => p.id))).toEqual(new Set([1]));
   });
 });

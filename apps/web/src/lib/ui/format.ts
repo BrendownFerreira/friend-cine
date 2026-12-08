@@ -30,6 +30,14 @@ export function formatBytes(bytes: number): string {
   return `${number(value, i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
+/** Iniciais de um nome para o lugar da foto: "Ana Souza Lima" vira "AL"; nome de uma palavra, uma letra. */
+export function initials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const first = words[0]?.[0] ?? '';
+  const last = words.length > 1 ? (words.at(-1)?.[0] ?? '') : '';
+  return (first + last).toLocaleUpperCase('pt-BR') || '?';
+}
+
 /** Hoje no relógio do aparelho, em AAAA-MM-DD (o `toISOString` é UTC e erra o dia à noite no Brasil). */
 export const localToday = (now = new Date()): string => new Intl.DateTimeFormat('en-CA').format(now);
 

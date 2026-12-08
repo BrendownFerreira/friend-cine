@@ -38,7 +38,7 @@ export type TitleRow = TitleModel & {
   collectionItems: { role: string; position: number; collection: { id: number; kind: string } & Names }[];
 };
 
-const imageUrl = (p: string | null): string | null => (p ? `${IMAGES_PREFIX}/${p}` : null);
+export const imageUrl = (p: string | null): string | null => (p ? `${IMAGES_PREFIX}/${p}` : null);
 const byName = (a: { id: number; name: string }, b: { id: number; name: string }) =>
   a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }) || a.id - b.id;
 
@@ -61,6 +61,7 @@ export const toTitle = (r: TitleRow, fallbackPoster: string | null = null, lang 
   ageRatingSource: (r.ageRatingManual ? 'manual' : r.ageRating ? r.ageRatingSource : null) as Title['ageRatingSource'],
   voteAverage: r.voteAverage, voteCount: r.voteCount, tagline: r.tagline, status: r.status, releaseDate: r.releaseDate,
   countries: r.countries ? r.countries.split(',') : [],
+  trailerKey: r.trailerKey, logoUrl: imageUrl(r.logoPath),
   createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString(),
 });
 
