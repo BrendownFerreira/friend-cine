@@ -1,7 +1,7 @@
 <script lang="ts">
   import Button from '../ui/Button.svelte';
   import IncomingRow from './IncomingRow.svelte';
-  import { rowState, type CatalogState, type Row } from './incoming-view';
+  import { rowState, type CatalogState, type IncomingFile, type Row } from './incoming-view';
 
   type Props = {
     rows: Row[];
@@ -9,9 +9,10 @@
     working: boolean;
     onconfirm: () => void;
     onconfirmone: (id: number) => void;
+    onidentified: (item: IncomingFile) => void;
     ondiscard: () => void;
   };
-  let { rows = $bindable(), catalog, working, onconfirm, onconfirmone, ondiscard }: Props = $props();
+  let { rows = $bindable(), catalog, working, onconfirm, onconfirmone, onidentified, ondiscard }: Props = $props();
 
   type Filter = 'all' | 'ready' | 'review';
   const filters: { value: Filter; label: string }[] = [
@@ -76,7 +77,7 @@
 <ul class="rows" class:cut={!inView.length} aria-label="Arquivos esperando classificação">
   {#each rows as row, i (row.id)}
     <!-- fora do filtro a linha só se esconde: o que foi buscado e editado nela continua -->
-    <IncomingRow bind:row={rows[i]!} {catalog} disabled={working} hidden={!visible(row)} onconfirm={onconfirmone} />
+    <IncomingRow bind:row={rows[i]!} {catalog} disabled={working} hidden={!visible(row)} onconfirm={onconfirmone} {onidentified} />
   {/each}
 </ul>
 {#if !inView.length}

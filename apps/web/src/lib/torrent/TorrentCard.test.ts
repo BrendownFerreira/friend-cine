@@ -14,6 +14,18 @@ const html = (t: Torrent) => render(TorrentCard, { props: { torrent: t, disk: nu
 const labels = (body: string) => [...body.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1]!.replace(/<[^>]*>/g, '').trim());
 const NOTE = 'Dispensar apaga o que já foi baixado.';
 
+describe('TorrentCard: id do IMDb', () => {
+  it('na escolha, o campo opcional aparece antes do Baixar e não vira botão', () => {
+    const body = html(torrent({ state: 'choosing', files: [file(1)] }));
+    expect(body).toContain('Id do IMDb (opcional)');
+    expect(body.indexOf('Id do IMDb (opcional)')).toBeLessThan(body.indexOf('Baixar'));
+    expect(labels(body)).toEqual(['Cancelar', 'Baixar']);
+  });
+  it('fora da escolha, o campo não aparece', () => {
+    expect(html(torrent({ state: 'downloading', chosenSize: 100 }))).not.toContain('Id do IMDb');
+  });
+});
+
 describe('TorrentCard: botões por estado', () => {
   it('failed: só "Dispensar", com a frase do que ele apaga', () => {
     const body = html(torrent({ state: 'failed', error: 'Erro do Transmission' }));

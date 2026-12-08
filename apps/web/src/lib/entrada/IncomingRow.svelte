@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { TitleKind } from '@friend-cine/shared';
+  import { IMDB_INVALID, parseImdbId, type TitleKind } from '@friend-cine/shared';
   import { tick, untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../api';
   import { genreOptions } from '../catalogo/genre-tree';
@@ -9,11 +9,11 @@
   import { formatBytes } from '../ui/format';
   import Spinner from '../ui/Spinner.svelte';
   import { languageLabel, subtitleNote } from './subtitle-choice';
-  import { applyTmdb, destinationOf, dropTmdb, existingOf, hasEpisode, idsOf, labelsOf, rowState, type Catalog, type CatalogState, type ExistingTitle, type Row } from './incoming-view';
+  import { applyTmdb, destinationOf, dropTmdb, existingOf, hasEpisode, idsOf, labelsOf, rowState, type Catalog, type CatalogState, type ExistingTitle, type IncomingFile, type Row } from './incoming-view';
   import { detailsOf } from './suggest';
 
-  type Props = { row: Row; catalog: CatalogState; disabled: boolean; hidden?: boolean; onconfirm: (id: number) => void };
-  let { row = $bindable(), catalog, disabled, hidden = false, onconfirm }: Props = $props();
+  type Props = { row: Row; catalog: CatalogState; disabled: boolean; hidden?: boolean; onconfirm: (id: number) => void; onidentified: (item: IncomingFile) => void };
+  let { row = $bindable(), catalog, disabled, hidden = false, onconfirm, onidentified }: Props = $props();
 
   const uid = $props.id();
   const kinds: { value: TitleKind; label: string }[] = [
@@ -29,6 +29,32 @@
   let searching = $state(false);
   let searchError = $state('');
   const locked = $derived(disabled || row.status === 'busy');
+
+  // id do IMDb forçado: a sugestão é regravada no servidor e a linha refeita pela página
+  let imdbText = $state('');
+  let imdbError = $state('');
+  let identifying = $state(false);
+  let imdbInput: HTMLInputElement | undefined = $state();
+  async function identify() {
+    const imdbId = parseImdbId(imdbText);
+    if (!imdbId) {
+      imdbError = IMDB_INVALID;
+      return;
+    }
+    identifying = true;
+    imdbError = '';
+    try {
+      const item = await apiCall('identifyIncoming', { params: { id: row.id }, body: { imdbId } });
+      imdbText = '';
+      onidentified(item);
+    } catch (e) {
+      imdbError = e instanceof ApiClientError ? e.message : 'Não foi possível aplicar o id.';
+    } finally {
+      identifying = false;
+      // o "Aplicar" fica desabilitado durante o pedido e o foco cai no body: devolve ao campo
+      if (document.activeElement === document.body) imdbInput?.focus({ preventScroll: true });
+    }
+  }
 
   async function search() {
     const term = q.trim();
@@ -135,6 +161,16 @@
 
   <fieldset id="{uid}-form" class="fields" hidden={!open} disabled={locked}>
     <legend class="visually-hidden">Classificação de {row.filename}</legend>
+
+    <div class="field">
+      <label for="{uid}-imdb">Id do IMDb</label>
+      <div class="search">
+        <input id="{uid}-imdb" bind:this={imdbInput} bind:value={imdbText} maxlength="300" autocomplete="off" spellcheck="false" placeholder="tt1234567 ou o endereço da página" aria-describedby="{uid}-imdb-h" onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), void identify())} />
+        <Button variant="secondary" loading={identifying} onclick={identify}>Aplicar</Button>
+      </div>
+      <p id="{uid}-imdb-h" class="hint">Sugestão errada? Cole o id do título ou do episódio no IMDb para preencher pelo TMDB.</p>
+      {#if imdbError}<p class="msg bad" role="alert">{imdbError}</p>{/if}
+    </div>
 
     <div class="modes" role="radiogroup" aria-label="Destino">
       <label><input type="radio" name="{uid}-mode" checked={row.mode === 'new'} onchange={() => setMode('new')} /><span>Título novo</span></label>

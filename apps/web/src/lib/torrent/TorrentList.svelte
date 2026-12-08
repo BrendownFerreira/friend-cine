@@ -59,7 +59,7 @@
         {disk}
         busy={busy.has(t.id)}
         error={errors[t.id] ?? ''}
-        onstart={(fileIds) => run(t, () => apiCall('startTorrent', { params: { id: t.id }, body: { fileIds } }), `Download de ${t.name} iniciado.`)}
+        onstart={(fileIds, imdbId) => run(t, () => apiCall('startTorrent', { params: { id: t.id }, body: { fileIds, ...(imdbId ? { imdbId } : {}) } }), `Download de ${t.name} iniciado.`)}
         onaction={(action) => act(t, action)}
       />
     </li>
