@@ -30,6 +30,8 @@
   let detail = $state<Awaited<ReturnType<typeof loadPlayable>> | null>(null);
 
   let sync = $state<RoomSync | null>(null);
+  let liveRoom = $state<Room | null>(null); // a sala como a sincronia a vê: muda de vídeo sem a página recarregar
+  let switchFailed = $state(false);
   let members = $state<Member[]>([]);
   let messages = $state<ChatMessage[]>([]);
   let meId = $state<string>();
@@ -75,6 +77,8 @@
     room = detail = null;
     // a sala anterior sai por inteiro: o efeito da sincronia destrói a conexão quando sync vira nulo
     sync = null;
+    liveRoom = null;
+    switchFailed = false;
     members = [];
     messages = [];
     meId = undefined;
@@ -111,6 +115,26 @@
     }
   }
 
+  // a sala trocou de vídeo: o cabeçalho muda já, a fonte do player só quando o vídeo novo chega (o player não desmonta)
+  async function switchVideo(next: Room) {
+    const mine = ++seq;
+    room = next;
+    switchFailed = false;
+    try {
+      const d = await loadPlayable(next.playableId);
+      if (mine === seq) detail = d;
+    } catch {
+      if (mine === seq) switchFailed = true;
+    }
+  }
+  $effect(() => {
+    const next = liveRoom;
+    if (!next) return;
+    untrack(() => {
+      if (room && next.playableId !== room.playableId) void switchVideo(next);
+    });
+  });
+
   function onready(adapter: PlayerAdapter) {
     if (!room) return;
     sync?.destroy();
@@ -125,6 +149,7 @@
     const offs = [
       s.members.subscribe((v) => (members = v)),
       s.chat.subscribe((v) => (messages = v)),
+      s.room.subscribe((v) => (liveRoom = v)),
       s.me.subscribe((v) => (meId = v?.id)),
       s.error.subscribe((v) => (syncError = v)),
       s.state.subscribe((v) => (syncState = v)),
@@ -260,6 +285,12 @@
           {#if syncError.code === 'AUTOPLAY_BLOCKED'}<Button variant="primary" icon="play" onclick={() => void playerAdapter?.play()}>Tocar</Button>{/if}
         </div>
       {/if}
+      {#if switchFailed}
+        <div class="band" role="alert">
+          <p>Não foi possível abrir o vídeo novo da sala.</p>
+          <Button icon="refresh" onclick={() => room && void switchVideo(room)}>Tentar de novo</Button>
+        </div>
+      {/if}
       {#if source}
         <div class="frame">
           <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={room.titleName} notice={waiting} {onready} />
@@ -300,7 +331,7 @@
       </div>
       <div class="panel talk" id="p-chat" role="tabpanel" aria-labelledby="t-chat" hidden={tab !== 'chat'}>
         <h2>Chat</h2>
-        <Chat {messages} {meId} disabled={!sync} onsend={(t) => sync?.sendChat(t)} />
+        <Chat {messages} {meId} disabled={!sync} canStart={!locked} onsend={(t) => sync?.sendChat(t)} onstart={(id) => sync?.switchTo(id)} />
       </div>
     </aside>
   </section>

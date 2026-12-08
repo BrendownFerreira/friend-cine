@@ -12,6 +12,9 @@ import type { PlayerAdapter, RoomSync, SyncError, SyncState } from '../sync/room
 export type { PlayerAdapter };
 
 const UP_NEXT_MS = 10_000;
+// o canplay do vídeo antigo (disparado pelo seek) chega antes de a fonte nova carregar, e no simulado a mídia nem sempre
+// muda: a sala volta a tocar por prazo, não por evento
+const SWITCH_MS = 1_000;
 
 export function createRoomSync(opts: { socket: Socket; roomId: string; nickname: string; player: PlayerAdapter; ownerKey?: string; password?: string }): RoomSync {
   const { player, nickname } = opts;
@@ -31,7 +34,8 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
   let finished = false;
   let upNext: RoomState['upNext'] = null;
   let upNextTimer: ReturnType<typeof setTimeout> | undefined;
-  let switching = false; // vídeo novo carregando: o canplay dele é que põe a sala para tocar
+  let switching = false; // vídeo novo carregando: o prazo acima é que põe a sala para tocar
+  let switchTimer: ReturnType<typeof setTimeout> | undefined;
   let curRoom: Room | null = fixtures.rooms.find((r) => r.id === opts.roomId) ?? null;
   const snapshot = (): SyncState => ({
     playing: !player.isPaused(),
@@ -76,6 +80,12 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
     else return v;
     return null;
   };
+  const endSwitch = () => {
+    clearTimeout(switchTimer);
+    if (!switching) return;
+    switching = false;
+    start();
+  };
   const switchTo = (playableId: number) => {
     const v = lookup(playableId);
     if (!v || !curRoom) return;
@@ -86,6 +96,8 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
     suggestions.set([]);
     error.set(null);
     switching = true;
+    clearTimeout(switchTimer);
+    switchTimer = setTimeout(endSwitch, SWITCH_MS);
     player.pause();
     player.seek(0);
     publish();
@@ -98,6 +110,9 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
     say(nick, memberId, `sugeriu ${s.titleName}${s.episodeLabel ? `, ${s.episodeLabel}` : ''}`, s);
   };
   const finish = () => {
+    if (finished) return; // "/fim" repetido não arma outra contagem
+    clearTimeout(switchTimer);
+    switching = false;
     finished = true;
     if (!player.isPaused()) player.pause();
     const next = curRoom && mockNextEpisode(curRoom.playableId);
@@ -114,11 +129,6 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
   offs.push(
     player.on('ended', () => {
       if (!switching && !finished) finish();
-    }),
-    player.on('canplay', () => {
-      if (!switching) return;
-      switching = false;
-      start();
     }),
   );
   return {
@@ -175,6 +185,7 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
     },
     destroy: () => {
       clearTimeout(upNextTimer);
+      clearTimeout(switchTimer);
       offs.forEach((off) => off());
     },
   };

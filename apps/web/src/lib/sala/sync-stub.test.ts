@@ -89,8 +89,9 @@ describe('sincronia local (stub)', () => {
 describe('sala que continua no simulado', () => {
   afterEach(() => vi.useRealTimers());
 
-  it('troca: a sala muda de vídeo, as sugestões zeram e o player toca quando o vídeo novo carrega', () => {
-    const { player, fire } = fakePlayer();
+  it('troca: a sala muda de vídeo, as sugestões zeram e o player toca depois do prazo', () => {
+    vi.useFakeTimers();
+    const { player } = fakePlayer();
     const sync = createRoomSync({ socket, roomId: 'sala-serie', nickname: 'Ana', player });
     expect(get(sync.room)?.playableId).toBe(10);
     sync.suggest(13);
@@ -103,7 +104,8 @@ describe('sala que continua no simulado', () => {
     sync.switchTo(13);
     expect(get(sync.room)).toMatchObject({ playableId: 13, titleName: 'Noites de Cobre (SIMULADO)', episodeLabel: 'T2:E1' });
     expect(get(sync.suggestions)).toEqual([]);
-    fire('canplay');
+    expect(player.isPaused()).toBe(true);
+    vi.advanceTimersByTime(1_000);
     expect(player.isPaused()).toBe(false);
   });
 
@@ -112,7 +114,7 @@ describe('sala que continua no simulado', () => {
     const { player, fire } = fakePlayer();
     const sync = createRoomSync({ socket, roomId: 'sala-serie', nickname: 'Ana', player });
     sync.switchTo(9);
-    fire('canplay');
+    vi.advanceTimersByTime(1_000);
     fire('ended');
     expect(get(sync.state)).toMatchObject({ finished: true, upNext: { playableId: 10, label: 'T1:E2', at: Date.now() + 10_000 } });
     vi.advanceTimersByTime(10_000);
@@ -120,6 +122,21 @@ describe('sala que continua no simulado', () => {
     expect(get(sync.state)).toMatchObject({ finished: false, upNext: null });
     sync.sendChat('/fim'); // T1:E3 está processando: sem contagem
     expect(get(sync.state)).toMatchObject({ finished: true, upNext: null });
+  });
+
+  it('"/fim" durante a troca cancela a espera; "/fim" repetido arma uma contagem só', () => {
+    vi.useFakeTimers();
+    const { player } = fakePlayer();
+    const sync = createRoomSync({ socket, roomId: 'sala-serie', nickname: 'Ana', player });
+    sync.switchTo(9);
+    sync.sendChat('/fim');
+    vi.advanceTimersByTime(1_000);
+    expect(player.isPaused()).toBe(true);
+    sync.sendChat('/fim');
+    vi.advanceTimersByTime(10_000);
+    expect(get(sync.room)?.playableId).toBe(10);
+    sync.destroy();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('cancelar desarma a contagem e mantém o fim; recuar a barra desfaz o fim', () => {

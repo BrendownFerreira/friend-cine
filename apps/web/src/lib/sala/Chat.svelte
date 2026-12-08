@@ -1,8 +1,13 @@
 <script lang="ts">
   import type { ChatMessage } from '@friend-cine/shared';
   import { tick } from 'svelte';
+  import Button from '../ui/Button.svelte';
+  import Icon from '../ui/Icon.svelte';
 
-  let { messages, meId, onsend, disabled = false }: { messages: ChatMessage[]; meId: string | undefined; onsend: (text: string) => void; disabled?: boolean } = $props();
+  type Props = { messages: ChatMessage[]; meId: string | undefined; onsend: (text: string) => void; disabled?: boolean; canStart?: boolean; onstart?: (playableId: number) => void };
+  let { messages, meId, onsend, disabled = false, canStart = false, onstart }: Props = $props();
+
+  let broken = $state<string | null>(null); // cartaz que não carregou: cai no ícone
 
   let list = $state<HTMLElement>();
   let text = $state('');
@@ -30,10 +35,33 @@
 <div class="chat">
   <div class="list" role="log" aria-label="Mensagens do chat" bind:this={list} {onscroll}>
     {#each messages as m (m.id)}
-      <p class="msg" class:mine={m.memberId === meId}>
-        <span class="head"><b>{m.nickname}</b><time>{time(m.at)}</time></span>
-        <span class="text">{m.text}</span>
-      </p>
+      {#if m.suggestion}
+        {@const s = m.suggestion}
+        <div class="msg card" class:mine={m.memberId === meId}>
+          <span class="head"><span><b>{m.nickname}</b> sugeriu</span><time>{time(m.at)}</time></span>
+          <span class="what">
+            <span class="poster" aria-hidden="true">
+              {#if s.posterUrl && broken !== s.posterUrl}
+                <img src={s.posterUrl} alt="" loading="lazy" draggable="false" onerror={() => (broken = s.posterUrl)} />
+              {:else}
+                <Icon name="play" size={20} />
+              {/if}
+            </span>
+            <span class="info">
+              <b>{s.titleName}</b>
+              {#if s.episodeLabel}<span class="ep">{s.episodeLabel}</span>{/if}
+            </span>
+          </span>
+          {#if canStart}
+            <Button variant="primary" icon="play" aria-label={`Começar ${s.titleName}${s.episodeLabel ? `, ${s.episodeLabel}` : ''}`} onclick={() => onstart?.(s.playableId)}>Começar</Button>
+          {/if}
+        </div>
+      {:else}
+        <p class="msg" class:mine={m.memberId === meId}>
+          <span class="head"><b>{m.nickname}</b><time>{time(m.at)}</time></span>
+          <span class="text">{m.text}</span>
+        </p>
+      {/if}
     {:else}
       <p class="none">Ninguém falou ainda. Mande a primeira mensagem.</p>
     {/each}
@@ -77,6 +105,47 @@
     display: flex;
     align-items: baseline;
     gap: 8px;
+    font-size: var(--text-sm);
+  }
+  .card {
+    gap: 8px;
+    width: 92%;
+  }
+  .card .head {
+    justify-content: space-between;
+    color: var(--muted);
+  }
+  .card .head b {
+    color: var(--text);
+  }
+  .what {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .poster {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 44px;
+    aspect-ratio: 2 / 3;
+    overflow: hidden;
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--muted);
+  }
+  .poster img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .info {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .ep {
+    color: var(--muted);
     font-size: var(--text-sm);
   }
   time {
