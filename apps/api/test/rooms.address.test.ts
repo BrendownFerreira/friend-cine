@@ -7,7 +7,7 @@ describe('clientAddress', () => {
   it('par público ignora o cabeçalho', () => expect(clientAddress('203.0.113.9', cf('1.2.3.4'), true)).toBe('203.0.113.9'));
   it('loopback usa o CF-Connecting-IP', () => expect(clientAddress('127.0.0.1', cf(' 1.2.3.4 '), true)).toBe('1.2.3.4'));
   it('loopback IPv6 mapeado usa o cabeçalho', () => expect(clientAddress('::ffff:127.0.0.1', cf('2001:db8::1'), true)).toBe('2001:db8:0:0::/64'));
-  it('rede privada usa o cabeçalho', () => expect(clientAddress('192.168.2.14', cf('1.2.3.4'), true)).toBe('1.2.3.4'));
+  it('rede privada usa o cabeçalho', () => expect(clientAddress('192.168.0.20', cf('1.2.3.4'), true)).toBe('1.2.3.4'));
   it('172.32 não é privada', () => expect(clientAddress('172.32.0.1', cf('1.2.3.4'), true)).toBe('172.32.0.1'));
   it('sem cabeçalho fica o par', () => expect(clientAddress('127.0.0.1', {}, true)).toBe('127.0.0.1'));
   it('cabeçalho repetido, longo ou que não é IP é ignorado', () => {
@@ -19,7 +19,7 @@ describe('clientAddress', () => {
   it('X-Forwarded-For não é usado', () => expect(clientAddress('127.0.0.1', { 'x-forwarded-for': '1.2.3.4' }, true)).toBe('127.0.0.1'));
   it('com trustCf desligado vale sempre o par', () => {
     expect(clientAddress('127.0.0.1', cf('1.2.3.4'), false)).toBe('127.0.0.1');
-    expect(clientAddress('192.168.2.14', cf('1.2.3.4'), false)).toBe('192.168.2.14');
+    expect(clientAddress('192.168.0.20', cf('1.2.3.4'), false)).toBe('192.168.0.20');
   });
 
   describe('chave da conta de erros', () => {

@@ -22,7 +22,7 @@ reserva fica em `buildMaster`; a web ganha seletor de idioma, formulário de env
   `AGENTS.md`, `.superpowers/` no git.
 - **Não rode `npm run db:migracao`.** Migração `0003_legendas_enviadas` escrita à mão, uma por banco;
   depois de mudar `apps/api/prisma/schema.prisma`, rode `npm run db:gerar` (gera o derivado SQLite).
-- Não toque o MariaDB real (`fcine`, 192.168.2.21). `npm run test:mysql` (~1 h) só se o dono pedir.
+- Não toque o MariaDB real (`fcine`). `npm run test:mysql` (~1 h) só se o dono pedir.
 - Nunca apague `data/integracao`.
 - Arquivos CRLF: confira `git ls-files --eol <arquivo>` antes de editar e mantenha o fim de linha.
 - Textos de tela, erros e comentários em português; código novo segue o vizinho (ESM, imports `.js` na API).
