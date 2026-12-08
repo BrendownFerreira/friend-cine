@@ -5,7 +5,7 @@
   import { ApiClientError, apiCall } from '../../../lib/api';
   import EndScreen from '../../../lib/a-seguir/EndScreen.svelte';
   import { loadUpNext, nextNotice, playableChoice, secondsLeft, type UpNextData } from '../../../lib/a-seguir/up-next';
-  import { readProgress, resumeFrom, saveProgress } from '../../../lib/assistir/progress';
+  import { readVideoProgress, resumeFrom, saveProgress } from '../../../lib/assistir/progress';
   import { trackProgress } from '../../../lib/assistir/track';
   import Player from '../../../lib/player/Player.svelte';
   import type { PlayerAdapter } from '../../../lib/sala/sync';
@@ -189,7 +189,8 @@
     release(); // nunca duas ligações para o mesmo adaptador
     adapter = a;
     ready = true;
-    const startAt = resumeFrom(readProgress(title.id), playable.id);
+    // o registro deste vídeo (a barra da lista de episódios lê o mesmo); o do título só guarda o último episódio visto
+    const startAt = resumeFrom(readVideoProgress(playable.id, title.id), playable.id);
     if (startAt > 0) {
       a.seek(startAt);
       resumedAt = startAt;
