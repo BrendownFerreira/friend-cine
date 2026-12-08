@@ -115,6 +115,9 @@ sequenceDiagram
 - Estados: salvando por campo, erro junto ao controle, confirmação antes de remover.
 - Acessibilidade: `Confirm` com foco em Cancelar; botões de ícone com rótulo.
 - Critérios: salvar muda o título; remover fonte pede confirmação; padrão de áudio e de legenda são exclusivos.
+- Versões (`VersionSlots`): a original aparece no degrau dela, com a resolução no nome ("Original 1080p"); abaixo ficam só as posições menores, com "Gerar" (ou "Tentar de novo"). Posição igual ou maior que a original só aparece se já tem arquivo próprio, acima da original; o envio para as que não aparecem fica numa linha à parte ("Enviar arquivo 2160p"). Original ainda sem análise: todas as posições, como antes.
+- Legenda forçada: no menu do player ela aparece como "Português (Brasil), forçada", com ou sem rótulo (o manifesto põe o sufixo; rótulo que já diz forçada ou forced não repete). A marca nasce na entrada: disposition `forced` ou "(Forced)" no título da faixa interna, e nome de arquivo com forced, forçada ou forcada como palavra separada, no envio pelo editor e na legenda do torrent. A tecla C liga a primeira legenda não forçada (a forçada só quando é a única).
+- Retomada: o assistir retoma pelo registro do próprio vídeo (`readVideoProgress`), o mesmo que a barra do episódio mostra; o registro do título só diz qual foi o último episódio visto.
 - Rotas da API: `getTitle`, `updateTitle`, `listCategories`, `listGenres`, `listTags`, `listCollections`, `getPlayable`, `updateAudioTrack`, `updateSubtitleTrack`, `addSubtitle`, `deleteSubtitleTrack`, `refreshThumbnails`, `deleteSource`, `tmdbSearch`, `tmdbDetails`, `syncTitleTmdb`, `refreshTitleTmdb`, `listSeasons`, `listEpisodes`; envio em `UPLOAD_PATH` (tus).
 
 ## Entrada (`/entrada`)

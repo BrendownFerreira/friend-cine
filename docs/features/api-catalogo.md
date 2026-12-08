@@ -62,6 +62,8 @@ await app.register(catalogPlugin, {
 
 `names` é um objeto por idioma (`{ "pt-BR": "Ação", "en": "Action" }`, ao menos um); `PATCH` troca o objeto inteiro e nome repetido no mesmo idioma (sem acento e sem caixa) → 409. O nome mostrado (`name`) é o pt-BR, senão o en, senão o primeiro. Categoria, gênero e tag aceitam até 100 caracteres por nome; coleção, até 255.
 
+**Classificar na Entrada com TMDB.** Ao classificar um arquivo em um título que tem vínculo com o TMDB, novo ou já no acervo, o servidor completa o título em segundo plano, sem atrasar a resposta e sem fazê-la falhar se o TMDB estiver fora do ar (a falha vira aviso no log). Com os detalhes do TMDB (do cache), preenche só o que está vazio: sinopse, nome original, fundo, duração, tags a partir das palavras-chave e a coleção do filme, respeitando a coleção que o título recusou. O que a pessoa mandou no classify, ou já escreveu no título, nunca é sobrescrito. Em seguida o refresh traz faixa etária, nota, trailer, logo, elenco e empresas (título novo ou ainda sem elenco). Título sem `tmdbId` não é tocado. O `POST /titles` e o PATCH que liga ou troca o TMDB de uma série também disparam o `syncSeasons` em segundo plano, e `insertTitle` grava `tags` e `collections` do corpo pelo mesmo caminho do PATCH.
+
 Ao criar ou salvar um título, os campos de classificação aceitam:
 
 | Campo | Formas aceitas |
