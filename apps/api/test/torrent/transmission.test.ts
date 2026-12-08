@@ -152,6 +152,25 @@ describe('erro do motor não traz usuário nem senha', () => {
     }
   });
 
+  it('resposta válida de 16 MiB passa e a de 16 MiB + 1 byte é cortada (sem esperar o prazo todo)', async () => {
+    const MAX = 16 * 1024 * 1024;
+    // JSON válido com enchimento: sem o limite, o corpo de 16 MiB + 1 seria aceito como sucesso
+    const corpo = (bytes: number) => {
+      const base = '{"result":"success","arguments":{},"pad":""}';
+      return `${base.slice(0, -2)}${'x'.repeat(bytes - base.length)}"}`;
+    };
+    expect(Buffer.byteLength(corpo(MAX + 1))).toBe(MAX + 1);
+    const f = await start();
+    f.raw(corpo(MAX));
+    await expect(createTransmissionEngine({ url: f.url, timeoutMs: 60_000 }).pause(hash)).resolves.toBeUndefined();
+    const g = await start();
+    g.raw(corpo(MAX + 1));
+    const t0 = Date.now();
+    const err = await failure(createTransmissionEngine({ url: g.url, timeoutMs: 60_000 }).pause(hash));
+    expect(err.message).toBe(DOWN);
+    expect(Date.now() - t0).toBeLessThan(10_000);
+  });
+
   it('resposta que não é JSON, sem result ou acima de 16 MB vira indisponível', async () => {
     for (const body of ['<html>oi</html>', '{"arguments":{}}', 'x'.repeat(17 * 1024 * 1024)]) {
       const f = await start();
