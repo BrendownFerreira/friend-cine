@@ -2,13 +2,13 @@
   import type { EpisodeListItem } from '@friend-cine/shared';
   import EpisodeCard from './EpisodeCard.svelte';
 
-  type Props = { episodes: EpisodeListItem[]; runtime: number | null; onwatch: (episode: EpisodeListItem, trigger: HTMLElement) => void };
-  let { episodes, runtime, onwatch }: Props = $props();
+  type Props = { episodes: EpisodeListItem[]; runtime: number | null };
+  let { episodes, runtime }: Props = $props();
 </script>
 
 <ol class="grid">
   {#each episodes as e (e.id)}
-    <EpisodeCard episode={e} {runtime} {onwatch} />
+    <EpisodeCard episode={e} {runtime} />
   {/each}
 </ol>
 

@@ -133,8 +133,6 @@
   const season = $derived(seasons.find((s) => s.id === seasonId));
 
   let target = $state<{ playableId: number; label: string; opener: HTMLElement | null } | null>(null);
-  const watchEpisode = (e: EpisodeListItem, opener: HTMLElement) =>
-    e.playableId && (target = { playableId: e.playableId, label: `${title?.name}, T${season?.number}:E${e.number}`, opener });
 
   // início da série: o primeiro episódio da temporada aberta que já dá para assistir
   const firstWatchable = $derived(episodes.find((e) => e.playableId && watchState({ originalState: e.state }).canWatch) ?? null);
@@ -256,7 +254,7 @@
         {:else if episodes.length === 0}
           <EmptyState title="Nenhum episódio nesta temporada" icon="play" />
         {:else}
-          <EpisodeList {episodes} runtime={title.runtime} onwatch={watchEpisode} />
+          <EpisodeList {episodes} runtime={title.runtime} />
         {/if}
       </div>
     </section>
