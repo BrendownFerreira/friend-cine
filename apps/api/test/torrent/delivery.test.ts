@@ -1,11 +1,13 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { Db } from '../../src/db/index.js';
 import { settleLeftovers } from '../../src/torrent/leftovers.js';
 import { createTorrentService } from '../../src/torrent/service.js';
 import { closeApps, makeApp } from '../catalog/helpers.js';
 import { FakeEngine } from './fake-engine.js';
 import { makeTorrent, waitFor } from './helpers.js';
+import { staleReads } from './stale-db.js';
 
 afterEach(closeApps);
 
@@ -17,8 +19,8 @@ type Spec = { name: string; files: { path: string[]; length: number }[] };
 async function setup() {
   const t = await makeApp({ scanIntervalMs: 0 });
   const engine = new FakeEngine();
-  const mk = () =>
-    createTorrentService({ db: t.db, dataDir: t.dataDir, engine, disk: t.app.disk, log: t.app.log, emit: () => {} });
+  const mk = (db: Db = t.db) =>
+    createTorrentService({ db, dataDir: t.dataDir, engine, disk: t.app.disk, log: t.app.log, emit: () => {} });
   const svc = mk();
   const dirOf = (id: number) => path.join(t.dataDir, 'torrents', String(id));
 
@@ -262,5 +264,47 @@ describe('limpeza do que sobra do torrent', () => {
     await settleLeftovers(t.db, t.dataDir, id);
     const loose = await t.db.looseSubtitle.findMany({ where: { torrentId: id } });
     expect(loose.map((s) => [s.originalName, s.language])).toEqual([['Livre.eng.srt', 'eng']]);
+  });
+});
+
+describe('guardas da entrega', () => {
+  /** Torrent em `delivering` montado à mão, com o vídeo no disco e sem linha na Entrada. */
+  async function delivering() {
+    const t = await setup();
+    const now = new Date();
+    const { id } = await t.db.torrent.create({
+      data: { infoHash: 'd'.repeat(40), name: 'Filme', origin: 'file', state: 'delivering', chosenSize: 1000n, addedBy: ME, createdAt: now, updatedAt: now },
+    });
+    await t.db.torrentFile.create({ data: { torrentId: id, fileIndex: 0, path: 'Filme/Filme.2021.mkv', size: 1000n, kind: 'video', chosen: 1, createdAt: now } });
+    const abs = path.join(t.dirOf(id), 'Filme', 'Filme.2021.mkv');
+    mkdirSync(path.dirname(abs), { recursive: true });
+    writeFileSync(abs, 'x'.repeat(1000));
+    return { t, id };
+  }
+  const untouched = async (t: Awaited<ReturnType<typeof setup>>, id: number, state: string) => {
+    expect(await t.db.incomingFile.count()).toBe(0);
+    expect((await t.db.torrentFile.findFirstOrThrow({ where: { torrentId: id } })).incomingId).toBeNull();
+    expect(await t.db.activity.count({ where: { action: { in: ['upload', 'download'] } } })).toBe(0);
+    expect(await t.db.torrent.findUniqueOrThrow({ where: { id } })).toMatchObject({ state, error: 'x' });
+  };
+
+  it('o torrent que já saiu de delivering quando a entrega começa não é tocado: o motor nem é chamado', async () => {
+    const { t, id } = await delivering();
+    await t.db.torrent.update({ where: { id }, data: { error: 'x' } });
+    const stale = staleReads(t.db);
+    // o reconcile leu a lista de `delivering`; antes de a entrega ler a linha, outro caminho a levou a failed
+    stale.after('findMany', async () => void (await t.db.torrent.update({ where: { id }, data: { state: 'failed' } })), 2);
+    await t.mk(stale.db).reconcile();
+    expect(t.engine.calls.filter((c) => c.method === 'remove')).toEqual([]);
+    await untouched(t, id, 'failed');
+  });
+
+  it('o torrent que saiu de delivering depois de a entrega ler a linha: a transação desfaz tudo (trava Gone)', async () => {
+    const { t, id } = await delivering();
+    await t.db.torrent.update({ where: { id }, data: { error: 'x' } });
+    const stale = staleReads(t.db);
+    stale.after('findUnique', async () => void (await t.db.torrent.update({ where: { id }, data: { state: 'failed' } })));
+    await t.mk(stale.db).reconcile();
+    await untouched(t, id, 'failed');
   });
 });

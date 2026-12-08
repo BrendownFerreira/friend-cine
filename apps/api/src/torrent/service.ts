@@ -170,6 +170,8 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
           }
         } catch (err) {
           await db.torrent.delete({ where: { id } });
+          // o `torrent-add` pode ter estourado o prazo depois de o motor já ter o torrent: sem isto ele ficaria lá, sem o limite de 1 KB/s
+          await removeFromEngine(id, infoHash).catch(() => {});
           throw err;
         }
       } finally {
@@ -279,7 +281,28 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
     return get(id);
   }
 
-  const MOVE = { pause: { from: ['queued', 'downloading'], to: 'paused' }, resume: { from: ['paused'], to: 'queued' } } as const;
+  /**
+   * Tira o torrent do motor com os dados (melhor esforço: falha só avisa), exceto se OUTRA linha ativa tem o mesmo info hash
+   * (o torrent foi adicionado de novo depois de falhar): o motor guarda um torrent por hash e o `remove` apagaria o novo.
+   */
+  const removeFromEngine = async (id: number, infoHash: string) => {
+    const twins = await db.torrent.count({ where: { infoHash, id: { not: id }, state: { in: ACTIVE } } });
+    if (twins === 0) await engine.remove(infoHash, true).catch(() => log.warn('Falha ao remover o torrent do motor'));
+  };
+
+  /** O que um torrent encerrado deixa: o motor (se `fromEngine`), a pasta `torrents/<id>` e o `.torrent`. Qualquer falha do motor é só aviso; as pastas saem sempre. */
+  const cleanup = async (id: number, infoHash: string, fromEngine: boolean) => {
+    live.delete(id);
+    if (fromEngine) await removeFromEngine(id, infoHash);
+    await rm(dirOf(id), { recursive: true, force: true });
+    await rm(fileOf(id), { force: true });
+  };
+
+  const MOVE = {
+    pause: { from: ['queued', 'downloading'], to: 'paused', settled: ['paused'] },
+    // o `tick` pode já ter levado o torrent retomado adiante (paused -> downloading, ou concluído -> delivering)
+    resume: { from: ['paused'], to: 'queued', settled: ['queued', 'downloading', 'delivering'] },
+  } as const;
   const CANCELABLE = ['metadata', 'choosing', 'queued', 'downloading', 'paused', 'failed'];
   const DISMISSABLE = ['done', 'canceled', 'failed'];
 
@@ -288,18 +311,22 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
     const conflict = (m = 'Este torrent não admite esta ação agora') => new AppError('CONFLICT', m, 409);
 
     if (action === 'pause' || action === 'resume') {
-      const { from, to } = MOVE[action];
+      const { from, to, settled } = MOVE[action];
       if (!(from as readonly string[]).includes(row.state)) throw conflict();
       needEngine();
       await viaEngine(() => (action === 'pause' ? engine.pause(row.infoHash) : engine.resume(row.infoHash)));
       // o `tick` pode ter mudado o estado (queued -> downloading) durante a chamada ao motor: vale qualquer estado de origem
       const r = await db.torrent.updateMany({ where: { id, state: { in: [...from] } }, data: { state: to, updatedAt: new Date() } });
-      if (r.count === 0 && (await load(id)).state !== to) throw conflict();
+      if (r.count === 0 && !(settled as readonly string[]).includes((await load(id)).state)) throw conflict();
     } else if (action === 'dismiss') {
       if (!DISMISSABLE.includes(row.state)) throw conflict('Só dá para dispensar um torrent concluído, cancelado ou com erro');
       const now = new Date();
       const r = await db.torrent.updateMany({ where: { id, state: row.state, dismissedAt: null }, data: { dismissedAt: now, updatedAt: now } });
       if (r.count === 0) throw conflict();
+      // o card some para todos: o que sobrou do download sai junto (`done` já entregou os arquivos; a pasta sai pelo `settleLeftovers`).
+      // `canceled` já saiu do motor no cancel
+      if (row.state === 'failed') await cleanup(id, row.infoHash, true);
+      else if (row.state === 'canceled') await cleanup(id, row.infoHash, false);
     } else {
       if (!CANCELABLE.includes(row.state)) throw conflict();
       await db.$transaction(async (tx) => {
@@ -310,11 +337,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
           summary: `Torrent cancelado: ${row.name} (${row.infoHash})`,
         });
       });
-      live.delete(id);
-      // qualquer falha do motor é só aviso: o cancelamento segue e as pastas saem sempre
-      await engine.remove(row.infoHash, true).catch(() => log.warn('Falha ao remover o torrent do motor'));
-      await rm(dirOf(id), { recursive: true, force: true });
-      await rm(fileOf(id), { force: true });
+      await cleanup(id, row.infoHash, true);
     }
     changed(id);
     return get(id);

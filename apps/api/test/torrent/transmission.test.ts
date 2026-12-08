@@ -152,6 +152,25 @@ describe('erro do motor não traz usuário nem senha', () => {
     }
   });
 
+  it('resposta válida de 16 MiB passa e a de 16 MiB + 1 byte é cortada (sem esperar o prazo todo)', async () => {
+    const MAX = 16 * 1024 * 1024;
+    // JSON válido com enchimento: sem o limite, o corpo de 16 MiB + 1 seria aceito como sucesso
+    const corpo = (bytes: number) => {
+      const base = '{"result":"success","arguments":{},"pad":""}';
+      return `${base.slice(0, -2)}${'x'.repeat(bytes - base.length)}"}`;
+    };
+    expect(Buffer.byteLength(corpo(MAX + 1))).toBe(MAX + 1);
+    const f = await start();
+    f.raw(corpo(MAX));
+    await expect(createTransmissionEngine({ url: f.url, timeoutMs: 60_000 }).pause(hash)).resolves.toBeUndefined();
+    const g = await start();
+    g.raw(corpo(MAX + 1));
+    const t0 = Date.now();
+    const err = await failure(createTransmissionEngine({ url: g.url, timeoutMs: 60_000 }).pause(hash));
+    expect(err.message).toBe(DOWN);
+    expect(Date.now() - t0).toBeLessThan(10_000);
+  });
+
   it('resposta que não é JSON, sem result ou acima de 16 MB vira indisponível', async () => {
     for (const body of ['<html>oi</html>', '{"arguments":{}}', 'x'.repeat(17 * 1024 * 1024)]) {
       const f = await start();
@@ -254,7 +273,7 @@ describe('status', () => {
   ];
   const stats = [{ wanted: true }, { wanted: false }, { wanted: true }];
   const base = {
-    hashString: HASH, name: 'Filme', status: 4, error: 0, errorString: '', leftUntilDone: 5, metadataPercentComplete: 1,
+    hashString: HASH, name: 'Filme', status: 4, error: 0, errorString: '', leftUntilDone: 5, sizeWhenDone: 1000, metadataPercentComplete: 1,
     rateDownload: 123, peersConnected: 7, eta: 30, files, fileStats: stats,
   };
 
@@ -266,7 +285,7 @@ describe('status', () => {
       method: 'torrent-get',
       arguments: {
         ids: [hash],
-        fields: ['hashString', 'name', 'status', 'error', 'errorString', 'leftUntilDone', 'metadataPercentComplete', 'rateDownload', 'peersConnected', 'eta', 'files', 'fileStats'],
+        fields: ['hashString', 'name', 'status', 'error', 'errorString', 'leftUntilDone', 'sizeWhenDone', 'metadataPercentComplete', 'rateDownload', 'peersConnected', 'eta', 'files', 'fileStats'],
       },
     });
     return out[0]!;
@@ -282,6 +301,37 @@ describe('status', () => {
       ],
       downloaded: 100, rate: 123, peers: 7, etaSeconds: 30, error: null,
     });
+  });
+
+  it('resposta torta do daemon é normalizada em vez de lançar: nome que não é texto, tamanho inválido, bytesCompleted ausente', async () => {
+    const torta = [
+      { name: 7, length: 100, bytesCompleted: 40 },
+      { name: 'a/b.mkv', length: 'x', bytesCompleted: 40 },
+      { name: 'a/c.mkv', length: 1.5, bytesCompleted: 40 },
+      { name: 'a/d.mkv', length: -3, bytesCompleted: 40 },
+      { name: 'a/e.mkv', length: 10 },
+      { name: 'a/f.mkv', length: 10, bytesCompleted: 'x' },
+      { name: 'a/g.mkv', length: 10, bytesCompleted: 2.5 },
+      null,
+    ];
+    const s = await get({ files: torta, fileStats: torta.map(() => ({ wanted: true })) });
+    expect(s.files).toEqual([
+      { index: 0, path: '', size: 100 },
+      { index: 1, path: 'a/b.mkv', size: 0 },
+      { index: 2, path: 'a/c.mkv', size: 0 },
+      { index: 3, path: 'a/d.mkv', size: 0 },
+      { index: 4, path: 'a/e.mkv', size: 10 },
+      { index: 5, path: 'a/f.mkv', size: 10 },
+      { index: 6, path: 'a/g.mkv', size: 10 },
+      { index: 7, path: '', size: 0 },
+    ]);
+    expect(Number.isSafeInteger(s.downloaded)).toBe(true);
+    expect(s.downloaded).toBe(40 * 4 + 3); // 160 dos quatro primeiros + 2,5 arredondado; os inválidos valem 0
+  });
+
+  it('rate e peers que não são números finitos viram 0; fileStats ou files que não são lista, também', async () => {
+    const s = await get({ rateDownload: 'x', peersConnected: null, files: 'x', fileStats: 7 });
+    expect(s).toMatchObject({ rate: 0, peers: 0, files: [], downloaded: 0 });
   });
 
   it('eta negativa vira null', async () => {
@@ -310,10 +360,70 @@ describe('status', () => {
     expect(s.error).toBe('sem espaço');
   });
 
+  it('erro local: o texto não leva caminho do servidor (POSIX nem Windows), mas guarda o resto', async () => {
+    const s = await get({ error: 3, errorString: "Couldn't open '/opt/friend-cine/data/torrents/12/Filme.mkv': Permission denied" });
+    expect(s.state).toBe('error');
+    expect(s.error).not.toContain('/opt');
+    expect(s.error).not.toContain('torrents/');
+    expect(s.error).not.toContain('Filme.mkv');
+    expect(s.error).toContain('Permission denied');
+    const aberto = await get({ error: 3, errorString: 'Falha em /srv/dados/torrents/3/Meu Filme.mkv por Permission denied' });
+    expect(aberto.error).not.toContain('/srv');
+    expect(aberto.error).not.toContain('torrents');
+    expect(aberto.error).toContain('Permission denied');
+    for (const texto of ['No space left on D:\\friend-cine\\data\\x.mkv agora', 'No space left on D:/friend-cine/data/x.mkv agora']) {
+      const win = await get({ error: 3, errorString: texto });
+      expect(win.error).not.toContain('D:');
+      expect(win.error).not.toContain('friend-cine');
+      expect(win.error).toContain('No space left on');
+    }
+  });
+
+  it('erro local: texto sem caminho passa como está; sem texto vira a mensagem fixa', async () => {
+    expect((await get({ error: 3, errorString: 'No space left on device' })).error).toBe('No space left on device');
+    expect((await get({ error: 3, errorString: '' })).error).toBe('Erro no Transmission');
+    expect((await get({ error: 3, errorString: "'/opt/a/b'" })).error).not.toBe('');
+  });
+
+  it('erro local: o texto tem no máximo 200 caracteres', async () => {
+    const s = await get({ error: 3, errorString: 'x'.repeat(500) });
+    expect(s.error).toHaveLength(200);
+    // o corte vem depois da troca dos caminhos: um caminho comprido não deixa metade para trás
+    const longo = await get({ error: 3, errorString: `${'y'.repeat(190)} /opt/friend-cine/data/torrents/12/Filme.mkv` });
+    expect(longo.error).not.toContain('/opt');
+    expect(longo.error!.length).toBeLessThanOrEqual(200);
+  });
+
   it('status 0 pausado; 1, 2, 3 na fila; 4 baixando', async () => {
     expect((await get({ status: 0 })).state).toBe('paused');
     for (const status of [1, 2, 3]) expect((await get({ status })).state).toBe('queued');
     expect((await get({ status: 4 })).state).toBe('downloading');
+  });
+
+  it('status 0 sem nada a baixar e com arquivos marcados: o Transmission parou o torrent concluído (ratio-limit 0) → complete', async () => {
+    expect((await get({ status: 0, leftUntilDone: 0, sizeWhenDone: 1000 })).state).toBe('complete');
+  });
+
+  it('status 0 sem nada a baixar porque nada está marcado (sizeWhenDone 0, ausente ou inválido) → paused', async () => {
+    expect((await get({ status: 0, leftUntilDone: 0, sizeWhenDone: 0 })).state).toBe('paused');
+    expect((await get({ status: 0, leftUntilDone: 0, sizeWhenDone: undefined })).state).toBe('paused');
+    expect((await get({ status: 0, leftUntilDone: 0, sizeWhenDone: 'x' })).state).toBe('paused');
+  });
+
+  it('status 0 com o que baixar ainda → paused', async () => {
+    expect((await get({ status: 0, leftUntilDone: 5, sizeWhenDone: 1000 })).state).toBe('paused');
+  });
+
+  it('error 1 e 2 são aviso e erro do rastreador: o torrent segue o status e não há erro', async () => {
+    for (const error of [1, 2]) {
+      const s = await get({ error, errorString: 'Tracker gave a warning', status: 4 });
+      expect(s.state).toBe('downloading');
+      expect(s.error).toBeNull();
+    }
+  });
+
+  it('error 1 e 2 com status 0 e nada a baixar também seguem o status (complete)', async () => {
+    expect((await get({ error: 2, status: 0, leftUntilDone: 0, sizeWhenDone: 1000 })).state).toBe('complete');
   });
 
   it('status 5 e 6: complete sem sobra, downloading com sobra', async () => {

@@ -162,6 +162,19 @@ describe('legendas soltas', () => {
       expect(await t.db.looseSubtitle.findUnique({ where: { id: row.id } })).toBeNull();
     });
 
+    it('junção para a pasta irmã de nome parecido (torrents/1 e torrents/10): ligar dá 409 e apagar não toca o arquivo da irmã', async () => {
+      const t = await prepare();
+      const irma = path.join(`${path.dirname(t.pasta)}0`, 'Pacote'); // torrents/<id>0: o nome da pasta do torrent com um dígito a mais
+      mkdirSync(irma, { recursive: true });
+      writeFileSync(path.join(irma, 'Filme.srt'), SRT);
+      symlinkSync(irma, path.join(t.pasta, 'link'), 'junction');
+      const { res, row } = await t.tryAttach('link/Filme.srt');
+      expect([res.statusCode, res.json().error.message]).toEqual([409, SUMIDA]);
+      expect(t.vtts()).toEqual([]);
+      expect((await t.del(row.id)).statusCode).toBe(200);
+      expect(existsSync(path.join(irma, 'Filme.srt'))).toBe(true);
+    });
+
     it('link simbólico na folha é recusado', async (ctx) => {
       const t = await prepare();
       // o alvo fica DENTRO da pasta do torrent: só a recusa da folha (lstat) o barra, o realpath o deixaria passar

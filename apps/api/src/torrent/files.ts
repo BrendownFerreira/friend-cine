@@ -12,10 +12,17 @@ export function safeTorrentPath(p: string): boolean {
   return p.split('/').every((c) => c !== '' && c !== '.' && c !== '..' && !CONTROL.test(c));
 }
 
+/**
+ * `incoming_files.path` e `loose_subtitles.path` são VARCHAR(768) e guardam `torrents/<id>/` + o caminho: o MariaDB estrito recusa o que passa
+ * (o SQLite deixa), e a entrega inteira falharia. 740 deixa folga para o prefixo.
+ */
+const MAX_PATH = 740;
+
 export type FileClass = { kind: 'video' | 'subtitle' | 'other'; chosen: boolean; lockedReason: string | null };
 
 export function classifyFile(p: string, size: number): FileClass {
   if (!safeTorrentPath(p)) return { kind: 'other', chosen: false, lockedReason: 'Nome de arquivo inválido' };
+  if (p.length > MAX_PATH) return { kind: 'other', chosen: false, lockedReason: 'Caminho longo demais' };
   const base = p.slice(p.lastIndexOf('/') + 1);
   const ext = path.extname(base).toLowerCase();
   if (VIDEO_EXT.has(ext)) return { kind: 'video', chosen: !SAMPLE.test(base), lockedReason: null };

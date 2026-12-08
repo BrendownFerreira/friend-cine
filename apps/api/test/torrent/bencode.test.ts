@@ -120,8 +120,16 @@ describe('parseTorrentFile', () => {
     expect(parseTorrentFile(makeTorrent({ name: 'T', files: ok }).buf).files).toHaveLength(20000);
   });
 
+  it('um info aninhado depois do info de topo não troca os bytes do info hash', () => {
+    const { info, infoHash } = makeTorrent({ name: 'a.mkv', length: 5 });
+    // raiz montada à mão: info (de topo) e, depois dele, a chave `z` com outro dicionário que também tem uma chave `info`
+    const buf = Buffer.concat([Buffer.from('d4:info'), info, encodeBencode('z'), encodeBencode({ info: { a: 1 } }), Buffer.from('e')]);
+    expect(parseTorrentFile(buf).infoHash).toBe(infoHash);
+  });
+
   it('recusa torrent só da versão 2', () => {
-    recusa(makeTorrent({ name: 'v2.mkv', length: 1, pieces: false, fileTree: true }).buf, 'só da versão 2');
+    const msg = 'Este .torrent é só da versão 2 do BitTorrent, que o Friend Cine ainda não lê. Procure uma versão com a compatibilidade da versão 1.';
+    recusa(makeTorrent({ name: 'v2.mkv', length: 1, pieces: false, fileTree: true }).buf, msg);
   });
 
   it('recusa raiz que não é dicionário, sem info e name inválido', () => {

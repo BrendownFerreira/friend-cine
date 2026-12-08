@@ -29,6 +29,14 @@ describe('classifyFile', () => {
   });
 });
 
+describe('caminho longo', () => {
+  const comTamanho = (n: number) => `${'a'.repeat(n - 4)}.mkv`;
+  it('740 caracteres ainda é livre; 741 fica travado', () => {
+    expect(classifyFile(comTamanho(740), 1)).toEqual(VIDEO);
+    expect(classifyFile(comTamanho(741), 1)).toEqual({ kind: 'other', chosen: false, lockedReason: 'Caminho longo demais' });
+  });
+});
+
 describe('safeTorrentPath', () => {
   it('aceita caminho comum e recusa . .. vazio barra inicial contra-barra NUL controle', () => {
     expect(safeTorrentPath('T/a b/ç.mkv')).toBe(true);

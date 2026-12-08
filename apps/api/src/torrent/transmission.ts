@@ -14,14 +14,15 @@ const SESSION_HEADER = 'x-transmission-session-id';
 const DOWN = 'Transmission indisponível';
 const MAX_BODY = 16 * 1024 * 1024;
 const FIELDS = [
-  'hashString', 'name', 'status', 'error', 'errorString', 'leftUntilDone', 'metadataPercentComplete',
+  'hashString', 'name', 'status', 'error', 'errorString', 'leftUntilDone', 'sizeWhenDone', 'metadataPercentComplete',
   'rateDownload', 'peersConnected', 'eta', 'files', 'fileStats',
 ];
 
 type RawFile = { name: string; length: number; bytesCompleted: number };
 type RawTorrent = {
   hashString: string; name?: string; status: number; error: number; errorString?: string; leftUntilDone: number;
-  metadataPercentComplete: number; rateDownload?: number; peersConnected?: number; eta?: number;
+  /** bytes dos arquivos marcados; 0 quando nada está marcado */
+  sizeWhenDone?: number; metadataPercentComplete: number; rateDownload?: number; peersConnected?: number; eta?: number;
   files?: RawFile[]; fileStats?: { wanted: boolean }[];
 };
 type Args = { 'torrent-added'?: { hashString?: string }; 'torrent-duplicate'?: { hashString?: string }; torrents?: RawTorrent[] };
@@ -33,13 +34,22 @@ export function createTransmissionEngine(opts: TransmissionOptions): TorrentEngi
   let sessionId = '';
 
   // O texto do motor entra na mensagem só depois de trocar URL, usuário e senha por ***.
-  const scrub = (text: string) => {
+  const redact = (text: string) => {
     let out = text;
     // da mais longa para a mais curta: uma senha que contém o usuário não pode sobrar pela metade
     const secrets = [opts.url, opts.user, opts.password].filter((s): s is string => !!s).sort((a, b) => b.length - a.length);
     for (const secret of secrets) out = out.split(secret).join('***');
-    return out.slice(0, 200);
+    return out;
   };
+  const scrub = (text: string) => redact(text).slice(0, 200);
+
+  // errorString do erro local vai a `torrents.error` e a `GET /torrents` (aberta a todos): sem caminho do servidor e com teto.
+  // Caminho absoluto: POSIX com ao menos uma barra interna ou letra de unidade; entre aspas vai inteiro, mesmo com espaço.
+  // shortcut: caminho com espaço fora de aspas deixa o resto do nome, e o Transmission quase sempre cita o caminho; revisar se o texto real mostrar outro formato
+  const QUOTED_PATH = /(["'])(?:[A-Za-z]:[\\/]|\/[^"'\s/]+\/)[^"']*\1/g;
+  const BARE_PATH = /(?<![^\s([=,])(?:[A-Za-z]:[\\/][^\s'"]*|\/[^\s'"/]+\/[^\s'"]*)/g;
+  const localError = (text: unknown): string =>
+    redact(typeof text === 'string' ? text : '').replace(QUOTED_PATH, '…').replace(BARE_PATH, '…').slice(0, 200) || 'Erro no Transmission';
 
   const readBody = async (res: Response): Promise<string> => {
     const reader = res.body?.getReader();
@@ -110,27 +120,34 @@ export function createTransmissionEngine(opts: TransmissionOptions): TorrentEngi
 
   const mapState = (t: RawTorrent): EngineState => {
     if (t.metadataPercentComplete < 1) return 'metadata';
-    if (t.error !== 0) return 'error';
-    if (t.status === 0) return 'paused';
+    // error 1 e 2 são aviso/erro do rastreador (o torrent segue baixando); só 3 é erro local
+    if (t.error === 3) return 'error';
+    // com ratio-limit 0 o Transmission PARA o torrent ao concluir: status 0 sem nada a baixar é concluído, não pausado.
+    // Sem `sizeWhenDone` (nada marcado) o `leftUntilDone` também é 0, e isso não é concluído
+    if (t.status === 0) return t.leftUntilDone === 0 && Number(t.sizeWhenDone) > 0 ? 'complete' : 'paused';
     if (t.status === 4) return 'downloading';
     if (t.status === 5 || t.status === 6) return t.leftUntilDone === 0 ? 'complete' : 'downloading';
     return 'queued';
   };
 
+  // O daemon é de fora: resposta torta vira valor neutro em vez de derrubar a passada dos torrents seguintes
+  const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
+  const bytes = (v: unknown): number => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0);
+
   const toStatus = (t: RawTorrent): EngineStatus => {
     const state = mapState(t);
-    const raw = t.files ?? [];
-    const stats = t.fileStats ?? [];
+    const raw: Partial<RawFile>[] = Array.isArray(t.files) ? t.files : [];
+    const stats: ({ wanted?: boolean } | null)[] = Array.isArray(t.fileStats) ? t.fileStats : [];
     return {
       hash: String(t.hashString).toLowerCase(),
-      name: t.name ?? null,
+      name: typeof t.name === 'string' ? t.name : null,
       state,
-      files: state === 'metadata' ? null : raw.map((f, index) => ({ index, path: f.name, size: f.length })),
-      downloaded: raw.reduce((sum, f, i) => (stats[i]?.wanted ? sum + f.bytesCompleted : sum), 0),
-      rate: t.rateDownload ?? 0,
-      peers: t.peersConnected ?? 0,
+      files: state === 'metadata' ? null : raw.map((f, index) => ({ index, path: typeof f?.name === 'string' ? f.name : '', size: bytes(f?.length) })),
+      downloaded: Math.min(Number.MAX_SAFE_INTEGER, Math.round(raw.reduce((sum, f, i) => (stats[i]?.wanted ? sum + count(f?.bytesCompleted) : sum), 0))),
+      rate: count(t.rateDownload),
+      peers: count(t.peersConnected),
       etaSeconds: typeof t.eta === 'number' && t.eta >= 0 ? t.eta : null,
-      error: state === 'error' ? String(t.errorString ?? '') : null,
+      error: state === 'error' ? localError(t.errorString) : null,
     };
   };
 
