@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { canControl, decideCorrection, RoomPassword, type ChatMessage, type Member, type Room } from '@friend-cine/shared';
+  import { canControl, decideCorrection, RoomPassword, type ChatMessage, type Member, type OpenSuggestion, type Room } from '@friend-cine/shared';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { tick, untrack } from 'svelte';
@@ -9,10 +9,14 @@
   import Chat from '../../../lib/sala/Chat.svelte';
   import MembersPanel from '../../../lib/sala/MembersPanel.svelte';
   import RoomHeader from '../../../lib/sala/RoomHeader.svelte';
+  import { takeShareOnArrival } from '../../../lib/sala/arrival';
   import { forgetPassword, ownerKeyOf, passwordOf, savePassword } from '../../../lib/sala/owner';
   import { readPasswordFragment } from '../../../lib/sala/password';
   import { createRoomSync, type PlayerAdapter, type RoomSync, type SyncState } from '../../../lib/sala/sync';
   import { connectSocket } from '../../../lib/socket';
+  import EndScreen from '../../../lib/a-seguir/EndScreen.svelte';
+  import { loadUpNext, secondsLeft, type UpNextData } from '../../../lib/a-seguir/up-next';
+  import UpNextPanel from '../../../lib/a-seguir/UpNextPanel.svelte';
   import { pickRoomSource } from '../../../lib/titulo/playable-state';
   import Button from '../../../lib/ui/Button.svelte';
   import EmptyState from '../../../lib/ui/EmptyState.svelte';
@@ -30,18 +34,23 @@
   let detail = $state<Awaited<ReturnType<typeof loadPlayable>> | null>(null);
 
   let sync = $state<RoomSync | null>(null);
+  let liveRoom = $state<Room | null>(null); // a sala como a sincronia a vê: muda de vídeo sem a página recarregar
+  let switchFailed = $state(false);
   let members = $state<Member[]>([]);
   let messages = $state<ChatMessage[]>([]);
   let meId = $state<string>();
   let syncState = $state<SyncState | null>(null);
+  let suggestions = $state<OpenSuggestion[]>([]);
+  let upNext = $state<UpNextData | null>(null);
   let playerAdapter: PlayerAdapter | undefined;
   let syncError = $state<{ code: string; message: string } | null>(null);
   // pedido de senha no lugar da sala: texto do aviso, '' pede sem aviso, null não pede
   let askPassword = $state<string | null>(null);
   let typed = $state('');
   let password = $state<string>(); // a senha que vai para a janela de compartilhar
+  let sharing = $state(false);
 
-  let tab = $state<'pessoas' | 'chat'>('chat');
+  let tab = $state<'pessoas' | 'chat' | 'a-seguir'>('chat'); // a partir de 900 px 'pessoas' e 'chat' são a mesma aba
   let panelOpen = $state(false); // só vale na TV
   let closing = $state(false);
   let confirmBusy = $state(false);
@@ -62,6 +71,65 @@
   const isOwner = $derived(members.some((m) => m.id === meId && m.owner));
   const ownerHere = $derived(members.some((m) => m.owner));
   const locked = $derived(!!syncState && !canControl(syncState, members, meId ?? null));
+  const onpick = (playableId: number) => (locked ? sync?.suggest(playableId) : sync?.switchTo(playableId));
+
+  // o que vem a seguir é do vídeo da sala: refeito a cada vídeo novo
+  $effect(() => {
+    const d = detail;
+    untrack(() => (upNext = null));
+    if (!d) return;
+    let live = true;
+    void loadUpNext(d.playable.id, d.title).then((v) => live && (upNext = v));
+    return () => {
+      live = false;
+    };
+  });
+
+  // tela do fim: o "fechei" vale até o fim sumir ou o vídeo mudar
+  let endClosed = $state(false);
+  let clock = $state(Date.now());
+  let panel = $state<UpNextPanel>();
+  const finished = $derived(!!syncState?.finished); // booleano: um estado novo com o mesmo valor não reabre a tela
+  const noData: UpNextData = { next: null, sequel: null, others: [], similar: [] }; // a tela já abre com as ações; as seções chegam com os dados
+  const showEnd = $derived(finished && !endClosed);
+  const left = $derived(syncState?.upNext ? secondsLeft(syncState.upNext.at, clock + syncState.offsetMs) : null);
+  $effect(() => {
+    void finished;
+    untrack(() => (endClosed = false));
+  });
+  $effect(() => {
+    if (!syncState?.upNext) return;
+    clock = Date.now();
+    const timer = setInterval(() => (clock = Date.now()), 250);
+    return () => clearInterval(timer);
+  });
+  async function browseFromEnd(act: (p: UpNextPanel) => void) {
+    tab = 'a-seguir';
+    panelOpen = true;
+    await tick();
+    if (panel) act(panel);
+    endClosed = true; // o painel é o destino: em tela estreita ele fica abaixo do vídeo e vem para a vista
+    document.getElementById('painel')?.scrollIntoView({ block: 'start' });
+  }
+  const focusPlayer = () => document.querySelector<HTMLElement>('[aria-label="Player de vídeo"]')?.focus();
+  async function closeEnd() {
+    endClosed = true;
+    await tick();
+    focusPlayer();
+  }
+  // "Assistir de novo", "Começar agora" e as sugestões: a tela some quando o servidor responde, e o foco que estava nela vai para o player
+  let refocusPlayer = false;
+  const fromEnd = (act: () => void) => () => {
+    refocusPlayer = true;
+    act();
+  };
+  $effect(() => {
+    if (showEnd || !refocusPlayer) return;
+    refocusPlayer = false;
+    // marca que sobrou (ação recusada ou sugestão): quem já está digitando em outro campo não perde o foco
+    if (document.activeElement?.matches('input, textarea, select, [contenteditable]')) return;
+    void tick().then(focusPlayer);
+  });
 
   $effect(() => {
     const id = data.id;
@@ -75,10 +143,13 @@
     room = detail = null;
     // a sala anterior sai por inteiro: o efeito da sincronia destrói a conexão quando sync vira nulo
     sync = null;
+    liveRoom = null;
+    switchFailed = false;
     members = [];
     messages = [];
     meId = undefined;
     syncState = null;
+    suggestions = [];
     playerAdapter = undefined;
     syncError = null;
     askPassword = null;
@@ -98,6 +169,7 @@
       if (!r.hasPassword) forgetPassword(id); // sala aberta: senha guardada veio de um #senha= forjado
       password = passwordOf(id);
       if (r.hasPassword && !ownerKeyOf(id) && !passwordOf(id)) askPassword = '';
+      sharing = takeShareOnArrival(id);
       status = 'ready';
     } catch (e) {
       if (mine !== seq) return;
@@ -110,6 +182,26 @@
       }
     }
   }
+
+  // a sala trocou de vídeo: o cabeçalho muda já, a fonte do player só quando o vídeo novo chega (o player não desmonta)
+  async function switchVideo(next: Room) {
+    const mine = ++seq;
+    room = next;
+    switchFailed = false;
+    try {
+      const d = await loadPlayable(next.playableId);
+      if (mine === seq) detail = d;
+    } catch {
+      if (mine === seq) switchFailed = true;
+    }
+  }
+  $effect(() => {
+    const next = liveRoom;
+    if (!next) return;
+    untrack(() => {
+      if (room && next.playableId !== room.playableId) void switchVideo(next);
+    });
+  });
 
   function onready(adapter: PlayerAdapter) {
     if (!room) return;
@@ -125,9 +217,11 @@
     const offs = [
       s.members.subscribe((v) => (members = v)),
       s.chat.subscribe((v) => (messages = v)),
+      s.room.subscribe((v) => (liveRoom = v)),
       s.me.subscribe((v) => (meId = v?.id)),
       s.error.subscribe((v) => (syncError = v)),
       s.state.subscribe((v) => (syncState = v)),
+      s.suggestions.subscribe((v) => (suggestions = v)),
     ];
     return () => {
       offs.forEach((off) => off());
@@ -260,9 +354,37 @@
           {#if syncError.code === 'AUTOPLAY_BLOCKED'}<Button variant="primary" icon="play" onclick={() => void playerAdapter?.play()}>Tocar</Button>{/if}
         </div>
       {/if}
+      {#if switchFailed}
+        <div class="band" role="alert">
+          <p>Não foi possível abrir o vídeo novo da sala.</p>
+          <Button icon="refresh" onclick={() => room && void switchVideo(room)}>Tentar de novo</Button>
+        </div>
+      {/if}
       {#if source}
         <div class="frame">
-          <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={room.titleName} notice={waiting} {onready} />
+          <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={room.titleName} notice={waiting} {onready}>
+            {#snippet layer()}
+              {#if showEnd}
+                <EndScreen
+                  data={upNext ?? noData}
+                  secondsLeft={left}
+                  suggestions={suggestions.filter((s) => s.playableId !== room?.playableId)}
+                  pickLabel={locked ? 'Sugerir' : 'Começar'}
+                  canStart={!locked}
+                  onpick={(id) => fromEnd(() => onpick(id))()}
+                  onpicktitle={(t) => {
+                    if (t.kind !== 'series') refocusPlayer = true; // filme: começa ou sugere, e a tela some; série: o destino é a lista de episódios no painel
+                    void browseFromEnd((p) => p.openTitle(t));
+                  }}
+                  onreplay={locked || !room ? undefined : fromEnd(() => sync?.switchTo(room!.playableId))}
+                  oncancel={locked ? undefined : () => sync?.cancelUpNext()}
+                  onstartnow={locked || !syncState?.upNext ? undefined : fromEnd(() => sync?.switchTo(syncState!.upNext!.playableId))}
+                  onbrowse={() => browseFromEnd((p) => p.focusSearch())}
+                  onclose={closeEnd}
+                />
+              {/if}
+            {/snippet}
+          </Player>
         </div>
       {:else}
         <EmptyState title="Este vídeo ainda não tem uma versão pronta" text="Assim que a conversão terminar, entre de novo na sala." icon="alert">
@@ -278,21 +400,24 @@
         owner={isOwner}
         controlsOpen={syncState?.controlsOpen ?? true}
         {locked}
+        bind:sharing
         canClose={isOwner || (!ownerHere && !room.hasPassword)}
         oncontrols={(open) => sync?.setControls(open)}
         onleave={() => goto('/')}
         onclose={openConfirm}
       />
       <button class="toggle" type="button" bind:this={toggle} aria-expanded={panelOpen} aria-controls="painel" onclick={() => (panelOpen = !panelOpen)}>
-        {panelOpen ? 'Fechar pessoas e chat' : 'Pessoas e chat'}
+        {panelOpen ? 'Fechar o painel' : 'Pessoas, chat e a seguir'}
       </button>
     </div>
 
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <aside id="painel" class="side" aria-label="Pessoas e chat" onkeydown={onpanelkey}>
-      <div class="tabs" role="tablist" aria-label="Painel da sala">
-        <button role="tab" id="t-pessoas" aria-selected={tab === 'pessoas'} aria-controls="p-pessoas" type="button" onclick={() => (tab = 'pessoas')}>Pessoas ({members.length})</button>
-        <button role="tab" id="t-chat" aria-selected={tab === 'chat'} aria-controls="p-chat" type="button" onclick={() => (tab = 'chat')}>Chat</button>
+    <aside id="painel" class="side" class:away={tab === 'a-seguir'} aria-label="Painel da sala" onkeydown={onpanelkey}>
+      <div class="tabs" role="tablist" aria-label="Abas do painel">
+        <button class="t-both" role="tab" id="t-ambos" aria-selected={tab !== 'a-seguir'} aria-controls="p-pessoas p-chat" type="button" onclick={() => (tab = 'chat')}>Pessoas e chat</button>
+        <button class="t-one" role="tab" id="t-pessoas" aria-selected={tab === 'pessoas'} aria-controls="p-pessoas" type="button" onclick={() => (tab = 'pessoas')}>Pessoas ({members.length})</button>
+        <button class="t-one" role="tab" id="t-chat" aria-selected={tab === 'chat'} aria-controls="p-chat" type="button" onclick={() => (tab = 'chat')}>Chat</button>
+        <button role="tab" id="t-a-seguir" aria-selected={tab === 'a-seguir'} aria-controls="p-a-seguir" type="button" onclick={() => (tab = 'a-seguir')}>A seguir</button>
       </div>
       <div class="panel people" id="p-pessoas" role="tabpanel" aria-labelledby="t-pessoas" hidden={tab !== 'pessoas'}>
         <h2>Quem está aqui</h2>
@@ -300,7 +425,11 @@
       </div>
       <div class="panel talk" id="p-chat" role="tabpanel" aria-labelledby="t-chat" hidden={tab !== 'chat'}>
         <h2>Chat</h2>
-        <Chat {messages} {meId} disabled={!sync} onsend={(t) => sync?.sendChat(t)} />
+        <Chat {messages} {meId} disabled={!sync} canStart={!locked} onsend={(t) => sync?.sendChat(t)} onstart={(id) => sync?.switchTo(id)} />
+      </div>
+      <div class="panel seguir" id="p-a-seguir" role="tabpanel" aria-labelledby="t-a-seguir" hidden={tab !== 'a-seguir'}>
+        <h2>A seguir</h2>
+        <UpNextPanel bind:this={panel} data={upNext} {suggestions} canStart={!locked} currentPlayableId={room.playableId} {onpick} />
       </div>
     </aside>
   </section>
@@ -362,10 +491,11 @@
     border-radius: 12px;
     background: var(--surface);
     overflow: hidden;
+    scroll-margin-top: calc(var(--header-h) + 8px);
   }
   .tabs {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, 1fr);
     border-bottom: 1px solid var(--line);
   }
   .tabs button {
@@ -388,6 +518,20 @@
   }
   .panel[hidden] {
     display: none;
+  }
+  .t-both {
+    display: none;
+  }
+  .seguir {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 min(60dvh, 520px);
+  }
+  .seguir[hidden] {
+    display: none;
+  }
+  .seguir h2 {
+    display: none; /* a aba já diz qual painel é */
   }
   .panel h2 {
     margin-bottom: 8px;
@@ -482,7 +626,7 @@
     }
   }
   @media (min-width: 900px) {
-    /* player à esquerda, painel à direita; ambos aparecem, sem abas */
+    /* player à esquerda, painel à direita; duas abas: pessoas e chat empilhados, e A seguir */
     .sala {
       grid-template-columns: minmax(0, 1fr) 360px;
       height: 100dvh;
@@ -494,14 +638,29 @@
       margin-inline: 0;
     }
     .tabs {
+      grid-template-columns: 1fr 1fr;
+    }
+    .t-both {
+      display: block;
+    }
+    .t-one {
       display: none;
     }
     .side {
       display: grid;
-      grid-template-rows: auto minmax(0, 1fr);
+      grid-template-rows: auto auto minmax(0, 1fr);
     }
-    .panel[hidden] {
+    .people[hidden],
+    .talk[hidden] {
       display: block;
+    }
+    .away .people,
+    .away .talk {
+      display: none;
+    }
+    .seguir {
+      grid-row: 2 / 4;
+      min-height: 0;
     }
     .talk {
       border-top: 1px solid var(--line);

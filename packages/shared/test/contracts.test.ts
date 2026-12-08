@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   routes, paginated, ApiErrorSchema, ACTOR_HEADER, ActorSchema, TitleSchema, UPLOAD_PATH, UploadMetadataSchema,
   masterPath, PlayableDetailSchema, TitleListItemSchema, ErrorCode, MEDIA_PREFIX, IMAGES_PREFIX, BACKEND_PREFIXES,
-  RoomClientEvents, RoomServerEvents, JobServerEvents,
+  RoomClientEvents, RoomServerEvents, JobServerEvents, ChatMessageSchema, RoomStateSchema,
 } from '../src/index.js';
 
 describe('contratos', () => {
@@ -19,7 +19,7 @@ describe('contratos', () => {
     expect(routes.getTitle.path).toBe('/api/v1/titles/:id');
     expect(routes.activateVersion.method).toBe('POST');
     expect(routes.activateVersion.path).toBe('/api/v1/playables/:id/versions/:slot/activate');
-    expect(Object.keys(routes)).toHaveLength(53);
+    expect(Object.keys(routes)).toHaveLength(54);
     expect(routes.getRoom.path).toBe('/api/v1/rooms/:id');
     expect(routes.deletePlayable.method).toBe('DELETE');
     expect(routes.deleteSource.path).toBe('/api/v1/sources/:id');
@@ -91,7 +91,7 @@ describe('contratos', () => {
     expect(RoomClientEvents['room:chat'].safeParse({ text: 'x'.repeat(501) }).success).toBe(false);
     expect(RoomClientEvents['room:join'].safeParse({ roomId: '', nickname: 'a' }).success).toBe(false);
     expect(RoomClientEvents['time:ping'].safeParse({ sentAt: 1 }).success).toBe(true);
-    const state = { playing: true, position: 1, at: 2, rate: 1, waitingFor: ['m1'], controlsOpen: true };
+    const state = { playing: true, position: 1, at: 2, rate: 1, waitingFor: ['m1'], controlsOpen: true, finished: false, upNext: null };
     expect(RoomServerEvents['room:state'].safeParse(state).success).toBe(true);
     expect(RoomServerEvents['room:state'].safeParse({ ...state, controlsOpen: undefined }).success).toBe(false);
     expect(RoomClientEvents['room:controls'].safeParse({ open: false }).success).toBe(true);
@@ -101,8 +101,8 @@ describe('contratos', () => {
       memberCount: 1, createdAt: '2026-12-05T00:00:00.000Z', hasPassword: false };
     const member = { id: 'm1', nickname: 'Ana', buffering: false, owner: true };
     const msg = { id: 'c1', memberId: 'm1', nickname: 'Ana', text: 'oi', at: 5 };
-    expect(RoomServerEvents['room:welcome'].safeParse({ room, members: [member], history: [msg], state }).success).toBe(true);
-    expect(RoomServerEvents['room:welcome'].safeParse({ room, members: [member], history: Array(21).fill(msg), state }).success).toBe(false);
+    expect(RoomServerEvents['room:welcome'].safeParse({ room, members: [member], history: [msg], state, suggestions: [] }).success).toBe(true);
+    expect(RoomServerEvents['room:welcome'].safeParse({ room, members: [member], history: Array(21).fill(msg), state, suggestions: [] }).success).toBe(false);
     expect(RoomServerEvents['room:members'].safeParse({ members: [member] }).success).toBe(true);
     expect(RoomServerEvents['room:chat'].safeParse(msg).success).toBe(true);
     expect(RoomServerEvents['room:error'].safeParse({ code: 'ROOM_NOT_FOUND', message: 'x' }).success).toBe(true);
@@ -114,6 +114,33 @@ describe('contratos', () => {
     expect(JobServerEvents['jobs:progress'].safeParse({ ...link, state: 'running', progress: 0.5, fps: null, etaSeconds: null }).success).toBe(true);
     expect(JobServerEvents['jobs:changed'].safeParse(link).success).toBe(true);
     expect(JobServerEvents['jobs:changed'].safeParse({ jobId: 1 }).success).toBe(false);
+  });
+  it('sala que continua: troca, sugestão, fim e contagem', () => {
+    expect(RoomClientEvents['room:switch'].safeParse({ playableId: 7 }).success).toBe(true);
+    expect(RoomClientEvents['room:switch'].safeParse({ playableId: 0 }).success).toBe(false);
+    expect(RoomClientEvents['room:suggest'].safeParse({}).success).toBe(false);
+    expect(RoomClientEvents['room:ended'].safeParse({}).success).toBe(true);
+    expect(RoomClientEvents['room:upnext-cancel'].safeParse({}).success).toBe(true);
+    const room = { id: 'r1', name: 'Sala', playableId: 8, titleName: 'X', episodeLabel: 'T1:E4', posterUrl: null,
+      memberCount: 1, createdAt: '2026-12-05T00:00:00.000Z', hasPassword: false };
+    expect(RoomServerEvents['room:switched'].safeParse({ room }).success).toBe(true);
+    const state = { playing: false, position: 0, at: 2, rate: 1, waitingFor: [], controlsOpen: true, finished: true,
+      upNext: { playableId: 8, label: 'T1:E4', at: 12_000 } };
+    expect(RoomStateSchema.safeParse(state).success).toBe(true);
+    expect(RoomStateSchema.safeParse({ ...state, upNext: undefined }).success).toBe(false);
+    expect(RoomStateSchema.safeParse({ ...state, finished: undefined }).success).toBe(false);
+    const suggestion = { playableId: 8, titleName: 'Duna', episodeLabel: null, posterUrl: null };
+    const msg = { id: 'c1', memberId: 'm1', nickname: 'Ana', text: 'sugeriu Duna', at: 5 };
+    expect(ChatMessageSchema.safeParse({ ...msg, suggestion }).success).toBe(true);
+    expect(ChatMessageSchema.safeParse({ ...msg, suggestion: { playableId: 8 } }).success).toBe(false);
+    const member = { id: 'm1', nickname: 'Ana', buffering: false, owner: true };
+    const open = { ...suggestion, nickname: 'Ana' };
+    const welcome = { room, members: [member], history: [msg], state };
+    expect(RoomServerEvents['room:welcome'].safeParse({ ...welcome, suggestions: [open] }).success).toBe(true);
+    expect(RoomServerEvents['room:welcome'].safeParse(welcome).success).toBe(false);
+    expect(RoomServerEvents['room:welcome'].safeParse({ ...welcome, suggestions: Array(11).fill(open) }).success).toBe(false);
+    for (const code of ['VIDEO_NOT_FOUND', 'VIDEO_NOT_READY'])
+      expect(RoomServerEvents['room:error'].safeParse({ code, message: 'x' }).success).toBe(true);
   });
   it('prefixos de mídia e imagens', () => {
     expect(MEDIA_PREFIX).toBe('/media');

@@ -368,4 +368,10 @@ describe('handlers simulados', () => {
     const d = await ok('tmdbDetails', { params: { kind: 'tv', id: 9002 } });
     expect(d).toMatchObject({ ageRating: { value: '12', source: 'us' }, countries: ['JP'], status: 'Returning Series' });
   });
+
+  it('getNextEpisode: próximo do simulado e 404 para vídeo inexistente', async () => {
+    expect(await ok('getNextEpisode', { params: { id: 12 } })).toMatchObject({ next: { label: 'T2:E1', playableId: 13, ready: true } });
+    expect(await ok('getNextEpisode', { params: { id: 8 } })).toEqual({ next: null });
+    expect((await call('getNextEpisode', { params: { id: 999 } })).status).toBe(404);
+  });
 });

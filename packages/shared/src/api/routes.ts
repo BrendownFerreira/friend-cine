@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   ActivitySchema, AudioTrackSchema, CategorySchema, CollectionDetailSchema, CollectionSchema, EpisodeListItemSchema, EpisodeSchema, GenreSchema, JobSchema,
-  PlayableSchema, SeasonListItemSchema, SourceBase, SubtitleTrackSchema, TagSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema, sourceRoleRule,
+  NextEpisodeSchema, PlayableSchema, SeasonListItemSchema, SourceBase, SubtitleTrackSchema, TagSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema, sourceRoleRule,
 } from '../domain/entities.js';
 import { ActivityEntity, AgeRating, CollectionKind, CollectionRole, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
 import { CreatedRoomSchema, RoomPassword, RoomSchema } from '../domain/room.js';
@@ -348,6 +348,7 @@ export const routes = {
   },
   discardIncoming: { method: 'DELETE', path: `${V1}/incoming/:id`, params: idParams, response: ok },
   getPlayable: { method: 'GET', path: `${V1}/playables/:id`, params: idParams, response: PlayableDetailSchema },
+  getNextEpisode: { method: 'GET', path: `${V1}/playables/:id/next`, params: idParams, response: z.object({ next: NextEpisodeSchema.nullable() }) },
   /** Mesma semântica de `deleteOriginals` de `deleteTitle`. */
   deletePlayable: {
     method: 'DELETE', path: `${V1}/playables/:id`, params: idParams, query: deleteQuery, response: ok,

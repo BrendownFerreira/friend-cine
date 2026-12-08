@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { JobState, JobTargetType } from '../domain/enums.js';
-import { ChatMessageSchema, MemberSchema, RoomPassword, RoomSchema, RoomStateSchema } from '../domain/room.js';
+import { ChatMessageSchema, MemberSchema, OpenSuggestionSchema, ROOM_SUGGESTIONS_MAX, RoomPassword, RoomSchema, RoomStateSchema } from '../domain/room.js';
 
 const empty = z.object({});
 
@@ -14,6 +14,13 @@ export const RoomClientEvents = {
   'room:chat': z.object({ text: z.string().min(1).max(500) }),
   /** só o dono: libera (true) ou trava (false) os controles para os outros */
   'room:controls': z.object({ open: z.boolean() }),
+  /** trocar o vídeo da sala / sugerir um vídeo no chat */
+  'room:switch': z.object({ playableId: z.number().int().positive() }),
+  'room:suggest': z.object({ playableId: z.number().int().positive() }),
+  /** o vídeo chegou ao fim no player de quem manda */
+  'room:ended': empty,
+  /** cancela a contagem para o próximo episódio */
+  'room:upnext-cancel': empty,
   'time:ping': z.object({ sentAt: z.number() }),
 } as const;
 
@@ -24,13 +31,15 @@ export const RoomServerEvents = {
     members: z.array(MemberSchema),
     history: z.array(ChatMessageSchema).max(20),
     state: RoomStateSchema,
+    suggestions: z.array(OpenSuggestionSchema).max(ROOM_SUGGESTIONS_MAX),
   }),
+  'room:switched': z.object({ room: RoomSchema }),
   'room:state': RoomStateSchema,
   'room:members': z.object({ members: z.array(MemberSchema) }),
   'room:chat': ChatMessageSchema,
   'room:closed': z.object({ reason: z.enum(['closed', 'video_deleted', 'empty']) }),
   'time:pong': z.object({ sentAt: z.number(), serverAt: z.number() }),
-  'room:error': z.object({ code: z.enum(['ROOM_NOT_FOUND', 'INVALID', 'RATE_LIMIT', 'FORBIDDEN', 'INTERNAL', 'PASSWORD_REQUIRED', 'PASSWORD_WRONG', 'PASSWORD_LOCKED']), message: z.string() }),
+  'room:error': z.object({ code: z.enum(['ROOM_NOT_FOUND', 'INVALID', 'RATE_LIMIT', 'FORBIDDEN', 'INTERNAL', 'PASSWORD_REQUIRED', 'PASSWORD_WRONG', 'PASSWORD_LOCKED', 'VIDEO_NOT_FOUND', 'VIDEO_NOT_READY']), message: z.string() }),
 } as const;
 
 const jobLink = {

@@ -1,10 +1,11 @@
-import { IMAGES_PREFIX, RoomSchema, routes } from '@friend-cine/shared';
+import { RoomSchema, routes } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { requireActor } from '../actor.js';
 import { recordActivity } from '../activity.js';
 import { AppError } from '../errors.js';
 import { RoomRegistry } from './registry.js';
+import { loadRoomVideo, nextEpisode } from './video.js';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -33,18 +34,10 @@ export function roomsPlugin(app: FastifyInstance, registry = new RoomRegistry())
     async (req) => {
       const actor = requireActor(req);
       const { playableId, name } = req.body;
-      const p = await app.db.playable.findUnique({
-        where: { id: playableId },
-        select: { title: { select: { name: true, posterPath: true } }, episode: { select: { number: true, season: { select: { number: true } } } } },
-      });
-      if (!p) throw new AppError('NOT_FOUND', 'Vídeo não encontrado', 404);
-      const room = registry.create({
-        name,
-        playableId,
-        titleName: p.title.name,
-        episodeLabel: p.episode ? `T${p.episode.season.number}:E${p.episode.number}` : null,
-        posterUrl: p.title.posterPath ? `${IMAGES_PREFIX}/${p.title.posterPath}` : null,
-      }, req.body.password);
+      const video = await loadRoomVideo(app.db, playableId);
+      if (!video) throw new AppError('NOT_FOUND', 'Vídeo não encontrado', 404);
+      const { playableId: id, titleName, episodeLabel, posterUrl } = video;
+      const room = registry.create({ name, playableId: id, titleName, episodeLabel, posterUrl }, req.body.password, video.duration);
       // a chave de dono vai só na resposta: a Atividade é lida por todos
       const publicRoom = RoomSchema.parse(room); // tira o ownerKey
       await recordActivity(app.db, {
@@ -52,6 +45,12 @@ export function roomsPlugin(app: FastifyInstance, registry = new RoomRegistry())
         summary: `Sala "${room.name}" criada${room.hasPassword ? ' com senha' : ''} (${room.id})`,
       });
       return room;
+    });
+
+  api.get(routes.getNextEpisode.path, { schema: { params: routes.getNextEpisode.params, response: { 200: routes.getNextEpisode.response } } },
+    async (req) => {
+      if (!(await loadRoomVideo(app.db, req.params.id))) throw new AppError('NOT_FOUND', 'Vídeo não encontrado', 404);
+      return { next: await nextEpisode(app.db, req.params.id) };
     });
 
   api.delete(routes.closeRoom.path, { schema: { params: routes.closeRoom.params, body: routes.closeRoom.body, response: { 200: routes.closeRoom.response } } },

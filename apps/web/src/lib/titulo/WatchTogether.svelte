@@ -1,5 +1,6 @@
 <script lang="ts">
   import { RoomPassword } from '@friend-cine/shared';
+  import { shareOnArrival } from '../sala/arrival';
   import { saveOwnerKey, savePassword } from '../sala/owner';
   import { goto } from '$app/navigation';
   import { tick } from 'svelte';
@@ -67,6 +68,7 @@
       return;
     }
     if (mine !== run) return; // a sala foi criada e fica na lista de Salas
+    shareOnArrival(id);
     await goto(`/sala/${encodeURIComponent(id)}`).catch(() => {
       error = 'A sala foi criada, mas não foi possível abri-la. Ela está na lista de Salas.';
       busy = false;

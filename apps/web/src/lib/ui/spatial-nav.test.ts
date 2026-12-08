@@ -130,6 +130,33 @@ describe('spatialNav', () => {
     layer.remove();
   });
 
+  it('camada não modal dentro do trap: as setas andam dentro dela e, de fora, ela não vira escopo', () => {
+    root.dataset.navTrap = '';
+    const layer = document.createElement('div');
+    layer.dataset.navLayer = '';
+    layer.dataset.navInline = '';
+    const title = document.createElement('h2');
+    title.tabIndex = -1;
+    const mk = (left: number) => {
+      const b = document.createElement('button');
+      b.getBoundingClientRect = () => ({ left, top: 200, width: 100, height: 40, right: left + 100, bottom: 240, x: left, y: 200, toJSON: () => ({}) });
+      return b;
+    };
+    const [a, b] = [mk(0), mk(120)];
+    layer.append(title, a, b);
+    root.append(layer);
+    a.focus();
+    press('ArrowRight');
+    expect(document.activeElement).toBe(b);
+    title.focus();
+    press('ArrowDown');
+    expect(document.activeElement).toBe(a); // título focado: a primeira seta cai no primeiro botão da camada
+    root.removeAttribute('data-nav-trap');
+    btn[0]?.focus();
+    press('ArrowRight');
+    expect(document.activeElement).toBe(btn[1]); // de fora, a camada não captura as setas
+  });
+
   it('nav:leave tira o foco de dentro do data-nav-trap para o vizinho de fora', () => {
     const trap = document.createElement('div');
     trap.dataset.navTrap = '';

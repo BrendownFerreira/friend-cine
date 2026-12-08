@@ -5,21 +5,25 @@ import {
   canControl,
   decideCorrection,
   estimateClockOffset,
+  mergeSuggestion,
   roomPosition,
   type ChatMessage,
   type ClockSample,
   type Member,
+  type OpenSuggestion,
+  type Room,
   type RoomState,
 } from '@friend-cine/shared';
 
 export interface PlayerAdapter {
   getTime(): number;
   isPaused(): boolean;
+  isEnded(): boolean;
   play(): void | Promise<void>;
   pause(): void;
   seek(t: number): void;
   setRate(r: number): void;
-  on(event: 'play' | 'pause' | 'seeked' | 'waiting' | 'playing', cb: () => void): () => void;
+  on(event: 'play' | 'pause' | 'seeked' | 'waiting' | 'playing' | 'ended' | 'canplay', cb: () => void): () => void;
 }
 
 export type SyncState = RoomState & { offsetMs: number; drift: number };
@@ -30,6 +34,8 @@ export interface RoomSync {
   members: Readable<Member[]>;
   chat: Readable<ChatMessage[]>;
   me: Readable<Member | null>;
+  room: Readable<Room | null>;
+  suggestions: Readable<OpenSuggestion[]>;
   error: Readable<SyncError | null>;
   play(): void;
   pause(): void;
@@ -37,6 +43,12 @@ export interface RoomSync {
   sendChat(text: string): void;
   /** só o dono: libera (true) ou trava (false) os controles para os outros */
   setControls(open: boolean): void;
+  /** troca o vídeo da sala (quem controla) */
+  switchTo(playableId: number): void;
+  /** qualquer membro sugere um vídeo no chat */
+  suggest(playableId: number): void;
+  /** cancela a contagem para o próximo episódio (quem controla) */
+  cancelUpNext(): void;
   /** Desconecta o socket recebido: depois de createRoomSync ele passa a ser da sync. */
   destroy(): void;
 }
@@ -57,18 +69,23 @@ type Payload<E extends ServerEvent> = ReturnType<(typeof RoomServerEvents)[E]['p
 
 export function createRoomSync(opts: { socket: Socket; roomId: string; nickname: string; player: PlayerAdapter; ownerKey?: string; password?: string }): RoomSync {
   const { socket, roomId, nickname, player, ownerKey, password } = opts;
-  let cur: SyncState = { playing: false, position: 0, at: 0, rate: 1, waitingFor: [], controlsOpen: true, offsetMs: 0, drift: 0 };
+  let cur: SyncState = { playing: false, position: 0, at: 0, rate: 1, waitingFor: [], controlsOpen: true, finished: false, upNext: null, offsetMs: 0, drift: 0 };
   let memberList: Member[] = [];
   const state = writable(cur);
   const members = writable<Member[]>([]);
   const chat = writable<ChatMessage[]>([]);
   const me = writable<Member | null>(null);
+  const room = writable<Room | null>(null);
+  const suggestions = writable<OpenSuggestion[]>([]);
   const error = writable<SyncError | null>(null);
 
   let closed = false; // encerrada ou destruída: nada mais é emitido nem aplicado
   let pendingSeek: number | null = null; // destino do último salto da própria lib, para ignorar o seeked dele
   let currentError: SyncError | null = null;
   let stalled = false; // o player travou (waiting) e já avisou o servidor
+  let curRoom: Room | null = null;
+  let switching = false; // vídeo novo carregando: os eventos do player são da troca de fonte, não do usuário
+  let endedSent = false; // room:ended já saiu para este fim
   let playerRate = 1;
   let samples: ClockSample[] = [];
   let pingTimers: ReturnType<typeof setTimeout>[] = [];
@@ -119,6 +136,7 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
         });
       }
     } else {
+      if (switching) return; // o player ainda mostra o vídeo antigo
       // quem travou precisa continuar carregando para disparar `playing` e avisar room:ready;
       // `stalled` cobre o estado que chega antes do servidor registrar a nossa trava
       if (stalled || (socket.id !== undefined && cur.waitingFor.includes(socket.id))) return;
@@ -181,19 +199,43 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
   }
 
   listen('room:welcome', (d) => {
+    curRoom = d.room;
+    room.set(d.room);
+    suggestions.set(d.suggestions);
+    switching = false;
+    endedSent = false;
     setMembers(d.members);
     chat.set(d.history.slice(-CHAT_LIMIT));
     clearError('ROOM_CLOSED');
     setState({ ...d.state, drift: 0 });
     apply();
   });
+  listen('room:switched', (d) => {
+    const sameVideo = curRoom?.playableId === d.room.playableId;
+    curRoom = d.room;
+    room.set(d.room);
+    suggestions.set([]);
+    if (currentError?.code === 'VIDEO_NOT_FOUND' || currentError?.code === 'VIDEO_NOT_READY') clearError();
+    stalled = false;
+    pendingSeek = null;
+    endedSent = false;
+    switching = !sameVideo;
+    setState({ finished: false, upNext: null });
+    if (sameVideo) send('room:ready');
+  });
   listen('room:state', (s) => {
+    if (s.playing) switching = false;
+    if (!s.finished) endedSent = false;
     setState({ ...s, ...(s.playing ? {} : { drift: 0 }) });
     if (currentError?.code === 'FORBIDDEN' && allowed()) clearError();
     apply();
   });
   listen('room:members', (d) => setMembers(d.members));
-  listen('room:chat', (m) => chat.update((l) => [...l, m].slice(-CHAT_LIMIT)));
+  listen('room:chat', (m) => {
+    chat.update((l) => [...l, m].slice(-CHAT_LIMIT));
+    const sg = m.suggestion;
+    if (sg) suggestions.update((l) => mergeSuggestion(l, { ...sg, nickname: m.nickname }));
+  });
   listen('time:pong', (p) => {
     samples.push({ sentAt: p.sentAt, serverAt: p.serverAt, receivedAt: Date.now() });
     setState({ offsetMs: estimateClockOffset(samples) });
@@ -210,6 +252,9 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
     // sem eco: só reenvia o que diverge do estado da sala
     player.on('play', () => {
       clearAutoplayError();
+      if (switching) return;
+      // sala no fim: o play é o navegador recomeçando o vídeo; a sala segue parada
+      if (cur.finished) return apply();
       // eventos de mídia chegam depois: se o player já mudou de novo, o evento é velho
       if (!cur.playing && !player.isPaused()) {
         if (allowed()) send('room:play');
@@ -217,23 +262,38 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
       }
     }),
     player.on('pause', () => {
-      if (!cur.playing || !player.isPaused()) return;
+      // o navegador pausa sozinho no fim do vídeo
+      if (switching || player.isEnded() || !cur.playing || !player.isPaused()) return;
       if (allowed()) send('room:pause');
       else refuse();
     }),
     player.on('seeked', () => {
+      if (switching) return;
       if (pendingSeek !== null && Math.abs(player.getTime() - pendingSeek) < 0.5) {
         pendingSeek = null;
         return;
       }
+      // sala no fim: o 0:00 é o navegador recomeçando o vídeo; recuar a barra de verdade segue a regra de sempre
+      if (cur.finished && player.getTime() < 0.5) return apply();
       if (Math.abs(player.getTime() - roomPos()) < 0.5) return;
       if (allowed()) send('room:seek', { position: Math.max(0, player.getTime()) });
       else refuse();
     }),
     player.on('waiting', () => {
-      if (stalled) return;
+      if (switching || stalled) return;
       stalled = true;
       send('room:buffering');
+    }),
+    player.on('ended', () => {
+      if (switching || cur.finished || endedSent) return;
+      endedSent = true;
+      send('room:ended');
+    }),
+    // o vídeo novo carregou desde o início: avisa o servidor, que espera todos antes de tocar
+    player.on('canplay', () => {
+      if (!switching || player.getTime() >= 0.5) return;
+      switching = false;
+      send('room:ready');
     }),
     player.on('playing', () => {
       clearAutoplayError();
@@ -253,11 +313,16 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
     members: { subscribe: members.subscribe },
     chat: { subscribe: chat.subscribe },
     me: { subscribe: me.subscribe },
+    room: { subscribe: room.subscribe },
+    suggestions: { subscribe: suggestions.subscribe },
     error: { subscribe: error.subscribe },
     play: () => (allowed() ? send('room:play') : refuse()),
     pause: () => (allowed() ? send('room:pause') : refuse()),
     seek: (t) => (allowed() ? send('room:seek', { position: Math.max(0, t) }) : refuse()),
     setControls: (open) => send('room:controls', { open }),
+    switchTo: (playableId) => (allowed() ? send('room:switch', { playableId }) : refuse()),
+    suggest: (playableId) => send('room:suggest', { playableId }),
+    cancelUpNext: () => (allowed() ? send('room:upnext-cancel') : refuse()),
     sendChat(text) {
       const t = text.trim().slice(0, 500);
       if (t) send('room:chat', { text: t });

@@ -22,12 +22,27 @@ export type Room = z.infer<typeof RoomSchema>;
 export const MemberSchema = z.object({ id: z.string().min(1), nickname: z.string(), buffering: z.boolean(), owner: z.boolean() });
 export type Member = z.infer<typeof MemberSchema>;
 
+/** O que se sugere para a sala assistir: o vídeo, como a sala o mostra. */
+export const RoomSuggestionSchema = RoomSchema.pick({ playableId: true, titleName: true, episodeLabel: true, posterUrl: true });
+export type RoomSuggestion = z.infer<typeof RoomSuggestionSchema>;
+
+export const OpenSuggestionSchema = RoomSuggestionSchema.extend({ nickname: z.string() });
+export type OpenSuggestion = z.infer<typeof OpenSuggestionSchema>;
+
+export const ROOM_SUGGESTIONS_MAX = 10;
+
+/** Soma `s` ao fim; o mesmo `playableId` sai do lugar antigo; guarda as 10 últimas. Não muda `list`. */
+export function mergeSuggestion<T extends { playableId: number }>(list: readonly T[], s: T): T[] {
+  return [...list.filter((x) => x.playableId !== s.playableId), s].slice(-ROOM_SUGGESTIONS_MAX);
+}
+
 export const ChatMessageSchema = z.object({
   id: z.string().min(1),
   memberId: z.string().min(1),
   nickname: z.string(),
   text: z.string(),
   at: z.number(),
+  suggestion: RoomSuggestionSchema.optional(),
 });
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 
@@ -42,6 +57,10 @@ export const RoomStateSchema = z.object({
   waitingFor: z.array(z.string()),
   /** escolha do dono: todos controlam play, pausa e posição (padrão) ou só ele */
   controlsOpen: z.boolean(),
+  /** o vídeo acabou e a sala espera a próxima escolha */
+  finished: z.boolean(),
+  /** contagem para o próximo episódio; `at` em ms, relógio do servidor */
+  upNext: z.object({ playableId: z.number().int().positive(), label: z.string(), at: z.number() }).nullable(),
 });
 export type RoomState = z.infer<typeof RoomStateSchema>;
 

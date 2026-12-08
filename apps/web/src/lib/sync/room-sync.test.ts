@@ -42,12 +42,14 @@ function fakePlayer() {
   const p = {
     time: 0,
     paused: true,
+    ended: false,
     asyncSeek: false, // true: o seeked é disparado à mão, como no <video>/hls.js
     rate: 1,
     fire,
     count: () => [...l.values()].reduce((n, set) => n + set.size, 0),
     getTime: () => p.time,
     isPaused: () => p.paused,
+    isEnded: () => p.ended,
     play: vi.fn((): void | Promise<void> => {
       p.paused = false;
       fire('play');
@@ -72,7 +74,7 @@ function fakePlayer() {
 type FakePlayer = ReturnType<typeof fakePlayer>;
 
 const room = { id: 'r1', name: 'Sala', playableId: 1, titleName: 'Filme', episodeLabel: null, posterUrl: null, memberCount: 1, createdAt: '2026-12-05T00:00:00.000Z', hasPassword: false };
-const state = (over: Partial<RoomState>): RoomState => ({ playing: false, position: 0, at: 0, rate: 1, waitingFor: [], controlsOpen: true, ...over });
+const state = (over: Partial<RoomState>): RoomState => ({ playing: false, position: 0, at: 0, rate: 1, waitingFor: [], controlsOpen: true, finished: false, upNext: null, ...over });
 const members: Member[] = [
   { id: 'other', nickname: 'Bia', buffering: false, owner: false },
   { id: 'me', nickname: 'Ana', buffering: false, owner: false },
@@ -94,7 +96,7 @@ async function start(playing = false, time = 0) {
   return sync;
 }
 const serverNow = () => Date.now() + SKEW;
-const welcome = (st: Partial<RoomState>) => socket.fromServer('room:welcome', { room, members, history: [msg(1), msg(2)], state: state({ at: serverNow(), ...st }) });
+const welcome = (st: Partial<RoomState>) => socket.fromServer('room:welcome', { room, members, history: [msg(1), msg(2)], state: state({ at: serverNow(), ...st }), suggestions: [] });
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -421,7 +423,7 @@ describe('controles travados pelo dono', () => {
     { id: 'me', nickname: 'Ana', buffering: false, owner: false },
   ];
   const enter = (list: Member[], controlsOpen: boolean) =>
-    socket.fromServer('room:welcome', { room, members: list, history: [], state: state({ at: serverNow(), position: 10, controlsOpen }) });
+    socket.fromServer('room:welcome', { room, members: list, history: [], state: state({ at: serverNow(), position: 10, controlsOpen }), suggestions: [] });
 
   it('quem não é dono: play, pausa e salto voltam ao estado da sala, nada sai e aparece FORBIDDEN', async () => {
     const sync = await start();
@@ -471,6 +473,130 @@ describe('controles travados pelo dono', () => {
     player = fakePlayer();
     const sync = createRoomSync({ socket: socket as unknown as Socket, roomId: 'r1', nickname: 'Ana', player, ownerKey: 'k123' });
     expect(socket.emit).toHaveBeenCalledWith('room:join', { roomId: 'r1', nickname: 'Ana', ownerKey: 'k123' });
+    sync.destroy();
+  });
+});
+
+describe('sala que continua', () => {
+  const owned: Member[] = [
+    { id: 'other', nickname: 'Bia', buffering: false, owner: true },
+    { id: 'me', nickname: 'Ana', buffering: false, owner: false },
+  ];
+  const sug = { playableId: 7, titleName: 'Duna', episodeLabel: null, posterUrl: null };
+  const enter = (list: Member[], st: Partial<RoomState>, suggestions: unknown[] = []) =>
+    socket.fromServer('room:welcome', { room, members: list, history: [], suggestions, state: state({ at: serverNow(), ...st }) });
+
+  it('a pausa do fim não vira room:pause, nem com os controles travados; o fim manda room:ended uma vez', async () => {
+    const sync = await start(true, 99.9);
+    enter(owned, { playing: true, position: 99.9, controlsOpen: false });
+    player.ended = true;
+    player.paused = true;
+    player.fire('pause');
+    player.fire('ended');
+    expect(sentEvents(socket, 'room:pause')).toHaveLength(0);
+    expect(get(sync.error)).toBeNull();
+    expect(sentEvents(socket, 'room:ended')).toEqual([['room:ended', {}]]);
+    socket.fromServer('room:state', state({ at: serverNow(), position: 100, finished: true, controlsOpen: false }));
+    player.fire('ended');
+    expect(sentEvents(socket, 'room:ended')).toHaveLength(1);
+    sync.destroy();
+  });
+
+  it('com a sala no fim, o recomeço do navegador não vira room:play nem room:seek, e ninguém vê FORBIDDEN', async () => {
+    const sync = await start(false, 100);
+    enter(owned, { position: 100, finished: true, controlsOpen: false });
+    // play num vídeo terminado: o navegador volta ao 0:00 e toca
+    player.ended = false;
+    player.time = 0;
+    player.fire('seeked');
+    player.paused = false;
+    player.fire('play');
+    expect(sentEvents(socket, 'room:play')).toHaveLength(0);
+    expect(sentEvents(socket, 'room:seek')).toHaveLength(0);
+    expect(get(sync.error)).toBeNull();
+    expect(player.paused).toBe(true);
+    expect(player.time).toBe(100);
+    sync.destroy();
+  });
+
+  it('quem controla recua a barra no fim: room:seek normal', async () => {
+    const sync = await start(false, 100);
+    enter(members, { position: 100, finished: true });
+    player.time = 80;
+    player.fire('seeked');
+    expect(sentEvents(socket, 'room:seek')).toEqual([['room:seek', { position: 80 }]]);
+    sync.destroy();
+  });
+
+  it('troca: room:switched atualiza a sala, zera as sugestões e avisa room:ready no canplay do vídeo novo', async () => {
+    const sync = await start(true, 40);
+    enter(members, { playing: true, position: 40 }, [{ ...sug, nickname: 'Bia' }]);
+    expect(get(sync.room)?.playableId).toBe(1);
+    expect(get(sync.suggestions)).toHaveLength(1);
+    socket.fromServer('room:error', { code: 'VIDEO_NOT_FOUND', message: 'Vídeo não encontrado' });
+    socket.fromServer('room:switched', { room: { ...room, playableId: 2, titleName: 'Duna' } });
+    expect(get(sync.room)).toMatchObject({ playableId: 2, titleName: 'Duna' });
+    expect(get(sync.suggestions)).toEqual([]);
+    expect(get(sync.error)).toBeNull();
+    // a troca de fonte dispara eventos do player antes do estado novo chegar: nenhum vai ao servidor
+    player.paused = true;
+    player.fire('pause');
+    player.fire('waiting');
+    player.time = 0;
+    player.fire('seeked');
+    player.fire('ended');
+    socket.fromServer('room:state', state({ at: serverNow(), position: 0, waitingFor: ['other', 'me'] }));
+    for (const evt of ['room:pause', 'room:buffering', 'room:seek', 'room:ended', 'room:ready']) expect(sentEvents(socket, evt)).toHaveLength(0);
+    player.fire('canplay');
+    player.fire('canplay');
+    expect(sentEvents(socket, 'room:ready')).toHaveLength(1);
+    socket.fromServer('room:state', state({ at: serverNow(), playing: true, position: 0 }));
+    expect(player.paused).toBe(false);
+    sync.destroy();
+  });
+
+  it('troca para o mesmo vídeo: room:ready na hora, sem esperar canplay', async () => {
+    const sync = await start(false, 100);
+    enter(members, { position: 100, finished: true });
+    socket.fromServer('room:switched', { room });
+    expect(sentEvents(socket, 'room:ready')).toHaveLength(1);
+    sync.destroy();
+  });
+
+  it('troca: room:switched zera o fim e a contagem antes de qualquer room:state', async () => {
+    const sync = await start(false, 100);
+    enter(members, { position: 100, finished: true, upNext: { playableId: 2, label: 'T1:E2', at: serverNow() + 10_000 } });
+    expect(get(sync.state)).toMatchObject({ finished: true, upNext: { playableId: 2 } });
+    socket.fromServer('room:switched', { room: { ...room, playableId: 2 } });
+    expect(get(sync.state)).toMatchObject({ finished: false, upNext: null });
+    sync.destroy();
+  });
+
+  it('sugestão: o cartão do chat entra na lista aberta sem repetir', async () => {
+    const sync = await start();
+    enter(members, {});
+    socket.fromServer('room:chat', { ...msg(3), text: 'sugeriu Duna', suggestion: sug });
+    socket.fromServer('room:chat', { ...msg(4), nickname: 'Caio', text: 'sugeriu Duna', suggestion: sug });
+    expect(get(sync.suggestions)).toEqual([{ ...sug, nickname: 'Caio' }]);
+    expect(get(sync.chat)).toHaveLength(2);
+    sync.destroy();
+  });
+
+  it('switchTo e cancelUpNext pedem o controle; suggest não', async () => {
+    const sync = await start();
+    enter(owned, { controlsOpen: false });
+    sync.switchTo(5);
+    sync.cancelUpNext();
+    expect(sentEvents(socket, 'room:switch')).toHaveLength(0);
+    expect(sentEvents(socket, 'room:upnext-cancel')).toHaveLength(0);
+    expect(get(sync.error)?.code).toBe('FORBIDDEN');
+    sync.suggest(5);
+    expect(sentEvents(socket, 'room:suggest')).toEqual([['room:suggest', { playableId: 5 }]]);
+    socket.fromServer('room:state', state({ at: serverNow(), controlsOpen: true }));
+    sync.switchTo(5);
+    sync.cancelUpNext();
+    expect(sentEvents(socket, 'room:switch')).toEqual([['room:switch', { playableId: 5 }]]);
+    expect(sentEvents(socket, 'room:upnext-cancel')).toEqual([['room:upnext-cancel', {}]]);
     sync.destroy();
   });
 });
