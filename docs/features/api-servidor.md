@@ -30,6 +30,16 @@ Toda resposta do servidor (API, arquivos do SPA e 404) leva `Content-Security-Po
 
 Bytes vão como números inteiros; a tela formata. Como o `health`, a rota é aberta (não pede `x-actor`).
 
+## Salas: `POST /api/v1/rooms`
+
+Contrato em `routes.createRoom`; código em `apps/api/src/rooms/routes.ts` e `registry.ts`. Corpo: `playableId`, `name` e, opcionais, `password` e `startAt`.
+
+| Campo | Regra |
+|---|---|
+| `startAt` | segundos, número `>= 0` (negativo, texto, `NaN` e `Infinity` dão 400); omitido vale 0. A sala nasce **pausada** nessa posição. Com a duração do vídeo conhecida, o valor é limitado a ela (`min(startAt, duração)`, então um número enorme vira a duração); sem duração conhecida vale como veio |
+
+`startAt` não é campo da sala: não entra no `RoomSchema` nem na Atividade. Quem entra recebe a posição pelo estado do `room:welcome`. Testes em `apps/api/test/rooms.routes.test.ts` (bloco `startAt`).
+
 ## Testes
 
 `apps/api/test/metrics.test.ts`: formato do contrato com jobs semeados, disco `null` para pasta inexistente, sem o caminho de `DATA_DIR` no corpo,

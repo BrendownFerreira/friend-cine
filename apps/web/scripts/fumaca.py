@@ -4,7 +4,7 @@ Uso (da raiz do repositório): python apps/web/scripts/fumaca.py
 
 Sobe `npm -w @friend-cine/web run dev:mock` na porta 5299, percorre catálogo, título,
 "Assistir junto", sala que chega com a janela de compartilhar aberta, vídeo tocando e uma mensagem no chat,
-e depois assistir sozinho (vídeo tocando, posição gravada) e a retomada ao recarregar. Sai com código 1 em
+e depois assistir sozinho (vídeo tocando, posição gravada), a retomada ao recarregar e "Abrir como sala". Sai com código 1 em
 erro de JS da página, passo que não acontece ou tempo esgotado. O servidor é sempre derrubado.
 Requer: pip install playwright && playwright install chromium; mídia gerada com `npm run mock:media`.
 """
@@ -112,6 +112,13 @@ def rodar():
         pg.reload()
         pg.get_by_text("Retomando de").wait_for()
         passo("retoma de onde parou")
+
+        # abrir como sala a partir da tela de assistir: pausa, cria a sala na posição e chega com a janela de compartilhar
+        pg.get_by_role("button", name="Abrir como sala").click()
+        pg.get_by_role("button", name="Criar sala").click()
+        pg.wait_for_url("**/sala/**")
+        pg.get_by_role("dialog", name="Compartilhar a sala").wait_for()
+        passo("abrir como sala")
 
         nav.close()
     if erros:
