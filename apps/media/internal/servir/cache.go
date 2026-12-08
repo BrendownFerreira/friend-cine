@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -29,8 +30,9 @@ type meta struct {
 	validoAte         int64 // UnixNano; depois disso o próximo pedido revalida por stat
 }
 
-// custo conta o conteúdo e um tanto fixo pelo metadado, para o teto valer também com muitos pedaços grandes.
-func (m *meta) custo() int64 { return int64(len(m.dados)+len(m.gz)) + 256 }
+// custo conta o conteúdo e um tanto fixo pelo metadado (struct, cabeçalhos prontos, chave e entrada do
+// mapa: medido perto de 700 bytes), para o teto valer também com muitos pedaços grandes.
+func (m *meta) custo() int64 { return int64(len(m.dados)+len(m.gz)) + 768 }
 
 type carga struct {
 	feito chan struct{}
@@ -99,7 +101,8 @@ func (c *cache) obter(rel string, agora int64) (m *meta, disco bool, err error) 
 			clear(c.itens)
 			c.usados = 0
 		}
-		c.itens[rel] = cg.m
+		// rel é um pedaço de r.URL.Path, que traz o token: sem a cópia a chave prenderia o token na memória
+		c.itens[strings.Clone(rel)] = cg.m
 		c.usados += cg.m.custo()
 	}
 	c.mu.Unlock()

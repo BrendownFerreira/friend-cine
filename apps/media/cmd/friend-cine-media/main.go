@@ -33,6 +33,8 @@ const maxSessoesMetricas = 1024
 func main() {
 	ctx, parar := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer parar()
+	// depois do primeiro sinal, solta a captura: um segundo Ctrl+C ou SIGTERM mata na hora
+	go func() { <-ctx.Done(); parar() }()
 	codigo := rodar(ctx, os.Args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr)
 	parar() // os.Exit não roda defers
 	os.Exit(codigo)
