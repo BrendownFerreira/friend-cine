@@ -28,18 +28,20 @@ export async function refreshTitleTmdb(db: Db, tmdb: TmdbClient, titleId: number
   };
   const dataSame = (Object.keys(data) as (keyof typeof data)[]).every((k) => row[k] === data[k]);
   const plan = planLinks(det);
-  if (dataSame && (await linksMatch(db, titleId, plan))) return titleOut(db, row);
+  const linked = await linksMatch(db, titleId, plan);
+  if (dataSame && linked) return titleOut(db, row);
   // pessoas e empresas novas nascem fora da transação (ver `ensureTags`); a corrida de dois refresh repete ou vira 409
-  const ids = await ensureLinked(db, plan);
+  const ids = linked ? null : await ensureLinked(db, plan);
   return orConflict('Outro pedido mexeu no mesmo item; tente de novo', () => retryOnConflict(() => db.$transaction(async (tx) => {
     // o vínculo pode ter mudado durante a leitura do TMDB: relê dentro da transação e só grava se ainda for o mesmo
     const current = await tx.title.findUnique({ where: { id: titleId }, include: TITLE_INCLUDE });
     if (!current) throw new AppError('NOT_FOUND', 'Título não encontrado', 404);
     const before = await titleOut(tx, current);
     const where = { id: titleId, tmdbId: row.tmdbId, tmdbKind: row.tmdbKind };
-    const count = dataSame ? await tx.title.count({ where }) : (await tx.title.updateMany({ where, data: { ...data, updatedAt: new Date() } })).count;
+    // updateMany (não count) trava a linha e enxerga um desvincular que fez commit no meio, também no REPEATABLE READ do MariaDB
+    const { count } = await tx.title.updateMany({ where, data: dataSame ? { updatedAt: new Date() } : { ...data, updatedAt: new Date() } });
     if (count === 0) return before;
-    await replaceLinks(tx, titleId, plan, ids);
+    if (ids) await replaceLinks(tx, titleId, plan, ids);
     if (dataSame) return before;
     const after = await titleOut(tx, await tx.title.findUniqueOrThrow({ where: { id: titleId }, include: TITLE_INCLUDE }));
     await recordActivity(tx, { actor, entity: 'title', entityId: titleId, action: 'update', before, after, summary: `Título "${after.name}" atualizado pelo TMDB` });

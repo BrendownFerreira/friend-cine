@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { refreshTitleTmdb } from '../../src/catalog/tmdb-refresh.js';
 import { createTmdbClient } from '../../src/tmdb/client.js';
 import { closeApps, makeApp, seedMovie } from './helpers.js';
 
@@ -14,6 +15,26 @@ const append = (f: ReturnType<typeof client>['f']) => new URL(String((f.mock.cal
 // ---- leitura ----
 
 describe('leitura do TMDB: elenco, direção, criação e empresas', () => {
+  it('nome de pessoa e de empresa é cortado em 255 caracteres sem partir par substituto', async () => {
+    const longo = 'a'.repeat(254) + '😀😀';
+    const { tmdb } = client({ id: 1, title: 'F', credits: { cast: [{ id: 5, name: longo, order: 0 }], crew: [] }, production_companies: [{ id: 2, name: longo }] });
+    const det = await tmdb.details('movie', 1);
+    expect(det.cast[0]!.name).toBe('a'.repeat(254) + '😀');
+    expect(det.studios[0]!.name).toBe('a'.repeat(254) + '😀');
+  });
+
+  it('o cache guarda o resultado já mapeado: a segunda chamada devolve o mesmo objeto, sem ir à rede', async () => {
+    const { tmdb, f } = client({ id: 1, title: 'F', credits: { cast: [], crew: [] } });
+    const a = await tmdb.details('movie', 1);
+    const b = await tmdb.details('movie', 1);
+    expect(b).toBe(a);
+    expect(f).toHaveBeenCalledTimes(1);
+    await tmdb.details('movie', 1, { fresh: true });
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(await tmdb.details('movie', 1)).toBe(a);
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
   const ator = (id: number, order: number, extra: Record<string, unknown> = {}) => ({ id, name: `Ator ${id}`, profile_path: `/a${id}.jpg`, character: `Papel ${id}`, order, ...extra });
 
   it('filme: os 20 primeiros do elenco pela order, mesmo com a lista fora de ordem', async () => {
@@ -205,6 +226,44 @@ describe('refresh grava pessoas e empresas', () => {
     expect(await t.db.company.count()).toBe(1);
     expect(await t.db.titleCredit.count()).toBe(4);
     expect(await t.db.titleCompany.count()).toBe(2);
+  });
+});
+
+describe('robustez do refresh', () => {
+  it('só a nota mudou e os créditos batem: não regrava os créditos', async () => {
+    let body: unknown = filme({ vote_count: 10, vote_average: 7, credits: credits([[10, 'Ana', 'Rosa']]) });
+    const t = await montar(() => body);
+    const id = await vinculado(t);
+    await refresh(t, id);
+    const ids = async () => (await t.db.titleCredit.findMany({ where: { titleId: id } })).map((c) => c.id);
+    const antes = await ids();
+    body = filme({ vote_count: 20, vote_average: 8, credits: credits([[10, 'Ana', 'Rosa']]) });
+    await refresh(t, id);
+    expect((await detalhe(t, id)).voteCount).toBe(20);
+    expect(await ids()).toEqual(antes);
+  });
+
+  it('desvincular no meio do refresh de só créditos: nada é regravado (retrato antigo do count não vale)', async () => {
+    const t = await montar(() => filme());
+    const id = await vinculado(t);
+    const tmdb = createTmdbClient({
+      apiKey: 'k3y',
+      fetch: (async () => {
+        await t.db.title.update({ where: { id }, data: { tmdbId: null, tmdbKind: null } });
+        // sem release_date etc.: os campos do título ficam iguais aos do seed (ramo só de créditos)
+        return json({ id: TID, title: 'F', credits: credits([[10, 'Ana', 'Rosa']]) });
+      }) as never,
+    });
+    // simula o REPEATABLE READ: `count` dentro da transação ainda vê o vínculo
+    const db = new Proxy(t.db, {
+      get: (target, k, r) => {
+        const v = Reflect.get(target, k, r);
+        if (k !== '$transaction') return typeof v === 'function' ? v.bind(target) : v;
+        return (fn: (tx: unknown) => unknown) => (v as (f: unknown) => unknown).call(target, (tx: { title: object }) => fn({ ...tx, title: new Proxy(tx.title, { get: (a, n, rr) => (n === 'count' ? async () => 1 : Reflect.get(a, n, rr)) }) }));
+      },
+    });
+    await refreshTitleTmdb(db as never, tmdb, id, 'test', { fresh: true });
+    expect(await t.db.titleCredit.count({ where: { titleId: id } })).toBe(0);
   });
 });
 

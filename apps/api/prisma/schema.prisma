@@ -76,7 +76,7 @@ model TitleCredit {
   personId  Int    @map("person_id")
   // cast | director | creator (CHECK na 0006)
   role      String @db.VarChar(16)
-  character String? @db.VarChar(255)
+  character String? @db.Text
   position  Int
   title     Title  @relation(fields: [titleId], references: [id], onDelete: Cascade)
   person    Person @relation(fields: [personId], references: [id], onDelete: Cascade)

@@ -17,7 +17,7 @@ CREATE TABLE `title_credits` (
     `title_id` INTEGER NOT NULL,
     `person_id` INTEGER NOT NULL,
     `role` VARCHAR(16) NOT NULL,
-    `character` VARCHAR(255) NULL,
+    `character` TEXT NULL,
     `position` INTEGER NOT NULL,
 
     INDEX `title_credits_person_id_idx`(`person_id`),

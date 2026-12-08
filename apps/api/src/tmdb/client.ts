@@ -104,8 +104,10 @@ function distinct<T>(items: Raw[], pick: (x: Raw) => T & { tmdbId: number }): T[
     return [pick(x)];
   });
 }
-const personOf = (x: Raw): TmdbPerson => ({ tmdbId: x.id as number, name: x.name as string, profilePath: str(x.profile_path) });
-const companyOf = (x: Raw): TmdbCompany => ({ tmdbId: x.id as number, name: x.name as string, logoPath: str(x.logo_path) });
+// nome em VARCHAR(255): corta por caractere (não parte par substituto)
+const cut = (s: string) => Array.from(s).slice(0, 255).join('');
+const personOf = (x: Raw): TmdbPerson => ({ tmdbId: x.id as number, name: cut(x.name as string), profilePath: str(x.profile_path) });
+const companyOf = (x: Raw): TmdbCompany => ({ tmdbId: x.id as number, name: cut(x.name as string), logoPath: str(x.logo_path) });
 
 // série: o personagem é o do papel com mais episódios
 const characterOf = (kind: 'movie' | 'tv', x: Raw): string | null => {
@@ -157,6 +159,33 @@ function mapResult(kind: 'movie' | 'tv', r: Raw): TmdbResult {
   };
 }
 
+function mapDetails(kind: 'movie' | 'tv', id: number, r: Raw): TmdbDetails {
+  if (typeof r !== 'object' || r === null) throw new AppError('TMDB_UNAVAILABLE', UNAVAILABLE, 503);
+  const eps = Array.isArray(r.episode_run_time) ? (r.episode_run_time as unknown[]) : [];
+  const runtime = kind === 'movie' ? r.runtime : eps[0];
+  return {
+    ...mapResult(kind, { ...r, id }),
+    genres: Array.isArray(r.genres)
+      ? (r.genres as Raw[]).flatMap((g) => (isObj(g) && Number.isInteger(g.id) && typeof g.name === 'string' ? [{ tmdbId: g.id as number, name: g.name }] : []))
+      : [],
+    originalLanguage: str(r.original_language),
+    // o TMDB manda 0 quando não sabe
+    runtime: Number.isInteger(runtime) && (runtime as number) > 0 ? (runtime as number) : null,
+    backdropPath: str(r.backdrop_path),
+    collection: collectionOf(r.belongs_to_collection),
+    keywords: keywordsOf(kind, r.keywords),
+    ageRating: ageRatingOf(kind, r),
+    // sem voto o TMDB manda 0 nos dois
+    voteAverage: Number(r.vote_count) > 0 && typeof r.vote_average === 'number' ? r.vote_average : null,
+    voteCount: Number.isInteger(r.vote_count) && (r.vote_count as number) > 0 ? (r.vote_count as number) : null,
+    tagline: str(r.tagline),
+    status: str(r.status),
+    releaseDate: isoDate(kind === 'movie' ? r.release_date : r.first_air_date),
+    countries: countriesOf(r),
+    ...creditsOf(kind, r),
+  };
+}
+
 export function createTmdbClient(opts: {
   apiKey?: string;
   fetch?: typeof fetch;
@@ -170,7 +199,8 @@ export function createTmdbClient(opts: {
   const cache = new Map<string, { at: number; value: unknown }>();
   const unavailable = () => new AppError('TMDB_UNAVAILABLE', UNAVAILABLE, 503);
 
-  async function get(pathname: string, params: Record<string, string | number | undefined>, { fresh = false }: { fresh?: boolean } = {}): Promise<Raw> {
+  // `map` roda antes do cache: guarda-se o resultado já mapeado, não a resposta bruta (com créditos ela chega a megabytes)
+  async function get<T = Raw>(pathname: string, params: Record<string, string | number | undefined>, { fresh = false, map }: { fresh?: boolean; map?: (r: Raw) => T } = {}): Promise<T> {
     if (!apiKey) throw unavailable();
     const url = new URL(BASE + pathname);
     url.searchParams.set('language', 'pt-BR');
@@ -178,7 +208,7 @@ export function createTmdbClient(opts: {
     // a chave não entra na URL de cache nem em log
     const key = url.toString();
     const hit = fresh ? undefined : cache.get(key);
-    if (hit && Date.now() - hit.at < ttlMs) return hit.value as Raw;
+    if (hit && Date.now() - hit.at < ttlMs) return hit.value as T;
 
     const headers: Record<string, string> = {};
     if (apiKey.startsWith('eyJ')) headers.Authorization = `Bearer ${apiKey}`;
@@ -192,10 +222,12 @@ export function createTmdbClient(opts: {
     }
     if (res.status === 404) throw new AppError('NOT_FOUND', 'Não encontrado no TMDB', 404);
     if (!res.ok) throw unavailable();
-    let value: Raw;
+    let value: T;
     try {
-      value = (await res.json()) as Raw;
-    } catch {
+      const raw = (await res.json()) as Raw;
+      value = map ? map(raw) : (raw as T);
+    } catch (err) {
+      if (err instanceof AppError) throw err;
       throw unavailable();
     }
     if (!fresh) {
@@ -229,32 +261,8 @@ export function createTmdbClient(opts: {
           .filter((x) => o.year === undefined || x.year === o.year),
       );
     },
-    async details(kind, id, o) {
-      const r = await get(`/${kind}/${id}`, { append_to_response: kind === 'movie' ? 'keywords,release_dates,credits' : 'keywords,content_ratings,aggregate_credits' }, { fresh: o?.fresh });
-      if (typeof r !== 'object' || r === null) throw unavailable();
-      const eps = Array.isArray(r.episode_run_time) ? (r.episode_run_time as unknown[]) : [];
-      const runtime = kind === 'movie' ? r.runtime : eps[0];
-      return {
-        ...mapResult(kind, { ...r, id }),
-        genres: Array.isArray(r.genres)
-          ? (r.genres as Raw[]).flatMap((g) => (isObj(g) && Number.isInteger(g.id) && typeof g.name === 'string' ? [{ tmdbId: g.id as number, name: g.name }] : []))
-          : [],
-        originalLanguage: str(r.original_language),
-        // o TMDB manda 0 quando não sabe
-        runtime: Number.isInteger(runtime) && (runtime as number) > 0 ? (runtime as number) : null,
-        backdropPath: str(r.backdrop_path),
-        collection: collectionOf(r.belongs_to_collection),
-        keywords: keywordsOf(kind, r.keywords),
-        ageRating: ageRatingOf(kind, r),
-        // sem voto o TMDB manda 0 nos dois
-        voteAverage: Number(r.vote_count) > 0 && typeof r.vote_average === 'number' ? r.vote_average : null,
-        voteCount: Number.isInteger(r.vote_count) && (r.vote_count as number) > 0 ? (r.vote_count as number) : null,
-        tagline: str(r.tagline),
-        status: str(r.status),
-        releaseDate: isoDate(kind === 'movie' ? r.release_date : r.first_air_date),
-        countries: countriesOf(r),
-        ...creditsOf(kind, r),
-      };
+    details(kind, id, o) {
+      return get(`/${kind}/${id}`, { append_to_response: kind === 'movie' ? 'keywords,release_dates,credits' : 'keywords,content_ratings,aggregate_credits' }, { fresh: o?.fresh, map: (r) => mapDetails(kind, id, r) });
     },
     async tvSeasons(id) {
       const r = await get(`/tv/${id}`, {}, { fresh: true });
