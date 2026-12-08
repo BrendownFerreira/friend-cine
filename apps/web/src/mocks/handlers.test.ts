@@ -76,7 +76,7 @@ describe('handlers simulados', () => {
     const filme = await call('syncTitleTmdb', { params: { id: 1 } });
     expect(filme.status).toBe(409);
     expect((filme.data as { error: { message: string } }).error.message).toBe('Este título não tem série do TMDB');
-    expect((await call('syncTitleTmdb', { params: { id: 5 } })).status).toBe(409); // série das fixtures, sem tmdbId
+    expect((await call('syncTitleTmdb', { params: { id: 6 } })).status).toBe(409); // série das fixtures, sem tmdbId (a 5 tem, para a Entrada)
   });
 
   it('gêneros: nome novo cria, filtro pelo pai traz os filhos', async () => {

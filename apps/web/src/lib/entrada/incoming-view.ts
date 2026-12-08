@@ -179,8 +179,9 @@ const number = (v: string) => (v.trim() === '' ? null : /^\d+$/.test(v.trim()) ?
  */
 export function existingNotice(r: Row): string | null {
   const e = r.existing;
-  const same = r.mode === 'existing' && e !== null && r.titleId === e.titleId && number(r.season) === r.suggestedSeason && number(r.episode) === r.suggestedEpisode;
-  return same && e?.episodeHasFile ?'Esse episódio já tem arquivo; troque a original pelo editor.' : null;
+  if (r.mode !== 'existing' || e === null || !e.episodeHasFile) return null;
+  const same = r.titleId === e.titleId && number(r.season) === r.suggestedSeason && number(r.episode) === r.suggestedEpisode;
+  return same ? 'Esse episódio já tem arquivo; troque a original pelo editor.' : null;
 }
 
 /** Mensagem do primeiro problema, ou null se a linha pode ser enviada. */

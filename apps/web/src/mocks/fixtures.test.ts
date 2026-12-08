@@ -20,7 +20,11 @@ describe('fixtures simuladas', () => {
   it('a Entrada tem arquivos que apontam para um título do acervo, com e sem arquivo no episódio', () => {
     const achados = fixtures.incoming.flatMap((f) => (f.existing ? [f.existing] : []));
     expect(achados.map((e) => e.episodeHasFile).sort()).toEqual([false, true]);
-    for (const e of achados) expect(fixtures.titles.find((t) => t.id === e.titleId)).toMatchObject({ name: e.name, kind: e.kind });
+    // a API só aponta um título de mesmo TMDB da sugestão: o dublê não pode inventar um par que ela não produziria
+    for (const f of fixtures.incoming.filter((x) => x.existing)) {
+      const { tmdb } = f.suggestion;
+      expect(fixtures.titles.find((t) => t.id === f.existing!.titleId)).toMatchObject({ name: f.existing!.name, kind: f.existing!.kind, tmdbId: tmdb?.tmdbId, tmdbKind: tmdb?.tmdbKind });
+    }
   });
 
   it('toda URL de imagem e mídia começa pelo prefixo do backend', () => {

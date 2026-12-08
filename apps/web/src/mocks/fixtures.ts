@@ -101,7 +101,8 @@ const titleBase = (s: Spec) => ({
   posterUrl: s.art ? `${IMAGES_PREFIX}/poster-${nn(s.id)}.jpg` : null, backdropUrl: s.art ? `${IMAGES_PREFIX}/backdrop-${nn(s.id)}.jpg` : null,
   categories: s.categories.map((slug) => categoryRef(categories.find((c) => c.slug === slug)!)),
   genres: s.genres.map((n) => genreRef(byName(genres, n))), tags: s.tags.map((n) => tagRef(byName(tags, n))), collections: collectionRefs(s.id),
-  tmdbId: null, tmdbKind: null, runtime: s.runtime, createdAt: ago(900 - s.id * 40), updatedAt: ago(100 - s.id),
+  // só o título 5 tem TMDB: a Entrada simulada aponta para ele (9002, o mesmo da sugestão dos arquivos 4 e 5)
+  tmdbId: s.id === 5 ? 9002 : null, tmdbKind: s.id === 5 ? 'tv' : null, runtime: s.runtime, createdAt: ago(900 - s.id * 40), updatedAt: ago(100 - s.id),
 });
 
 const seasons: Season[] = [];

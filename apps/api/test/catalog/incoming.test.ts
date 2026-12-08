@@ -159,6 +159,20 @@ describe('listIncoming: título do acervo com o mesmo TMDB', () => {
     await addComTmdb(db, dataDir, 'Cidade.S02E01.mkv', tmdbDe(105248));
     expect(await existingDe(app)).toEqual([['Cidade.S02E01.mkv', { titleId, name: 'Cidade', kind: 'series', episodeHasFile: false }]]);
   });
+  it('playable do episódio sem fonte original (original trocada/apagada) não conta como arquivo, e o par com original conta', async () => {
+    const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0 });
+    const { titleId } = await seedEpisode(db, { name: 'Cidade', season: 1, episode: 1 });
+    const sem = await seedEpisode(db, { titleId, season: 1, episode: 2 });
+    await db.source.deleteMany({ where: { playableId: sem.playableId! } });
+    expect(await db.playable.count({ where: { id: sem.playableId! } })).toBe(1); // o playable segue, só a fonte saiu
+    await db.title.update({ where: { id: titleId }, data: { tmdbId: 105248, tmdbKind: 'tv' } });
+    await addComTmdb(db, dataDir, 'Cidade.S01E01.mkv', tmdbDe(105248));
+    await addComTmdb(db, dataDir, 'Cidade.S01E02.mkv', tmdbDe(105248));
+    expect(await existingDe(app)).toEqual([
+      ['Cidade.S01E01.mkv', { titleId, name: 'Cidade', kind: 'series', episodeHasFile: true }],
+      ['Cidade.S01E02.mkv', { titleId, name: 'Cidade', kind: 'series', episodeHasFile: false }],
+    ]);
+  });
 });
 
 describe('listIncoming com muitas linhas', () => {
