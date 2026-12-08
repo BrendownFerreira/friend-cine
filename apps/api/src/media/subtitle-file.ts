@@ -1,4 +1,35 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { AppError } from '../errors.js';
+import { runFfmpeg } from './ffmpeg.js';
+
+/** UTF-8 estrito (sem o BOM); se os bytes não forem UTF-8 válido, windows-1252. */
+export function decodeSubtitleBytes(bytes: Buffer): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes);
+  }
+}
+
+/**
+ * .ass/.ssa → WebVTT pelo FFmpeg, sem o estilo. O conteúdo vai para um diretório temporário de nome gerado
+ * (nunca derivado do nome enviado), o FFmpeg roda sem shell e o diretório some em qualquer desfecho.
+ */
+export async function assToWebVtt(content: string, run: typeof runFfmpeg = runFfmpeg): Promise<string> {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fc-ass-'));
+  try {
+    const input = path.join(dir, 'in.ass');
+    const output = path.join(dir, 'out.vtt');
+    writeFileSync(input, content);
+    // o conteúdo vem de torrent: o demuxer fica fixo em ass (sem adivinhar por conteúdo: concat, hls) e só o protocolo file
+    await run(['-protocol_whitelist', 'file', '-f', 'ass', '-i', input, '-f', 'webvtt', output]);
+    return readFileSync(output, 'utf8');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 const T = String.raw`(?:(\d{1,3}):)?(\d{2}):(\d{2})[,.](\d{3})`;
 // Âncora sem cauda: o resto da linha (configurações) sai por slice, sem quantificador sobreposto.

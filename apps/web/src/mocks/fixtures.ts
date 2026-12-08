@@ -250,7 +250,7 @@ const incoming: IncomingFile[] = [
   { id: 4, filename: '[Grupo] Kaze no Tabi - 04 [720p].mkv', size: 410_000_000, suggestedKind: 'series', suggestion: { title: 'Kaze no Tabi', year: null, season: 1, episode: 4, tmdb: { tmdbId: 9002, tmdbKind: 'tv', name: 'Kaze no Tabi (SIMULADO)', originalName: '風の旅', year: 2022, overview: 'Série simulada do TMDB, de origem japonesa.', posterPath: '/simulado-2.jpg' } }, existing: { titleId: 5, name: 'Kaze no Tabi (SIMULADO)', kind: 'series', episodeHasFile: false } },
   // o aviso de episódio com arquivo aparece desde o carregamento da linha
   { id: 5, filename: '[Grupo] Kaze no Tabi - 02 [720p].mkv', size: 395_000_000, suggestedKind: 'series', suggestion: { title: 'Kaze no Tabi', year: null, season: 1, episode: 2, tmdb: { tmdbId: 9002, tmdbKind: 'tv', name: 'Kaze no Tabi (SIMULADO)', originalName: '風の旅', year: 2022, overview: 'Série simulada do TMDB, de origem japonesa.', posterPath: '/simulado-2.jpg' } }, existing: { titleId: 5, name: 'Kaze no Tabi (SIMULADO)', kind: 'series', episodeHasFile: true } },
-].map((f, i) => IncomingFileSchema.parse({ ...f, createdAt: ago(5 + i * 7) }));
+].map((f, i) => IncomingFileSchema.parse({ ...f, torrent: null, createdAt: ago(5 + i * 7) }));
 
 const activity: Activity[] = [
   { id: 1, actor: 'Dono', entity: 'title', entityId: 1, action: 'update', summary: 'Título "Rua das Acácias (SIMULADO)" editado', before: { year: 2018 }, after: { year: 2019 } },
