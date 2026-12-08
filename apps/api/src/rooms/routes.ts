@@ -37,7 +37,7 @@ export function roomsPlugin(app: FastifyInstance, registry = new RoomRegistry())
       const video = await loadRoomVideo(app.db, playableId);
       if (!video) throw new AppError('NOT_FOUND', 'Vídeo não encontrado', 404);
       const { playableId: id, titleName, episodeLabel, posterUrl } = video;
-      const room = registry.create({ name, playableId: id, titleName, episodeLabel, posterUrl }, req.body.password, video.duration);
+      const room = registry.create({ name, playableId: id, titleName, episodeLabel, posterUrl }, req.body.password, video.duration, req.body.startAt);
       // a chave de dono vai só na resposta: a Atividade é lida por todos
       const publicRoom = RoomSchema.parse(room); // tira o ownerKey
       await recordActivity(app.db, {
