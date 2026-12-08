@@ -236,8 +236,9 @@ describe('limpeza do que sobra do torrent', () => {
     const t = await setup();
     const { id } = await t.finish(film(), {});
     await t.settled(id);
-    await t.db.incomingFile.deleteMany();
+    // estado antes de esvaziar a Entrada: a limpeza que a entrega dispara em segundo plano pode ler entre os dois
     await t.db.torrent.update({ where: { id }, data: { state: 'failed' } });
+    await t.db.incomingFile.deleteMany();
     await settleLeftovers(t.db, t.dataDir, id);
     expect(existsSync(t.dirOf(id))).toBe(true);
   });

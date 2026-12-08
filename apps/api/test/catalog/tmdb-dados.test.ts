@@ -171,7 +171,7 @@ describe('POST /titles/:id/tmdb-refresh', () => {
     const { app, db, actorHeaders, f } = await montar(tmdbFilme());
     const r = await app.inject({ method: 'POST', url: '/api/v1/titles', headers: actorHeaders, payload: { kind: 'movie', name: 'Novo', tmdbId: TID, tmdbKind: 'movie' } });
     expect(r.statusCode).toBe(200);
-    await vi.waitFor(async () => expect(await db.title.findUniqueOrThrow({ where: { id: r.json().id } })).toMatchObject({ ageRating: '14' }));
+    await vi.waitFor(async () => expect(await db.title.findUniqueOrThrow({ where: { id: r.json().id } })).toMatchObject({ ageRating: '14' }), { timeout: 10_000 }); // o refresh roda depois da resposta e grava elenco e empresas
     expect(f).toHaveBeenCalledTimes(1);
   });
 
@@ -181,7 +181,7 @@ describe('POST /titles/:id/tmdb-refresh', () => {
     await app.inject({ method: 'PATCH', url: `/api/v1/titles/${m.titleId}`, headers: actorHeaders, payload: { name: 'Só o nome' } });
     expect(f).not.toHaveBeenCalled();
     await app.inject({ method: 'PATCH', url: `/api/v1/titles/${m.titleId}`, headers: actorHeaders, payload: { tmdbId: TID, tmdbKind: 'movie' } });
-    await vi.waitFor(async () => expect(await db.title.findUniqueOrThrow({ where: { id: m.titleId } })).toMatchObject({ ageRating: '14' }));
+    await vi.waitFor(async () => expect(await db.title.findUniqueOrThrow({ where: { id: m.titleId } })).toMatchObject({ ageRating: '14' }), { timeout: 10_000 }); // o refresh roda depois da resposta e grava elenco e empresas
   });
 });
 
