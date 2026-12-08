@@ -1,8 +1,11 @@
 <script lang="ts">
-  import { beforeNavigate } from '$app/navigation';
-  import { untrack } from 'svelte';
+  import type { TitleListItem } from '@friend-cine/shared';
+  import { beforeNavigate, goto } from '$app/navigation';
+  import { tick, untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../lib/api';
-  import { readProgress, resumeFrom } from '../../../lib/assistir/progress';
+  import EndScreen from '../../../lib/a-seguir/EndScreen.svelte';
+  import { loadUpNext, playableChoice, secondsLeft, type UpNextData } from '../../../lib/a-seguir/up-next';
+  import { readProgress, resumeFrom, saveProgress } from '../../../lib/assistir/progress';
   import { trackProgress } from '../../../lib/assistir/track';
   import Player from '../../../lib/player/Player.svelte';
   import type { PlayerAdapter } from '../../../lib/sala/sync';
@@ -17,6 +20,8 @@
   let { data } = $props();
 
   const RESUME_NOTICE_MS = 8000;
+  const COUNTDOWN_MS = 10_000;
+  const noData: UpNextData = { next: null, sequel: null, others: [], similar: [] }; // a tela do fim abre de uma vez; as seções chegam com os dados
 
   let status = $state<'loading' | 'ready' | 'missing' | 'error'>('loading');
   let errorText = $state('');
@@ -27,11 +32,32 @@
   let adapter: PlayerAdapter | undefined;
   let stop: (() => void) | null = null;
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  // tela do fim: `endOpen` vale até fechar, recomeçar ou trocar de vídeo; `deadline` é o instante local em que a contagem acaba
+  let upNext = $state<UpNextData | null>(null);
+  let endOpen = $state(false);
+  let deadline = $state<number | null>(null);
+  let clock = $state(Date.now());
+  let going = false; // a navegação da contagem sai uma vez só
 
   const loadPlayable = (id: number) => apiCall('getPlayable', { params: { id } });
   const source = $derived(detail ? pickRoomSource(detail.sources) : null);
   // a API não normaliza: nome nulo ou vazio é "sem nome"
   const episodeName = $derived(detail?.episode?.name?.trim() || null);
+  const nextId = $derived(upNext?.next?.ready ? upNext.next.playableId : null);
+  const left = $derived(deadline === null ? null : secondsLeft(deadline, clock));
+
+  // o relógio só corre enquanto há contagem; a limpeza o solta ao parar e ao sair da página
+  $effect(() => {
+    if (deadline === null) return;
+    clock = Date.now();
+    const timer = setInterval(() => (clock = Date.now()), 250);
+    return () => clearInterval(timer);
+  });
+  $effect(() => {
+    if (left !== 0 || nextId === null || going) return;
+    going = true;
+    void goto(`/assistir/${nextId}`);
+  });
 
   $effect(() => {
     const id = data.id;
@@ -60,6 +86,11 @@
   async function load(id: number | null) {
     const mine = ++seq;
     resetPlayback();
+    // a tela do fim e a contagem são do vídeo: trocar de vídeo as zera (sair por navegação deixa a tela até a página trocar)
+    endOpen = false;
+    deadline = null;
+    going = false;
+    upNext = null;
     detail = null;
     if (id === null) return void (status = 'missing');
     status = 'loading';
@@ -68,6 +99,8 @@
       if (mine !== seq) return;
       detail = d;
       status = 'ready';
+      // em paralelo com o vídeo; nunca rejeita (o que falha vira vazio)
+      void loadUpNext(d.playable.id, d.title).then((v) => mine === seq && (upNext = v));
     } catch (e) {
       if (mine !== seq) return;
       if (e instanceof ApiClientError && e.code === 'NOT_FOUND') status = 'missing';
@@ -93,7 +126,56 @@
     }
     // autoplay bloqueado: o player fica parado no play
     Promise.resolve(a.play()).catch(() => {});
-    stop = trackProgress(a, { titleId: title.id, playableId: playable.id, duration: source.duration });
+    const stopTrack = trackProgress(a, { titleId: title.id, playableId: playable.id, duration: source.duration });
+    const offEnded = a.on('ended', () => onended(a));
+    stop = () => {
+      offEnded();
+      stopTrack();
+    };
+  }
+
+  function onended(a: PlayerAdapter) {
+    if (!detail || !source) return;
+    // sem duração conhecida, a posição de agora marca o fim; sem isso o vídeo ficaria preso em "Continuar"
+    const duration = source.duration && source.duration > 0 ? source.duration : null;
+    saveProgress(detail.title.id, { playableId: detail.playable.id, position: duration ?? a.getTime(), duration, finished: true });
+    if (endOpen) return; // um segundo `ended` com a tela aberta não reinicia a contagem
+    // a contagem arma junto com a tela, para ela abrir já com "Começa em 10 s" (o foco inicial vai ao botão que fica); sem próximo pronto, sem contagem
+    clock = Date.now();
+    if (nextId !== null) deadline = clock + COUNTDOWN_MS;
+    // quem só assistiu (foco no corpo ou na área da página, onde a navegação o deixa) conta como "assistindo": a tela do fim leva o foco à ação principal
+    const at = document.activeElement;
+    if (!at || at === document.body || at.id === 'conteudo') focusPlayerNow();
+    endOpen = true;
+  }
+
+  const focusPlayerNow = () => document.querySelector<HTMLElement>('[aria-label="Player de vídeo"]')?.focus({ preventScroll: true });
+  // o foco que estava na tela do fim vai para o player, salvo se a pessoa já está noutro lugar
+  async function focusPlayer() {
+    await tick();
+    const at = document.activeElement;
+    if (!at || at === document.body) focusPlayerNow();
+  }
+  function closeEnd() {
+    endOpen = false;
+    deadline = null;
+    void focusPlayer();
+  }
+  function replay() {
+    closeEnd();
+    adapter?.seek(0);
+    Promise.resolve(adapter?.play()).catch(() => {});
+  }
+  const cancelCount = () => (deadline = null);
+  const watch = (playableId: number) => void goto(`/assistir/${playableId}`);
+  // filme (um vídeo) abre o player; série, erro ou sem vídeo pronto abre a página do título
+  async function openTitle(t: TitleListItem) {
+    let to = `/titulo/${t.id}`;
+    if (t.kind !== 'series') {
+      const choice = await apiCall('getTitle', { params: { id: t.id } }).then(playableChoice, () => null);
+      if (choice && 'playableId' in choice) to = `/assistir/${choice.playableId}`;
+    }
+    void goto(to);
   }
 
   function fromStart() {
@@ -127,7 +209,24 @@
             </div>
           {/if}
           {#key detail.playable.id}
-            <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={detail.title.name} {onready} />
+            <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={detail.title.name} {onready}>
+              {#snippet layer()}
+                {#if endOpen}
+                  <EndScreen
+                    data={upNext ?? noData}
+                    secondsLeft={left}
+                    pickLabel="Assistir"
+                    onpick={watch}
+                    onpicktitle={openTitle}
+                    onreplay={replay}
+                    oncancel={cancelCount}
+                    onstartnow={nextId === null ? undefined : () => watch(nextId)}
+                    onbrowse={() => void goto('/catalogo')}
+                    onclose={closeEnd}
+                  />
+                {/if}
+              {/snippet}
+            </Player>
           {/key}
         </div>
         <header class="info">
