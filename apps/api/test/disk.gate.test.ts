@@ -54,3 +54,11 @@ describe('portão de disco', () => {
     expect(await g.isLow()).toBe(false);
   });
 });
+
+describe('config nos testes', () => {
+  it('a reserva vem zerada (setup-disco.ts), mas o valor explícito vale', async () => {
+    const { loadConfig } = await import('../src/config.js');
+    expect(loadConfig({}).DISK_RESERVE_GB).toBe(0);
+    expect(loadConfig({ DISK_RESERVE_GB: '5' }).DISK_RESERVE_GB).toBe(5);
+  });
+});
