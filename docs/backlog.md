@@ -115,3 +115,6 @@ Do que sobrou da [entrega do torrent](features/torrent.md); cada item já tem li
   ensaio da migração 0004).
 - Dois classify simultâneos da mesma série nova ainda criam dois títulos (atalho comentado em
   `apps/api/src/catalog/incoming.ts`); trava ou índice único se acontecer.
+- Adivinhação automática da Entrada pelo nome do torrent ou da pasta (ex.: "Sons of Anarchy 1ª Temporada
+  (2008)" com arquivos `01 - Pilot.mp4` saíram todos como filme). Baixa prioridade: o id do IMDb forçado
+  cobre quando ela erra (ver `docs/design/2026-12-08-forcar-id-imdb-na-entrada-design.md`).
