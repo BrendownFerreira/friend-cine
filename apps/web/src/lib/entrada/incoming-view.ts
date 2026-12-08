@@ -203,6 +203,37 @@ export function validateRow(r: Row): string | null {
   return existingNotice(r);
 }
 
+/** Estado da linha na triagem: pronto para confirmar, pede revisão (com o porquê), falhou no último envio ou classificando. */
+export type RowTone = 'ready' | 'review' | 'error' | 'busy';
+export function rowState(r: Row): { tone: RowTone; text: string } {
+  if (r.status === 'busy') return { tone: 'busy', text: 'Classificando' };
+  if (r.status === 'error') return { tone: 'error', text: r.message };
+  const problem = validateRow(r);
+  return problem ? { tone: 'review', text: problem } : { tone: 'ready', text: 'Pronto' };
+}
+
+/** O destino que a linha propõe, para o resumo: nome (vazio se ainda não há), se é do catálogo e "T2 E3" quando é episódio. */
+export function destinationOf(r: Row): { name: string; existing: boolean; kind: TitleKind; episode: string | null } {
+  const existing = r.mode === 'existing';
+  const name = existing && r.titleId === null ? '' : r.title.trim();
+  const [s, e] = [r.season.trim(), r.episode.trim()];
+  const episode = hasEpisode(r) && (s || e) ? [s && `T${s}`, e && `E${e}`].filter(Boolean).join(' ') : null;
+  return { name, existing, kind: effectiveKind(r), episode };
+}
+
+/** Frase do placar da Entrada: quantos esperam e quantos estão prontos ou pedem revisão; vazia sem linhas. */
+export function tallyText(rows: Row[]): string {
+  if (!rows.length) return '';
+  const tones = rows.map((r) => rowState(r).tone);
+  const ready = tones.filter((t) => t === 'ready').length;
+  const review = tones.filter((t) => t === 'review' || t === 'error').length;
+  const head = `${rows.length} ${rows.length === 1 ? 'arquivo esperando' : 'arquivos esperando'}`;
+  if (rows.length === 1) return `${head}: ${ready ? 'pronto para confirmar' : review ? 'pede revisão' : 'classificando'}.`;
+  if (ready === rows.length) return `${head}, todos prontos para confirmar.`;
+  const parts = [ready && `${ready} ${ready === 1 ? 'pronto' : 'prontos'}`, review && `${review} para revisar`].filter(Boolean);
+  return parts.length ? `${head}: ${parts.join(', ')}.` : `${head}.`;
+}
+
 /** Corpo de classifyIncoming: titleId ou newTitle, nunca os dois. Chame depois de validateRow. */
 export function toClassify(r: Row, catalog: Catalog | null): ClassifyBody {
   const body: ClassifyBody =

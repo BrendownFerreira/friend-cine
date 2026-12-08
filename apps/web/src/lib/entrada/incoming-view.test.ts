@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fixtures } from '../../mocks/fixtures';
 import type { Category, Genre } from '@friend-cine/shared';
-import { applyTmdb, buildCatalog, dropTmdb, existingNotice, hasEpisode, idsOf, labelsOf, matchExisting, mergeRows, toClassify, toRow, validateRow, type Row } from './incoming-view';
+import { applyTmdb, buildCatalog, destinationOf, dropTmdb, existingNotice, hasEpisode, idsOf, labelsOf, matchExisting, mergeRows, rowState, tallyText, toClassify, toRow, validateRow, type Row } from './incoming-view';
 
 const base = fixtures.incoming[0]!;
 const cat = (id: number, name: string): Category => ({ id, slug: name.toLowerCase(), name, names: { 'pt-BR': name }, position: id, count: 0 });
@@ -236,5 +236,42 @@ describe('matchExisting', () => {
     expect(matchExisting({ ...toRow(base), title: 'noites de cóbre', existing: null }, titles).titleId).toBe(3);
     const outro = { titleId: 99, name: 'Sumiu', kind: 'series' as const, episodeHasFile: false };
     expect(matchExisting({ ...toRow(base), title: 'Outro', existing: outro }, titles).mode).toBe('new');
+  });
+});
+
+describe('rowState e destinationOf (resumo da triagem)', () => {
+  it('pronto quando valida; para revisar com o porquê; erro e ocupado vêm do status', () => {
+    const r = toRow(base);
+    expect(rowState(r)).toEqual({ tone: 'ready', text: 'Pronto' });
+    expect(rowState({ ...r, title: ' ' })).toEqual({ tone: 'review', text: 'Dê um nome ao título.' });
+    expect(rowState({ ...r, mode: 'existing', titleId: null }).tone).toBe('review');
+    expect(rowState({ ...r, status: 'error', message: 'Conflito' })).toEqual({ tone: 'error', text: 'Conflito' });
+    expect(rowState({ ...r, status: 'busy' }).tone).toBe('busy');
+  });
+  it('o aviso de episódio com arquivo pede revisão', () => {
+    const e = { titleId: 3, name: 'Noites de Cobre', kind: 'series' as const, episodeHasFile: true };
+    const r = { ...toRow({ ...base, existing: e }), mode: 'existing' as const, titleId: 3, titleKind: 'series' as const };
+    expect(rowState(r)).toEqual({ tone: 'review', text: 'Esse episódio já tem arquivo; troque a original pelo editor.' });
+  });
+  it('mostra o destino, a origem e "T2 E3" só em série', () => {
+    const r = toRow(base); // Noites de Cobre, série, T2 E3
+    expect(destinationOf(r)).toEqual({ name: 'Noites de Cobre', existing: false, kind: 'series', episode: 'T2 E3' });
+    expect(destinationOf({ ...r, episode: '' }).episode).toBe('T2');
+    expect(destinationOf({ ...r, kind: 'movie' }).episode).toBeNull();
+    expect(destinationOf({ ...r, mode: 'existing', titleId: null }).name).toBe('');
+    expect(destinationOf({ ...r, mode: 'existing', titleId: 3, titleKind: 'series' })).toMatchObject({ name: 'Noites de Cobre', existing: true });
+  });
+});
+
+describe('tallyText (placar da Entrada)', () => {
+  const ok = toRow(base);
+  const bad = { ...toRow(base), title: '' };
+  it('vazio sem linhas; singular e plural; só as partes que existem', () => {
+    expect(tallyText([])).toBe('');
+    expect(tallyText([ok])).toBe('1 arquivo esperando: pronto para confirmar.');
+    expect(tallyText([bad])).toBe('1 arquivo esperando: pede revisão.');
+    expect(tallyText([ok, ok])).toBe('2 arquivos esperando, todos prontos para confirmar.');
+    expect(tallyText([ok, bad, bad])).toBe('3 arquivos esperando: 1 pronto, 2 para revisar.');
+    expect(tallyText([bad, { ...ok, status: 'busy' }])).toBe('2 arquivos esperando: 1 para revisar.');
   });
 });
