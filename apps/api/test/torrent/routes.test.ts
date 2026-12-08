@@ -74,7 +74,8 @@ describe('torrent com o FakeEngine', () => {
     fake.complete(HASH);
     await app.inject({ method: 'POST', url: at(routes.controlTorrent.path, card.id, 'resume'), headers: actorHeaders });
     fake.complete(HASH);
-    const done = await waitFor(async () => (await get()).items.find((t) => t.state === 'delivering'));
+    // a entrega (Tarefa 7) já roda: sem os arquivos no disco o torrent passa por `delivering` e termina `failed`
+    const done = await waitFor(async () => (await get()).items.find((t) => t.state === 'delivering' || t.state === 'failed'));
     bodies.push(JSON.stringify(done), JSON.stringify(await get()));
 
     // sem caminho do servidor em nenhuma resposta
