@@ -19,6 +19,14 @@
   let createError = $state('');
   let filling = $state(false);
   let notice = $state('');
+  // no celular o formulário de criar fica recolhido atrás de um botão: quem chega quer ver a lista
+  let newOpen = $state(false);
+  async function openNew() {
+    newOpen = !newOpen;
+    if (!newOpen) return;
+    await tick();
+    document.getElementById('nova')?.focus();
+  }
 
   const message = (e: unknown) => (e instanceof ApiClientError ? e.message : 'Algo deu errado.');
   const count = (n: number) => `${n} ${n === 1 ? 'título' : 'títulos'}`;
@@ -79,7 +87,8 @@
   <p class="lede">Organize universos, franquias e sagas. Uma coleção junta títulos e também outras coleções, na ordem que você escolher.</p>
 
   <div class="tools">
-    <form class="new" onsubmit={create}>
+    <Button class="new-toggle" aria-expanded={newOpen} aria-controls="nova-form" onclick={openNew}>Nova coleção</Button>
+    <form class="new" class:open={newOpen} id="nova-form" onsubmit={create}>
       <div class="field">
         <label for="nova">Nova coleção</label>
         <div class="row">
@@ -146,6 +155,20 @@
     gap: 14px;
     flex: 1 1 320px;
     max-width: 560px;
+  }
+  .tools :global(.new-toggle) {
+    display: none;
+  }
+  @media (max-width: 719px) {
+    .tools {
+      align-items: stretch;
+    }
+    .tools :global(.new-toggle) {
+      display: inline-flex;
+    }
+    .new:not(.open) {
+      display: none;
+    }
   }
   .new label {
     display: block;
@@ -223,7 +246,7 @@
   .card:hover .poster,
   .card:focus-visible .poster {
     transform: scale(1.04);
-    box-shadow: 0 14px 32px rgb(0 0 0 / 0.55);
+    box-shadow: var(--shadow-float);
   }
   .card:focus-visible {
     outline: none;
@@ -254,7 +277,7 @@
   }
   .name {
     overflow: hidden;
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
     font-weight: 600;
     line-height: 1.3;
     display: -webkit-box;

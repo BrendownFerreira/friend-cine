@@ -120,7 +120,7 @@
   }
   .err {
     color: var(--bad);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   @media (min-width: 720px) {
     dl {

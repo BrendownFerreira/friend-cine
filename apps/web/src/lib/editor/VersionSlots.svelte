@@ -102,7 +102,7 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
     font-weight: 600;
   }
   .dot {
@@ -128,11 +128,11 @@
   }
   .info {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .err {
     color: var(--bad);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .actions {
     display: flex;

@@ -72,7 +72,7 @@
     margin-bottom: 28px;
     padding: 20px;
     border: 1px solid var(--line);
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
   }
   .copy {
@@ -84,7 +84,7 @@
   }
   .copy p {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .act {
     display: flex;
@@ -96,7 +96,7 @@
     width: min(220px, 100%);
     height: 6px;
     border: 0;
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     background: var(--raised);
     accent-color: var(--accent);
     overflow: hidden;

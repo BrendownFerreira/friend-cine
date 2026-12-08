@@ -109,6 +109,8 @@ sequenceDiagram
 - Faixas: `LanguageSelect` (lista curta, o código atual se estiver fora dela e "Outro…" para digitar) em cada áudio e legenda; salva na hora e preenche o rótulo só se vazio. `SubtitleUpload` (botão "Enviar legenda": `.srt`/`.vtt`, idioma, rótulo que acompanha o idioma até ser editado, arquivo de destino só se houver arquivo próprio; UTF-8 e, se falhar, windows-1252). `SubtitleTracks` mostra o chip "Enviada" e o botão Apagar (com `Confirm`) nas legendas enviadas.
 - Fontes (`SourcesInfo`): botão "Refazer miniaturas e prévia" por arquivo; desabilitado como "Na fila…" com job ativo e ausente enquanto o arquivo não tem largura e altura (a mesma condição do 409 da API).
 - Temporadas e episódios do TMDB (`TmdbEpisodesSync`): só aparece em série com `tmdbKind` `tv` e `tmdbId` (filme, série sem TMDB e "outro" não têm a seção), mesmo sem temporada nenhuma, que é o caso principal. Diz "Troca nomes, sinopses e imagens dos episódios pelos do TMDB, inclusive o que foi escrito à mão. O que o TMDB não tem fica como está." e tem o botão "Atualizar pelo TMDB" (`syncTitleTmdb`). Enquanto o pedido roda o botão fica com `aria-busy="true"` e "Atualizando…", sem `disabled` (controle desabilitado perde o foco) e com uma guarda contra o segundo clique; no fim a tela relê as temporadas e os episódios, mantendo a temporada e o episódio escolhidos e a edição não salva do formulário (se a temporada escolhida sumiu, vai para a de abertura, a primeira com arquivo), e só então mostra o resultado, em `role="status"`: "2 episódios atualizados, 3 novos" (singular: "1 episódio atualizado, 1 novo"); "atualizados" são só os que mudaram. Erro (409 "Este título não tem série do TMDB", 503 e outros) aparece em `role="alert"` com a mensagem da API. O pedido pode demorar (uma ou duas leituras ao TMDB por temporada) e o cliente não tem tempo limite.
+- Navegação na página: "Voltar ao título" com seta, no padrão do assistir (alvo de 44px). Abaixo do título, um índice de seções em pílulas com âncoras (Dados, TMDB, Versões, Áudios, Legendas, Arquivos de origem, Remover; só as que a página mostra), que no celular rola na horizontal até a borda da tela; a seção chega logo abaixo do cabeçalho fixo.
+- Alterações não salvas (`MetadataForm`): sem alteração, "Salvar" e "Sem alterações" ficam no fim do formulário. Com alteração (e durante o envio), a mesma barra se prende ao rodapé da tela, em toda largura e acima da margem segura de baixo: "Alterações não salvas" à esquerda, Desfazer e Salvar à direita; o encaixe dela no formulário fica reservado e a página ganha folga embaixo. Desfazer volta ao que está salvo e passa o foco ao Salvar. Abrir a página não a marca como alterada. Sair por link interno pergunta "Sair sem salvar?"; fechar a aba usa o aviso do navegador; as âncoras do índice não perguntam.
 - Estados: salvando por campo, erro junto ao controle, confirmação antes de remover.
 - Acessibilidade: `Confirm` com foco em Cancelar; botões de ícone com rótulo.
 - Critérios: salvar muda o título; remover fonte pede confirmação; padrão de áudio e de legenda são exclusivos.
@@ -126,7 +128,7 @@ sequenceDiagram
 ## Coleções (`/colecoes`)
 
 - Problema: ver e criar as coleções do acervo.
-- Requisitos: só as coleções de topo (`listCollections` com `root=1`), agrupadas por tipo (Universos, Franquias, Sagas, Coleções temáticas, Estúdios), cada uma um cartão com a imagem e a contagem; "Nova coleção" (nome em pt-BR e o tipo em pílulas) e "Buscar coleções no TMDB" (`fillCollectionsFromTmdb`, mostra quantos títulos entraram).
+- Requisitos: só as coleções de topo (`listCollections` com `root=1`), agrupadas por tipo (Universos, Franquias, Sagas, Coleções temáticas, Estúdios), cada uma um cartão com a imagem e a contagem; "Nova coleção" (nome em pt-BR e o tipo em pílulas; abaixo de 720 px o formulário fica recolhido atrás do botão "Nova coleção", que o abre e põe o foco no nome, para a lista aparecer na primeira tela) e "Buscar coleções no TMDB" (`fillCollectionsFromTmdb`, mostra quantos títulos entraram).
 - Estados: esqueleto; vazio; erro com tentar de novo.
 - Rotas da API: `listCollections`, `createCollection`, `fillCollectionsFromTmdb`.
 
@@ -159,7 +161,7 @@ sequenceDiagram
 ## Atividade (`/atividade`)
 
 - Problema: saber quem mudou o quê.
-- Requisitos: linha do tempo com ator, ação, resumo e diferença antes e depois; filtros.
+- Requisitos: linha do tempo com ator, ação, resumo e diferença antes e depois; filtros (Tipo e Pessoa, lado a lado também no celular; numa coluna fixa à esquerda a partir de 1100 px).
 - Estados: vazio; erro; carregar mais.
 - Critérios: cada item mostra o diff legível, sem JSON cru.
 - Rotas da API: `listActivity`.

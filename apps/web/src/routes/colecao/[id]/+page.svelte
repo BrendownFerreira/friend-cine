@@ -630,7 +630,7 @@
     overflow: hidden;
     border-radius: var(--radius);
     background: var(--raised);
-    box-shadow: 0 14px 32px rgb(0 0 0 / 0.5);
+    box-shadow: var(--shadow-float);
   }
   .cover img {
     width: 100%;
@@ -669,6 +669,15 @@
     color: var(--text);
     font-weight: 600;
     text-underline-offset: 3px;
+  }
+  /* 20 px de desenho; a área de toque cresce para cima e para baixo até --tap */
+  .crumbs a {
+    position: relative;
+  }
+  .crumbs a::after {
+    content: '';
+    position: absolute;
+    inset: calc((1lh - var(--tap)) / 2) -4px;
   }
   .sep {
     color: var(--muted);
@@ -714,7 +723,7 @@
   .shelves {
     display: grid;
     gap: 36px;
-    margin-inline: calc(var(--gutter) * -1);
+    margin-inline: calc(var(--gutter-start) * -1) calc(var(--gutter-end) * -1);
     padding-top: 16px;
   }
   .lone {
@@ -747,14 +756,14 @@
     display: inline-flex;
     padding: 3px;
     border: 1px solid var(--line);
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
   }
   .order button {
     position: relative;
     min-height: calc(var(--tap) - 8px);
     padding: 0 14px;
     border: 0;
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     background: transparent;
     color: var(--muted);
     font-weight: 600;
@@ -787,7 +796,7 @@
     gap: 18px;
     align-items: center;
     padding: 10px 12px 10px 0;
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     text-decoration: none;
     transition: background 0.2s var(--ease);
   }
@@ -835,7 +844,7 @@
   .badge {
     padding: 2px 10px;
     border: 1px solid var(--accent);
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     color: var(--accent);
     font-weight: 600;
   }
@@ -844,13 +853,13 @@
     overflow: hidden;
     max-width: 68ch;
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
     -webkit-line-clamp: 2;
     line-clamp: 2;
     -webkit-box-orient: vertical;
   }
   .after {
-    margin: 40px calc(var(--gutter) * -1) 0;
+    margin: 40px calc(var(--gutter-end) * -1) 0 calc(var(--gutter-start) * -1);
   }
   .after.alone {
     margin-top: 16px;
@@ -878,7 +887,7 @@
     gap: 12px;
     padding: 20px;
     border: 1px solid var(--line);
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
   }
   .panel h2 {
@@ -952,7 +961,7 @@
     width: 40px;
     aspect-ratio: 2 / 3;
     overflow: hidden;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     background: var(--raised);
   }
   /* coleção: cartaz com uma borda de pilha, para se distinguir de título sem depender da cor */
@@ -1103,7 +1112,7 @@
     .order button {
       flex: 1;
       padding: 0 8px;
-      font-size: 0.875rem;
+      font-size: var(--text-sm);
       white-space: nowrap;
     }
     .inner {
