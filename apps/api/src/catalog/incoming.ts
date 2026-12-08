@@ -185,9 +185,13 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
     }
     // série do TMDB: traz as temporadas e episódios que faltam, sem a resposta esperar (o classify já valeu; falha só vira aviso)
     const { titleId } = playable;
-    const title = await db.title.findUnique({ where: { id: titleId }, select: { kind: true, tmdbId: true, tmdbKind: true } });
-    if (title?.kind === 'series' && title.tmdbKind === 'tv' && title.tmdbId !== null && ctx.tmdb.available)
-      void syncSeasons(db, ctx.tmdb, titleId, actor).catch((err) => req.log.warn({ err, titleId }, 'Sincronização com o TMDB falhou depois do classify'));
+    try {
+      const title = ctx.tmdb.available ? await db.title.findUnique({ where: { id: titleId }, select: { kind: true, tmdbId: true, tmdbKind: true } }) : null;
+      if (title?.kind === 'series' && title.tmdbKind === 'tv' && title.tmdbId !== null)
+        void syncSeasons(db, ctx.tmdb, titleId, actor).catch((err) => req.log.warn({ err, titleId }, 'Sincronização com o TMDB falhou depois do classify'));
+    } catch (err) {
+      req.log.warn({ err, titleId }, 'Sincronização com o TMDB falhou depois do classify'); // a leitura do título falhou; o episódio já entrou
+    }
     return playable;
   });
 
