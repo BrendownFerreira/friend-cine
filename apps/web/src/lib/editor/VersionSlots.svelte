@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Slot, type Job, type Version, type VersionOrigin } from '@friend-cine/shared';
+  import { Slot, generatableSlots, type Job, type Version, type VersionOrigin } from '@friend-cine/shared';
   import { tick } from 'svelte';
   import { ApiClientError, apiCall } from '../api';
   import Button from '../ui/Button.svelte';
@@ -16,13 +16,21 @@
   let errors = $state<Record<string, string>>({});
   let root: HTMLElement | undefined = $state();
 
-  const rows = $derived(
+  const all = $derived(
     Slot.options.map((slot) => ({
       slot,
       version: versions.find((v) => v.slot === slot) ?? null,
       job: activeJobs.find((j) => j.targetType === 'version' && j.targetId === versions.find((v) => v.slot === slot)?.id) ?? null,
     })),
   );
+  // a original entra no degrau dela: só as posições menores podem ser geradas; as iguais ou maiores só aparecem se
+  // já têm arquivo próprio, e o envio para elas fica numa linha à parte. Original ainda sem análise: tudo como antes.
+  const original = $derived(versions.find((v) => v.slot === 'original') ?? null);
+  const generatable = $derived(original?.width && original.height ? (generatableSlots(original.width, original.height) as Slot[]) : null);
+  const shown = $derived(all.filter((r) => r.slot === 'original' || !generatable || generatable.includes(r.slot) || (r.version?.state ?? 'off') !== 'off'));
+  // as maiores que a original (arquivo próprio) ficam acima dela
+  const rows = $derived(generatable ? [...shown.filter((r) => r.slot !== 'original' && !generatable.includes(r.slot)), ...shown.filter((r) => r.slot === 'original' || generatable.includes(r.slot))] : shown);
+  const uploadOnly = $derived(all.filter((r) => !shown.includes(r)).flatMap((r) => (r.slot === 'original' ? [] : [r.slot])));
 
   async function toggle(slot: Exclude<Slot, 'original'>, on: boolean) {
     if (busy) return;
@@ -62,7 +70,7 @@
       {#if slot !== 'original'}
         <div class="actions">
           {#if state === 'off' || state === 'failed'}
-            <Button type="button" variant="primary" data-slot-toggle onclick={() => toggle(slot, true)}>{state === 'failed' ? 'Tentar de novo' : 'Ativar'}</Button>
+            <Button type="button" variant="primary" data-slot-toggle onclick={() => toggle(slot, true)}>{state === 'failed' ? 'Tentar de novo' : 'Gerar'}</Button>
           {:else if version?.origin !== 'custom'}
             <Button type="button" data-slot-toggle onclick={() => toggle(slot, false)}>Desligar</Button>
           {/if}
@@ -72,6 +80,14 @@
       {/if}
     </li>
   {/each}
+  {#if uploadOnly.length}
+    <li class="extra">
+      <p class="info">Só dá para gerar versões menores que a original. Se você tem um arquivo próprio numa resolução igual ou maior, envie-o.</p>
+      <div class="actions">
+        {#each uploadOnly as slot (slot)}<UploadButton label={`Enviar arquivo ${slot}`} {playableId} {slot} onfinished={onreload} />{/each}
+      </div>
+    </li>
+  {/if}
 </ul>
 
 <style>
