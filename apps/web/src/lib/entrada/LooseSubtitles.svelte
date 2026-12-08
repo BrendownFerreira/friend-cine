@@ -6,7 +6,7 @@
   import Confirm from '../editor/Confirm.svelte';
   import Button from '../ui/Button.svelte';
   import { formatBytes } from '../ui/format';
-  import { focusAfterRemove, languageLabel } from './subtitle-choice';
+  import { focusAfterRemove, languageLabel, withoutGone } from './subtitle-choice';
 
   type Loose = z.infer<typeof LooseSubtitleSchema>;
   type Props = { onnotice?: (text: string) => void };
@@ -48,6 +48,7 @@
       }
     } catch (e) {
       error = e instanceof ApiClientError ? e.message : 'Não foi possível apagar a legenda.';
+      if (e instanceof ApiClientError) items = withoutGone(items, l.id, e.status);
     } finally {
       busy = false;
     }

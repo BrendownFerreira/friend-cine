@@ -23,7 +23,9 @@ describe('socket falso de /jobs: torrents', () => {
       expect(changed).toEqual([{ torrentId: t.id }]);
       expect(JobServerEvents['torrents:changed'].safeParse(changed[0]).success).toBe(true);
 
-      expect(progress).toHaveLength(0);
+      // como a API: o progresso em choosing chega junto, e vai antes do changed
+      expect(progress).toEqual([expect.objectContaining({ torrentId: t.id, state: 'choosing' })]);
+      progress.length = 0;
       startTorrent(t.id, [1]);
       vi.advanceTimersByTime(1000);
       expect(progress).toHaveLength(1);

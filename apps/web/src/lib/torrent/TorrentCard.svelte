@@ -6,7 +6,7 @@
   import Spinner from '../ui/Spinner.svelte';
   import { formatBytes, formatDuration } from '../ui/format';
   import FileTree from './FileTree.svelte';
-  import { chosenTotal, defaultChosen, fileTree, footerText, startBlock, stateLabel, type Disk } from './torrent-view';
+  import { chosenTotal, defaultChosen, dismissNote, fileTree, footerText, shouldSeedChoice, startBlock, stateLabel, type Disk } from './torrent-view';
 
   type Props = {
     torrent: Torrent;
@@ -33,7 +33,7 @@
   const picked = new SvelteSet<number>();
   let seeded = false;
   $effect.pre(() => {
-    if (t.state === 'choosing' && !seeded) {
+    if (shouldSeedChoice(t.state, t.files, seeded)) {
       seeded = true;
       for (const id of defaultChosen(t.files)) picked.add(id);
     }
@@ -102,7 +102,7 @@
     </div>
   {:else if final}
     <div class="foot">
-      <span></span>
+      {#if dismissNote(t.state)}<p class="meta">{dismissNote(t.state)}</p>{:else}<span></span>{/if}
       <Button variant="ghost" icon="close" loading={busy} aria-label={`Dispensar ${t.name}`} onclick={() => onaction('dismiss')}>Dispensar</Button>
     </div>
   {/if}
@@ -131,11 +131,9 @@
   }
   h3 {
     min-width: 0;
-    overflow: hidden;
     font-size: var(--text-md);
     font-weight: 700;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   .origin,
   .state,

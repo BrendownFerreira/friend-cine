@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 // @vitest-environment jsdom
-import { defaultSubtitleIds, focusAfterRemove, languageLabel, subtitleNote, type IncomingSubtitle } from './subtitle-choice';
+import { defaultSubtitleIds, focusAfterRemove, languageLabel, subtitleNote, withoutGone, type IncomingSubtitle } from './subtitle-choice';
 
 const sub = (fileId: number, extra: Partial<IncomingSubtitle> = {}): IncomingSubtitle => ({ fileId, name: `s${fileId}.srt`, language: 'pt-BR', size: 100, paired: false, usedIn: null, ...extra });
 
@@ -23,11 +23,21 @@ describe('subtitleNote', () => {
   });
 });
 
+describe('withoutGone', () => {
+  const items = [{ id: 1 }, { id: 2 }];
+  it('404 tira o item da lista local', () => expect(withoutGone(items, 1, 404)).toEqual([{ id: 2 }]));
+  it('outros erros mantêm a lista', () => {
+    expect(withoutGone(items, 1, 500)).toBe(items);
+    expect(withoutGone(items, 1, 409)).toBe(items);
+  });
+});
+
 describe('focusAfterRemove', () => {
   it('o seguinte ocupa o lugar do apagado; apagando a última, vai a anterior; sem nenhum, null', () => {
     expect(focusAfterRemove(1, 0)).toBe(0); // apagou a primeira de duas
     expect(focusAfterRemove(2, 1)).toBe(1); // apagou a do meio de três: a seguinte
     expect(focusAfterRemove(1, 1)).toBe(0); // apagou a última de duas
+    expect(focusAfterRemove(2, 0)).toBe(0); // apagou a primeira de três: a seguinte, não a anterior
     expect(focusAfterRemove(0, 0)).toBeNull();
   });
   it('sonda: foco em botão desabilitado não pega (por isso o busy cai antes de focar)', () => {

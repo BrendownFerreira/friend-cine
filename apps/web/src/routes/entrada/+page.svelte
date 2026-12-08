@@ -12,7 +12,7 @@
   import UploadList from '../../lib/entrada/UploadList.svelte';
   import { jobsSocket } from '../../lib/socket-jobs';
   import TorrentList from '../../lib/torrent/TorrentList.svelte';
-  import { isTorrentFile, type Disk } from '../../lib/torrent/torrent-view';
+  import { isTorrentFile, magnetNotice, type Disk } from '../../lib/torrent/torrent-view';
   import { createTorrentsStore, loadTorrents } from '../../lib/torrent/torrents-store';
   import Button from '../../lib/ui/Button.svelte';
   import EmptyState from '../../lib/ui/EmptyState.svelte';
@@ -130,9 +130,10 @@
   }
   async function addMagnet(magnet: string): Promise<string | null> {
     try {
-      await apiCall('addTorrentMagnet', { body: { magnet } });
+      const known = $torrents.map((t) => t.id);
+      const added = await apiCall('addTorrentMagnet', { body: { magnet } });
       await torrentStore.reload();
-      notice = 'Link magnético adicionado aos torrents.';
+      notice = magnetNotice(added.id, known);
       return null;
     } catch (e) {
       return message(e);

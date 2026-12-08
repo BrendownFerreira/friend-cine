@@ -1,4 +1,4 @@
-import { missingBytes, noSpaceMessage, type DiskSchema, type Torrent, type TorrentFile } from '@friend-cine/shared';
+import { formatGb, missingBytes, noSpaceMessage, type DiskSchema, type Torrent, type TorrentFile } from '@friend-cine/shared';
 import type { z } from 'zod';
 import { formatBytes } from '../ui/format';
 
@@ -39,11 +39,21 @@ export function fileTree(files: TorrentFile[]): TreeNode[] {
 /** Ids já marcados e que podem ser escolhidos. */
 export const defaultChosen = (files: TorrentFile[]): number[] => files.filter((f) => f.chosen && !f.lockedReason).map((f) => f.id);
 
+/** A escolha parte do padrão do servidor uma vez, e só quando os arquivos já chegaram (o `progress` em `choosing` vem antes da recarga, com a lista vazia). */
+export const shouldSeedChoice = (state: Torrent['state'], files: TorrentFile[], seeded: boolean): boolean => state === 'choosing' && files.length > 0 && !seeded;
+
 export const chosenTotal = (files: TorrentFile[], ids: Set<number>): number => files.reduce((sum, f) => sum + (ids.has(f.id) ? f.size : 0), 0);
 
-/** Rodapé da escolha: uma frase só (o disco entra quando foi lido). */
+/** Rodapé da escolha: uma frase só (o disco entra quando foi lido; o livre usa o mesmo formato da mensagem de falta de espaço). */
 export const footerText = (chosenBytes: number, disk: Disk | null): string =>
-  `Escolhido: ${formatBytes(chosenBytes)}${disk?.free != null ? ` · Livre no servidor: ${formatBytes(disk.free)}` : ''}`;
+  `Escolhido: ${formatBytes(chosenBytes)}${disk?.free != null ? ` · Livre no servidor: ${formatGb(disk.free)}` : ''}`;
+
+/** Aviso após colar um magnet: o servidor devolve o card existente quando o link já estava na lista. */
+export const magnetNotice = (returnedId: number, knownIds: number[]): string =>
+  knownIds.includes(returnedId) ? 'Esse link já estava nos torrents.' : 'Link magnético adicionado aos torrents.';
+
+/** Explica o que "Dispensar" faz num torrent que falhou; cancelado não tem o que apagar. */
+export const dismissNote = (state: Torrent['state']): string | null => (state === 'failed' ? 'Dispensar apaga o que já foi baixado.' : null);
 
 /** Por que não dá para baixar `total` bytes; nulo quando cabe (ou quando o disco não foi lido). */
 export function startBlock(disk: Disk | null, total: number): string | null {
