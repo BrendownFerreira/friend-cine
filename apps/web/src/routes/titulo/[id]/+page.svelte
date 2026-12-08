@@ -5,6 +5,7 @@
   import { DEFAULT_FILTERS, toQuery } from '../../../lib/catalogo/filters';
   import { roleNote } from '../../../lib/catalogo/roles';
   import TitleRail from '../../../lib/catalogo/TitleRail.svelte';
+  import CastRail from '../../../lib/titulo/CastRail.svelte';
   import EpisodeList from '../../../lib/titulo/EpisodeList.svelte';
   import { openingSeasonId, seasonWhy, versionLabel, watchState } from '../../../lib/titulo/playable-state';
   import SeasonPicker from '../../../lib/titulo/SeasonPicker.svelte';
@@ -250,6 +251,7 @@
   {:else if title.kind !== 'movie' && title.kind !== 'other' && !moviePlayable}
     <div class="page-x"><EmptyState title="Nenhum episódio ainda" text="Envie arquivos em Gerenciar › Entrada." icon="play" /></div>
   {/if}
+  <CastRail cast={title.credits.cast} />
   {#if colRails.length || similar.length}
     <div class="similar">
       {#each colRails as c (c.id)}

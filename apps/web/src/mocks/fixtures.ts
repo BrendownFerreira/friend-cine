@@ -1,7 +1,7 @@
 // Dados SIMULADOS do modo de desenvolvimento sem API. Cada item passa pelo schema do shared.
 import {
   ActivitySchema, AudioTrackSchema, CollectionSchema, EpisodeListItemSchema, IMAGES_PREFIX, IncomingFileSchema, JobSchema, MEDIA_PREFIX, PlayableDetailSchema,
-  RoomSchema, SeasonSchema, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema,
+  CompanySchema, PersonSchema, RoomSchema, SeasonSchema, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema,
   type Activity, type AgeRating, type AgeRatingSource, type CollectionRole, type EpisodeListItem, type Job, type Room, type Season, type SeasonListItem, type Slot, type TitleKind,
   type VersionState,
 } from '@friend-cine/shared';
@@ -95,6 +95,52 @@ const audioOf = (id: number) => {
   const a = facts[id]?.audio ?? '';
   return { dubbed: a.includes('d'), subtitled: a.includes('l'), surround: a.includes('5') };
 };
+
+// elenco, direção, criação e empresas do TMDB, com ids nossos estáveis. Sem foto (as iniciais aparecem): 3, 6, 9 e 12. A Helena (1) está em
+// quatro títulos e o Pedro (13) dirige dois, para o catálogo filtrado por pessoa; o 2 tem elenco comprido (a faixa rola), o 9 não tem elenco,
+// o 3 tem dois criadores, o 10 dois diretores, o 5 dois canais e o 7 três produtoras. O 6 e o 12 (sem TMDB) e o 8 não têm empresa.
+const NO_PHOTO = new Set([3, 6, 9, 12]);
+export const people = [
+  'Helena Prado', 'Caio Menezes', 'Marta Ribeiro', 'Jonas Albuquerque', 'Lia Takahashi', 'Rafael Duarte', 'Beatriz Nogueira', 'Otávio Lins',
+  'Sofia Campos', 'Tiago Moura', 'Yuki Morita', 'Ana Clara Vieira', 'Pedro Henrique Sá', 'Kenji Arai', 'Haruka Sato', 'Nuno Ferraz',
+  'Luíza Bastos', 'Davi Okonkwo', 'Irene Calado', 'Gustavo Teles', 'Mirela Antunes', 'Ícaro Dias',
+].map((name, i) => PersonSchema.parse({ id: i + 1, tmdbId: 7000 + i + 1, name, photoUrl: NO_PHOTO.has(i + 1) ? null : `${IMAGES_PREFIX}/poster-${nn(i + 1)}.jpg` }));
+type Credits = { directors?: number[]; creators?: number[]; cast?: [number, string | null][] };
+const credits: Record<number, Credits> = {
+  1: { directors: [7], cast: [[1, 'Dona Lúcia'], [2, 'Tavinho'], [3, 'Rita'], [6, 'Seu Armando'], [12, 'Cecília']] },
+  2: {
+    directors: [8],
+    cast: [[4, 'Comandante Ribas'], [1, 'Dra. Ivone Sales'], [5, 'Aiko'], [17, 'Engenheira Tânia'], [18, 'Piloto Okafor'], [6, 'Voz de BÓRA'], [19, 'Mãe de Ribas'],
+      [20, 'Cadete Nunes'], [21, 'Oficial de rota'], [22, 'Mecânico'], [2, null], [9, 'Controladora da base']],
+  },
+  3: { creators: [9, 10], cast: [[3, 'Perita Joana Leal'], [2, 'Mateus / Homem sem nome'], [12, 'Delegada Íris'], [16, 'Contrabandista']] },
+  4: { directors: [13], cast: [[2, 'Bruno'], [6, 'Téo'], [3, 'Lívia'], [21, 'Barqueiro']] },
+  5: { creators: [11], cast: [[14, 'Rin'], [15, 'Sora'], [5, 'Narradora']] },
+  7: { directors: [13], cast: [[16, 'Dário, o faroleiro'], [1, 'Irmã Clotilde']] },
+  8: { directors: [20], cast: [[1, 'Marina'], [4, 'Fábio']] },
+  9: { directors: [7] },
+  10: { directors: [7, 13], cast: [[12, 'Glória'], [4, 'Vicente'], [1, 'Tia Zezé']] },
+  11: { directors: [11], cast: [[15, 'Hoshi'], [14, 'Tomo']] },
+};
+const companies = ['Sobrado Filmes', 'Órbita Produções', 'Maré Alta Conteúdo', 'Kumo Animation', 'Farol Pictures', 'Lume Documentários', 'Canal Porto', 'Kaze TV', 'Tela Viva']
+  .map((name, i) => CompanySchema.parse({ id: i + 1, tmdbId: 8000 + i + 1, name, logoUrl: i % 3 === 0 ? `${IMAGES_PREFIX}/logo-${nn(i + 1)}.png` : null }));
+const titleCompanies: Record<number, { studios?: number[]; networks?: number[] }> = {
+  1: { studios: [1] }, 2: { studios: [2, 1] }, 3: { studios: [3], networks: [7] }, 4: { studios: [2] }, 5: { studios: [4], networks: [8, 9] },
+  7: { studios: [5, 3, 1] }, 9: { studios: [6] }, 10: { studios: [1] }, 11: { studios: [4] },
+};
+const byId = <T extends { id: number }>(list: T[]) => (id: number) => list.find((x) => x.id === id)!;
+const creditsOf = (titleId: number) => {
+  const c = credits[titleId] ?? {};
+  const person = byId(people);
+  return { directors: (c.directors ?? []).map(person), creators: (c.creators ?? []).map(person), cast: (c.cast ?? []).map(([id, character]) => ({ ...person(id), character })) };
+};
+const companiesOf = (titleId: number) => {
+  const c = titleCompanies[titleId] ?? {};
+  return { studios: (c.studios ?? []).map(byId(companies)), networks: (c.networks ?? []).map(byId(companies)) };
+};
+/** Títulos em que a pessoa está no elenco, na direção ou na criação (o filtro `person` da lista). */
+export const titlesWithPerson = (personId: number) =>
+  new Set(Object.entries(credits).flatMap(([id, c]) => ([...(c.directors ?? []), ...(c.creators ?? []), ...(c.cast ?? []).map((x) => x[0])].includes(personId) ? [Number(id)] : [])));
 
 // temporadas e episódios: [titleId, número da temporada, estados dos episódios; null = sem arquivo]
 const seasonSpecs: [number, number, (VersionState | null)[]][] = [
@@ -243,6 +289,8 @@ export const titleDetail = (titleId: number) =>
   TitleDetailSchema.parse({
     ...titles.find((t) => t.id === titleId),
     audio: audioOf(titleId),
+    credits: creditsOf(titleId),
+    companies: companiesOf(titleId),
     playables: playables
       .filter((p) => p.playable.titleId === titleId)
       .map((p) => {

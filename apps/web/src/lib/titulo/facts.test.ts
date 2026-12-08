@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countryNames, formatReleaseDate, formatVotes, ratingSourceText, statusLabel } from './facts';
+import { countryNames, formatReleaseDate, formatVotes, joinNames, listSep, ratingSourceText, statusLabel } from './facts';
 
 describe('statusLabel', () => {
   it('traduz as situações do TMDB', () => {
@@ -40,6 +40,18 @@ describe('countryNames', () => {
   });
   it('código que o navegador não reconhece fica como veio', () => {
     expect(countryNames(['??'])).toEqual(['??']);
+  });
+});
+
+describe('joinNames e listSep', () => {
+  it('um, dois e três nomes no jeito do português', () => {
+    expect(joinNames([])).toBe('');
+    expect(joinNames(['Ana'])).toBe('Ana');
+    expect(joinNames(['Ana', 'Beto'])).toBe('Ana e Beto');
+    expect(joinNames(['Ana', 'Beto', 'Caio'])).toBe('Ana, Beto e Caio');
+  });
+  it('o separador de cada posição, para listas de links', () => {
+    expect([0, 1, 2, 3].map((i) => listSep(i, 4))).toEqual([', ', ', ', ' e ', '']);
   });
 });
 

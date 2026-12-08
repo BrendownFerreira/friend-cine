@@ -2,7 +2,7 @@
 import { ACTOR_HEADER, MEDIA_PREFIX, decodeActor, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
 import { delay, http, HttpResponse } from 'msw';
 import {
-  autoRatings, buildPlayable, categoryRef, fixtures, genreRef, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, type CollectionItemRow, type MockCollection,
+  autoRatings, buildPlayable, categoryRef, fixtures, genreRef, people, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, titlesWithPerson, type CollectionItemRow, type MockCollection,
 } from './fixtures';
 import { mockRoomPasswords } from './room-passwords';
 
@@ -216,14 +216,16 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const text = q.q?.toLowerCase();
     const genreIds = q.genre ? genreTree(q.genre) : null;
     const inCollection = q.collection ? titlesUnder(q.collection) : null;
+    const withPerson = q.person ? titlesWithPerson(q.person) : null;
     const list = fixtures.titles
       .filter((t) => (!q.kind || t.kind === q.kind) && (!q.category || t.categories.some((c) => c.slug === q.category)) && (!genreIds || t.genres.some((g) => genreIds.has(g.id)))
-        && (!q.tag || t.tags.some((x) => x.id === q.tag)) && (!inCollection || inCollection.has(t.id)) && (!q.year || t.year === q.year) && (!text || t.name.toLowerCase().includes(text)))
+        && (!q.tag || t.tags.some((x) => x.id === q.tag)) && (!inCollection || inCollection.has(t.id)) && (!withPerson || withPerson.has(t.id)) && (!q.year || t.year === q.year) && (!text || t.name.toLowerCase().includes(text)))
       .sort((a, b) => (q.sort === 'year' ? (b.year ?? 0) - (a.year ?? 0) : q.sort === 'createdAt' ? b.createdAt.localeCompare(a.createdAt) : a.name.localeCompare(b.name, 'pt-BR')));
     return page(list, q);
   },
   getTitle: ({ params }) => must(fixtures.titleDetails.find((d) => d.id === params.id) && titleDetail(params.id), 'Título não encontrado'),
   createTitle: ({ body }) => createTitle(body),
+  getPerson: ({ params }) => must(people.find((p) => p.id === params.id), 'Pessoa não encontrada'),
   updateTitle: (c) => {
     const t = titleOf(c.params.id);
     const patch = { ...c.body }; // as imagens vêm do TMDB pela API; aqui só os campos de texto

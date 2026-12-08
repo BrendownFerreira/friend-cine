@@ -1,7 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import type { Category, Genre, Tag, TitleListItem } from '@friend-cine/shared';
+  import type { Category, Genre, Person, Tag, TitleListItem } from '@friend-cine/shared';
   import { tick, untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../lib/api';
   import { categoryChoices, genreChoices, pickCategory, tagChoices } from '../../lib/catalogo/facets';
@@ -11,6 +11,7 @@
   import Button from '../../lib/ui/Button.svelte';
   import EmptyState from '../../lib/ui/EmptyState.svelte';
   import ErrorState from '../../lib/ui/ErrorState.svelte';
+  import PersonPhoto from '../../lib/ui/PersonPhoto.svelte';
 
   const PAGE_SIZE = 30;
   const message = (e: unknown) => (e instanceof ApiClientError ? e.message : 'Algo deu errado');
@@ -60,6 +61,26 @@
     }
   });
 
+  // filtro por pessoa: o nome do topo vem de getPerson; pessoa que não existe (404) tem o vazio próprio, o resto só fica sem o nome
+  const personId = $derived(filters.person);
+  let person = $state<Person | null>(null);
+  let personMissing = $state(false);
+  $effect(() => {
+    const id = personId;
+    person = null;
+    personMissing = false;
+    if (id === null) return;
+    let live = true;
+    apiCall('getPerson', { params: { id } }).then(
+      (p) => live && (person = p),
+      (e) => live && (personMissing = e instanceof ApiClientError && e.code === 'NOT_FOUND'),
+    );
+    return () => (live = false);
+  });
+  // o botão some junto com o filtro: o foco vai para o título da página em vez de cair no corpo
+  let heading: HTMLElement | undefined = $state();
+  const clearPerson = () => setFilters({ ...filters, person: null }).then(() => heading?.focus());
+
   let items = $state<TitleListItem[]>([]);
   let total = $state(0);
   let status = $state<'loading' | 'ready' | 'error'>('loading');
@@ -78,7 +99,7 @@
     const f = filters;
     try {
       const res = await apiCall('listTitles', {
-        query: { page: pageNo + 1, pageSize: PAGE_SIZE, sort: 'name', ...(f.kind !== 'all' && { kind: f.kind }), ...(f.category && { category: f.category }), ...(f.genre !== null && { genre: f.genre }), ...(f.tag !== null && { tag: f.tag }), ...(f.year !== null && { year: f.year }), ...(f.q && { q: f.q }) },
+        query: { page: pageNo + 1, pageSize: PAGE_SIZE, sort: 'name', ...(f.kind !== 'all' && { kind: f.kind }), ...(f.category && { category: f.category }), ...(f.genre !== null && { genre: f.genre }), ...(f.tag !== null && { tag: f.tag }), ...(f.person !== null && { person: f.person }), ...(f.year !== null && { year: f.year }), ...(f.q && { q: f.q }) },
       });
       if (mine !== seq) return; // chegou depois de o filtro mudar
       pageNo++;
@@ -118,18 +139,28 @@
   const setFilters = (f: Filters) => goto(`${page.url.pathname}${toQuery(f)}`, { replace: true, reset: false });
 </script>
 
-<svelte:head><title>Catálogo | Friend Cine</title></svelte:head>
+<svelte:head><title>{person ? `Títulos com ${person.name}` : 'Catálogo'} | Friend Cine</title></svelte:head>
 
 <div class="page page-x page-top">
   <header class="head">
-    <h1>Catálogo</h1>
+    <div class="who">
+      {#if person}<PersonPhoto name={person.name} photoUrl={person.photoUrl} size={48} />{/if}
+      <h1 bind:this={heading} tabindex="-1" class:named={person}>{person ? `Títulos com ${person.name}` : 'Catálogo'}</h1>
+    </div>
     <p class="count" aria-live="polite">{count}</p>
+    {#if personId !== null && !personMissing}
+      <Button variant="ghost" icon="close" class="clear-person" onclick={clearPerson}>Tirar filtro <span class="visually-hidden">de pessoa</span></Button>
+    {/if}
   </header>
 
   <section class="titles" aria-label="Títulos">
     <FilterBar {filters} categories={categoryOptions} genres={genreOptions} tags={tagOptions} {years} onchange={setFilters} oncategory={(slug) => setFilters(pickCategory(filters, slug, allGenres, allCategories))} />
 
-    {#if status === 'error' && items.length === 0}
+    {#if personMissing}
+      <EmptyState title="Pessoa não encontrada" text="Ninguém com esse endereço está no catálogo. O link pode ser antigo ou estar errado." icon="search">
+        <Button onclick={clearPerson}>Tirar filtro de pessoa</Button>
+      </EmptyState>
+    {:else if status === 'error' && items.length === 0}
       <ErrorState message={errorText} onretry={() => load(true)} />
     {:else if status === 'ready' && items.length === 0}
       {#if filtered}
@@ -162,6 +193,20 @@
     align-items: baseline;
     flex-wrap: wrap;
     gap: 8px 16px;
+  }
+  .who {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  /* "Títulos com" e um nome comprido: menor no celular, para não ocupar a tela em três linhas */
+  .named {
+    font-size: clamp(var(--text-xl), 6.5vw, var(--text-3xl));
+    text-wrap: balance;
+  }
+  .head :global(.clear-person) {
+    margin-left: auto;
   }
   .count {
     color: var(--muted);

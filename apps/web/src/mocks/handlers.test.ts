@@ -368,4 +368,18 @@ describe('handlers simulados', () => {
     const d = await ok('tmdbDetails', { params: { kind: 'tv', id: 9002 } });
     expect(d).toMatchObject({ ageRating: { value: '12', source: 'us' }, countries: ['JP'], status: 'Returning Series' });
   });
+
+  it('pessoa: o detalhe traz créditos e empresas, a lista filtra por ela e a pessoa desconhecida dá 404', async () => {
+    const t = (await ok('getTitle', { params: { id: 3 } })) as unknown as { credits: { creators: { id: number }[]; cast: { character: string | null }[] }; companies: { networks: unknown[] } };
+    expect(t.credits.creators.map((p) => p.id)).toEqual([9, 10]);
+    expect(t.credits.cast[0]?.character).toBe('Perita Joana Leal');
+    expect(t.companies.networks).toHaveLength(1);
+    const ids = (await ok('listTitles', { query: { person: 13 } })).items.map((x) => x.id as number);
+    expect(ids.sort((x, y) => x - y)).toEqual([4, 7, 10]); // direção do 4, do 7 e do 10
+    expect((await ok('listTitles', { query: { person: 13, kind: 'series' } })).items).toEqual([]);
+    expect(await ok('getPerson', { params: { id: 13 } })).toMatchObject({ id: 13, name: 'Pedro Henrique Sá', photoUrl: expect.any(String) });
+    const missing = await call('getPerson', { params: { id: 9999 } });
+    expect(missing.status).toBe(404);
+    expect((missing.data as { error: { message: string } }).error.message).toBe('Pessoa não encontrada');
+  });
 });

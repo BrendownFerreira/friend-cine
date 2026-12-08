@@ -91,6 +91,7 @@ Dois gatilhos, mesmo efeito: o atributo `data-tv` no `<html>` e a media query `(
 | `Select` | `catalogo/Select.svelte` | lista própria no lugar do `<select>` nativo, que prende as setas |
 | `RatingBadge` | `ui/RatingBadge.svelte` | classificação indicativa: quadrado com a faixa nas cores do padrão brasileiro (`RATING_COLORS` em `ui/badges.ts`; L `#1b7f3b`, 10 `#0b6bb8` e 16 `#c8102e` com texto branco, 12 `#f5c400` e 14 `#f07f13` com texto `#111111`, 18 `#0a0a0a` com anel claro), todos acima de 4,5:1 (teste em `badges.test.ts`); `md` 26px, `sm` 22px; `decorative` quando o nome em volta já diz a faixa |
 | `TextBadge` | `ui/TextBadge.svelte` | texto curto (qualidade, áudio): `outline` com o traço do badge de formato, `overlay` com fundo escuro translúcido sobre pôster |
+| `PersonPhoto` | `ui/PersonPhoto.svelte` | foto redonda de pessoa (elenco, catálogo por pessoa) em tamanho fixo e `loading="lazy"`; sem foto ou quebrada, as iniciais (`initials` em `ui/format.ts`) em `--muted` sobre `--raised`; decorativa, o nome fica ao lado |
 | `Confirm` | `editor/Confirm.svelte` | diálogo de confirmação; foco começa em "Cancelar"; `danger` para destrutivo |
 | `Player` | `player/Player.svelte` | controles próprios, `data-nav-trap`, menus de áudio, legenda e qualidade |
 
