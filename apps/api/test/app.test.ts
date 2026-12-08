@@ -54,6 +54,13 @@ describe('app', () => {
     expect(spa.headers['content-type']).toContain('text/html');
   });
 
+  it('política de conteúdo: libera só o quadro do YouTube sem cookies, na página e na API', async () => {
+    const app = (open = await make());
+    for (const url of ['/titulo/42', '/api/v1/health', '/api/v1/nao-existe']) {
+      expect((await app.inject(url)).headers['content-security-policy'], url).toBe('frame-src https://www.youtube-nocookie.com');
+    }
+  });
+
   it('health: mostra o driver e nenhuma credencial', async () => {
     const db = await testDb();
     const config = loadConfig({

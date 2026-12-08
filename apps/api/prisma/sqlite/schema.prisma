@@ -42,6 +42,9 @@ model Title {
   countries        String?
   // idioma original do título (código do TMDB, ex. `pt`); decide o "Dublado"; não vai para o contrato
   originalLanguage String?      @map("original_language")
+  // chave do trailer no YouTube e logo do título (caminho relativo, como o pôster); vêm do TMDB
+  trailerKey       String?      @map("trailer_key")
+  logoPath         String?      @map("logo_path")
   createdAt        DateTime     @map("created_at")
   updatedAt        DateTime     @map("updated_at")
   genres           TitleGenre[]

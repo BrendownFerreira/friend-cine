@@ -61,6 +61,7 @@ export const toTitle = (r: TitleRow, fallbackPoster: string | null = null, lang 
   ageRatingSource: (r.ageRatingManual ? 'manual' : r.ageRating ? r.ageRatingSource : null) as Title['ageRatingSource'],
   voteAverage: r.voteAverage, voteCount: r.voteCount, tagline: r.tagline, status: r.status, releaseDate: r.releaseDate,
   countries: r.countries ? r.countries.split(',') : [],
+  trailerKey: r.trailerKey, logoUrl: imageUrl(r.logoPath),
   createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString(),
 });
 

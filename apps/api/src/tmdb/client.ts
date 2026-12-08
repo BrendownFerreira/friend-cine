@@ -4,7 +4,10 @@ import { AppError } from '../errors.js';
 
 export type TmdbResult = z.infer<typeof TmdbResultSchema>;
 /** O que o TMDB dá; a sugestão para o catálogo (`suggested`) quem monta é a rota. */
-export type TmdbDetails = Omit<z.infer<(typeof routes.tmdbDetails)['response']>, 'suggested'> & TmdbCredits;
+export type TmdbDetails = Omit<z.infer<(typeof routes.tmdbDetails)['response']>, 'suggested'> & TmdbCredits & TmdbMedia;
+
+/** Trailer e logo: só o refresh usa; a rota `tmdbDetails` não os envia. */
+export interface TmdbMedia { trailerKey: string | null; logoPath: string | null }
 
 export interface TmdbPerson { tmdbId: number; name: string; profilePath: string | null }
 export interface TmdbCompany { tmdbId: number; name: string; logoPath: string | null }
@@ -130,6 +133,32 @@ function creditsOf(kind: 'movie' | 'tv', r: Raw): TmdbCredits {
   };
 }
 
+// a chave vai para uma URL: só o formato do YouTube passa
+const YT_KEY = /^[A-Za-z0-9_-]{6,20}$/;
+// o caminho tem de passar na rota de imagens, que não aceita svg
+const LOGO_PATH = /^\/[A-Za-z0-9_-]+\.png$/;
+const rank = (lang: unknown, order: unknown[]) => order.indexOf(lang ?? null);
+
+/** Trailer do YouTube: português antes de inglês; no idioma, oficial antes e depois o mais recente. Sem trailer, null (teaser não vale). */
+function trailerOf(r: Raw): string | null {
+  const best = list(isObj(r.videos) ? r.videos.results : undefined)
+    .filter((v) => v.site === 'YouTube' && v.type === 'Trailer' && typeof v.key === 'string' && YT_KEY.test(v.key) && rank(v.iso_639_1, ['pt', 'en']) >= 0)
+    .sort((a, b) =>
+      rank(a.iso_639_1, ['pt', 'en']) - rank(b.iso_639_1, ['pt', 'en'])
+      || Number(b.official === true) - Number(a.official === true)
+      || (str(b.published_at) ?? '').localeCompare(str(a.published_at) ?? ''))[0];
+  return best ? (best.key as string) : null;
+}
+
+/** Logo do título: pt, depois en, depois sem idioma; no idioma, a maior nota. Só png. */
+function logoOf(r: Raw): string | null {
+  const order = ['pt', 'en', null];
+  const best = list(isObj(r.images) ? r.images.logos : undefined)
+    .filter((l) => typeof l.file_path === 'string' && LOGO_PATH.test(l.file_path) && rank(l.iso_639_1, order) >= 0)
+    .sort((a, b) => rank(a.iso_639_1, order) - rank(b.iso_639_1, order) || (Number(b.vote_average) || 0) - (Number(a.vote_average) || 0))[0];
+  return best ? (best.file_path as string) : null;
+}
+
 function mapSeason(r: Raw, number: number): TmdbSeason {
   const eps = Array.isArray(r.episodes) ? r.episodes : [];
   return {
@@ -183,6 +212,8 @@ function mapDetails(kind: 'movie' | 'tv', id: number, r: Raw): TmdbDetails {
     releaseDate: isoDate(kind === 'movie' ? r.release_date : r.first_air_date),
     countries: countriesOf(r),
     ...creditsOf(kind, r),
+    trailerKey: trailerOf(r),
+    logoPath: logoOf(r),
   };
 }
 
@@ -262,7 +293,9 @@ export function createTmdbClient(opts: {
       );
     },
     details(kind, id, o) {
-      return get(`/${kind}/${id}`, { append_to_response: kind === 'movie' ? 'keywords,release_dates,credits' : 'keywords,content_ratings,aggregate_credits' }, { fresh: o?.fresh, map: (r) => mapDetails(kind, id, r) });
+      // o pedido é em pt-BR, que sozinho filtraria vídeos e logos: os idiomas entram à parte
+      const append = (kind === 'movie' ? 'keywords,release_dates,credits' : 'keywords,content_ratings,aggregate_credits') + ',videos,images';
+      return get(`/${kind}/${id}`, { append_to_response: append, include_video_language: 'pt,en', include_image_language: 'pt,en,null' }, { fresh: o?.fresh, map: (r) => mapDetails(kind, id, r) });
     },
     async tvSeasons(id) {
       const r = await get(`/tv/${id}`, {}, { fresh: true });

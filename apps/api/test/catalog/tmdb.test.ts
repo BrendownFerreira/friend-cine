@@ -42,7 +42,7 @@ describe('tmdb', () => {
     expect(d.collection).toEqual({ tmdbId: 131635, name: 'Jogos Vorazes: Coleção', posterPath: '/c.jpg', backdropPath: null });
     expect(d.keywords).toEqual([{ tmdbId: 4565, name: 'dystopia', tagId: null, tagName: null }]);
     expect(d.suggested).toEqual({ categoryIds: [], genreIds: [] });
-    expect(urlOf(f).searchParams.get('append_to_response')).toBe('keywords,release_dates,credits');
+    expect(urlOf(f).searchParams.get('append_to_response')).toBe('keywords,release_dates,credits,videos,images');
   });
 
   it('série lê keywords.results e não tem coleção', async () => {

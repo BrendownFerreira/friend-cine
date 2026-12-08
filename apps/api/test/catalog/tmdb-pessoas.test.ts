@@ -44,7 +44,7 @@ describe('leitura do TMDB: elenco, direção, criação e empresas', () => {
     expect(det.cast).toHaveLength(20);
     expect(det.cast.map((c) => c.tmdbId)).toEqual(Array.from({ length: 20 }, (_, i) => 100 + i));
     expect(det.cast[0]).toEqual({ tmdbId: 100, name: 'Ator 100', profilePath: '/a100.jpg', character: 'Papel 100' });
-    expect(append(f)).toBe('keywords,release_dates,credits');
+    expect(append(f)).toBe('keywords,release_dates,credits,videos,images');
   });
 
   it('filme: direção só de job Director, sem repetir a pessoa', async () => {
@@ -85,7 +85,7 @@ describe('leitura do TMDB: elenco, direção, criação e empresas', () => {
     ]);
     expect(det.creators).toEqual([{ tmdbId: 5, name: 'Criador', profilePath: '/c.jpg' }]);
     expect(det.directors).toEqual([]);
-    expect(append(f)).toBe('keywords,content_ratings,aggregate_credits');
+    expect(append(f)).toBe('keywords,content_ratings,aggregate_credits,videos,images');
   });
 
   it('produtoras nos dois; canais só na série; item sem id inteiro ou sem nome é descartado', async () => {

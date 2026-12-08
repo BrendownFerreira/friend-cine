@@ -59,6 +59,11 @@ export async function buildApp({ config, db, webDir, hwEncoder }: BuildAppOption
   // o @fastify/static resolve cada pedido dentro de webDir (recusa .. e caminhos fora da raiz)
   if (webDir) await app.register(fastifyStatic, { root: webDir });
 
+  // só o quadro do YouTube sem cookies; uma diretiva só não restringe script, estilo nem imagem
+  app.addHook('onRequest', async (_req, reply) => {
+    reply.header('Content-Security-Policy', 'frame-src https://www.youtube-nocookie.com');
+  });
+
   app.setNotFoundHandler((req, reply) => {
     const spaPath = req.method === 'GET' && !isBackendPath(req.url);
     if (webDir && spaPath) return reply.type('text/html; charset=utf-8').sendFile('index.html');

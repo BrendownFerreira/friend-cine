@@ -9,11 +9,20 @@ import type { TmdbClient } from '../tmdb/client.js';
 import { orConflict, retryOnConflict } from './conflict.js';
 import { TITLE_INCLUDE } from './mappers.js';
 import { ensureLinked, linksMatch, planLinks, replaceLinks } from './pessoas.js';
-import { titleOut } from './titles.js';
+import { imageRel, titleOut } from './titles.js';
+
+// o logo guarda o caminho relativo como o pôster; fora do padrão vira "sem logo" em vez de derrubar o refresh
+const logoRel = (path: string | null): string | null => {
+  try {
+    return imageRel(path, 'w500');
+  } catch {
+    return null;
+  }
+};
 
 /**
  * Relê o título no TMDB e grava só o que é de lá: faixa automática, nota, frase, situação, estreia, países e idioma original, mais
- * elenco, direção, criação e empresas. Nome, sinopse, imagens, gêneros e a faixa manual não são tocados. Sem mudança, não grava; a
+ * elenco, direção, criação e empresas, trailer e logo. Nome, sinopse, imagens, gêneros e a faixa manual não são tocados. Sem mudança, não grava; a
  * atividade só é registrada quando mudou algum campo do título (créditos e empresas não entram no antes e depois).
  */
 export async function refreshTitleTmdb(db: Db, tmdb: TmdbClient, titleId: number, actor: string, o: { fresh: boolean }) {
@@ -25,6 +34,7 @@ export async function refreshTitleTmdb(db: Db, tmdb: TmdbClient, titleId: number
     ageRating: det.ageRating?.value ?? null, ageRatingSource: det.ageRating?.source ?? null,
     voteAverage: det.voteAverage, voteCount: det.voteCount, tagline: det.tagline, status: det.status, releaseDate: det.releaseDate,
     countries: det.countries.join(',') || null, originalLanguage: det.originalLanguage,
+    trailerKey: det.trailerKey, logoPath: logoRel(det.logoPath),
   };
   const dataSame = (Object.keys(data) as (keyof typeof data)[]).every((k) => row[k] === data[k]);
   const plan = planLinks(det);

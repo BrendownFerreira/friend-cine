@@ -3,6 +3,10 @@
 Rotas de leitura sobre a própria máquina e o processo da API, sem banco do catálogo. Contratos em `packages/shared` (`routes.health`, `routes.metrics`);
 código em `apps/api/src/routes/` (`health.ts`, `metrics.ts`), registrado direto no `buildApp`.
 
+## Política de conteúdo
+
+Toda resposta do servidor (API, arquivos do SPA e 404) leva `Content-Security-Policy: frame-src https://www.youtube-nocookie.com`, um hook `onRequest` em `apps/api/src/app.ts`. Libera só o quadro do player do YouTube sem cookies (trailer da página do título). É uma diretiva só: não restringe script, estilo nem imagem, então o resto do site segue como estava. Qualquer outro `iframe` fica bloqueado pelo navegador.
+
 ## Rotas
 
 | Rota | Observações |
