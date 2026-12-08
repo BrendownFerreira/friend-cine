@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { SUBTITLE_MAX_BYTES } from '@friend-cine/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createMedia, type MediaService } from '../../src/media/service.js';
 import { settleLeftovers } from '../../src/torrent/leftovers.js';
@@ -125,6 +126,72 @@ describe('legendas soltas', () => {
       expect(res.statusCode, p).toBeLessThan(500);
     }
     expect(await t.db.subtitleTrack.count()).toBe(0);
+  });
+
+  describe('travas da leitura', () => {
+    const SUMIDA = 'O arquivo da legenda não está mais no servidor';
+    /** Uma solta cujo caminho (dentro de torrents/<id>/Pacote) o teste monta como quiser. */
+    async function prepare() {
+      const t = await setup();
+      const { sourceId } = await seedMovie(t.db);
+      const s = await seedTorrent(t.db, t.dataDir, { videos: [], subs: [{ path: 'base.srt' }] });
+      const pasta = path.join(s.dir, 'Pacote');
+      const row = (rel: string) =>
+        t.db.looseSubtitle.create({ data: { torrentId: s.id, path: `torrents/${s.id}/Pacote/${rel}`, originalName: path.basename(rel), language: 'und', size: 1, createdAt: new Date() } });
+      const vtts = () => (existsSync(path.join(t.dataDir, 'media')) ? readdirSync(path.join(t.dataDir, 'media'), { recursive: true }).filter((f) => String(f).endsWith('.vtt')) : []);
+      const tryAttach = async (rel: string) => {
+        const r = await row(rel);
+        const res = await t.attach(sourceId, { looseId: r.id, language: 'por', label: null });
+        return { res, row: r };
+      };
+      return { ...t, sourceId, pasta, row, vtts, tryAttach };
+    }
+
+    it('junção num componente do meio que sai da pasta do torrent: ligar dá 409 e apagar não toca o arquivo de fora', async () => {
+      const t = await prepare();
+      const fora = path.join(t.dataDir, 'fora');
+      mkdirSync(fora);
+      writeFileSync(path.join(fora, 'Filme.srt'), SRT);
+      symlinkSync(fora, path.join(t.pasta, 'link'), 'junction');
+      const { res, row } = await t.tryAttach('link/Filme.srt');
+      expect([res.statusCode, res.json().error.message]).toEqual([409, SUMIDA]);
+      expect(t.vtts()).toEqual([]);
+      expect(await t.db.subtitleTrack.count()).toBe(0);
+      expect((await t.del(row.id)).statusCode).toBe(200);
+      expect(existsSync(path.join(fora, 'Filme.srt'))).toBe(true);
+      expect(await t.db.looseSubtitle.findUnique({ where: { id: row.id } })).toBeNull();
+    });
+
+    it('link simbólico na folha é recusado', async (ctx) => {
+      const t = await prepare();
+      // o alvo fica DENTRO da pasta do torrent: só a recusa da folha (lstat) o barra, o realpath o deixaria passar
+      writeFileSync(path.join(t.pasta, 'real.srt'), SRT);
+      try {
+        symlinkSync(path.join(t.pasta, 'real.srt'), path.join(t.pasta, 'atalho.srt'), 'file');
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'EPERM') return ctx.skip('sem privilégio para criar link simbólico de arquivo neste sistema');
+        throw e;
+      }
+      const { res } = await t.tryAttach('atalho.srt');
+      expect([res.statusCode, res.json().error.message]).toEqual([409, SUMIDA]);
+      expect(t.vtts()).toEqual([]);
+    });
+
+    it('pasta no lugar do arquivo é recusada', async () => {
+      const t = await prepare();
+      mkdirSync(path.join(t.pasta, 'pasta.srt'));
+      const { res } = await t.tryAttach('pasta.srt');
+      expect([res.statusCode, res.json().error.message]).toEqual([409, SUMIDA]);
+      expect(t.vtts()).toEqual([]);
+    });
+
+    it('arquivo de 2 MB + 1 é recusado antes de ler', async () => {
+      const t = await prepare();
+      writeFileSync(path.join(t.pasta, 'Grande.srt'), 'x'.repeat(SUBTITLE_MAX_BYTES + 1));
+      const { res } = await t.tryAttach('Grande.srt');
+      expect([res.statusCode, res.json().error.message]).toEqual([400, 'A legenda passa de 2 MB']);
+      expect(t.vtts()).toEqual([]);
+    });
   });
 
   it('as respostas de torrents e de legendas soltas não trazem o caminho do servidor', async () => {

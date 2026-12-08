@@ -10,6 +10,7 @@ import { AppError } from '../errors.js';
 import { FfmpegError } from '../media/ffmpeg.js';
 import { safeTorrentPath } from './files.js';
 import { settleLeftovers } from './leftovers.js';
+import { realInside } from './real-inside.js';
 import { readTorrentSubtitle } from './subtitle-input.js';
 
 const PREFIX = 'torrents/';
@@ -20,10 +21,12 @@ const PREFIX = 'torrents/';
  */
 function insideTorrents(dataDir: string, rel: string): { base: string; sub: string } | null {
   if (!rel.startsWith(PREFIX)) return null;
-  const sub = rel.slice(PREFIX.length);
-  if (!safeTorrentPath(sub)) return null;
+  const parts = rel.slice(PREFIX.length).split('/');
+  if (parts.length < 2 || !safeTorrentPath(parts.join('/'))) return null;
   try {
-    const base = resolveInside(dataDir, 'torrents');
+    // a base é a pasta do torrent (`torrents/<id>`): é dela que o caminho real não pode sair
+    const base = resolveInside(resolveInside(dataDir, 'torrents'), parts[0]!);
+    const sub = parts.slice(1).join('/');
     resolveInside(base, sub);
     return { base, sub };
   } catch {
@@ -57,7 +60,9 @@ export function looseSubtitleRoutes(app: FastifyInstance, addSubtitleText: Catal
     const where = insideTorrents(dataDir, row.path);
     if (where) {
       try {
-        await rm(resolveInside(where.base, where.sub), { force: true });
+        const abs = resolveInside(where.base, where.sub);
+        // link no meio do caminho levaria o rm para fora; arquivo que não existe mais também dá null (nada a apagar)
+        if (await realInside(where.base, abs)) await rm(abs, { force: true });
       } catch {
         req.log.warn({ id: row.id }, 'Não foi possível apagar o arquivo da legenda solta');
       }
