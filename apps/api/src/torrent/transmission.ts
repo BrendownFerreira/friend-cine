@@ -1,0 +1,171 @@
+import { EngineError, type EngineState, type EngineStatus, type FileChoice, type TorrentEngine } from './engine.js';
+
+export interface TransmissionOptions {
+  url: string;
+  user?: string;
+  password?: string;
+  /** só para teste; o padrão é o fetch global */
+  fetch?: typeof fetch;
+  /** prazo de cada chamada (padrão 15 s) */
+  timeoutMs?: number;
+}
+
+const SESSION_HEADER = 'x-transmission-session-id';
+const DOWN = 'Transmission indisponível';
+const MAX_BODY = 16 * 1024 * 1024;
+const FIELDS = [
+  'hashString', 'name', 'status', 'error', 'errorString', 'leftUntilDone', 'metadataPercentComplete',
+  'rateDownload', 'peersConnected', 'eta', 'files', 'fileStats',
+];
+
+type RawFile = { name: string; length: number; bytesCompleted: number };
+type RawTorrent = {
+  hashString: string; name?: string; status: number; error: number; errorString?: string; leftUntilDone: number;
+  metadataPercentComplete: number; rateDownload?: number; peersConnected?: number; eta?: number;
+  files?: RawFile[]; fileStats?: { wanted: boolean }[];
+};
+type Args = { 'torrent-added'?: { hashString?: string }; 'torrent-duplicate'?: { hashString?: string }; torrents?: RawTorrent[] };
+type Rpc = { result?: unknown; arguments?: Args };
+
+export function createTransmissionEngine(opts: TransmissionOptions): TorrentEngine {
+  const doFetch = opts.fetch ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? 15_000;
+  let sessionId = '';
+
+  // O texto do motor entra na mensagem só depois de trocar URL, usuário e senha por ***.
+  const scrub = (text: string) => {
+    let out = text;
+    for (const secret of [opts.url, opts.user, opts.password]) if (secret) out = out.split(secret).join('***');
+    return out.slice(0, 200);
+  };
+
+  const readBody = async (res: Response): Promise<string> => {
+    const reader = res.body?.getReader();
+    if (!reader) return '';
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_BODY) {
+        await reader.cancel().catch(() => undefined);
+        throw new EngineError(DOWN);
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  };
+
+  async function rpc(method: string, args: Record<string, unknown>): Promise<Args> {
+    const body = JSON.stringify({ method, arguments: args });
+    let sid = sessionId;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const headers: Record<string, string> = { 'content-type': 'application/json' };
+      if (sid) headers['X-Transmission-Session-Id'] = sid;
+      if (opts.user) headers.Authorization = `Basic ${Buffer.from(`${opts.user}:${opts.password ?? ''}`).toString('base64')}`;
+      let status: number;
+      let text = '';
+      try {
+        // redirect: 'error' — um 30x nunca leva o Authorization a outro host
+        const res = await doFetch(opts.url, { method: 'POST', headers, body, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
+        status = res.status;
+        if (status === 409) {
+          sid = res.headers.get(SESSION_HEADER) ?? '';
+          await res.body?.cancel().catch(() => undefined);
+        } else if (status === 200) text = await readBody(res);
+        else await res.body?.cancel().catch(() => undefined);
+      } catch {
+        // sem `cause`: o erro do fetch traz a URL
+        throw new EngineError(DOWN);
+      }
+      if (status === 409) {
+        if (!sid || attempt === 1) throw new EngineError(DOWN);
+        sessionId = sid;
+        continue;
+      }
+      if (status === 401) throw new EngineError('O Transmission recusou o usuário e a senha');
+      if (status !== 200) throw new EngineError(DOWN);
+      let json: Rpc;
+      try {
+        json = JSON.parse(text) as Rpc;
+      } catch {
+        throw new EngineError(DOWN);
+      }
+      if (typeof json?.result !== 'string') throw new EngineError(DOWN);
+      if (json.result !== 'success') throw new EngineError(`O Transmission recusou o pedido: ${scrub(json.result)}`);
+      return json.arguments ?? {};
+    }
+    throw new EngineError(DOWN);
+  }
+
+  const hashOf = (r: Args): string => {
+    const h = (r['torrent-added'] ?? r['torrent-duplicate'])?.hashString;
+    if (typeof h !== 'string' || !h) throw new EngineError(DOWN);
+    return h.toLowerCase();
+  };
+
+  const mapState = (t: RawTorrent): EngineState => {
+    if (t.metadataPercentComplete < 1) return 'metadata';
+    if (t.error !== 0) return 'error';
+    if (t.status === 0) return 'paused';
+    if (t.status === 4) return 'downloading';
+    if (t.status === 5 || t.status === 6) return t.leftUntilDone === 0 ? 'complete' : 'downloading';
+    return 'queued';
+  };
+
+  const toStatus = (t: RawTorrent): EngineStatus => {
+    const state = mapState(t);
+    const raw = t.files ?? [];
+    const stats = t.fileStats ?? [];
+    return {
+      hash: String(t.hashString).toLowerCase(),
+      name: t.name ?? null,
+      state,
+      files: state === 'metadata' ? null : raw.map((f, index) => ({ index, path: f.name, size: f.length })),
+      downloaded: raw.reduce((sum, f, i) => (stats[i]?.wanted ? sum + f.bytesCompleted : sum), 0),
+      rate: t.rateDownload ?? 0,
+      peers: t.peersConnected ?? 0,
+      etaSeconds: typeof t.eta === 'number' && t.eta >= 0 ? t.eta : null,
+      error: state === 'error' ? String(t.errorString ?? '') : null,
+    };
+  };
+
+  return {
+    available: true,
+    async fetchMetadata(magnet, downloadDir) {
+      const hash = hashOf(await rpc('torrent-add', { filename: magnet, 'download-dir': downloadDir, paused: false }));
+      // 1 KB/s até a escolha dos arquivos
+      await rpc('torrent-set', { ids: [hash], downloadLimited: true, downloadLimit: 1 });
+      return hash;
+    },
+    async addAndStart(metainfo, downloadDir, choice: FileChoice) {
+      return hashOf(
+        await rpc('torrent-add', {
+          metainfo: metainfo.toString('base64'),
+          'download-dir': downloadDir,
+          paused: false,
+          'files-wanted': choice.wanted,
+          'files-unwanted': choice.unwanted,
+        }),
+      );
+    },
+    async startWanted(hash, choice) {
+      await rpc('torrent-set', { ids: [hash], 'files-wanted': choice.wanted, 'files-unwanted': choice.unwanted, downloadLimited: false });
+      await rpc('torrent-start', { ids: [hash] });
+    },
+    async pause(hash) {
+      await rpc('torrent-stop', { ids: [hash] });
+    },
+    async resume(hash) {
+      await rpc('torrent-start', { ids: [hash] });
+    },
+    async remove(hash, deleteData) {
+      await rpc('torrent-remove', { ids: [hash], 'delete-local-data': deleteData });
+    },
+    async status(hashes) {
+      const r = await rpc('torrent-get', { ids: hashes, fields: FIELDS });
+      return (r.torrents ?? []).map(toStatus);
+    },
+  };
+}

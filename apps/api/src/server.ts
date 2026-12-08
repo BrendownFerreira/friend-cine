@@ -9,6 +9,7 @@ import { bindRoomSocket, roomsPlugin } from './rooms/index.js';
 import { attachSocket } from './socket.js';
 import { unavailableEngine, type TorrentEngine } from './torrent/engine.js';
 import { torrentPlugin } from './torrent/plugin.js';
+import { createTransmissionEngine } from './torrent/transmission.js';
 import type { Slot } from '@friend-cine/shared';
 
 export interface ServerOptions {
@@ -64,7 +65,9 @@ export async function createServer(opts: ServerOptions): Promise<Server> {
     },
   });
 
-  await app.register(torrentPlugin, { engine: opts.torrentEngine ?? unavailableEngine, pollMs: opts.torrentPollMs });
+  const { TRANSMISSION_URL: url, TRANSMISSION_USER: user, TRANSMISSION_PASSWORD: password } = opts.config;
+  const engine = opts.torrentEngine ?? (url ? createTransmissionEngine({ url, user, password }) : unavailableEngine);
+  await app.register(torrentPlugin, { engine, pollMs: opts.torrentPollMs });
 
   await app.ready();
   attachSocket(app.server, app);
