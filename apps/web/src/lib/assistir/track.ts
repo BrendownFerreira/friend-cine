@@ -1,0 +1,45 @@
+import type { PlayerAdapter } from '../sala/sync';
+import { saveProgress } from './progress';
+
+export const SAVE_EVERY_MS = 5000;
+
+/** Grava a cada 5 s tocando, na pausa, ao esconder a aba ou sair da página, e ao parar (a função devolvida). */
+export function trackProgress(
+  player: Pick<PlayerAdapter, 'getTime' | 'isPaused' | 'on'>,
+  o: { titleId: number; playableId: number; duration: number | null },
+): () => void {
+  let timer: ReturnType<typeof setInterval> | null = null;
+
+  const save = () => {
+    const position = player.getTime();
+    if (!Number.isFinite(position)) return;
+    saveProgress(o.titleId, { playableId: o.playableId, position, duration: o.duration });
+  };
+  const startClock = () => {
+    timer ??= setInterval(save, SAVE_EVERY_MS);
+  };
+  const stopClock = () => {
+    if (timer != null) clearInterval(timer);
+    timer = null;
+  };
+  const onPause = () => {
+    stopClock();
+    save();
+  };
+  const onHide = () => {
+    if (document.visibilityState === 'hidden') save();
+  };
+
+  const offs = [player.on('play', startClock), player.on('playing', startClock), player.on('pause', onPause)];
+  window.addEventListener('pagehide', save);
+  document.addEventListener('visibilitychange', onHide);
+  if (!player.isPaused()) startClock();
+
+  return () => {
+    save();
+    stopClock();
+    offs.forEach((off) => off());
+    window.removeEventListener('pagehide', save);
+    document.removeEventListener('visibilitychange', onHide);
+  };
+}
