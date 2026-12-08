@@ -32,7 +32,7 @@
   let resumedAt = $state<number | null>(null);
   let adapter: PlayerAdapter | undefined;
   // o Player entrega o adaptador uma vez por montagem (onready); trocar de vídeo só troca o src, e o vídeo novo se liga de novo no $effect abaixo
-  let player = $state<PlayerAdapter>();
+  let player = $state.raw<PlayerAdapter>();
   let firstId: number | null = null; // vídeo que estava pronto quando o Player entregou o adaptador: esse não espera o `canplay`
   let switching = $state(false); // há um vídeo novo a caminho; o quadro e o cabeçalho continuam os do antigo
   let stop: (() => void) | null = null;
@@ -80,6 +80,7 @@
   // Mesmo caminho (só hash ou query): a página continua e o rastreio também.
   beforeNavigate((nav) => {
     if (nav.willUnload || nav.to?.url.pathname === nav.from?.url.pathname) return;
+    going = true; // a pessoa já escolheu outro caminho: a contagem não leva ao "próximo" por cima
     // o Player segue montado até o vídeo novo chegar: o antigo para, já que o rastreio dele soltou
     adapter?.pause();
     resetPlayback();
@@ -107,6 +108,9 @@
   async function load(id: number | null) {
     const mine = ++seq;
     resetPlayback();
+    // o Voltar do navegador não passa por `nav:close`: o diálogo do vídeo antigo não sobrevive à troca
+    roomTarget = null;
+    resumeOnCancel = false;
     // vendo um vídeo: o próximo entra no mesmo Player (a tela cheia sobrevive), e o quadro continua o do antigo até a resposta chegar
     const keep = id !== null && status === 'ready' && detail !== null;
     switching = keep;
@@ -236,6 +240,7 @@
   const watch = (playableId: number) => void goto(`/assistir/${playableId}`);
   // filme (um vídeo) abre o player; série, erro ou sem vídeo pronto abre a página do título
   async function openTitle(t: TitleListItem) {
+    going = true; // a navegação só começa depois do getTitle; até lá a contagem não pode levar ao "próximo"
     let to = `/titulo/${t.id}`;
     if (t.kind !== 'series') {
       const choice = await apiCall('getTitle', { params: { id: t.id } }).then(playableChoice, () => null);
@@ -248,7 +253,7 @@
   function openRoom(opener: HTMLElement) {
     if (!adapter || !detail) return;
     const { title, episode, playable } = detail;
-    roomStart = Math.floor(adapter.getTime());
+    roomStart = adapter.isEnded() ? 0 : Math.floor(adapter.getTime()); // vídeo que terminou abre a sala em 0:00, não no último segundo
     resumeOnCancel = !adapter.isPaused();
     adapter.pause();
     roomTarget = { playableId: playable.id, label: episode ? `${title.name}, ${episodeLabel(episode.seasonNumber, episode.number)}` : title.name, opener };
