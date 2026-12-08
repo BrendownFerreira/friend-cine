@@ -4,6 +4,8 @@ import { z } from 'zod';
 const ConfigSchema = z.object({
   PORT: z.coerce.number().int().min(0).max(65535).default(4000),
   DATA_DIR: z.string().min(1).default('./data'),
+  /** espaço livre que o servidor guarda: envio que não cabe com ele é recusado e a conversão pausa abaixo dele */
+  DISK_RESERVE_GB: z.coerce.number().min(0).default(10),
   TMDB_API_KEY: z.string().min(1).optional(),
   TMDB_API_TOKEN: z.string().min(1).optional(),
   HW_ENCODER: z.enum(['auto', 'nvenc', 'qsv', 'amf', 'videotoolbox', 'vaapi', 'cpu']).default('auto'),

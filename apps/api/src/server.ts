@@ -40,7 +40,7 @@ export async function createServer(opts: ServerOptions): Promise<Server> {
       return e && e !== 'cpu' ? e : null;
     },
   });
-  const m = (ref.media = createMedia({ db: opts.db, config: opts.config, log: app.log, encoder: opts.encoder }));
+  const m = (ref.media = createMedia({ db: opts.db, config: opts.config, log: app.log, encoder: opts.encoder, lowDisk: () => app.disk.isLow() }));
 
   roomsPlugin(app); // na raiz: decora app.rooms
   await app.register(mediaPlugin, { media: m });

@@ -155,6 +155,9 @@ export const PlayableDetailSchema = z.object({
   activeJobs: z.array(JobSchema),
 });
 
+/** Espaço do disco de DATA_DIR em bytes; `committed` = o que falta dos envios em curso. */
+export const DiskSchema = z.object({ free: z.number().nullable(), total: z.number().nullable(), reserve: z.number(), committed: z.number() });
+
 const V1 = '/api/v1';
 
 export const routes = {
@@ -165,6 +168,7 @@ export const routes = {
       tmdbAvailable: z.boolean(), hwEncoder: z.string().nullable(), dbDriver: z.enum(['mysql', 'sqlite']),
     }),
   },
+  getDisk: { method: 'GET', path: `${V1}/disk`, response: DiskSchema },
   /** Métricas do servidor e do processo da API, para a tela da fila. Bytes em números inteiros; cpu.usage de 0 a 100. */
   metrics: {
     method: 'GET', path: `${V1}/metrics`,

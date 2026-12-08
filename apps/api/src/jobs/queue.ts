@@ -74,6 +74,10 @@ export interface QueueOptions {
   /** limpa a mensagem de erro antes de gravar (ex.: tira caminhos de disco) */
   redact?: (message: string) => string;
   log?: { error(obj: unknown, msg: string): void };
+  /** com o disco abaixo da reserva só `probe` começa; os outros esperam em `queued` */
+  lowDisk?: () => Promise<boolean>;
+  /** de quanto em quanto tempo reler o disco enquanto há job esperando (padrão 30000) */
+  recheckMs?: number;
 }
 
 /** Prioridade da versão original e das faixas sobre as posições ativadas à mão (§7.7). */
@@ -116,6 +120,7 @@ export class JobQueue {
   /** pump() roda uma execução por vez; um pedido durante a execução só marca "rodar de novo" */
   private pumping: Promise<void> | null = null;
   private pumpAgain = false;
+  private recheck: NodeJS.Timeout | null = null;
   /** recuperação da partida: o pump só roda depois dela, senão pegaria como "running" o que ele mesmo acabou de reclamar */
   private ready: Promise<void> = Promise.resolve();
   /** "tentar de novo" um por vez: a checagem de outro job ativo no mesmo item e a escrita não são atômicas */
@@ -206,6 +211,7 @@ export class JobQueue {
   /** Mata a árvore de cada processo e espera. Os jobs voltam para `queued` e continuam no próximo início. */
   async close(): Promise<void> {
     this.closing = true;
+    if (this.recheck) clearTimeout(this.recheck);
     process.off('exit', this.onExit);
     for (const s of ['SIGINT', 'SIGTERM'] as const) process.off(s, this.onSignal);
     await this.ready.catch(() => undefined); // a recuperação não pode gravar depois do $disconnect de quem chamou
@@ -337,16 +343,33 @@ export class JobQueue {
     return this.pumping;
   }
 
+  /** Leitura do disco que falha conta como disco livre: a fila não para por isso. */
+  private async lowDisk(): Promise<boolean> {
+    try {
+      return (await this.opts.lowDisk?.()) ?? false;
+    } catch {
+      return false;
+    }
+  }
+
   private async fill(): Promise<void> {
+    const low = await this.lowDisk();
     for (const resource of ['gpu', 'cpu', 'io'] as const) {
       while (!this.closing && [...this.running.values()].filter((r) => r.resource === resource).length < this.limits[resource]) {
         const next = await this.db.job.findFirst({
-          where: { state: 'queued', resource }, orderBy: [{ priority: 'desc' }, { id: 'asc' }], select: { id: true },
+          where: { state: 'queued', resource, ...(low ? { kind: 'probe' } : {}) }, orderBy: [{ priority: 'desc' }, { id: 'asc' }], select: { id: true },
         });
         if (!next) break;
         const job = await this.claim(next.id);
         if (job) this.execute(job);
       }
+    }
+    // sem disco, o que sobrou em queued só sai daqui relendo o disco: nenhum evento o acordaria
+    if (low && !this.closing && !this.recheck && await this.db.job.findFirst({ where: { state: 'queued', kind: { not: 'probe' } }, select: { id: true } })) {
+      this.recheck = setTimeout(() => {
+        this.recheck = null;
+        void this.pump();
+      }, this.opts.recheckMs ?? 30_000).unref();
     }
   }
 

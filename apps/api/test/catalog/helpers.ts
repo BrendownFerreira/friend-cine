@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import { buildApp } from '../../src/app.js';
+import { buildApp, type BuildAppOptions } from '../../src/app.js';
 import { catalogPlugin, type CatalogOptions } from '../../src/catalog/plugin.js';
 import { loadConfig } from '../../src/config.js';
 import type { Db } from '../../src/db/index.js';
@@ -20,13 +20,13 @@ export async function closeApps() {
 
 export interface TestApp { app: FastifyInstance; db: Db; dataDir: string; actorHeaders: Record<string, string> }
 
-export async function makeApp(opts: CatalogOptions = {}, env: Record<string, string> = {}): Promise<TestApp> {
+export async function makeApp(opts: CatalogOptions = {}, env: Record<string, string> = {}, appOptions: Partial<BuildAppOptions> = {}): Promise<TestApp> {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'fc-catalog-'));
   const { db, config: dbConfig } = await novoBancoTeste();
   // a config da API é a do ambiente de teste, mas com o banco que novoBancoTeste abriu
   const { DB_DRIVER, DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, DB_FILE } = dbConfig;
   const config = { ...loadConfig({ DATA_DIR: dataDir, LOG_LEVEL: 'silent', ...env }), DB_DRIVER, DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, DB_FILE };
-  const app = await buildApp({ config, db });
+  const app = await buildApp({ config, db, ...appOptions });
   app.addHook('onClose', async () => {
     await db.$disconnect();
     rmSync(dataDir, { recursive: true, force: true });

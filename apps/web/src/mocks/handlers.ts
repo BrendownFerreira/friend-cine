@@ -4,6 +4,7 @@ import { delay, http, HttpResponse } from 'msw';
 import {
   buildPlayable, categoryRef, fixtures, genreRef, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, type CollectionItemRow, type MockCollection,
 } from './fixtures';
+import { mockDisk } from './disk';
 import { mockRoomPasswords } from './room-passwords';
 
 type Collection = MockCollection;
@@ -189,6 +190,7 @@ function removePlayable(id: number, deleteOriginals: boolean, name: string) {
 
 const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite' }),
+  getDisk: () => mockDisk(),
   // números que variam um pouco a cada leitura, para a tela mostrar a atualização
   metrics: () => {
     const wobble = (base: number, spread: number) => base + (Math.random() - 0.5) * spread;

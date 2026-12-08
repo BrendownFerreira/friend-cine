@@ -88,6 +88,7 @@ The installer creates `.env` from `.env.example`:
 | ---------------- | ------------------- | ------------------------------------------------------------------------------ |
 | `PORT`           | `4000`              | HTTP port for the app                                                          |
 | `DATA_DIR`       | `./data`            | Videos, generated media and the SQLite database                                |
+| `DISK_RESERVE_GB`| `10`                | Free space (GB) the server keeps: uploads that do not fit are refused (507) and conversion only probes below it |
 | `DB_DRIVER`      | `sqlite`            | `sqlite` (a single file) or `mysql` (MariaDB/MySQL)                            |
 | `DB_FILE`        | `DATA_DIR/fcine.db` | SQLite file                                                                    |
 | `DB_HOST`        | empty               | MariaDB/MySQL host (required with `DB_DRIVER=mysql`)                           |

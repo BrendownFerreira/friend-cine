@@ -44,6 +44,35 @@ function deferred() {
   return { promise, resolve };
 }
 
+describe('fila: disco baixo', () => {
+  it('só começa probe com pouco disco e libera o resto quando o disco volta', async () => {
+    const db = await testDb();
+    const ran: string[] = [];
+    const h = (k: string): JobHandler => ({ run: async () => void ran.push(k) });
+    let low = true;
+    const q = new JobQueue({ db, handlers: { video: h('video'), probe: h('probe') }, lowDisk: async () => low, recheckMs: 20 });
+    const base = { resource: 'cpu' as const, targetType: null, targetId: null, playableId: null };
+    const video = await q.enqueue({ ...base, kind: 'video' });
+    const probe = await q.enqueue({ ...base, kind: 'probe' });
+    await q.start();
+    await until(async () => (await state(q, probe.id)) === 'done');
+    await sleep(80);
+    expect(await state(q, video.id)).toBe('queued');
+    expect(ran).toEqual(['probe']);
+    low = false;
+    await until(async () => (await state(q, video.id)) === 'done');
+    await q.close();
+  });
+  it('lowDisk que lança conta como disco livre', async () => {
+    const db = await testDb();
+    const q = new JobQueue({ db, handlers: { video: { run: async () => undefined } }, lowDisk: async () => { throw new Error('x'); } });
+    const video = await q.enqueue({ kind: 'video', resource: 'cpu', targetType: null, targetId: null, playableId: null });
+    await q.start();
+    await until(async () => (await state(q, video.id)) === 'done');
+    await q.close();
+  });
+});
+
 describe('fila', () => {
   it('prioridade: original e faixas antes das posições ativadas; empate pela ordem de chegada', async () => {
     const db = await testDb();

@@ -43,6 +43,7 @@ export interface MediaOptions {
   config: Config;
   log?: QueueOptions['log'];
   limits?: QueueOptions['limits'];
+  lowDisk?: QueueOptions['lowDisk'];
   /** para testes: pula a detecção */
   encoder?: Encoder;
 }
@@ -88,6 +89,7 @@ export class MediaService {
     this.queue = new JobQueue({
       db: opts.db,
       limits: opts.limits,
+      lowDisk: opts.lowDisk,
       log: opts.log,
       // o fim do stderr cita caminhos absolutos; jobs.error e versions.error saem pela API
       redact: (s) => s.split(opts.config.DATA_DIR).join('DATA_DIR'),
