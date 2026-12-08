@@ -39,8 +39,13 @@
     untrack(() => load(id));
   });
   // ao sair por navegação o Player ainda está montado, e a última posição se lê dele; na limpeza do efeito o hls.js
-  // já zerou o vídeo e a gravação seria descartada. A limpeza fica como rede de segurança (fechar a aba é com o pagehide)
-  beforeNavigate(() => resetPlayback());
+  // já zerou o vídeo e a gravação seria descartada. A limpeza fica como rede de segurança (fechar a aba é com o pagehide).
+  // Sair da página (willUnload) é do pagehide: soltar o rastreio aqui o deixaria morto se a página voltar do bfcache.
+  // Mesmo caminho (só hash ou query): a página continua e o rastreio também.
+  beforeNavigate((nav) => {
+    if (nav.willUnload || nav.to?.url.pathname === nav.from?.url.pathname) return;
+    resetPlayback();
+  });
   $effect(() => resetPlayback);
 
   function resetPlayback() {
