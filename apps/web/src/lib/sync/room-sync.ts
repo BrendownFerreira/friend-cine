@@ -83,6 +83,7 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
   let pendingSeek: number | null = null; // destino do último salto da própria lib, para ignorar o seeked dele
   let currentError: SyncError | null = null;
   let stalled = false; // o player travou (waiting) e já avisou o servidor
+  let arriving = true; // acabou de entrar (ou reconectar): a carga inicial não é trava da sala, ninguém para por ela
   let curRoom: Room | null = null;
   let switching = false; // vídeo novo carregando: os eventos do player são da troca de fonte, não do usuário
   let endedSent = false; // room:ended já saiu para este fim
@@ -204,6 +205,7 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
     suggestions.set(d.suggestions);
     switching = false;
     endedSent = false;
+    arriving = true;
     setMembers(d.members);
     chat.set(d.history.slice(-CHAT_LIMIT));
     clearError('ROOM_CLOSED');
@@ -280,7 +282,7 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
       else refuse();
     }),
     player.on('waiting', () => {
-      if (switching || stalled) return;
+      if (switching || stalled || arriving) return;
       stalled = true;
       send('room:buffering');
     }),
@@ -297,6 +299,7 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
     }),
     player.on('playing', () => {
       clearAutoplayError();
+      arriving = false;
       if (!stalled) return;
       stalled = false;
       send('room:ready');

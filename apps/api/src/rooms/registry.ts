@@ -3,6 +3,10 @@ import { canControl, mergeSuggestion, roomPosition, type ChatMessage, type Creat
 import type { RoomVideo } from './video.js';
 
 export const WAIT_TIMEOUT_MS = 15_000;
+/** Membro que trava muito não segura a sala: STALL_LIMIT pausas em STALL_WINDOW_MS, ou uma espera estourada, e por SOLO_MS as travas dele não pausam ninguém. */
+export const STALL_LIMIT = 3;
+export const STALL_WINDOW_MS = 120_000;
+export const SOLO_MS = 180_000;
 export const EMPTY_GRACE_MS = 60_000;
 export const UPNEXT_MS = 10_000;
 /** O aviso de fim só vale a até esta folga da duração (relógios e players não batem ao segundo). */
@@ -50,6 +54,10 @@ export type RoomInfo = Pick<Room, 'name' | 'playableId' | 'titleName' | 'episode
 
 interface MemberRec extends Member {
   chatAt: number[];
+  /** quando as últimas travas deste membro pausaram a sala (janela de STALL_WINDOW_MS) */
+  stallAt: number[];
+  /** até quando a sala não para por ele: travou demais ou estourou a espera, segue sozinho e alcança depois */
+  soloUntil: number;
 }
 
 type UpNext = NonNullable<RoomState['upNext']>;
@@ -165,7 +173,7 @@ export class RoomRegistry {
     this.leave(memberId);
     this.clearTimer(rec.grace);
     rec.grace = null;
-    rec.members.set(memberId, { id: memberId, nickname, buffering: false, owner: sameKey(ownerKey, rec.ownerKey), chatAt });
+    rec.members.set(memberId, { id: memberId, nickname, buffering: false, owner: sameKey(ownerKey, rec.ownerKey), chatAt, stallAt: [], soloUntil: 0 });
     this.memberRoom.set(memberId, roomId);
     this.emitMembers(rec);
     return {
@@ -242,7 +250,11 @@ export class RoomRegistry {
     return this.act(memberId, (rec) => {
       const member = rec.members.get(memberId)!;
       member.buffering = true;
-      if ((rec.clock.playing || rec.autoResume) && !rec.waiting.has(memberId)) {
+      const now = this.now();
+      if ((rec.clock.playing || rec.autoResume) && !rec.waiting.has(memberId) && now >= member.soloUntil) {
+        member.stallAt = [...member.stallAt.filter((t) => now - t < STALL_WINDOW_MS), now];
+        // a trava que estoura a cota ainda pausa a sala; as seguintes, por SOLO_MS, não
+        if (member.stallAt.length >= STALL_LIMIT) member.soloUntil = now + SOLO_MS;
         if (rec.clock.playing) {
           this.setClock(rec, false);
           rec.autoResume = true;
@@ -505,6 +517,8 @@ export class RoomRegistry {
   private waitTimedOut(roomId: string, memberId: string): void {
     const rec = this.rooms.get(roomId);
     if (!rec || !rec.waiting.delete(memberId)) return;
+    const member = rec.members.get(memberId);
+    if (member) member.soloUntil = this.now() + SOLO_MS;
     this.afterWaitChange(rec);
   }
 

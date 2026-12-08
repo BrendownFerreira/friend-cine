@@ -5,7 +5,7 @@ import { io as connect, type Socket } from 'socket.io-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attachSocket } from '../src/socket.js';
 import { bindRoomSocket } from '../src/rooms/index.js';
-import { PASSWORD_LOCK_MS, UPNEXT_MS, WAIT_TIMEOUT_MS } from '../src/rooms/registry.js';
+import { PASSWORD_LOCK_MS, SOLO_MS, STALL_LIMIT, UPNEXT_MS, WAIT_TIMEOUT_MS } from '../src/rooms/registry.js';
 import { loadRoomVideo } from '../src/rooms/video.js';
 import { addEpisode, makeRoomsApp, seedVideo } from './rooms.helpers.js';
 
@@ -210,6 +210,48 @@ describe('socket da sala', () => {
     expect(history.map((m: { text: string }) => m.text)).toEqual(Array.from({ length: 20 }, (_, i) => `m${i + 5}`));
   });
 
+  it('membro que estoura a espera segue sozinho: a trava seguinte dele não pausa a sala', async () => {
+    const { list } = await joined(2);
+    const [a, b] = list as [Client, Client];
+    a.socket.emit('room:play');
+    await stateOf(list);
+    b.socket.emit('room:buffering');
+    expect((await a.take<RoomState>('room:state')).playing).toBe(false);
+    ctx.clock.advance(WAIT_TIMEOUT_MS);
+    expect((await a.take<RoomState>('room:state')).playing).toBe(true);
+    b.socket.emit('room:ready');
+    await b.sync();
+    a.clear();
+    b.socket.emit('room:buffering');
+    expect((await a.take('room:members')).members.find((m: { id: string }) => m.id === b.socket.id).buffering).toBe(true);
+    expect(a.seen('room:state')).toBe(0);
+    // passado o prazo, volta a ser esperado
+    b.socket.emit('room:ready');
+    await b.sync();
+    ctx.clock.advance(SOLO_MS);
+    b.socket.emit('room:buffering');
+    expect(await a.take<RoomState>('room:state')).toMatchObject({ playing: false, waitingFor: [b.socket.id] });
+  });
+
+  it('terceira trava em dois minutos ainda pausa; a quarta não', async () => {
+    const { list } = await joined(2);
+    const [a, b] = list as [Client, Client];
+    a.socket.emit('room:play');
+    await stateOf(list);
+    for (let i = 0; i < STALL_LIMIT; i++) {
+      b.socket.emit('room:buffering');
+      expect((await a.take<RoomState>('room:state')).playing).toBe(false);
+      b.socket.emit('room:ready');
+      expect((await a.take<RoomState>('room:state')).playing).toBe(true);
+      ctx.clock.advance(5000);
+    }
+    await b.sync();
+    a.clear();
+    b.socket.emit('room:buffering');
+    await a.take('room:members');
+    expect(a.seen('room:state')).toBe(0);
+  });
+
   it('buffering com a sala tocando pausa e espera; ready de todos retoma', async () => {
     const { list } = await joined(3);
     const [a, b, c] = list as [Client, Client, Client];
@@ -246,6 +288,7 @@ describe('socket da sala', () => {
     expect(await a.take('room:state')).toMatchObject({ playing: true, waitingFor: [] });
     expect(ctx.clock.pendingCount()).toBe(0);
     list.forEach((x) => x.clear());
+    ctx.clock.advance(SOLO_MS); // quem estourou a espera volta a ser esperado
     // saída de quem estava travado
     b.socket.emit('room:buffering');
     await a.take('room:state');
