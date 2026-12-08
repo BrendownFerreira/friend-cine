@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { EpisodeListItem, OpenSuggestion, Season, TitleListItem } from '@friend-cine/shared';
+  import { tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { ApiClientError, apiCall } from '../api';
   import SeasonPicker from '../titulo/SeasonPicker.svelte';
@@ -19,6 +20,7 @@
 
   const SEARCH_DELAY_MS = 300;
   const SEARCH_SIZE = 8;
+  const SENT_MS = 4000;
   const verb = $derived(canStart ? 'Começar' : 'Sugerir');
 
   let query = $state('');
@@ -30,7 +32,9 @@
 
   let sent = $state(false); // quem não controla: o pedido foi para o chat
   let busy = $state<number | null>(null); // título cujo vídeo está sendo buscado
-  const reasons = new SvelteMap<number, string>(); // por título: por que não dá para pôr agora
+  const reasons = new SvelteMap<number, string>(); // por título: o vídeo não está pronto (desabilita o botão)
+  const failures = new SvelteMap<number, string>(); // por título: a consulta falhou (o botão tenta de novo)
+  let lastSeries: number | null = null;
 
   type Browse = { title: TitleListItem; seasons: Season[]; seasonId: number | null; episodes: EpisodeListItem[]; loading: boolean; error: string };
   let browse = $state<Browse | null>(null);
@@ -42,14 +46,31 @@
     sent = !canStart;
   }
 
+  // o aviso some sozinho, e também quando a sala troca de vídeo ou os dados novos chegam
+  $effect(() => {
+    if (!sent) return;
+    const timer = setTimeout(() => (sent = false), SENT_MS);
+    return () => clearTimeout(timer);
+  });
+  $effect(() => {
+    void currentPlayableId;
+    void data;
+    untrack(() => {
+      sent = false;
+      reasons.clear();
+      failures.clear();
+    });
+  });
+
   async function pickTitle(t: TitleListItem) {
     busy = t.id;
+    failures.delete(t.id);
     try {
       const choice = playableChoice(await apiCall('getTitle', { params: { id: t.id } }));
       if ('reason' in choice) reasons.set(t.id, choice.reason);
       else pick(choice.playableId);
     } catch (e) {
-      reasons.set(t.id, failure(e, 'Não foi possível abrir este título'));
+      failures.set(t.id, failure(e, 'Não foi possível abrir este título'));
     } finally {
       busy = null;
     }
@@ -72,8 +93,10 @@
   }
 
   async function showEpisodes(t: TitleListItem) {
+    lastSeries = t.id;
     const b: Browse = $state({ title: t, seasons: [], seasonId: null, episodes: [], loading: true, error: '' });
     browse = b;
+    void tick().then(() => root?.querySelector<HTMLElement>('[data-back]')?.focus());
     try {
       b.seasons = (await apiCall('listSeasons', { params: { id: t.id }, query: { pageSize: 200 } })).items;
       if (b.seasons[0]) await loadEpisodes(b.seasons[0].id);
@@ -88,8 +111,14 @@
     if (t.kind === 'series') void showEpisodes(t);
     else void pickTitle(t);
   }
-  export function focusSearch() {
+  async function leave() {
     browse = null;
+    await tick();
+    (root?.querySelector<HTMLElement>(`[data-series="${lastSeries}"]`) ?? search)?.focus();
+  }
+  export async function focusSearch() {
+    browse = null;
+    await tick();
     search?.scrollIntoView({ block: 'center' });
     search?.focus();
   }
@@ -136,10 +165,10 @@
     {@render poster(t.posterUrl)}
     <span class="info">
       <b>{t.name}</b>
-      <span class="sub">{reasons.get(t.id) ?? [t.year, t.kind === 'series' ? 'Série' : null].filter(Boolean).join(', ')}</span>
+      <span class="sub">{reasons.get(t.id) ?? failures.get(t.id) ?? [t.year, t.kind === 'series' ? 'Série' : null].filter(Boolean).join(', ')}</span>
     </span>
     {#if t.kind === 'series'}
-      <Button aria-label={`Ver episódios de ${t.name}`} onclick={() => showEpisodes(t)}>Ver episódios</Button>
+      <Button data-series={t.id} aria-label={`Ver episódios de ${t.name}`} onclick={() => showEpisodes(t)}>Ver episódios</Button>
     {:else}
       <Button loading={busy === t.id} disabled={reasons.has(t.id)} aria-label={`${verb} ${t.name}`} onclick={() => pickTitle(t)}>{verb}</Button>
     {/if}
@@ -153,13 +182,13 @@
 {/snippet}
 
 <div class="up" bind:this={root}>
-  <p class="sent" role="status">{sent ? 'Sugestão enviada ao chat' : ''}</p>
+  <p class="sent" class:reserve={!canStart} role="status">{sent ? 'Sugestão enviada ao chat' : ''}</p>
 
   {#if browse}
     {@const b = browse}
     <div class="scroll">
       <div class="back">
-        <Button variant="ghost" icon="chevron-left" onclick={() => (browse = null)}>Voltar</Button>
+        <Button variant="ghost" icon="chevron-left" data-back onclick={leave}>Voltar</Button>
         <h3>{b.title.name}</h3>
       </div>
       {#if b.seasons.length > 1 && b.seasonId !== null}
@@ -195,6 +224,11 @@
     </div>
   {:else}
     <div class="scroll">
+      {#if !data}
+        <p class="wait" role="status"><Spinner /> Carregando sugestões</p>
+      {:else if !data.next && !open.length && !data.sequel && !data.others.length && !data.similar.length}
+        <p class="none">Nada a sugerir por enquanto. Procure abaixo.</p>
+      {/if}
       {#if data?.next}
         {@const n = data.next}
         <section aria-labelledby="us-next">
@@ -285,12 +319,14 @@
     overscroll-behavior: contain;
   }
   .sent {
-    margin: 0 0 12px;
+    margin: 0;
     color: var(--ok);
     font-size: var(--text-sm);
   }
-  .sent:empty {
-    display: none;
+  /* quem não controla vê o aviso: o espaço fica reservado para o texto não empurrar a lista */
+  .sent.reserve {
+    min-height: 1.5em;
+    margin-bottom: 12px;
   }
   h3 {
     margin: 0 0 8px;
@@ -372,9 +408,13 @@
     color: var(--text);
   }
   .wait {
-    display: grid;
-    place-items: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin: 0;
     padding: 16px;
+    color: var(--muted);
   }
   .none {
     margin: 0;
