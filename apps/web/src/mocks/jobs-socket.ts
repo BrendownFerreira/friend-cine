@@ -2,6 +2,7 @@
 import { JobServerEvents } from '@friend-cine/shared';
 import type { z } from 'zod';
 import { fixtures } from './fixtures';
+import { tickTorrents } from './torrents';
 
 type Events = { [K in keyof typeof JobServerEvents]: z.infer<(typeof JobServerEvents)[K]> };
 type Listener = (payload: never) => void;
@@ -23,6 +24,9 @@ function createJobsSocket() {
       }
       emitLocal('jobs:progress', { ...link, state: j.state, progress: j.progress, fps: j.fps, etaSeconds: j.etaSeconds });
     }
+    const { progress, changed } = tickTorrents();
+    for (const p of progress) emitLocal('torrents:progress', p);
+    for (const torrentId of changed) emitLocal('torrents:changed', { torrentId });
   };
   const start = () => (timer ??= setInterval(tick, 1000));
 
