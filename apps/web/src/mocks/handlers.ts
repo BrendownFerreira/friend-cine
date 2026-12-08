@@ -256,11 +256,13 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     log(c, 'episode', e.id, 'update', `Episódio ${e.number} editado`);
     return e;
   },
-  // simulado mínimo (a tela refina com fixtures): sem série do TMDB é 409, como a API; com ela, nada a atualizar
+  // simulado: sem série do TMDB é 409, como a API; com ela, atualiza o que as fixtures já têm (o dublê não inventa temporada nem episódio)
   syncTitleTmdb: ({ params }) => {
     const t = titleOf(params.id);
     if (t.kind !== 'series' || t.tmdbKind !== 'tv' || t.tmdbId === null) throw new Fail('CONFLICT', 'Este título não tem série do TMDB', 409);
-    return { seasonsCreated: 0, seasonsUpdated: 0, episodesCreated: 0, episodesUpdated: 0 };
+    const own = fixtures.seasons.filter((s) => s.titleId === t.id);
+    const episodesUpdated = fixtures.episodes.filter((e) => own.some((s) => s.id === e.seasonId)).length;
+    return { seasonsCreated: 0, seasonsUpdated: own.length, episodesCreated: 0, episodesUpdated };
   },
   tmdbSearch: ({ query: q }) => ({
     items: [

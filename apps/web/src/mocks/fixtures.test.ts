@@ -1,5 +1,6 @@
 import { IMAGES_PREFIX, MEDIA_PREFIX, routes } from '@friend-cine/shared';
 import { describe, expect, it } from 'vitest';
+import { localToday } from '../lib/ui/format';
 import { fixtures } from './fixtures';
 
 const list = <T>(items: T[]) => ({ items, total: items.length });
@@ -25,6 +26,15 @@ describe('fixtures simuladas', () => {
       const { tmdb } = f.suggestion;
       expect(fixtures.titles.find((t) => t.id === f.existing!.titleId)).toMatchObject({ name: f.existing!.name, kind: f.existing!.kind, tmdbId: tmdb?.tmdbId, tmdbKind: tmdb?.tmdbKind });
     }
+  });
+
+  it('a série com TMDB (título 5) tem um episódio sem arquivo com estreia futura e outro sem arquivo e sem data', () => {
+    const sem = fixtures.seasons.filter((s) => s.titleId === 5).flatMap((s) => fixtures.episodes.filter((e) => e.seasonId === s.id)).filter((e) => e.playableId === null);
+    const futuro = sem.find((e) => e.airDate !== null);
+    expect(futuro?.airDate && futuro.airDate > localToday()).toBe(true);
+    expect(sem.some((e) => e.airDate === null)).toBe(true);
+    // o arquivo 4 da Entrada aponta para o episódio 4, que existe sem arquivo
+    expect(sem.map((e) => e.number)).toContain(4);
   });
 
   it('toda URL de imagem e mídia começa pelo prefixo do backend', () => {

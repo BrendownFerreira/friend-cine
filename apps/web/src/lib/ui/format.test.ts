@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, formatDuration, formatRelative } from './format';
+import { formatBytes, formatDuration, formatRelative, localToday } from './format';
 
 describe('format', () => {
   it('formata duração', () => {
@@ -18,5 +18,9 @@ describe('format', () => {
     expect(formatRelative('2026-12-05T10:00:00Z', now)).toBe('há 2 horas');
     expect(formatRelative('2026-12-04T12:00:00Z', now)).toBe('ontem');
     expect(formatRelative('2026-12-05T11:59:50Z', now)).toBe('agora há pouco');
+  });
+  it('a data de hoje é a local, em AAAA-MM-DD, mesmo à noite (em UTC já seria o dia seguinte no Brasil)', () => {
+    expect(localToday(new Date(2026, 11, 7, 23, 30))).toBe('2026-12-07');
+    expect(localToday(new Date(2027, 0, 2, 0, 5))).toBe('2027-01-02');
   });
 });

@@ -79,6 +79,18 @@ describe('handlers simulados', () => {
     expect((await call('syncTitleTmdb', { params: { id: 6 } })).status).toBe(409); // série das fixtures, sem tmdbId (a 5 tem, para a Entrada)
   });
 
+  it('sincronizar pelo TMDB devolve as quatro contagens, coerentes com os episódios da série das fixtures', async () => {
+    const eps = async (titleId: number) =>
+      (await Promise.all((await ok('listSeasons', { params: { id: titleId } })).items.map((s) => ok('listEpisodes', { params: { id: s.id as number } })))).flatMap((r) => r.items);
+    const antes = await eps(5);
+    const r = await ok('syncTitleTmdb', { params: { id: 5 } });
+    expect(Object.keys(r).sort()).toEqual(['episodesCreated', 'episodesUpdated', 'seasonsCreated', 'seasonsUpdated']);
+    // o dublê não inventa episódio: atualiza os que existem (todos, inclusive os sem arquivo) e não cria nem recria nada
+    expect(r).toEqual({ seasonsCreated: 0, seasonsUpdated: 1, episodesCreated: 0, episodesUpdated: antes.length });
+    expect(antes.filter((e) => e.playableId === null).length).toBeGreaterThanOrEqual(2);
+    expect((await eps(5)).map((e) => e.id)).toEqual(antes.map((e) => e.id));
+  });
+
   it('gêneros: nome novo cria, filtro pelo pai traz os filhos', async () => {
     const genres = (await ok('listGenres')).items as { id: number; name: string; parentId: number | null; categoryId: number | null }[];
     const fantasia = genres.find((g) => g.name === 'Fantasia')!;

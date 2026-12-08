@@ -128,6 +128,8 @@
   // ação principal da série: o primeiro episódio da temporada aberta que já dá para assistir
   const firstWatchable = $derived(episodes.find((e) => e.playableId && watchState({ originalState: e.state }).canWatch) ?? null);
   const startEpisode = (opener: HTMLElement) => firstWatchable && watchEpisode(firstWatchable, opener);
+  // temporada só de episódios do TMDB sem arquivo não está "em preparo": ainda não há nada para preparar
+  const serieWhy = $derived(episodes.some((e) => e.playableId) ? 'Versões em preparo' : 'Nenhum episódio desta temporada tem arquivo ainda');
 
   let backdropOk = $state(false);
   let backdropBroken = $state(false);
@@ -216,7 +218,7 @@
               <Button variant="primary" icon="play" onclick={(e) => startEpisode(e.currentTarget as HTMLElement)}>Assistir junto, T{season?.number}:E{firstWatchable.number}</Button>
             {:else}
               <Button variant="primary" icon="play" aria-disabled="true" aria-describedby="serie-why" onclick={(e) => e.preventDefault()}>Assistir junto</Button>
-              {#if epStatus === 'ready'}<p class="why" id="serie-why">Versões em preparo</p>{/if}
+              {#if epStatus === 'ready'}<p class="why" id="serie-why">{serieWhy}</p>{/if}
             {/if}
           </div>
         {/if}

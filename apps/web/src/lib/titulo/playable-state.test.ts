@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pickRoomSource, qualityName, slotName, versionLabel, watchState } from './playable-state';
+import { missingEpisodeLabel, pickRoomSource, qualityName, slotName, versionLabel, watchState } from './playable-state';
 
 describe('watchState', () => {
   it('sem nenhuma versão pronta não deixa assistir', () => {
@@ -15,6 +15,28 @@ describe('watchState', () => {
   });
   it('versão pronta em qualquer posição vale, mesmo com o original em preparo', () => {
     expect(watchState({ originalState: 'processing', versions: [{ state: 'ready' }] })).toEqual({ canWatch: true, reason: null });
+  });
+});
+
+describe('episódio sem arquivo', () => {
+  it('nunca abre sala: sem playable não há versão pronta, com ou sem data de estreia', () => {
+    // par positivo: o mesmo cálculo liberado quando o episódio tem arquivo pronto
+    expect(watchState({ originalState: 'ready' }).canWatch).toBe(true);
+    // o card passa originalState null quando playableId é null, seja qual for a data
+    expect(watchState({ originalState: null })).toEqual({ canWatch: false, reason: 'Nenhuma versão pronta' });
+    expect(watchState({ originalState: null, versions: [] }).canWatch).toBe(false);
+  });
+});
+
+describe('missingEpisodeLabel', () => {
+  it('data futura diz quando estreia, com o ano e sem recuo de fuso', () => {
+    expect(missingEpisodeLabel('2027-01-12', '2026-12-07')).toBe('Estreia em 12 de janeiro de 2027');
+    expect(missingEpisodeLabel('2026-12-08', '2026-12-07')).toBe('Estreia em 8 de dezembro de 2026');
+  });
+  it('data passada, igual a hoje ou ausente diz que ainda não está no acervo', () => {
+    expect(missingEpisodeLabel('2026-12-06', '2026-12-07')).toBe('Ainda não está no acervo');
+    expect(missingEpisodeLabel('2026-12-07', '2026-12-07')).toBe('Ainda não está no acervo');
+    expect(missingEpisodeLabel(null, '2026-12-07')).toBe('Ainda não está no acervo');
   });
 });
 

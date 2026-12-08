@@ -14,6 +14,13 @@ export function watchState({ originalState, versions = [] }: Input): { canWatch:
   return { canWatch: false, reason: NO_READY_VERSION };
 }
 
+const premiere = new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' }); // UTC: 'AAAA-MM-DD' é meia-noite UTC, e em fuso negativo mostraria o dia anterior
+
+/** Texto de episódio que o TMDB conhece e o acervo não tem. `today` é a data local em AAAA-MM-DD (strings comparam como datas). */
+export function missingEpisodeLabel(airDate: string | null, today: string): string {
+  return airDate !== null && airDate > today ? `Estreia em ${premiere.format(new Date(airDate))}` : 'Ainda não está no acervo';
+}
+
 /** Fonte que a sala toca: a original se ela tem master; senão a primeira com master (a API zera o `masterUrl` sem versão pronta). */
 export function pickRoomSource<S extends { role: string; masterUrl: string | null }>(sources: S[]): (S & { masterUrl: string }) | null {
   const withMaster = sources.filter((s): s is S & { masterUrl: string } => s.masterUrl !== null);
