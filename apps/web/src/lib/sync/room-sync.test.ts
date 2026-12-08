@@ -72,7 +72,7 @@ function fakePlayer() {
 type FakePlayer = ReturnType<typeof fakePlayer>;
 
 const room = { id: 'r1', name: 'Sala', playableId: 1, titleName: 'Filme', episodeLabel: null, posterUrl: null, memberCount: 1, createdAt: '2026-12-05T00:00:00.000Z', hasPassword: false };
-const state = (over: Partial<RoomState>): RoomState => ({ playing: false, position: 0, at: 0, rate: 1, waitingFor: [], controlsOpen: true, ...over });
+const state = (over: Partial<RoomState>): RoomState => ({ playing: false, position: 0, at: 0, rate: 1, waitingFor: [], controlsOpen: true, finished: false, upNext: null, ...over });
 const members: Member[] = [
   { id: 'other', nickname: 'Bia', buffering: false, owner: false },
   { id: 'me', nickname: 'Ana', buffering: false, owner: false },
@@ -94,7 +94,7 @@ async function start(playing = false, time = 0) {
   return sync;
 }
 const serverNow = () => Date.now() + SKEW;
-const welcome = (st: Partial<RoomState>) => socket.fromServer('room:welcome', { room, members, history: [msg(1), msg(2)], state: state({ at: serverNow(), ...st }) });
+const welcome = (st: Partial<RoomState>) => socket.fromServer('room:welcome', { room, members, history: [msg(1), msg(2)], state: state({ at: serverNow(), ...st }), suggestions: [] });
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -421,7 +421,7 @@ describe('controles travados pelo dono', () => {
     { id: 'me', nickname: 'Ana', buffering: false, owner: false },
   ];
   const enter = (list: Member[], controlsOpen: boolean) =>
-    socket.fromServer('room:welcome', { room, members: list, history: [], state: state({ at: serverNow(), position: 10, controlsOpen }) });
+    socket.fromServer('room:welcome', { room, members: list, history: [], state: state({ at: serverNow(), position: 10, controlsOpen }), suggestions: [] });
 
   it('quem não é dono: play, pausa e salto voltam ao estado da sala, nada sai e aparece FORBIDDEN', async () => {
     const sync = await start();

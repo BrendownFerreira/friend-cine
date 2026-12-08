@@ -126,7 +126,7 @@ describe('socket da sala', () => {
     expect(w.room).toMatchObject({ id: roomId, memberCount: 1 });
     expect(w.members).toEqual([{ id: a.socket.id, nickname: 'Ana', buffering: false, owner: false }]);
     expect(w.history).toEqual([]);
-    expect(w.state).toEqual({ playing: false, position: 0, at: ctx.clock.now(), rate: 1, waitingFor: [], controlsOpen: true });
+    expect(w.state).toEqual({ playing: false, position: 0, at: ctx.clock.now(), rate: 1, waitingFor: [], controlsOpen: true, finished: false, upNext: null });
     const b = await client();
     b.socket.emit('room:join', { roomId, nickname: 'Beto' });
     await b.take('room:welcome');

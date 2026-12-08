@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { canControl, roomPosition, type ChatMessage, type CreatedRoom, type Member, type Room, type RoomClock, type RoomState } from '@friend-cine/shared';
+import { canControl, roomPosition, type ChatMessage, type CreatedRoom, type Member, type OpenSuggestion, type Room, type RoomClock, type RoomState } from '@friend-cine/shared';
 
 export const WAIT_TIMEOUT_MS = 15_000;
 export const EMPTY_GRACE_MS = 60_000;
@@ -48,6 +48,8 @@ interface MemberRec extends Member {
   chatAt: number[];
 }
 
+type UpNext = NonNullable<RoomState['upNext']>;
+
 interface RoomRec {
   info: RoomInfo & { id: string; createdAt: string };
   members: Map<string, MemberRec>;
@@ -61,6 +63,11 @@ interface RoomRec {
   ownerKey: string;
   /** escolha do dono: todos controlam (padrão) ou só ele */
   controlsOpen: boolean;
+  /** o vídeo acabou e a sala espera a próxima escolha */
+  finished: boolean;
+  /** contagem para o próximo episódio; `timer` nunca sai do servidor */
+  upNext: (UpNext & { timer: unknown }) | null;
+  suggestions: OpenSuggestion[];
   /** fora de `info` para o `view()` nunca levar a senha */
   password: string | null;
   /** erros de senha por endereço de origem; `until` > 0 é a espera em curso */
@@ -72,6 +79,7 @@ export interface Welcome {
   members: Member[];
   history: ChatMessage[];
   state: RoomState;
+  suggestions: OpenSuggestion[];
 }
 
 export interface JoinOptions {
@@ -114,6 +122,9 @@ export class RoomRegistry {
       grace: null,
       ownerKey: randomBytes(16).toString('hex'),
       controlsOpen: true,
+      finished: false,
+      upNext: null,
+      suggestions: [],
       password: password || null,
       fails: new Map(),
     };
@@ -155,6 +166,7 @@ export class RoomRegistry {
       members: this.members(rec),
       history: rec.chat.slice(-CHAT_WELCOME),
       state: this.state(rec),
+      suggestions: rec.suggestions,
     };
   }
 
@@ -339,7 +351,15 @@ export class RoomRegistry {
   }
 
   private state(rec: RoomRec): RoomState {
-    return { ...rec.clock, rate: 1, waitingFor: [...rec.waiting.keys()], controlsOpen: rec.controlsOpen };
+    const { upNext } = rec;
+    return {
+      ...rec.clock,
+      rate: 1,
+      waitingFor: [...rec.waiting.keys()],
+      controlsOpen: rec.controlsOpen,
+      finished: rec.finished,
+      upNext: upNext && { playableId: upNext.playableId, label: upNext.label, at: upNext.at },
+    };
   }
 
   private emitState(rec: RoomRec): void {

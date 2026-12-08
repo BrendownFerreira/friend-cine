@@ -46,7 +46,7 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
   const self: Member = { id: 'local', nickname, buffering: false, owner: true };
   let controlsOpen = true;
   let waitingFor: string[] = [];
-  const snapshot = (): SyncState => ({ playing: !player.isPaused(), position: player.getTime(), at: Date.now(), rate: 1, waitingFor, controlsOpen, offsetMs: 0, drift: 0 });
+  const snapshot = (): SyncState => ({ playing: !player.isPaused(), position: player.getTime(), at: Date.now(), rate: 1, waitingFor, controlsOpen, finished: false, upNext: null, offsetMs: 0, drift: 0 });
   const state = writable(snapshot());
   const members = writable<Member[]>([self]);
   const chat = writable<ChatMessage[]>([]);

@@ -57,7 +57,7 @@ type Payload<E extends ServerEvent> = ReturnType<(typeof RoomServerEvents)[E]['p
 
 export function createRoomSync(opts: { socket: Socket; roomId: string; nickname: string; player: PlayerAdapter; ownerKey?: string; password?: string }): RoomSync {
   const { socket, roomId, nickname, player, ownerKey, password } = opts;
-  let cur: SyncState = { playing: false, position: 0, at: 0, rate: 1, waitingFor: [], controlsOpen: true, offsetMs: 0, drift: 0 };
+  let cur: SyncState = { playing: false, position: 0, at: 0, rate: 1, waitingFor: [], controlsOpen: true, finished: false, upNext: null, offsetMs: 0, drift: 0 };
   let memberList: Member[] = [];
   const state = writable(cur);
   const members = writable<Member[]>([]);
