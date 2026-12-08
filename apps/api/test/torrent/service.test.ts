@@ -3,11 +3,14 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BuildAppOptions } from '../../src/app.js';
+import type { Db } from '../../src/db/index.js';
 import { MAX_FILES } from '../../src/torrent/files.js';
 import { createTorrentService } from '../../src/torrent/service.js';
 import { closeApps, makeApp } from '../catalog/helpers.js';
 import { FakeEngine } from './fake-engine.js';
 import { makeTorrent } from './helpers.js';
+import { seedTorrent } from './seed.js';
+import { staleReads } from './stale-db.js';
 
 afterEach(closeApps);
 
@@ -26,9 +29,9 @@ async function setup(appOptions: Partial<BuildAppOptions> = {}) {
   const engine = new FakeEngine();
   const events: { event: string; payload: Record<string, unknown> }[] = [];
   const deliver = vi.fn(async () => {});
-  const mk = () =>
+  const mk = (db: Db = t.db) =>
     createTorrentService({
-      db: t.db, dataDir: t.dataDir, engine, disk: t.app.disk, log: t.app.log, deliver,
+      db, dataDir: t.dataDir, engine, disk: t.app.disk, log: t.app.log, deliver,
       emit: (event, payload) => events.push({ event, payload: payload as Record<string, unknown> }),
     });
   const svc = mk();
@@ -384,7 +387,7 @@ describe('control', () => {
 });
 
 /** Um torrent com o que sobra no disco (pasta com um arquivo parcial e o .torrent) no estado dado, o motor já sem chamadas anotadas. */
-async function leftover(state: 'failed' | 'canceled' | 'done' | 'downloading') {
+async function leftover(state: 'failed' | 'canceled' | 'done' | 'downloading' | 'delivering') {
   const s = await setup();
   const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
   await s.svc.start(a.id, videoAndSub(a), ME);
@@ -705,6 +708,76 @@ describe('concorrência com o motor', () => {
     expect((await s.db.torrent.findUniqueOrThrow({ where: { id: a.id } })).state).toBe('failed');
     release();
     expect(await settled).toMatchObject({ status: 409, code: 'CONFLICT' });
+  });
+});
+
+describe('guardas de estado (nenhuma ação desfaz o que outra já decidiu)', () => {
+  it('tick × cancel: o failed do tick não sobrescreve o cancelado (guarda de estado do fail)', async () => {
+    const s = await setup();
+    const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
+    await s.svc.start(a.id, videoAndSub(a), ME);
+    s.engine.drop(fileTorrent().infoHash); // o tick vai dar o torrent como perdido
+    const release = s.engine.holdNext('status');
+    const ticking = s.svc.tick();
+    await vi.waitFor(() => expect(s.calls('status')).toHaveLength(1));
+    expect((await s.svc.control(a.id, 'cancel', ME)).state).toBe('canceled');
+    release();
+    await ticking;
+    expect(await s.db.torrent.findUniqueOrThrow({ where: { id: a.id } })).toMatchObject({ state: 'canceled', error: null });
+  });
+
+  it('cancel que leu downloading enquanto a entrega fechou done: não sobrescreve done, nem apaga a pasta nem as linhas da Entrada', async () => {
+    const s = await setup();
+    const seeded = await seedTorrent(s.db, s.dataDir, { videos: ['A.mkv'], state: 'downloading' });
+    const stale = staleReads(s.db);
+    // o cancel já leu `downloading`; antes de gravar, o poll levou a delivering e a entrega fechou done
+    stale.after('findUnique', async () => void (await s.db.torrent.update({ where: { id: seeded.id }, data: { state: 'done' } })));
+    await expect(s.mk(stale.db).control(seeded.id, 'cancel', ME)).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+    expect((await s.db.torrent.findUniqueOrThrow({ where: { id: seeded.id } })).state).toBe('done');
+    expect(existsSync(seeded.dir)).toBe(true);
+    expect(await s.db.incomingFile.count()).toBe(1);
+    expect(s.calls('remove')).toEqual([]);
+    expect(await s.db.activity.count({ where: { action: 'cancel' } })).toBe(0);
+  });
+
+  it('tick × cancel durante a leitura dos metadados: o cancelado não ressuscita em choosing (guarda de metadata)', async () => {
+    const s = await setup();
+    const a = await s.svc.addMagnet(magnetOf(), ME);
+    s.engine.setMetadata(HASH, 'Filme', FILM);
+    const release = s.engine.holdNext('status');
+    const ticking = s.svc.tick();
+    await vi.waitFor(() => expect(s.calls('status')).toHaveLength(1));
+    expect((await s.svc.control(a.id, 'cancel', ME)).state).toBe('canceled');
+    release();
+    await ticking;
+    const row = await s.db.torrent.findUniqueOrThrow({ where: { id: a.id }, include: { files: true } });
+    expect(row.state).toBe('canceled');
+    expect(row.files).toEqual([]);
+    expect(s.calls('pause')).toEqual([]); // nem o motor é pausado de novo
+  });
+
+  it('cancel de delivering ou de done → 409 e nada é apagado', async () => {
+    for (const state of ['delivering', 'done'] as const) {
+      const { s, id, file } = await leftover(state);
+      await expect(s.svc.control(id, 'cancel', ME), state).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+      expect((await s.db.torrent.findUniqueOrThrow({ where: { id } })).state, state).toBe(state);
+      expect(s.calls('remove'), state).toEqual([]);
+      expect(existsSync(path.join(s.dirOf(id), 'Filme', 'Filme.mkv.part')), state).toBe(true);
+      expect(existsSync(file), state).toBe(true);
+      await closeApps();
+    }
+  });
+
+  it('pause e resume de delivering ou de done → 409 e o motor não é chamado', async () => {
+    for (const state of ['delivering', 'done'] as const) {
+      const { s, id } = await leftover(state);
+      for (const action of ['pause', 'resume'] as const)
+        await expect(s.svc.control(id, action, ME), `${action} ${state}`).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+      expect(s.calls('pause')).toEqual([]);
+      expect(s.calls('resume')).toEqual([]);
+      expect((await s.db.torrent.findUniqueOrThrow({ where: { id } })).state).toBe(state);
+      await closeApps();
+    }
   });
 });
 
