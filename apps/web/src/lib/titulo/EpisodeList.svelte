@@ -2,13 +2,13 @@
   import type { EpisodeListItem } from '@friend-cine/shared';
   import EpisodeCard from './EpisodeCard.svelte';
 
-  type Props = { episodes: EpisodeListItem[]; runtime: number | null };
-  let { episodes, runtime }: Props = $props();
+  type Props = { episodes: EpisodeListItem[]; runtime: number | null; titleId?: number };
+  let { episodes, runtime, titleId }: Props = $props();
 </script>
 
 <ol class="grid">
   {#each episodes as e (e.id)}
-    <EpisodeCard episode={e} {runtime} />
+    <EpisodeCard episode={e} {runtime} {titleId} />
   {/each}
 </ol>
 

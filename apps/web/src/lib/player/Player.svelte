@@ -259,7 +259,16 @@
   const mirror = () => video && remote?.sync(!video.paused, video.currentTime);
 
   $effect(() => {
-    const onFs = () => (fullscreen = document.fullscreenElement === root);
+    const onFs = () => {
+      fullscreen = document.fullscreenElement === root;
+      if (fullscreen || !locked) return;
+      locked = false;
+      try {
+        orientation()?.unlock();
+      } catch {
+        /* navegador sem trava de orientação */
+      }
+    };
     document.addEventListener('fullscreenchange', onFs);
     return () => {
       document.removeEventListener('fullscreenchange', onFs);
@@ -268,6 +277,17 @@
       clearTimeout(tapTimer);
       clearTimeout(stallTimer);
     };
+  });
+
+  // celular deitado com o vídeo tocando: entra em tela cheia sozinho (o navegador pode recusar sem um toque recente)
+  $effect(() => {
+    const o = orientation();
+    if (!o) return;
+    const onTurn = () => {
+      if (o.type.startsWith('landscape') && remoteMode() && !document.fullscreenElement && video && !video.paused) toggleFullscreen();
+    };
+    o.addEventListener('change', onTurn);
+    return () => o.removeEventListener('change', onTurn);
   });
 
   // Legenda própria: o hls.js só carrega as cues; quem desenha é o .cc
@@ -329,9 +349,16 @@
     say(`Volume ${Math.round(video.volume * 100)}%`);
   }
   const toggleMute = () => video && (video.muted = !video.muted);
+  // celular: a tela cheia deita o vídeo e segura assim, mesmo com a rotação automática do aparelho desligada
+  const orientation = () => (typeof screen === 'undefined' ? undefined : (screen.orientation as (ScreenOrientation & { lock?: (o: string) => Promise<void> }) | undefined));
+  let locked = false;
   function toggleFullscreen() {
     if (document.fullscreenElement) void document.exitFullscreen();
-    else if (root?.requestFullscreen) void root.requestFullscreen().catch(() => {});
+    else if (root?.requestFullscreen)
+      void root
+        .requestFullscreen()
+        .then(() => remoteMode() && orientation()?.lock?.('landscape').then(() => (locked = true)))
+        .catch(() => {});
     else (video as HTMLVideoElement & { webkitEnterFullscreen?: () => void })?.webkitEnterFullscreen?.();
   }
   function toggleSubs() {
@@ -666,7 +693,7 @@
       {/if}
       {#if levels.length > 1}
         <span class="menu-wrap">
-          {@render ctl('gear', 'Qualidade', (e) => openMenu('quality', e), { 'aria-haspopup': 'menu', 'aria-expanded': menu === 'quality' })}
+          {@render ctl('quality', 'Qualidade', (e) => openMenu('quality', e), { 'aria-haspopup': 'menu', 'aria-expanded': menu === 'quality' })}
           {#if menu === 'quality'}
             <div class="menu" role="menu" aria-label="Qualidade" data-nav-layer>
               {@render item(autoLabel, pinned === null, () => selectQuality(null))}

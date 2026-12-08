@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { AgeRating, AgeRatingSource } from '@friend-cine/shared';
+  import { readProgress, progressRatio } from '../assistir/progress';
+  import WatchBar from '../assistir/WatchBar.svelte';
   import { ratingShort } from '../ui/badges';
   import { HoverPreview, releaseVideo } from '../ui/hover-preview.svelte';
   import RatingBadge from '../ui/RatingBadge.svelte';
@@ -13,6 +15,13 @@
   let { href, name, posterUrl, previewUrl = null, note = null, current = false, ageRating = null, ageRatingSource = null, quality = null }: Props = $props();
   // os badges são só visuais: o leitor de tela ouve a mesma coisa, curta, no nome do link
   const extra = $derived([ageRating && ratingShort(ageRating, ageRatingSource), quality].filter(Boolean).join(', '));
+
+  // onde parou, pelo registro do título (o card de coleção não tem); visto até o fim não mostra barra, como nos streamings
+  const ratio = $derived.by(() => {
+    const id = /^\/titulo\/(\d+)$/.exec(href)?.[1];
+    const p = id ? readProgress(Number(id)) : null;
+    return p && !p.finished ? progressRatio(p) : null;
+  });
 
   let broken = $state(false);
   const preview = new HoverPreview(() => previewUrl);
@@ -36,9 +45,11 @@
         {#if quality}<span class="quality"><TextBadge variant="overlay" decorative>{quality}</TextBadge></span>{/if}
       </span>
     {/if}
+    <WatchBar {ratio} />
   </span>
   <span class="name">{name}</span>
   {#if extra}<span class="visually-hidden">, {extra}</span>{/if}
+  {#if ratio !== null}<span class="visually-hidden">, parou em {Math.round(ratio * 100)}%</span>{/if}
   {#if note}<span class="note" class:current>{note}</span>{/if}
 </a>
 

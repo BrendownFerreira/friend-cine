@@ -6,6 +6,8 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ### Adicionado
 
+- Barra de progresso nos cartazes e nos episódios, como nos streamings: mostra onde parou e, nos episódios, o que já foi visto (o progresso passa a ser gravado também por vídeo, no navegador). No celular, a tela cheia do player deita o vídeo e fica assim, sem depender da rotação automática, e deitar o aparelho com o vídeo tocando entra em tela cheia. O botão de qualidade ganhou o ícone "HD". Ver [telas](docs/features/web-telas.md).
+
 - Id do IMDb forçado na Entrada: no card do torrent, antes do "Baixar", o campo opcional "Id do IMDb" (o id `tt…` ou o endereço da página) mostra o título resolvido pelo TMDB, e cada vídeo entregue já chega identificado (série com temporada e episódio pelo nome do arquivo, pelo começo do nome e pela temporada do nome do torrent ou da pasta). Em cada card da fila, "Revisar" começa pelo campo "Id do IMDb" com "Aplicar", que regrava a sugestão pelo TMDB; um id de episódio já traz série, temporada e episódio. Rotas `GET /api/v1/tmdb/find/:imdbId` e `POST /api/v1/incoming/:id/identify`; `POST /api/v1/torrents/:id/start` aceita `imdbId` (migração `0009_torrent_identidade`). Ver [torrent](docs/features/torrent.md), [API do catálogo](docs/features/api-catalogo.md) e [telas](docs/features/web-telas.md).
 - Fila refeita com foco em quem usa: a frase do momento e o selo da saúde do servidor no topo, as falhas num quadro próprio antes de tudo, as raias GPU, CPU e Disco lado a lado no desktop com a tarefa em andamento destacada, e o painel "Saúde do servidor" na largura toda, com gráficos de linha (SVG, histórico de 5 minutos só no navegador) para processador, memória e carga, e barras com as marcas de 75% e 90%. Só interface; contratos da API sem mudança. Ver [telas](docs/features/web-telas.md).
 
@@ -46,6 +48,8 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 - Entrada repensada como triagem: cada arquivo vira uma linha curta com o destino sugerido, a origem (do catálogo ou título novo) e o estado ("Pronto", o motivo de revisão ou o erro do último envio), com "Confirmar" por linha e "Revisar", que abre o formulário ali mesmo. O cabeçalho traz o placar e os botões de envio; filtro "Todos / Prontos / Para revisar" e "Selecionar os prontos" no lote; o que chega (envios e torrents) fica numa seção própria, com o torrent que pede escolha em destaque; a Entrada vazia vira o convite com as três portas (computador, torrent e pasta `importar/`); soltar arquivos mostra um véu de tela cheia. Só front. Ver [telas](docs/features/web-telas.md).
 
 ### Corrigido
+
+- Sala aberta pelo convite por quem ainda não tinha apelido: a entrada esperava o F5 (o player ficava pronto atrás da janela do apelido e o servidor recusava a entrada sem nome, "Pedido inválido"); agora ela acontece assim que o apelido é salvo.
 
 - Fila: a barra da memória do processo mede o heap usado contra o limite do V8 (`heapLimit` novo em `metrics`); contra o heap reservado no momento ela ficava amarela ou vermelha o tempo todo sem haver falta de memória.
 - Instalação: o `update` instala o Transmission quando o `.env` tem `TRANSMISSION_URL` e o Alpine ainda não o tem; `scripts/implantar.sh` envia o `.env` gerido em `.env.producao` e roda o update por SSH.

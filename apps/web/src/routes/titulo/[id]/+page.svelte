@@ -279,7 +279,7 @@
         {:else if episodes.length === 0}
           <EmptyState title="Nenhum episódio nesta temporada" icon="play" />
         {:else}
-          <EpisodeList {episodes} runtime={title.runtime} />
+          <EpisodeList {episodes} runtime={title.runtime} titleId={title.id} />
         {/if}
       </div>
     </section>

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FINISHED_RATIO, MIN_SAVE_S, isFinished, readProgress, resumeFrom, saveProgress } from './progress';
+import { FINISHED_RATIO, MIN_SAVE_S, isFinished, progressRatio, readProgress, readVideoProgress, resumeFrom, saveProgress } from './progress';
 
 function store(initial: Record<string, string> = {}) {
   const m = new Map(Object.entries(initial));
@@ -75,5 +75,31 @@ describe('progresso no navegador', () => {
     expect(resumeFrom(rec, 13)).toBe(0);
     expect(resumeFrom({ ...rec, finished: true }, 12)).toBe(0);
     expect(resumeFrom(null, 12)).toBe(0);
+  });
+});
+
+describe('progresso por vídeo', () => {
+  it('cada episódio guarda o seu, e o título fica com o último', () => {
+    store();
+    saveProgress(7, { playableId: 12, position: 96, duration: 100 }, 1);
+    saveProgress(7, { playableId: 13, position: 30, duration: 100 }, 2);
+    expect(readVideoProgress(12)).toMatchObject({ playableId: 12, finished: true });
+    expect(readVideoProgress(13)).toMatchObject({ playableId: 13, position: 30 });
+    expect(readProgress(7)).toMatchObject({ playableId: 13 });
+    expect(readVideoProgress(14)).toBeNull();
+  });
+
+  it('registro antigo, só do título: vale para o vídeo dele', () => {
+    store({ [KEY]: JSON.stringify(rec) });
+    expect(readVideoProgress(12, 7)).toEqual(rec);
+    expect(readVideoProgress(13, 7)).toBeNull();
+    expect(readVideoProgress(12)).toBeNull();
+  });
+
+  it('progressRatio: visto é 1, sem duração é null', () => {
+    expect(progressRatio(rec)).toBeCloseTo(4360 / 7200);
+    expect(progressRatio({ ...rec, finished: true })).toBe(1);
+    expect(progressRatio({ ...rec, duration: null })).toBeNull();
+    expect(progressRatio(null)).toBeNull();
   });
 });

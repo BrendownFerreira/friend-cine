@@ -1,13 +1,19 @@
 <script lang="ts">
   import type { EpisodeListItem } from '@friend-cine/shared';
+  import { progressRatio, readVideoProgress } from '../assistir/progress';
+  import WatchBar from '../assistir/WatchBar.svelte';
   import Icon from '../ui/Icon.svelte';
   import { formatDuration, localToday } from '../ui/format';
   import { HoverPreview, releaseVideo } from '../ui/hover-preview.svelte';
   import { missingEpisodeLabel, watchState } from './playable-state';
 
   // shortcut: o contrato não traz duração por episódio; usa a duração do título (em minutos) como estimativa
-  type Props = { episode: EpisodeListItem; runtime: number | null };
-  let { episode: e, runtime }: Props = $props();
+  type Props = { episode: EpisodeListItem; runtime: number | null; titleId?: number };
+  let { episode: e, runtime, titleId }: Props = $props();
+
+  // o progresso mora no navegador (sem localStorage, a leitura dá null)
+  const ratio = $derived(e.playableId ? progressRatio(readVideoProgress(e.playableId, titleId)) : null);
+  const seen = $derived(ratio === 1 ? ', visto' : ratio !== null ? `, parou em ${Math.round(ratio * 100)}%` : '');
 
   const states = {
     ready: { text: 'Pronto', tone: 'ok' },
@@ -40,6 +46,7 @@
         <video class:on={preview.playing} src={e.previewUrl} muted loop autoplay playsinline disablepictureinpicture onplaying={() => (preview.playing = true)} use:releaseVideo></video>
       {/if}
       {#if watch.canWatch}<span class="play" aria-hidden="true"><Icon name="play" size={20} /></span>{/if}
+      <WatchBar {ratio} />
     </span>
     <span class="text">
       <span class="name"><span class="num">{e.number}</span>{name}</span>
@@ -58,7 +65,7 @@
 <li class="item">
   {#if watch.canWatch}
     <!-- soltar depois de segurar para ver a prévia não abre o vídeo -->
-    <a class="card" href={`/assistir/${e.playableId}`} draggable="false" aria-label={`Assistir: episódio ${e.number}, ${name}`} aria-describedby={describedby} {...preview.handlers} onclick={(ev) => preview.takeClick(ev)}>
+    <a class="card" href={`/assistir/${e.playableId}`} draggable="false" aria-label={`Assistir: episódio ${e.number}, ${name}${seen}`} aria-describedby={describedby} {...preview.handlers} onclick={(ev) => preview.takeClick(ev)}>
       {@render body()}
     </a>
   {:else}
