@@ -10,18 +10,27 @@ export type ParsedTorrent = {
 
 const MAX_DEPTH = 32;
 const MAX_FILES = 20000;
+const MAX_NODES = 500_000; // um torrent de 20000 arquivos tem cerca de 150 mil nós
+const MAX_INT_CHARS = 20;
 const fail = (m: string) => new AppError('VALIDATION', `Arquivo .torrent inválido: ${m}`, 400);
 
-type Val = number | Buffer | Val[] | { [k: string]: Val };
+type Dict = { [k: string]: Val };
+type Val = number | Buffer | Val[] | Dict;
 
 /** Leitor estrito; anota a faixa de bytes do valor de `info` na raiz para o SHA-1 sair dos bytes originais. */
 function decode(buf: Buffer): { root: Val; info: Buffer | null } {
   let pos = 0;
+  let nodes = 0;
   let info: Buffer | null = null;
+  const count = () => {
+    if (++nodes > MAX_NODES) throw fail('estrutura grande demais');
+  };
 
   const int = (): number => {
-    const end = buf.indexOf(0x65, pos);
-    if (end < 0) throw fail('inteiro truncado');
+    // procura o `e` só numa janela curta: o resto é recusado sem varrer o arquivo
+    let end = -1;
+    for (let i = pos; i < buf.length && i <= pos + MAX_INT_CHARS; i++) if (buf[i] === 0x65) { end = i; break; }
+    if (end < 0) throw fail('inteiro mal formado');
     const s = buf.toString('latin1', pos, end);
     if (!/^(0|-?[1-9][0-9]*)$/.test(s)) throw fail('inteiro mal formado');
     pos = end + 1;
@@ -29,7 +38,8 @@ function decode(buf: Buffer): { root: Val; info: Buffer | null } {
   };
 
   const str = (): Buffer => {
-    const colon = buf.indexOf(0x3a, pos);
+    let colon = -1;
+    for (let i = pos; i < buf.length && i <= pos + 16; i++) if (buf[i] === 0x3a) { colon = i; break; }
     const lenS = colon < 0 ? '' : buf.toString('latin1', pos, colon);
     if (!/^(0|[1-9][0-9]{0,15})$/.test(lenS)) throw fail('comprimento de texto mal formado');
     const len = Number(lenS);
@@ -41,6 +51,7 @@ function decode(buf: Buffer): { root: Val; info: Buffer | null } {
 
   const value = (depth: number): Val => {
     if (depth > MAX_DEPTH) throw fail('aninhamento profundo demais');
+    count();
     const c = buf[pos];
     if (c === undefined) throw fail('arquivo truncado');
     if (c === 0x69) { pos++; return int(); }
@@ -56,9 +67,10 @@ function decode(buf: Buffer): { root: Val; info: Buffer | null } {
     }
     if (c === 0x64) {
       pos++;
-      const d: { [k: string]: Val } = {};
+      const d: Dict = Object.create(null); // `__proto__` vira chave comum
       while (buf[pos] !== 0x65) {
         if (pos >= buf.length) throw fail('arquivo truncado');
+        count();
         const k = str().toString('utf8');
         const start = pos;
         d[k] = value(depth + 1);
@@ -76,7 +88,7 @@ function decode(buf: Buffer): { root: Val; info: Buffer | null } {
   return { root, info };
 }
 
-const isDict = (v: Val | undefined): v is { [k: string]: Val } => typeof v === 'object' && v !== null && !Array.isArray(v) && !Buffer.isBuffer(v);
+const isDict = (v: Val | undefined): v is Dict => typeof v === 'object' && v !== null && !Array.isArray(v) && !Buffer.isBuffer(v);
 const text = (v: Val | undefined): string | null => (Buffer.isBuffer(v) ? v.toString('utf8') : null);
 // eslint-disable-next-line no-control-regex
 const BAD_NAME = /[\u0000-\u001f\u007f/\\]/;
@@ -102,13 +114,19 @@ export function parseTorrentFile(buf: Buffer): ParsedTorrent {
   let files: { index: number; path: string; size: number }[];
   if (Array.isArray(info.files)) {
     if (info.files.length > MAX_FILES) throw new AppError('VALIDATION', 'Torrent com arquivos demais', 400);
+    const seen = new Set<string>();
     files = info.files.map((f, index) => {
       if (!isDict(f)) throw fail('arquivo mal formado');
       const comps = [f['path.utf-8'], f.path].find(Array.isArray);
       if (!comps) throw fail('arquivo sem caminho');
       const parts = comps.map((c) => text(c));
       if (parts.length === 0 || parts.some((p) => p === null)) throw fail('caminho de arquivo mal formado');
-      return { index, path: [name, ...parts].join('/'), size: size(f.length) };
+      // `/` dentro de um componente viraria subpasta: vira `\`, que o safeTorrentPath recusa
+      let p = [name, ...parts.map((c) => c!.replaceAll('/', '\\'))].join('/');
+      // o primeiro de um caminho repetido fica como está; os demais ficam travados
+      if (seen.has(p)) p += `\\(repetido ${index})`;
+      else seen.add(p);
+      return { index, path: p, size: size(f.length) };
     });
   } else files = [{ index: 0, path: name, size: size(info.length) }];
 

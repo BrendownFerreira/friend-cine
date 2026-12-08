@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { AppError } from '../../src/errors.js';
 import { parseTorrentFile } from '../../src/torrent/bencode.js';
+import { classifyFile } from '../../src/torrent/files.js';
 import { encodeBencode, makeTorrent } from './helpers.js';
 
 const recusa = (buf: Buffer, trecho: string) => {
@@ -41,9 +43,34 @@ describe('parseTorrentFile', () => {
     expect(r.files[0]!.path).toBe('Pasta ç/ã.mkv');
   });
 
-  it.each([['../x'], ['/etc/x'], ['a\\b']])('mantém o caminho bruto %s (a trava é do classifyFile)', (p) => {
-    const t = makeTorrent({ name: 'T', files: [{ path: [p], length: 1 }] });
-    expect(parseTorrentFile(t.buf).files[0]!.path).toBe(`T/${p}`);
+  it.each([['../x'], ['/etc/x'], ['a\\b'], ['a/b']])('mantém %s no arquivo e o classifyFile o trava', (p) => {
+    const t = makeTorrent({ name: 'T', files: [{ path: [p, 'c.mkv'], length: 1 }] });
+    const f = parseTorrentFile(t.buf).files[0]!;
+    expect(classifyFile(f.path, f.size)).toEqual({ kind: 'other', chosen: false, lockedReason: 'Nome de arquivo inválido' });
+  });
+
+  it('barra dentro de um componente não colide com subpasta; repetido trava do segundo em diante', () => {
+    const t = makeTorrent({
+      name: 'T',
+      files: [
+        { path: ['a/b', 'c.mkv'], length: 1 }, { path: ['a', 'b', 'c.mkv'], length: 2 },
+        { path: ['a.mkv'], length: 3 }, { path: ['a.mkv'], length: 4 }, { path: ['a.mkv'], length: 5 },
+      ],
+    });
+    const r = parseTorrentFile(t.buf).files;
+    expect(r.map((f) => f.index)).toEqual([0, 1, 2, 3, 4]);
+    expect(r.map((f) => classifyFile(f.path, f.size).lockedReason)).toEqual(['Nome de arquivo inválido', null, null, 'Nome de arquivo inválido', 'Nome de arquivo inválido']);
+    expect(new Set(r.map((f) => f.path)).size).toBe(5);
+  });
+
+  const P = '6:pieces20:' + 'x'.repeat(20);
+  const raiz = (info: string, extra = '') => Buffer.from(`d${extra}4:infod${info}ee`);
+  const base = `6:lengthi1e4:name1:a${P}`;
+
+  it('__proto__ é chave comum: não derruba, não herda e não altera nada', () => {
+    recusa(raiz(`6:lengthi1e4:named9:__proto__3:abce${P}`), 'nome');
+    recusa(raiz(`9:__proto__${'d' + P + 'e'}6:lengthi1e4:name1:a`), 'pieces');
+    expect(parseTorrentFile(raiz(`9:__proto__3:abc${base}`)).name).toBe('a');
   });
 
   it('aceita híbrido (pieces e file tree) como v1', () => {
@@ -52,20 +79,38 @@ describe('parseTorrentFile', () => {
 
   it('recusa truncado, bytes sobrando e inteiros mal formados', () => {
     const ok = makeTorrent({ name: 'a.mkv', length: 1 }).buf;
-    recusa(ok.subarray(0, ok.length - 3), 'Arquivo .torrent inválido');
-    recusa(Buffer.concat([ok, Buffer.from('x')]), 'Arquivo .torrent inválido');
-    recusa(Buffer.from('d4:infod6:lengthi03ee4:name1:aee'), 'Arquivo .torrent inválido');
-    recusa(Buffer.from('d4:infod6:lengthi-0ee4:name1:aee'), 'Arquivo .torrent inválido');
+    recusa(Buffer.from(`d4:infod${base}`), 'truncado');
+    recusa(Buffer.concat([ok, Buffer.from('x')]), 'bytes sobrando');
+    expect(parseTorrentFile(raiz(base)).totalSize).toBe(1);
+    recusa(raiz(`6:lengthi03e4:name1:a${P}`), 'inteiro mal formado');
+    recusa(raiz(`6:lengthi-0e4:name1:a${P}`), 'inteiro mal formado');
   });
 
   it('recusa string com comprimento acima do que resta', () => {
-    recusa(Buffer.from('d4:info99:abce'), 'Arquivo .torrent inválido');
+    recusa(raiz(`6:lengthi1e4:name99:a${P}`), 'texto maior que o resto');
   });
 
   it('recusa aninhamento de 33 níveis e aceita 32', () => {
-    const aninha = (n: number) => Buffer.from('l'.repeat(n) + 'e'.repeat(n));
-    recusa(aninha(33), 'Arquivo .torrent inválido');
-    recusa(aninha(32), 'raiz'); // passa do limite de profundidade e cai na regra do dicionário
+    const fundo = (n: number) => raiz(base, `1:x${'l'.repeat(n)}${'e'.repeat(n)}`);
+    expect(parseTorrentFile(fundo(30)).name).toBe('a');
+    recusa(fundo(32), 'aninhamento');
+  });
+
+  it('o infoHash é o SHA-1 dos bytes originais de info, mesmo fora da ordem canônica', () => {
+    const info = Buffer.from(`d2:zzli1ee6:lengthi5e4:name1:a12:piece lengthi16384e${P}e`);
+    const t = Buffer.concat([Buffer.from('d8:announce1:x4:info'), info, Buffer.from('e')]);
+    expect(parseTorrentFile(t).infoHash).toBe(createHash('sha1').update(info).digest('hex'));
+  });
+
+  it.each([
+    ['listas aninhadas rasas', () => Buffer.from('d1:al' + 'de'.repeat(5_000_000) + 'ee')],
+    ['textos vazios', () => Buffer.from('l' + '0:'.repeat(5_000_000) + 'e')],
+    ['inteiro de 10 MB', () => Buffer.from('i' + '9'.repeat(10_000_000) + 'e')],
+  ])('recusa rápido: %s', (n, mk) => {
+    const buf = mk();
+    const t0 = Date.now();
+    recusa(buf, n === 'inteiro de 10 MB' ? 'inteiro mal formado' : 'estrutura grande demais');
+    expect(Date.now() - t0).toBeLessThan(1000);
   });
 
   it('recusa torrent com arquivos demais', () => {
