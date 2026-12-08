@@ -4,6 +4,9 @@ import path from 'node:path';
 import { AppError } from '../errors.js';
 import { runFfmpeg } from './ffmpeg.js';
 
+/** Marca de legenda forçada no nome do arquivo ou no título da faixa: forced, forçada ou forcada como palavra solta (ponto, hífen, sublinhado, espaço, parênteses). */
+export const isForcedName = (name: string): boolean => /(^|[.\s_\-[\]()])(forced|forçada|forcada)($|[.\s_\-[\]()])/i.test(name);
+
 /** UTF-8 estrito (sem o BOM); se os bytes não forem UTF-8 válido, windows-1252. */
 export function decodeSubtitleBytes(bytes: Buffer): string {
   try {

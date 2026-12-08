@@ -238,12 +238,12 @@ describe('master: legenda de reserva em português', () => {
   const defaults = (audio: string, subs: ReturnType<typeof sub>[]) =>
     buildMaster(vid, aud(audio), subs).split('\n')
       .filter((l) => l.startsWith('#EXT-X-MEDIA:TYPE=SUBTITLES') && l.includes('DEFAULT=YES'))
-      .map((l) => /NAME="([^"]*)"/.exec(l)![1]);
+      .map((l) => /NAME="([^"]*)"/.exec(l)![1]!.replace(/, forçada$/, ''));
 
   it('nenhuma Padrão, áudio eng: DEFAULT=YES na pt-BR completa, mesmo com a forçada pt antes na lista', () => {
     const m = buildMaster(vid, aud('eng'), [sub('pt', 1, 0, 'F'), sub('pt-BR', 0, 0, 'C')]);
     expect(m).toContain('NAME="C",LANGUAGE="pt-BR",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO');
-    expect(m).toContain('NAME="F",LANGUAGE="pt",DEFAULT=NO,AUTOSELECT=NO,FORCED=YES');
+    expect(m).toContain('NAME="F, forçada",LANGUAGE="pt",DEFAULT=NO,AUTOSELECT=NO,FORCED=YES');
   });
   it('nenhuma Padrão, áudio eng, só forçada pt: DEFAULT=YES na forçada', () => {
     expect(defaults('eng', [sub('eng', 0, 0, 'E'), sub('pt', 1, 0, 'F')])).toEqual(['F']);

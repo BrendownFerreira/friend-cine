@@ -8,7 +8,7 @@
   import { decideLevel } from './abr';
   import { createPlayerAdapter } from './adapter';
   import { castRemote, castTo, initCast, onCastSession } from './cast';
-  import { initialSubtitle } from './subtitle-default';
+  import { completeSubtitle, initialSubtitle } from './subtitle-default';
   import { cueAt, parseThumbsVtt, type ThumbCue } from './thumbs';
   import type { PlayerAdapter } from '../sala/sync';
   import { qualityName } from '../titulo/playable-state';
@@ -62,6 +62,7 @@
   let audioTracks = $state<string[]>([]);
   let audioIdx = $state(-1);
   let subTracks = $state<string[]>([]);
+  let subForced = $state<{ forced: boolean }[]>([]); // por faixa, para a tecla C não ligar a forçada
   let subIdx = $state(-1);
 
   let cues = $state<ThumbCue[]>([]);
@@ -96,8 +97,9 @@
   const remoteMode = () => matchMedia('(hover: none)').matches || document.documentElement.hasAttribute('data-tv');
 
   // nome pela classe da tela, como nos streamings: 1920×800 (filme largo) é 1080p, não 800p
-  // faixa sem rótulo chega com NAME igual ao código (hls.ts); no menu vira o nome do idioma
-  const trackName = (t: { name: string; lang?: string }) => (t.lang && t.name === t.lang ? languageName(t.lang) : t.name);
+  // faixa sem rótulo chega com NAME igual ao código, ou "<código>, forçada" (hls.ts); no menu o código vira o nome do idioma
+  const trackName = (t: { name: string; lang?: string }) =>
+    t.lang && (t.name === t.lang || t.name.startsWith(`${t.lang}, `)) ? languageName(t.lang) + t.name.slice(t.lang.length) : t.name;
   const levelName = (i: number) => (levels[i] ? qualityName(levels[i].width, levels[i].height) : '');
   const autoLabel = $derived(pinned === null && levels[playingLevel] ? `Auto (${levelName(playingLevel)})` : 'Auto');
   const shown = $derived(scrub ?? time);
@@ -190,6 +192,7 @@
     h.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_e, d) => (audioIdx = d.id));
     h.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_e, d) => {
       subTracks = d.subtitleTracks.map(trackName);
+      subForced = d.subtitleTracks.map((t) => ({ forced: Boolean(t.forced) }));
       h.subtitleDisplay = false; // a legenda é desenhada aqui (.cc), não pelo navegador
       h.subtitleTrack = subIdx = initialSubtitle(d.subtitleTracks);
     });
@@ -363,7 +366,7 @@
   }
   function toggleSubs() {
     if (!hls || !subTracks.length) return;
-    selectSub(subIdx === -1 ? 0 : -1);
+    selectSub(subIdx === -1 ? completeSubtitle(subForced) : -1);
     say(subIdx === -1 ? 'Legenda desligada' : `Legenda: ${subTracks[subIdx]}`);
   }
   function selectSub(i: number) {

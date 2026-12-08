@@ -6,6 +6,9 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ### Adicionado
 
+- Classificar na Entrada com o TMDB já traz tudo: sinopse, nome original, fundo, duração, tags, coleção, faixa etária, nota, trailer, logo e elenco, sem precisar abrir o editor do título e buscar de novo. Em título que já existe, só o que está vazio é preenchido. Série ligada ao TMDB pelo editor ganha as temporadas e os episódios sozinha. Ver [API do catálogo](docs/features/api-catalogo.md).
+- Editor do título: a lista de versões encaixa a original no degrau dela ("Original 1080p") e só oferece gerar as menores. Ver [telas](docs/features/web-telas.md).
+
 - Barra de progresso nos cartazes e nos episódios, como nos streamings: mostra onde parou e, nos episódios, o que já foi visto (o progresso passa a ser gravado também por vídeo, no navegador). No celular, a tela cheia do player deita o vídeo e fica assim, sem depender da rotação automática, e deitar o aparelho com o vídeo tocando entra em tela cheia. O botão de qualidade ganhou o ícone "HD". Ver [telas](docs/features/web-telas.md).
 
 - Id do IMDb forçado na Entrada: no card do torrent, antes do "Baixar", o campo opcional "Id do IMDb" (o id `tt…` ou o endereço da página) mostra o título resolvido pelo TMDB, e cada vídeo entregue já chega identificado (série com temporada e episódio pelo nome do arquivo, pelo começo do nome e pela temporada do nome do torrent ou da pasta). Em cada card da fila, "Revisar" começa pelo campo "Id do IMDb" com "Aplicar", que regrava a sugestão pelo TMDB; um id de episódio já traz série, temporada e episódio. Rotas `GET /api/v1/tmdb/find/:imdbId` e `POST /api/v1/incoming/:id/identify`; `POST /api/v1/torrents/:id/start` aceita `imdbId` (migração `0009_torrent_identidade`). Ver [torrent](docs/features/torrent.md), [API do catálogo](docs/features/api-catalogo.md) e [telas](docs/features/web-telas.md).
@@ -48,6 +51,9 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 - Entrada repensada como triagem: cada arquivo vira uma linha curta com o destino sugerido, a origem (do catálogo ou título novo) e o estado ("Pronto", o motivo de revisão ou o erro do último envio), com "Confirmar" por linha e "Revisar", que abre o formulário ali mesmo. O cabeçalho traz o placar e os botões de envio; filtro "Todos / Prontos / Para revisar" e "Selecionar os prontos" no lote; o que chega (envios e torrents) fica numa seção própria, com o torrent que pede escolha em destaque; a Entrada vazia vira o convite com as três portas (computador, torrent e pasta `importar/`); soltar arquivos mostra um véu de tela cheia. Só front. Ver [telas](docs/features/web-telas.md).
 
 ### Corrigido
+
+- Legenda forçada não aparece mais com o mesmo nome da completa: sai como "Português (Brasil), forçada". A legenda do torrent e a enviada com "forced" no nome mantêm a marca, e a tecla C liga a completa.
+- Clicar num episódio com barra de progresso retoma do ponto dele, em vez de abrir do zero e apagar o ponto salvo.
 
 - Sala aberta pelo convite por quem ainda não tinha apelido: a entrada esperava o F5 (o player ficava pronto atrás da janela do apelido e o servidor recusava a entrada sem nome, "Pedido inválido"); agora ela acontece assim que o apelido é salvo.
 
