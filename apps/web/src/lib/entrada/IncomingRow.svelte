@@ -1,10 +1,11 @@
 <script lang="ts">
   import type { TitleKind } from '@friend-cine/shared';
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../api';
   import { genreOptions } from '../catalogo/genre-tree';
   import Button from '../ui/Button.svelte';
   import ChipInput from '../ui/ChipInput.svelte';
+  import Icon from '../ui/Icon.svelte';
   import { formatBytes } from '../ui/format';
   import Spinner from '../ui/Spinner.svelte';
   import { languageLabel, subtitleNote } from './subtitle-choice';
@@ -91,9 +92,20 @@
     row.subtitleIds = all.map((s) => s.fileId).filter((id) => (id === fileId ? on : row.subtitleIds.includes(id)));
   }
   const chosenName = $derived(row.titleId === null ? '' : (results.find((r) => r.id === row.titleId)?.name ?? row.title));
+
+  // em coluna estreita, a linha que já chegou com título escolhido mostra só o resumo; o formulário segue montado (só escondido), então nada se perde
+  const hasChoice = $derived(row.mode === 'existing' && row.titleId !== null);
+  let foldWanted = $state(untrack(() => row.mode === 'existing' && row.titleId !== null));
+  const folded = $derived(foldWanted && hasChoice && row.status !== 'error');
+  const epText = $derived(`${row.season.trim() ? `Temporada ${row.season.trim()}` : 'Sem temporada'}, ${row.episode.trim() ? `episódio ${row.episode.trim()}` : 'sem episódio'}`);
+  async function unfold() {
+    foldWanted = false;
+    await tick(); // o botão sumiu com o resumo: o foco vai à busca, que é o que o "Alterar" muda
+    document.getElementById(`${uid}-q`)?.focus();
+  }
 </script>
 
-<li class="row" class:selected={row.selected} data-incoming-row>
+<li class="row" class:selected={row.selected} class:folded data-incoming-row>
   <label class="check">
     <input type="checkbox" bind:checked={row.selected} disabled={locked} aria-label={`Selecionar ${row.filename}`} />
   </label>
@@ -107,6 +119,18 @@
       <p class="state bad" role="alert">{row.message}</p>
     {/if}
   </div>
+
+  {#if folded}
+    <div class="sum">
+      <p>Título escolhido: <strong>{chosenName}</strong>{row.titleKind ? ` (${kindLabel(row.titleKind)})` : ''}</p>
+      {#if hasEpisode(row)}<p class="sum-meta">{epText}</p>{/if}
+      {#if row.torrent?.subtitles.length}<p class="sum-meta">Legendas do torrent: {row.subtitleIds.length} de {row.torrent.subtitles.length} marcadas</p>{/if}
+      {#if notice && !(row.status === 'error' && row.message === notice)}
+        <p class="notice" role="status"><span class="notice-icon"><Icon name="alert" size={18} /></span><span><strong>Atenção:</strong> {notice}</span></p>
+      {/if}
+      <div><Button variant="secondary" disabled={locked} aria-label={`Alterar a classificação de ${row.filename}`} onclick={unfold}>Alterar</Button></div>
+    </div>
+  {/if}
 
   <fieldset class="fields" disabled={locked}>
     <legend class="visually-hidden">Classificação de {row.filename}</legend>
@@ -240,7 +264,7 @@
     {/if}
     <!-- status, não alert: é um estado da linha desde o carregamento (várias linhas não devem interromper a leitura de uma vez); o erro do confirmar, com o mesmo texto, sai como alert acima -->
     {#if notice && !(row.status === 'error' && row.message === notice)}
-      <p class="notice" role="status"><strong>Atenção:</strong> {notice}</p>
+      <p class="notice" role="status"><span class="notice-icon"><Icon name="alert" size={18} /></span><span><strong>Atenção:</strong> {notice}</span></p>
     {/if}
   </fieldset>
 </li>
@@ -252,7 +276,7 @@
     gap: 4px 8px;
     padding: 20px 16px;
     border: 1px solid var(--line);
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
   }
   .row.selected {
@@ -268,6 +292,7 @@
   .check input {
     align-self: center;
   }
+  /* a caixa desenhada fica em 20 px; o alvo de toque é o rótulo em volta (44 px ou a linha inteira) */
   input[type='checkbox'],
   input[type='radio'] {
     width: 20px;
@@ -282,7 +307,7 @@
   .size {
     margin-top: 2px;
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
     font-variant-numeric: tabular-nums;
   }
   .state {
@@ -291,7 +316,7 @@
     gap: 8px;
     margin-top: 6px;
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .bad {
     color: var(--bad);
@@ -339,7 +364,7 @@
   }
   .field > label,
   .lbl {
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
     font-weight: 600;
   }
   .field input {
@@ -371,7 +396,7 @@
     min-height: var(--tap);
     padding: 0 16px;
     border: 1px solid var(--line);
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     background: var(--raised);
     color: var(--text);
     cursor: pointer;
@@ -384,25 +409,50 @@
   }
   .msg {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .hint {
     color: var(--muted);
     font-size: var(--text-sm);
   }
-  /* o texto carrega o aviso; a barra da cor só reforça */
+  /* o texto carrega o aviso; o ícone e o tom só reforçam */
   .notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
     padding: 10px 14px;
-    border-left: 4px solid var(--warn);
+    border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
     border-radius: var(--radius);
-    background: var(--raised);
-    font-size: 0.9375rem;
+    background: color-mix(in srgb, var(--warn) 9%, var(--surface));
+    font-size: var(--text-ui);
+  }
+  .notice-icon {
+    flex: none;
+    display: flex;
+    margin-top: 1px;
+    color: var(--warn);
+  }
+  .sum {
+    display: grid;
+    grid-column: 1 / -1;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .sum > p:first-child {
+    color: var(--ok);
+  }
+  .sum-meta {
+    color: var(--muted);
+    font-size: var(--text-ui);
+  }
+  .folded .fields {
+    display: none;
   }
   .subs summary {
     display: flex;
     align-items: center;
     min-height: var(--tap);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
     font-weight: 600;
     cursor: pointer;
   }
@@ -434,10 +484,10 @@
   }
   .smeta {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .fields :global(.chips > label) {
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .picked {
     display: grid;
@@ -463,7 +513,7 @@
   }
   .was dt {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .was dd {
     display: flex;
@@ -474,7 +524,7 @@
   .tag {
     padding: 2px 10px;
     border: 1px solid var(--line);
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     font-size: var(--text-sm);
     font-weight: 600;
   }
@@ -511,7 +561,7 @@
   }
   .rm {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   @container (min-width: 760px) {
     .row {
@@ -522,6 +572,13 @@
     .fields {
       grid-column: auto;
       margin-top: 0;
+    }
+    /* coluna larga: o formulário cabe ao lado do arquivo, então sempre aberto */
+    .sum {
+      display: none;
+    }
+    .folded .fields {
+      display: grid;
     }
     .grid {
       grid-template-columns: minmax(0, 1fr) 96px;

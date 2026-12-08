@@ -114,25 +114,45 @@
     grid-column: 4;
     grid-row: 1;
   }
+  /* celular: o texto e a barra ganham a largura toda, o percentual fica na ponta da barra e o botão no alto, junto do nome */
   @media (max-width: 600px) {
     .job {
-      grid-template-columns: 1fr auto;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: start;
     }
     .pos {
       display: none;
     }
     .main {
+      display: contents;
+    }
+    .label {
       grid-column: 1;
       grid-row: 1;
+      align-self: center;
+    }
+    .meta,
+    .err {
+      grid-column: 1 / -1;
+    }
+    .bar {
+      grid-column: 1;
+      grid-row: 4;
+      align-self: center;
+      margin-top: 10px;
     }
     .pct {
-      grid-column: 1;
-      grid-row: 2;
-      text-align: left;
+      grid-column: 2;
+      grid-row: 4;
+      align-self: center;
+      margin-top: 10px;
+      font-size: var(--text-md);
     }
     .act {
       grid-column: 2;
       grid-row: 1;
+      align-self: center;
+      margin-right: -12px;
     }
   }
 </style>

@@ -116,7 +116,7 @@
     gap: 12px;
     padding: 16px 20px;
     border: 1px solid var(--line);
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
   }
   .card.bad {
@@ -140,7 +140,7 @@
   .meta,
   .totals {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .origin {
     flex: none;
@@ -165,17 +165,17 @@
     width: 100%;
     height: 8px;
     border: 0;
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     background: var(--raised);
     accent-color: var(--accent);
     appearance: none;
   }
   progress::-webkit-progress-bar {
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     background: var(--raised);
   }
   progress::-webkit-progress-value {
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     background: var(--accent);
   }
   .foot {
@@ -199,7 +199,7 @@
   }
   .why {
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-ui);
   }
   .why.bad,
   .err {
