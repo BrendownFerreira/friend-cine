@@ -77,7 +77,8 @@ describe(`migração 0006 (${MYSQL ? 'MySQL' : 'SQLite'})`, () => {
     for (const m of ANTES) await banco.exec(sql(m));
     await banco.exec(sql('0006_torrent'));
     if (!MYSQL) await banco.exec('PRAGMA foreign_keys = ON');
-  });
+    // refazer as migrações a cada teste passa dos 15 s padrão com a suíte inteira disputando o disco
+  }, MYSQL ? 120_000 : 60_000);
   afterEach(() => banco.fechar());
   afterAll(async () => {
     if (pasta) rmSync(pasta, { recursive: true, force: true, maxRetries: 5 });
