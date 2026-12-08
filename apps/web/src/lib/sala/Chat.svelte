@@ -1,13 +1,14 @@
 <script lang="ts">
   import type { ChatMessage } from '@friend-cine/shared';
   import { tick } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
 
   type Props = { messages: ChatMessage[]; meId: string | undefined; onsend: (text: string) => void; disabled?: boolean; canStart?: boolean; onstart?: (playableId: number) => void };
   let { messages, meId, onsend, disabled = false, canStart = false, onstart }: Props = $props();
 
-  let broken = $state<string | null>(null); // cartaz que não carregou: cai no ícone
+  const broken = new SvelteSet<string>(); // cartazes que não carregaram: ficam no ícone, sem tentar de novo
 
   let list = $state<HTMLElement>();
   let text = $state('');
@@ -41,8 +42,8 @@
           <span class="head"><span><b>{m.nickname}</b> sugeriu</span><time>{time(m.at)}</time></span>
           <span class="what">
             <span class="poster" aria-hidden="true">
-              {#if s.posterUrl && broken !== s.posterUrl}
-                <img src={s.posterUrl} alt="" loading="lazy" draggable="false" onerror={() => (broken = s.posterUrl)} />
+              {#if s.posterUrl && !broken.has(s.posterUrl)}
+                <img src={s.posterUrl} alt="" loading="lazy" draggable="false" onerror={() => broken.add(s.posterUrl!)} />
               {:else}
                 <Icon name="play" size={20} />
               {/if}
