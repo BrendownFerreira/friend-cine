@@ -101,6 +101,10 @@ Do que sobrou da [entrega do torrent](features/torrent.md); cada item já tem li
 - Firewall de saída do servidor para o Transmission não alcançar a rede interna (rastreador ou webseed
   apontado para um endereço interno); hoje fica por conta de quem administra o servidor.
 - Reserva de disco também durante o crescimento do envio (hoje só na criação), se a folga de 10 GB não bastar.
+- A fila de conversão só olha o livre contra a reserva, não o compromisso dos torrents (decisão do desenho; o
+  dono reavalia se um torrent grande ainda não baixado chegar a terminar em falta de espaço).
+- `torrents` e `torrent_files` crescem sem limite (as linhas só são dispensadas, nunca apagadas); criar uma
+  limpeza das dispensadas quando as tabelas incomodarem.
 
 ## Outros itens
 

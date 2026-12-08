@@ -84,7 +84,7 @@ stateDiagram-v2
     queued --> delivering: já estava completo
     delivering --> done: vídeos na Entrada
     delivering --> failed: arquivo ausente ou erro
-    queued --> failed: erro do motor
+    queued --> failed: erro do motor ou torrent perdido (o motor deixou de conhecê-lo)
     downloading --> failed: erro do motor ou torrent perdido
     paused --> failed: torrent perdido
     metadata --> canceled: Cancelar
@@ -110,7 +110,7 @@ stateDiagram-v2
 | `failed` | erro, com mensagem | Dispensar (apaga o que já foi baixado); o card mostra só esta ação, com a frase "Dispensar apaga o que já foi baixado." A rota `cancel` também aceita `failed`, mas a tela não a oferece |
 | `canceled` | cancelado, pasta apagada | Dispensar |
 
-"Dispensar" não muda o estado: grava `dismissed_at` e o card some da lista para todos. Em `failed` (e em `canceled` que ainda tenha pasta) também faz a limpeza do `cancel`: apaga `torrents/<id>/` e `torrents/<id>.torrent` e tira o torrent do motor, em melhor esforço (falha do motor vira aviso no log, e as pastas saem do mesmo jeito). Em `done` não apaga nada: os vídeos já são da Entrada. A linha nunca é apagada, porque liga arquivos, legendas soltas, limpeza da pasta e Atividade.
+"Dispensar" não muda o estado: grava `dismissed_at` e o card some da lista para todos. Em `failed` também faz a limpeza do `cancel`: tira o torrent do motor (melhor esforço: falha do motor vira aviso no log), apaga `torrents/<id>/` e `torrents/<id>.torrent`, e as pastas saem do mesmo jeito se o motor falhar. Em `canceled` só apaga as duas pastas, porque o `cancel` já tirou o torrent do motor. Se OUTRA linha ativa tem o mesmo info hash (o torrent foi adicionado de novo depois de falhar), o torrent não é tirado do motor, porque o `remove` apagaria o novo; as pastas do `id` saem do mesmo jeito. Em `done` não apaga nada: os vídeos já são da Entrada. A linha nunca é apagada, porque liga arquivos, legendas soltas, limpeza da pasta e Atividade.
 
 ### O que a leitura do motor decide
 
@@ -179,9 +179,9 @@ Contrato em `packages/shared/src/api/routes.ts` (o contrato tem hoje 61 rotas). 
 | `POST /api/v1/torrents/file` | `{ filename, content }`, `content` em base64 (corpo até 14 MiB) | o torrent (em `choosing`) | 400 base64 inválido, acima de 10 MB, bencode inválido, `.torrent` só da versão 2, mais de 20000 arquivos; 503 |
 | `POST /api/v1/torrents/:id/start` | `{ fileIds }` (ids de `torrent_files`, ao menos um) | o torrent (em `queued`) | 404; 409 fora de `choosing`; 400 id inexistente ou travado (id repetido é aceito: a lista é deduplicada, `[5,5]` vale como `[5]`); 507 `INSUFFICIENT_STORAGE`; 503 |
 | `POST /api/v1/torrents/:id/pause` | | o torrent (em `paused`) | 404; 409 se não está em `queued` ou `downloading`; 503 |
-| `POST /api/v1/torrents/:id/resume` | | o torrent (em `queued`) | 404; 409 se não está em `paused`; 503 |
+| `POST /api/v1/torrents/:id/resume` | | o torrent (em `queued`, ou em `downloading` ou `delivering` se o `tick` já o levou adiante durante a chamada ao motor) | 404; 409 se não está em `paused`; 503 |
 | `POST /api/v1/torrents/:id/cancel` | | o torrent (em `canceled`) | 404; 409 em `delivering`, `done` ou `canceled` |
-| `POST /api/v1/torrents/:id/dismiss` | | o torrent (em `failed`, ou `canceled` com pasta, também apaga `torrents/<id>/` e `torrents/<id>.torrent` e tira o torrent do motor, como o `cancel`; `done` só some da lista) | 404; 409 fora de `done`, `canceled` e `failed` |
+| `POST /api/v1/torrents/:id/dismiss` | | o torrent (`failed`: tira do motor, salvo se outra linha ativa tem o mesmo info hash, e apaga `torrents/<id>/` e `torrents/<id>.torrent`; `canceled`: só apaga as duas pastas; `done` só some da lista) | 404; 409 fora de `done`, `canceled` e `failed` |
 | `GET /api/v1/loose-subtitles` | | `{ items }`: `id`, `name`, `language`, `size`, `torrentName`, `createdAt` | |
 | `DELETE /api/v1/loose-subtitles/:id` | | `{ ok: true }` (apaga a linha e o arquivo; apaga a pasta do torrent se nada mais espera nela) | 404 |
 | `POST /api/v1/sources/:id/loose-subtitle` | `{ looseId, language, label }` | a faixa nova (`SubtitleTrack`); a solta continua na lista | 404 solta ou fonte; 409 caminho inválido ou arquivo sumiu; 400 formato, mais de 2 MB, conversão falhou; 503 |
@@ -309,6 +309,8 @@ Parar o serviço (`scripts/friend-cine.sh stop`), restaurar a cópia do banco gr
 - **SQLite:** trocar o arquivo do banco pela cópia `fcine-AAAAMMDD-HHMMSS.db` resolve; a cópia não tem as três tabelas novas.
 - **MariaDB:** restaurar o `.sql` **não basta**. A cópia sai de `mariadb-dump --single-transaction` sem apagar o banco, então a restauração só derruba e recria as tabelas que estavam na cópia: `torrents`, `torrent_files` e `loose_subtitles` ficam, e `_prisma_migrations` volta sem a `0006`. Um novo deploy daria o erro 1050 (`Table 'torrents' already exists`) e a API não subiria. Apague as três tabelas, nesta ordem por causa das chaves estrangeiras, e só então restaure a cópia:
 
+`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_NAME` e `DATA_DIR` são as variáveis do `.env` do Friend Cine.
+
 ```sh
 read -rs MYSQL_PWD && export MYSQL_PWD   # a senha do .env; nunca na linha de comando
 mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" -e 'DROP TABLE torrent_files, loose_subtitles, torrents;'
@@ -373,7 +375,7 @@ Em relação ao desenho aprovado:
 
 Nada disto roda sem o ok do dono. É o roteiro e a lista do que só o servidor real mostra.
 
-1. Anotar o commit em execução e a revisão em que o banco está, por `SELECT migration_name, finished_at FROM _prisma_migrations ORDER BY started_at;` (só leitura; no SQLite, o mesmo comando pelo `sqlite3`, se estiver instalado). O `migrar` não imprime a revisão nem a migração aplicada, e o boot só escreve "Preparando o banco de dados…". O `friend-cine.sh update` já grava a cópia do banco em `DATA_DIR/backups/` antes de mudar o código.
+1. Anotar o commit em execução e a revisão em que o banco está, por `SELECT migration_name, finished_at FROM _prisma_migrations ORDER BY started_at;` (só leitura; rode com o cliente `mariadb` no MariaDB e com o `sqlite3` no SQLite, se estiver instalado). O `migrar` não imprime a revisão nem a migração aplicada, e o boot só escreve "Preparando o banco de dados…". O `friend-cine.sh update` já grava a cópia do banco em `DATA_DIR/backups/` antes de mudar o código.
 2. `scripts/friend-cine.sh update`: aplica a migração `0006_torrent` no boot (três tabelas novas; nenhum dado existente muda). Depois do deploy, rodar o mesmo `SELECT`: a última linha deve ser `0006_torrent`, com `finished_at` preenchido (não há linha de log que o mostre). Na `main`, a `0005` é outra migração; a ordem final se confere na junção dos ramos, antes do deploy.
 3. `scripts/friend-cine.sh torrent`, depois `scripts/friend-cine.sh restart`.
 4. **Volta:** ver "Volta (rollback)".

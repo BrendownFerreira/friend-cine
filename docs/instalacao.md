@@ -69,7 +69,7 @@ No Alpine ele, depois de perguntar:
 
 Depois rode `scripts/friend-cine.sh restart` para o Friend Cine ler o `.env`. Para conferir: `rc-service friend-cine-torrent status`. Sem `TRANSMISSION_URL`, o Friend Cine sobe normalmente, sem torrent.
 
-`DATA_DIR` com espaço, `$`, crase, aspas ou barra invertida faz o script parar com uma mensagem, antes de gravar qualquer coisa (o Transmission e o serviço não leriam o caminho direito).
+`DATA_DIR` com espaço, `$`, crase, aspas duplas, apóstrofo, barra invertida, `|` ou `&` faz o script parar com uma mensagem, antes de gravar qualquer coisa (o Transmission e o serviço não leriam o caminho direito).
 
 **Conferir a rede.** `ss -ltn` deve mostrar o RPC em `127.0.0.1:9091` e a porta de pares em `*:51413`: `port-forwarding-enabled` falso só impede o Transmission de pedir ao roteador que a abra, ela escuta no servidor do mesmo jeito. Para não receber conexões de fora, bloqueie a entrada na 51413 (TCP e UDP) no firewall do host; o script nunca mexe no firewall.
 

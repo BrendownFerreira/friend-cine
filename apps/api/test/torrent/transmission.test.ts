@@ -379,6 +379,19 @@ describe('status', () => {
     }
   });
 
+  it.each([
+    ['aspas duplas com apóstrofo no nome', 'Falha em "/opt/friend-cine/data/torrents/3/Ocean\'s Eleven.mkv" agora', 'Falha em … agora'],
+    ['aspa que não fecha', 'Falha em "/opt/friend-cine/data/torrents/3/Meu Filme.mkv agora', 'Falha em …'],
+    ['file://', 'Falha em file:///opt/friend-cine/data/torrents/3/a.mkv agora', 'Falha em file://… agora'],
+    ['error:/', 'Falha error:/opt/friend-cine/data/torrents/3/a.mkv agora', 'Falha error:… agora'],
+    ['strerror (caminho)', 'Permission denied (/opt/friend-cine/data/torrents/12/Meu Filme.mkv)', 'Permission denied (…)'],
+  ])('erro local: caminho em %s não vaza', async (_formato, errorString, esperado) => {
+    const { error } = await get({ error: 3, errorString });
+    expect(error).toBe(esperado);
+    expect(error).not.toContain('/opt');
+    expect(error).not.toContain('torrents/');
+  });
+
   it('erro local: texto sem caminho passa como está; sem texto vira a mensagem fixa', async () => {
     expect((await get({ error: 3, errorString: 'No space left on device' })).error).toBe('No space left on device');
     expect((await get({ error: 3, errorString: '' })).error).toBe('Erro no Transmission');

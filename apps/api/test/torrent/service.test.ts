@@ -704,6 +704,23 @@ describe('concorrência com o motor', () => {
     expect((await resuming).state).toBe('downloading');
   });
 
+  it('resume × tick: o torrent que o tick já levou a delivering não vira 409', async () => {
+    const s = await setup();
+    const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);
+    await s.svc.start(a.id, videoAndSub(a), ME);
+    await s.svc.control(a.id, 'pause', ME);
+    const release = s.engine.holdNext('resume');
+    const resuming = s.svc.control(a.id, 'resume', ME);
+    await vi.waitFor(() => expect(s.calls('resume')).toHaveLength(1));
+    // o motor retomou e já concluiu: o tick leva paused -> delivering no banco antes de o resume gravar
+    s.engine.advance(fileTorrent().infoHash, 1050);
+    s.engine.complete(fileTorrent().infoHash);
+    await s.svc.tick();
+    expect((await s.db.torrent.findUniqueOrThrow({ where: { id: a.id } })).state).toBe('delivering');
+    release();
+    expect((await resuming).state).toBe('delivering');
+  });
+
   it('resume × tick: o torrent que o tick falhou no meio continua dando 409', async () => {
     const s = await setup();
     const a = await s.svc.addFile('a.torrent', b64(fileTorrent().buf), ME);

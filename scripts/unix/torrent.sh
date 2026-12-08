@@ -41,7 +41,7 @@ DADOS="${DADOS:-./data}"
 case "$DADOS" in /*) ;; *) DADOS="$(pwd -P)/${DADOS#./}" ;; esac
 USUARIO="$(id -un)"
 case "$DADOS$USUARIO" in
-  *' '* | *'$'* | *'`'* | *'"'* | *'\'* | *'|'* | *'&'*) erro "DATA_DIR (ou o usuário) tem espaço, \$, crase, aspas, barra invertida, | ou &; o Transmission e o serviço não leriam esse caminho direito. Use um caminho simples: $DADOS" ;;
+  *' '* | *'$'* | *'`'* | *'"'* | *"'"* | *'\'* | *'|'* | *'&'*) erro "DATA_DIR (ou o usuário) tem espaço, \$, crase, aspas, apóstrofo, barra invertida, | ou &; o Transmission e o serviço não leriam esse caminho direito. Use um caminho simples: $DADOS" ;;
 esac
 ARQUIVO_SERVICO="/etc/init.d/$TORRENT_SERVICO"
 

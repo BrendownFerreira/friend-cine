@@ -46,10 +46,16 @@ export function createTransmissionEngine(opts: TransmissionOptions): TorrentEngi
   // errorString do erro local vai a `torrents.error` e a `GET /torrents` (aberta a todos): sem caminho do servidor e com teto.
   // Caminho absoluto: POSIX com ao menos uma barra interna ou letra de unidade; entre aspas vai inteiro, mesmo com espaço.
   // shortcut: caminho com espaço fora de aspas deixa o resto do nome, e o Transmission quase sempre cita o caminho; revisar se o texto real mostrar outro formato
-  const QUOTED_PATH = /(["'])(?:[A-Za-z]:[\\/]|\/[^"'\s/]+\/)[^"']*\1/g;
-  const BARE_PATH = /(?<![^\s([=,])(?:[A-Za-z]:[\\/][^\s'"]*|\/[^\s'"/]+\/[^\s'"]*)/g;
+  // O fecho (aspa, parêntese) é opcional: um caminho sem fecho vai até o fim do texto, e cada regex segue linear (sem retrocesso nem repasse).
+  const QUOTED_PATH = /"(?:[A-Za-z]:[\\/]|\/[^"\s/]+\/)[^"]*"?|'(?:[A-Za-z]:[\\/]|\/[^'\s/]+\/)[^']*'?/g;
+  const PAREN_PATH = /\((?:[A-Za-z]:[\\/]|\/[^)\s/]+\/)[^)]*\)?/g; // formato do Transmission: `strerror (caminho)`
+  const BARE_PATH = /(?:(?<![A-Za-z])[A-Za-z]:[\\/][^\s'"]*|\/[^\s'"/]+\/[^\s'"]*)/g;
   const localError = (text: unknown): string =>
-    redact(typeof text === 'string' ? text : '').replace(QUOTED_PATH, '…').replace(BARE_PATH, '…').slice(0, 200) || 'Erro no Transmission';
+    redact(typeof text === 'string' ? text : '')
+      .replace(QUOTED_PATH, '…')
+      .replace(PAREN_PATH, '(…)')
+      .replace(BARE_PATH, '…')
+      .slice(0, 200) || 'Erro no Transmission';
 
   const readBody = async (res: Response): Promise<string> => {
     const reader = res.body?.getReader();
@@ -161,7 +167,7 @@ export function createTransmissionEngine(opts: TransmissionOptions): TorrentEngi
         await rpc('torrent-set', { ids: [hash], downloadLimited: true, downloadLimit: 1 });
       } catch (e) {
         // sem o limite o torrent baixaria tudo sem ninguém vigiar; só o que acabamos de adicionar (nunca um duplicado) é removido
-        // limite: se o próprio torrent-add estourar o prazo depois de o Transmission já ter adicionado, o hash é desconhecido e nada se limpa
+        // se o próprio torrent-add estourar o prazo depois de o Transmission já ter adicionado, o cliente não limpa: a API remove pelo btih no catch do addMagnet (service.ts, removeFromEngine)
         if (added['torrent-added']) await rpc('torrent-remove', { ids: [hash], 'delete-local-data': true }).catch(() => undefined);
         throw e;
       }

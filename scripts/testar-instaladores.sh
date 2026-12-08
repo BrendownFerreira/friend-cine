@@ -291,8 +291,8 @@ for ruim in '"Abcdefghijklmnopqrstuvwxyz0123"' 'curta123'; do
   no_arquivo "$tor/.env" "TRANSMISSION_PASSWORD=$senha"
 done
 
-# DATA_DIR com espaço, $, crase, aspas ou barra invertida: aborta antes de gravar qualquer coisa
-for suf in 'a b' 'a$b' 'a`b' 'a"b' 'a\b'; do
+# DATA_DIR com espaço, $, crase, aspas, apóstrofo, barra invertida, | ou &: aborta antes de gravar qualquer coisa
+for suf in 'a b' 'a$b' 'a`b' 'a"b' "a'b" 'a\b' 'a|b' 'a&b'; do
   printf 'DATA_DIR=%s\n' "$tor/$suf" >"$tor/.env"
   cp "$tor/.env" "$temp/env.antes"
   : >"$temp/doas.log"
