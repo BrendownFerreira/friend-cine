@@ -5,6 +5,7 @@ import {
   buildPlayable, categoryRef, fixtures, genreRef, pick, stamp, syncTitles, tagRef, titleDetail, type CollectionItemRow, type MockCollection,
 } from './fixtures';
 import { mockRoomPasswords } from './room-passwords';
+import { mockNextEpisode } from './room-video';
 
 type Collection = MockCollection;
 type Names = Record<string, string>;
@@ -495,6 +496,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     return ok;
   },
   getPlayable: ({ params }) => playableOf(params.id),
+  getNextEpisode: ({ params }) => ({ next: (playableOf(params.id), mockNextEpisode(params.id)) }),
   deletePlayable: (c) => {
     const p = playableOf(c.params.id);
     removePlayable(p.playable.id, c.query.deleteOriginals, p.title.name);

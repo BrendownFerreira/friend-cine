@@ -310,4 +310,10 @@ describe('handlers simulados', () => {
     expect(first.added).toBeGreaterThan(0);
     expect(((await ok('fillCollectionsFromTmdb')) as never as { added: number }).added).toBe(0);
   });
+
+  it('getNextEpisode: próximo do simulado e 404 para vídeo inexistente', async () => {
+    expect(await ok('getNextEpisode', { params: { id: 12 } })).toMatchObject({ next: { label: 'T2:E1', playableId: 13, ready: true } });
+    expect(await ok('getNextEpisode', { params: { id: 8 } })).toEqual({ next: null });
+    expect((await call('getNextEpisode', { params: { id: 999 } })).status).toBe(404);
+  });
 });

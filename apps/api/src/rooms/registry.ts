@@ -68,6 +68,8 @@ interface RoomRec {
   /** contagem para o próximo episódio; `timer` nunca sai do servidor */
   upNext: (UpNext & { timer: unknown }) | null;
   suggestions: OpenSuggestion[];
+  /** duração do vídeo em segundos, quando a fonte original a tem */
+  duration: number | null;
   /** fora de `info` para o `view()` nunca levar a senha */
   password: string | null;
   /** erros de senha por endereço de origem; `until` > 0 é a espera em curso */
@@ -109,7 +111,7 @@ export class RoomRegistry {
     this.sink = sink;
   }
 
-  create(info: RoomInfo, password?: string): CreatedRoom {
+  create(info: RoomInfo, password?: string, duration: number | null = null): CreatedRoom {
     const id = randomBytes(4).toString('hex');
     const now = this.now();
     const rec: RoomRec = {
@@ -125,6 +127,7 @@ export class RoomRegistry {
       finished: false,
       upNext: null,
       suggestions: [],
+      duration,
       password: password || null,
       fails: new Map(),
     };

@@ -143,6 +143,10 @@ export const PlayableSchema = z.object({
 });
 export type Playable = z.infer<typeof PlayableSchema>;
 
+/** O episódio que vem depois do atual; `playableId` nulo e `ready` falso quando ainda não tem vídeo. */
+export const NextEpisodeSchema = z.object({ episodeId: id, label: z.string(), name: z.string().nullable(), playableId: id.nullable(), ready: z.boolean() });
+export type NextEpisode = z.infer<typeof NextEpisodeSchema>;
+
 export const SourceBase = z.object({
   id,
   playableId: id,

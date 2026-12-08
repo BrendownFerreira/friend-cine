@@ -42,6 +42,7 @@ export interface RoomsApp {
   clock: ReturnType<typeof fakeClock>;
   moviePlayable: number;
   episodePlayable: number;
+  seriesId: number;
 }
 
 export async function makeRoomsApp(env: Record<string, string> = {}): Promise<RoomsApp> {
@@ -59,5 +60,25 @@ export async function makeRoomsApp(env: Record<string, string> = {}): Promise<Ro
   const season = await db.season.create({ data: { titleId: series.id, number: 1, ...at } });
   const episode = await db.episode.create({ data: { seasonId: season.id, number: 3, ...at } });
   const playable = async (titleId: number, episodeId: number | null) => (await db.playable.create({ data: { titleId, episodeId, ...at } })).id;
-  return { app, db, clock, moviePlayable: await playable(movie.id, null), episodePlayable: await playable(series.id, episode.id) };
+  return { app, db, clock, moviePlayable: await playable(movie.id, null), episodePlayable: await playable(series.id, episode.id), seriesId: series.id };
+}
+
+export async function seedVideo(db: Db, playableId: number, o: { duration?: number | null; state?: string; hlsDir?: string | null } = {}): Promise<void> {
+  const t = new Date();
+  const at = { createdAt: t, updatedAt: t };
+  const source = await db.source.create({ data: { playableId, role: 'original', path: `media/${playableId}/original.mkv`, duration: o.duration === undefined ? 100 : o.duration, ...at } });
+  await db.version.create({
+    data: { playableId, slot: 'original', state: o.state ?? 'ready', hlsDir: o.hlsDir === undefined ? 'hls/original' : o.hlsDir, sourceId: source.id, ...at },
+  });
+}
+
+export async function addEpisode(
+  db: Db, titleId: number, season: number, episode: number, o: { video?: boolean } = {},
+): Promise<{ episodeId: number; playableId: number | null }> {
+  const t = new Date();
+  const at = { createdAt: t, updatedAt: t };
+  const s = (await db.season.findFirst({ where: { titleId, number: season } })) ?? (await db.season.create({ data: { titleId, number: season, ...at } }));
+  const e = await db.episode.create({ data: { seasonId: s.id, number: episode, ...at } });
+  const p = o.video === false ? null : await db.playable.create({ data: { titleId, episodeId: e.id, ...at } });
+  return { episodeId: e.id, playableId: p?.id ?? null };
 }
