@@ -204,6 +204,22 @@ describe('createRoomSync', () => {
     sync.destroy();
   });
 
+  it('quem acabou de entrar não pausa a sala enquanto carrega; depois do primeiro playing, trava avisa', async () => {
+    const sync = await start(true, 100);
+    welcome({ playing: true, position: 100 });
+    player.fire('waiting'); // carga inicial
+    expect(sentEvents(socket, 'room:buffering')).toHaveLength(0);
+    player.fire('playing');
+    expect(sentEvents(socket, 'room:ready')).toHaveLength(0);
+    player.fire('waiting');
+    expect(sentEvents(socket, 'room:buffering')).toHaveLength(1);
+    welcome({ playing: true, position: 100 }); // reconectou: carrega de novo sem pausar ninguém
+    player.fire('playing');
+    player.fire('waiting');
+    expect(sentEvents(socket, 'room:buffering')).toHaveLength(2);
+    sync.destroy();
+  });
+
   it('waiting avisa buffering uma vez; playing avisa ready; sem correção enquanto trava', async () => {
     const sync = await start(true, 100);
     welcome({ playing: true, position: 100 });
@@ -301,6 +317,7 @@ describe('createRoomSync', () => {
   it('quem travou continua tocando quando a sala pausa esperando por ele e avisa ready', async () => {
     const sync = await start(true, 100);
     welcome({ playing: true, position: 100 });
+    player.fire('playing'); // já carregou: daqui em diante trava é trava
     player.fire('waiting');
     expect(sentEvents(socket, 'room:buffering')).toHaveLength(1);
     player.time = 105;
@@ -380,6 +397,7 @@ describe('createRoomSync', () => {
   it('travado, não pausa com estado de espera de outro que chegou antes do nosso; ready reaplica o estado', async () => {
     const sync = await start(true);
     welcome({ playing: true, position: 0 });
+    player.fire('playing'); // já carregou: daqui em diante trava é trava
     player.fire('waiting');
     socket.fromServer('room:state', state({ at: serverNow(), position: 0, waitingFor: ['other'] }));
     expect(player.pause).not.toHaveBeenCalled();
