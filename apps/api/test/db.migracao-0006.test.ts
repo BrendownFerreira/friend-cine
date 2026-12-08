@@ -8,8 +8,8 @@ import { loadConfig, type Config } from '../src/config.js';
 import { migrar } from '../src/db/migrar.js';
 import { configTeste } from './db.helpers.js';
 
-// Monta o banco de antes da 0005 executando os migration.sql de 0001 a 0004 (SQLite em arquivo temporário, ou o
-// fcine_test com TEST_DB_DRIVER=mysql, esvaziado), grava o estado de hoje e aplica a 0005.
+// Monta o banco de antes da 0006 executando os migration.sql de 0001 a 0004 (SQLite em arquivo temporário, ou o
+// fcine_test com TEST_DB_DRIVER=mysql, esvaziado), grava o estado de hoje e aplica a 0006.
 const MYSQL = process.env.TEST_DB_DRIVER === 'mysql';
 const ANTES = ['0001_inicial', '0002_tags_colecoes', '0003_legendas_enviadas', '0004_organizacao_catalogo'];
 const sql = (m: string) => readFileSync(new URL(`../prisma/${MYSQL ? 'mysql' : 'sqlite'}/migrations/${m}/migration.sql`, import.meta.url), 'utf8');
@@ -44,7 +44,7 @@ async function abrir(): Promise<Banco> {
       fechar: () => conn.end(),
     };
   }
-  pasta ??= mkdtempSync(path.join(tmpdir(), 'fcine-0005-'));
+  pasta ??= mkdtempSync(path.join(tmpdir(), 'fcine-0006-'));
   const config = loadConfig({ DB_DRIVER: 'sqlite', DB_FILE: path.join(pasta, `${++n}.db`) });
   const db = new Database(config.DB_FILE);
   return {
@@ -71,11 +71,11 @@ async function gravar(): Promise<void> {
   for (const l of linhas) await banco.exec(l);
 }
 
-describe(`migração 0005 (${MYSQL ? 'MySQL' : 'SQLite'})`, () => {
+describe(`migração 0006 (${MYSQL ? 'MySQL' : 'SQLite'})`, () => {
   beforeEach(async () => {
     banco = await abrir();
     for (const m of ANTES) await banco.exec(sql(m));
-    await banco.exec(sql('0005_torrent'));
+    await banco.exec(sql('0006_torrent'));
     if (!MYSQL) await banco.exec('PRAGMA foreign_keys = ON');
   });
   afterEach(() => banco.fechar());
@@ -148,12 +148,12 @@ describe(`migração 0005 (${MYSQL ? 'MySQL' : 'SQLite'})`, () => {
 
   it('atividade aceita torrent e download e guarda a que já existia', async () => {
     await banco.fechar();
-    banco = await abrir(); // sem a 0005: a linha antiga tem de sobreviver à recriação de activity
+    banco = await abrir(); // sem a 0006: a linha antiga tem de sobreviver à recriação de activity
     for (const m of ANTES) await banco.exec(sql(m));
     const ins = (entity: string, action: string, resumo: string) =>
       `INSERT INTO activity (at, actor, entity, entity_id, action, summary, created_at, updated_at) VALUES (${D}, 'ana', '${entity}', 1, '${action}', '${resumo}', ${D}, ${D})`;
     await banco.exec(ins('tag', 'create', 'antiga'));
-    await banco.exec(sql('0005_torrent'));
+    await banco.exec(sql('0006_torrent'));
     expect(await banco.all('SELECT entity, summary FROM activity')).toEqual([{ entity: 'tag', summary: 'antiga' }]);
     await banco.exec(ins('torrent', 'create', 'novo'));
     await banco.exec(ins('torrent', 'download', 'baixa'));
