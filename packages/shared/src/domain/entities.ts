@@ -63,6 +63,10 @@ export const TitleSchema = z.object({
   releaseDate: z.string().nullable(),
   /** países de origem, códigos ISO 3166-1 */
   countries: z.array(z.string()),
+  /** chave do vídeo do YouTube do trailer; a tela monta o quadro em youtube-nocookie.com só no clique */
+  trailerKey: z.string().nullable(),
+  /** imagem do nome do título (logo), sob /images; sem logo, a tela usa o nome em texto */
+  logoUrl: z.string().nullable(),
   ...timestamps,
 });
 export type Title = z.infer<typeof TitleSchema>;
