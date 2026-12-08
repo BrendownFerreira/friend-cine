@@ -313,13 +313,19 @@
     overflow: hidden;
     background: linear-gradient(to bottom, var(--surface), var(--bg));
   }
+  /* com fundo, o resto da coluna é a cor da página, para a faixa terminar sem degrau */
+  .top:has(.backdrop) {
+    background: var(--bg);
+  }
+  /* celular: o fundo é uma faixa 16:9 no topo, inteira e sem zoom; cobrir a coluna toda recortava uma fatia estreita */
   .backdrop {
     position: absolute;
-    inset: 0;
+    top: 0;
+    left: 0;
     width: 100%;
-    height: 100%;
+    aspect-ratio: 16 / 9;
     object-fit: cover;
-    object-position: 50% 20%;
+    object-position: 50% 25%;
     opacity: 0;
     transition: opacity 0.6s var(--ease);
   }
@@ -328,10 +334,12 @@
   }
   .shade {
     position: absolute;
-    inset: 0;
-    background:
-      linear-gradient(to top, var(--bg) 0%, color-mix(in srgb, var(--bg) 80%, transparent) 38%, color-mix(in srgb, var(--bg) 25%, transparent) 75%),
-      linear-gradient(to right, color-mix(in srgb, var(--bg) 80%, transparent) 0%, color-mix(in srgb, var(--bg) 30%, transparent) 50%, transparent 80%);
+    top: 0;
+    left: 0;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: linear-gradient(to top, var(--bg) 0%, color-mix(in srgb, var(--bg) 40%, transparent) 35%, transparent 70%),
+      linear-gradient(to bottom, color-mix(in srgb, var(--bg) 55%, transparent) 0%, transparent 30%);
   }
   /* celular: uma coluna, título e selos em largura total. Com fundo, o pôster sai e o fundo aparece numa faixa acima do
      título; sem fundo, o pôster pequeno fica acima */
@@ -348,7 +356,7 @@
   }
   .grid.backdrop-on {
     grid-template-areas: 'head' 'body';
-    padding-top: max(calc(var(--header-h) + 24px), 50vw);
+    padding-top: max(calc(var(--header-h) + 24px), calc(56.25vw - 32px));
   }
   .backdrop-on .poster {
     display: none;
@@ -590,6 +598,20 @@
     .top {
       min-height: min(80vh, 52vw);
     }
+    .backdrop,
+    .shade {
+      inset: 0;
+      height: 100%;
+      aspect-ratio: auto;
+    }
+    .backdrop {
+      object-position: 50% 20%;
+    }
+    .shade {
+      background:
+        linear-gradient(to top, var(--bg) 0%, color-mix(in srgb, var(--bg) 80%, transparent) 38%, color-mix(in srgb, var(--bg) 25%, transparent) 75%),
+        linear-gradient(to right, color-mix(in srgb, var(--bg) 80%, transparent) 0%, color-mix(in srgb, var(--bg) 30%, transparent) 50%, transparent 80%);
+    }
     .grid,
     .grid.backdrop-on {
       grid-template-columns: clamp(170px, 18vw, 260px) minmax(0, 1fr);
@@ -603,6 +625,8 @@
     .backdrop-on .poster {
       display: block;
       width: auto;
+      /* o pôster ocupa as duas linhas e encosta no topo do título; no fim ele caía ao lado da sinopse */
+      align-self: start;
     }
     .head {
       align-self: end;
