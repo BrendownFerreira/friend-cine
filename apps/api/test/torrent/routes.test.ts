@@ -71,11 +71,14 @@ describe('torrent com o FakeEngine', () => {
     const paused = await app.inject({ method: 'POST', url: at(routes.controlTorrent.path, card.id, 'pause'), headers: actorHeaders });
     expect(routes.controlTorrent.response.parse(paused.json()).state).toBe('paused');
 
+    const resumed = await app.inject({ method: 'POST', url: at(routes.controlTorrent.path, card.id, 'resume'), headers: actorHeaders });
+    expect(resumed.statusCode).toBe(200);
+    bodies.push(resumed.body);
+    // o motor conclui UMA vez, depois do resume: nada aqui depende da ordem entre as chamadas ao motor falso e a passada do poll.
+    // A entrega já roda: sem os arquivos no disco o torrent passa por `delivering` (só passagem) e termina `failed`
     fake.complete(HASH);
-    await app.inject({ method: 'POST', url: at(routes.controlTorrent.path, card.id, 'resume'), headers: actorHeaders });
-    fake.complete(HASH);
-    // a entrega (Tarefa 7) já roda: sem os arquivos no disco o torrent passa por `delivering` e termina `failed`
-    const done = await waitFor(async () => (await get()).items.find((t) => t.state === 'delivering' || t.state === 'failed'));
+    const done = await waitFor(async () => (await get()).items.find((t) => t.id === card.id && t.state === 'failed'));
+    expect(done.error).toBe('Arquivo ausente: Filme.mkv'); // só o nome do arquivo, nunca o caminho
     bodies.push(JSON.stringify(done), JSON.stringify(await get()));
 
     // sem caminho do servidor em nenhuma resposta

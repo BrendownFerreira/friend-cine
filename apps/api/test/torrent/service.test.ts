@@ -528,6 +528,16 @@ describe('acompanhamento', () => {
     expect(s.deliver).toHaveBeenCalledTimes(1);
   });
 
+  it('tick: pausado no banco e concluído no motor → entrega (sem relógio)', async () => {
+    const { s, id, hash } = await running();
+    await s.svc.control(id, 'pause', ME);
+    s.engine.advance(hash, 1050);
+    s.engine.complete(hash);
+    await s.svc.tick();
+    expect((await s.svc.list())[0]).toMatchObject({ state: 'delivering', downloaded: 1050 });
+    expect(s.deliver).toHaveBeenCalledWith(id);
+  });
+
   it('tick: entrega que falha deixa o torrent em failed', async () => {
     const { s, hash } = await running();
     s.deliver.mockRejectedValueOnce(new Error('disco cheio em /srv/segredo'));
