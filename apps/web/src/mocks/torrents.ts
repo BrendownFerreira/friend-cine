@@ -157,11 +157,15 @@ const etaOf = (t: Torrent) => Math.ceil((t.chosenSize - t.downloaded) / Math.max
 /** Entrega os vídeos escolhidos à Entrada, como a API faz ao concluir. */
 function deliver(t: Torrent) {
   const videos = t.files.filter((f) => f.chosen && f.kind === 'video');
+  const subtitles = t.files.filter((f) => f.chosen && f.kind === 'subtitle').map((f) => ({
+    fileId: f.id, name: f.path.split('/').at(-1) ?? f.path, language: f.path.match(/\.([a-z]{2,3}(?:-[A-Za-z0-9]+)?)\.srt$/)?.[1] ?? 'und', size: f.size, paired: true, usedIn: null,
+  }));
   for (const f of videos) {
     const filename = f.path.split('/').at(-1) ?? f.path;
     const entry: IncomingFile = {
       id: Math.max(0, ...fixtures.incoming.map((i) => i.id)) + 1, filename, size: f.size, suggestedKind: 'movie', createdAt: stamp(),
       suggestion: { title: t.name.replace(/\s*\(\d{4}\)$/, ''), year: Number(t.name.match(/\((\d{4})\)$/)?.[1]) || null, season: null, episode: null, tmdb: null }, existing: null,
+      torrent: { id: t.id, name: t.name, subtitles },
     };
     fixtures.incoming.push(entry);
   }

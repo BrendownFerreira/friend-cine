@@ -215,3 +215,15 @@ Na integração com a API real: trocar `src/lib/sala/sync.ts` para re-exportar `
 | `/entrada?torrent=indisponivel` | `available` falso |
 
 Estado e relógio do simulado: `src/mocks/torrents.ts` (`tickTorrents`, chamado a cada 1 s por `jobs-socket.ts`).
+
+## Legendas do torrent
+
+- Classificação (`IncomingRow`): a linha de um vídeo vindo de torrent que traz legendas mostra "Legendas do torrent", com uma caixa por legenda (nome, idioma, tamanho e, se já foi ligada, "Já usada em T1:E1"). Começam marcadas as do par que ainda não foram usadas (`defaultSubtitleIds`); a pessoa marca e desmarca à vontade. `toClassify` manda `subtitleFileIds` só em linha de torrent, com exatamente os ids marcados (`[]` quando nenhum); arquivo enviado não manda o campo. Com mais de três legendas, a seção começa recolhida em tela estreita (`<details>`).
+- Legendas soltas (`LooseSubtitles`, na coluna de envio da Entrada): lista nome, idioma, tamanho e torrent de origem, com "Apagar" (confirmação). A seção só existe quando há soltas; ao apagar, o foco vai para a vizinha ou, sem nenhuma, ao título "Esperando classificação".
+- Editor (`LooseSubtitlePicker`, abaixo de "Enviar legenda"): "Usar uma legenda solta" só aparece quando há soltas. Escolhe a legenda, edita idioma e rótulo, "Usar" liga e a faixa nova entra na lista; a solta continua disponível para outros vídeos.
+- Lógica pura: `lib/entrada/subtitle-choice.ts`.
+
+| URL | O que mostra |
+|---|---|
+| `/entrada` | a linha "Noites.de.Cobre.S01E05" traz três legendas (a do par marcada, uma em inglês e uma "Já usada em T1:E1"); a seção "Legendas soltas" lista duas, uma sem torrent de origem |
+| `/titulo/<id>/editar` | na parte de legendas, "Usar uma legenda solta" liga a escolhida ao vídeo |

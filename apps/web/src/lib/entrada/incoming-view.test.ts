@@ -27,6 +27,27 @@ describe('toRow', () => {
   });
 });
 
+describe('toClassify com legendas do torrent', () => {
+  const subs = [
+    { fileId: 11, name: 'a.srt', language: 'pt-BR', size: 10, paired: true, usedIn: null },
+    { fileId: 12, name: 'b.srt', language: 'en', size: 10, paired: false, usedIn: null },
+  ];
+  const fromTorrent = toRow({ ...base, torrent: { id: 1, name: 'Pacote', subtitles: subs } });
+
+  it('a linha de torrent já vem com as do par marcadas', () => {
+    expect(fromTorrent.subtitleIds).toEqual([11]);
+  });
+  it('manda exatamente os ids marcados', () => {
+    expect(toClassify({ ...fromTorrent, subtitleIds: [11, 12] }, catalog).subtitleFileIds).toEqual([11, 12]);
+  });
+  it('marcar nada manda lista vazia', () => {
+    expect(toClassify({ ...fromTorrent, subtitleIds: [] }, catalog).subtitleFileIds).toEqual([]);
+  });
+  it('arquivo comum não manda o campo', () => {
+    expect('subtitleFileIds' in toClassify(toRow(base), catalog)).toBe(false);
+  });
+});
+
 describe('toClassify', () => {
   it('gera titleId quando um título existente foi escolhido, nunca os dois', () => {
     const row = { ...toRow(base), mode: 'existing' as const, titleId: 7, titleKind: 'series' as const };

@@ -30,6 +30,22 @@ const ok = async (name: Name, o?: Parameters<typeof call>[1]) => {
   return r.data as never as Record<string, unknown> & { items: Record<string, unknown>[] };
 };
 
+describe('legendas soltas simuladas', () => {
+  it('lista, liga mantendo a solta, apaga e responde 404 para o que não existe', async () => {
+    const before = (await ok('getLooseSubtitles')).items;
+    expect(before.length).toBeGreaterThanOrEqual(2);
+    const id = before[0]!.id as number;
+    const track = (await ok('attachLooseSubtitle', { params: { id: 2 }, body: { looseId: id, language: 'pt-BR', label: 'Minha' } })) as never as { streamIndex: number | null; state: string; label: string };
+    expect(track).toMatchObject({ streamIndex: null, state: 'ready', label: 'Minha' });
+    expect((await ok('getLooseSubtitles')).items).toHaveLength(before.length);
+    expect((await call('attachLooseSubtitle', { params: { id: 99999 }, body: { looseId: id, language: 'en', label: null } })).status).toBe(404);
+    expect((await call('attachLooseSubtitle', { params: { id: 2 }, body: { looseId: 99999, language: 'en', label: null } })).status).toBe(404);
+    await ok('deleteLooseSubtitle', { params: { id } });
+    expect((await ok('getLooseSubtitles')).items).toHaveLength(before.length - 1);
+    expect((await call('deleteLooseSubtitle', { params: { id } })).status).toBe(404);
+  });
+});
+
 describe('handlers simulados', () => {
   it('rotas de leitura respondem no formato do contrato', async () => {
     await ok('health');
