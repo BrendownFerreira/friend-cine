@@ -33,7 +33,7 @@
 <li class="item">
   <button
     type="button"
-    class="row"
+    class="card"
     disabled={!watch.canWatch}
     aria-label={`Assistir junto: episódio ${e.number}, ${name}`}
     aria-describedby={watch.reason ? `why-${e.id}` : undefined}
@@ -65,17 +65,17 @@
 
 <style>
   .item {
-    border-top: 1px solid var(--line);
-  }
-  .row {
     display: grid;
-    grid-template-columns: 136px 1fr;
-    gap: 14px;
-    align-items: center;
+    align-content: start;
+    gap: 6px;
+    min-width: 0;
+  }
+  .card {
+    display: grid;
+    align-content: start;
+    gap: 10px;
     width: 100%;
-    padding: 12px 8px;
-    margin: 0 -8px;
-    box-sizing: content-box;
+    padding: 0;
     border: 0;
     border-radius: var(--radius);
     background: transparent;
@@ -87,19 +87,15 @@
     -webkit-user-select: none;
     user-select: none;
     -webkit-tap-highlight-color: transparent;
-    transition: background-color 0.18s var(--ease);
   }
-  .row:hover:not(:disabled) {
-    background: var(--raised);
-  }
-  .row:focus-visible {
+  .card:focus-visible {
     outline: 3px solid var(--accent);
-    outline-offset: 2px;
+    outline-offset: 4px;
   }
-  .row:disabled {
+  .card:disabled {
     cursor: default;
   }
-  .row:disabled .thumb {
+  .card:disabled .thumb {
     opacity: 0.55;
   }
   .thumb {
@@ -107,8 +103,9 @@
     display: block;
     aspect-ratio: 16 / 9;
     overflow: hidden;
-    border-radius: calc(var(--radius) - 2px);
+    border-radius: var(--radius);
     background: var(--raised);
+    box-shadow: inset 0 0 0 1px var(--line);
   }
   img,
   video {
@@ -117,6 +114,13 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+  img {
+    transition: filter 0.18s var(--ease);
+  }
+  .card:hover:not(:disabled) img,
+  .card:focus-visible img {
+    filter: brightness(0.8);
   }
   video {
     opacity: 0;
@@ -141,15 +145,15 @@
     display: grid;
     place-items: center;
     color: #fff;
-    background: radial-gradient(circle at center, rgb(0 0 0 / 0.45) 0 22px, transparent 23px);
+    background: radial-gradient(circle at center, rgb(0 0 0 / 0.5) 0 22px, transparent 23px);
     opacity: 0;
     transform: scale(0.85);
     transition:
       opacity 0.18s var(--ease),
       transform 0.18s var(--ease);
   }
-  .row:hover .play,
-  .row:focus-visible .play {
+  .card:hover .play,
+  .card:focus-visible .play {
     opacity: 1;
     transform: scale(1);
   }
@@ -159,18 +163,18 @@
   }
   .text {
     display: grid;
-    gap: 4px;
+    gap: 3px;
     min-width: 0;
   }
   .name {
-    font-size: 1.0625rem;
+    font-size: 0.9375rem;
     font-weight: 700;
     letter-spacing: -0.01em;
     line-height: 1.3;
     overflow-wrap: anywhere;
   }
   .num {
-    margin-right: 8px;
+    margin-right: 6px;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
@@ -178,9 +182,9 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 14px;
+    gap: 2px 12px;
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-sm);
   }
   .meta:empty {
     display: none;
@@ -209,8 +213,9 @@
   }
   .overview {
     display: none;
-    max-width: 62ch;
+    margin-top: 2px;
     color: var(--muted);
+    font-size: var(--text-sm);
     line-height: 1.45;
     -webkit-line-clamp: 2;
     line-clamp: 2;
@@ -218,27 +223,20 @@
     overflow: hidden;
   }
   .why {
-    margin: -6px 0 12px 150px;
+    margin: 0;
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: var(--text-sm);
   }
-  @media (min-width: 720px) {
-    .row {
-      grid-template-columns: 240px 1fr;
-      gap: 20px;
-      padding: 14px 10px;
-      margin: 0 -10px;
+  @media (min-width: 560px) {
+    .name {
+      font-size: 1rem;
     }
     .overview {
       display: -webkit-box;
     }
-    .why {
-      margin-left: 260px;
-      font-size: var(--text-sm);
-    }
   }
   @media (prefers-reduced-motion: reduce) {
-    .row,
+    img,
     .play {
       transition: none;
     }
