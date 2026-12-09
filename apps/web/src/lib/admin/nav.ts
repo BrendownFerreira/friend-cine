@@ -18,8 +18,15 @@ export const ADMIN_NAV: NavItem[] = [
   { href: '/admin/configuracao', label: 'Configuração', icon: 'gear', permissions: ['settings.manage'] },
 ];
 
-export const visibleNav = (account: SessionAccount | null | undefined): NavItem[] =>
-  account ? ADMIN_NAV.filter((i) => !i.permissions || i.permissions.some((p) => account.permissions.includes(p))) : [];
+const allows = (account: SessionAccount, item: NavItem) => !item.permissions || item.permissions.some((p) => account.permissions.includes(p));
+
+export const visibleNav = (account: SessionAccount | null | undefined): NavItem[] => (account ? ADMIN_NAV.filter((i) => allows(account, i)) : []);
 
 /** O painel só é o item atual em /admin exato; os outros valem também para as subpáginas. */
 export const isCurrent = (path: string, href: string) => (href === '/admin' ? path === '/admin' || path === '/admin/' : path === href || path.startsWith(`${href}/`));
+
+/** A conta pode abrir este endereço? Vale a regra do item da navegação a que ele pertence (o editor segue a lista de Títulos); endereço fora da navegação e o painel só pedem sessão. */
+export const canOpen = (account: SessionAccount, path: string): boolean => {
+  const item = ADMIN_NAV.find((i) => i.href !== '/admin' && isCurrent(path, i.href));
+  return !item || allows(account, item);
+};

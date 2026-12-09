@@ -3,8 +3,11 @@
   import { page } from '$app/state';
   import type { Snippet } from 'svelte';
   import AdminFrame from '../../lib/admin/AdminFrame.svelte';
+  import { canOpen } from '../../lib/admin/nav';
   import { account } from '../../lib/auth/actor';
   import { logout } from '../../lib/auth/session';
+  import Button from '../../lib/ui/Button.svelte';
+  import EmptyState from '../../lib/ui/EmptyState.svelte';
   import Spinner from '../../lib/ui/Spinner.svelte';
 
   let { children }: { children: Snippet } = $props();
@@ -28,7 +31,16 @@
 <svelte:head><title>Administração | Friend Cine</title></svelte:head>
 
 {#if $account && !$account.mustChangePassword}
-  <AdminFrame account={$account} onsignout={signOut}>{@render children()}</AdminFrame>
+  <AdminFrame account={$account} onsignout={signOut}>
+    {#if canOpen($account, page.url.pathname)}
+      {@render children()}
+    {:else}
+      <h1 class="visually-hidden">Sem acesso</h1>
+      <EmptyState icon="lock" title="Sua conta não tem acesso a esta área" text="Peça a quem administra o Friend Cine para liberar a permissão, ou volte ao painel.">
+        <Button href="/admin" variant="primary">Voltar ao painel</Button>
+      </EmptyState>
+    {/if}
+  </AdminFrame>
 {:else}
   <main id="conteudo" tabindex="-1" class="boot" aria-busy="true">
     <Spinner size={28} />

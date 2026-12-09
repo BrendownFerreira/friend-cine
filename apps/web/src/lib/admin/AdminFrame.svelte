@@ -83,7 +83,10 @@
 </div>
 
 <style>
+  /* as telas migradas calculam o espaço do topo e da lateral por estas medidas: sem o cabeçalho do site, só a barra do celular conta */
   .frame {
+    --header-h: calc(56px + var(--safe-top));
+    --frame-side: 0px;
     min-height: 100dvh;
   }
   .skip {
@@ -249,6 +252,8 @@
 
   @media (min-width: 960px) {
     .frame {
+      --header-h: 0px;
+      --frame-side: 232px;
       display: grid;
       grid-template-columns: 232px minmax(0, 1fr);
     }

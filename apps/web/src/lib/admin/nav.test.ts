@@ -1,7 +1,7 @@
 import type { SessionAccount } from '@friend-cine/shared';
 import { PERMISSIONS } from '@friend-cine/shared';
 import { describe, expect, it } from 'vitest';
-import { ADMIN_NAV, isCurrent, visibleNav } from './nav';
+import { ADMIN_NAV, canOpen, isCurrent, visibleNav } from './nav';
 
 const account = (permissions: SessionAccount['permissions']): SessionAccount => ({
   id: 1, username: 'a', displayName: 'A', role: { id: 1, slug: 'r', name: 'R' }, permissions, mustChangePassword: false,
@@ -22,6 +22,18 @@ describe('navegação do /admin', () => {
   });
   it('toda permissão, menos a do painel (server.read), abre ao menos um item', () => {
     for (const p of PERMISSIONS.filter((x) => x !== 'server.read')) expect(visibleNav(account([p])).length, p).toBeGreaterThan(1);
+  });
+  it('cada endereço abre só com a permissão da tela, e o editor segue a lista de Títulos', () => {
+    expect(canOpen(account([]), '/admin')).toBe(true);
+    expect(canOpen(account([]), '/admin/entrada')).toBe(false);
+    expect(canOpen(account(['torrent.manage']), '/admin/entrada')).toBe(true);
+    expect(canOpen(account(['media.manage']), '/admin/titulos')).toBe(true);
+    expect(canOpen(account(['media.manage']), '/admin/titulos/7')).toBe(true);
+    expect(canOpen(account(['collections.manage']), '/admin/titulos/7')).toBe(false);
+    expect(canOpen(account(['collections.manage']), '/admin/colecoes/3')).toBe(true);
+    expect(canOpen(account(['classification.manage']), '/admin/classificacao')).toBe(true);
+    expect(canOpen(account(['queue.manage']), '/admin/atividade')).toBe(false);
+    expect(canOpen(account([]), '/admin/tela-que-nao-existe')).toBe(true);
   });
   it('item atual: o painel só em /admin exato', () => {
     expect(isCurrent('/admin', '/admin')).toBe(true);

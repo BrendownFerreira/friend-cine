@@ -1,2 +1,4 @@
-// id inválido na URL não derruba a rota: a página mostra "Título não encontrado".
-export const load = ({ params }: { params: { id: string } }) => ({ id: /^[1-9]\d*$/.test(params.id) ? Number(params.id) : null });
+import { redirect } from '@sveltejs/kit';
+
+// endereço antigo do editor, que agora mora no /admin
+export const load = ({ params, url }: { params: { id: string }; url: URL }) => redirect(307, `/admin/titulos/${encodeURIComponent(params.id)}${url.search}`);
