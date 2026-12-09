@@ -1,6 +1,6 @@
 # Contas por convite e login obrigatório
 
-Primeira frente do ramo `dev/plataforma`. Estado: aguardando a aprovação do dono.
+Primeira frente do ramo `dev/plataforma`. Estado: aprovado pelo dono em 2026-12-09.
 Continua `docs/design/2026-12-08-admin-e-login-design.md`, que deixou "cadastro, login e perfil de usuário
 comum" para depois. As frentes seguintes do ramo têm desenho próprio: o progresso de quem assiste no
 servidor (`docs/backlog.md`) e a mídia servida pelo servidor em Go (`docs/design/2026-12-08-servidor-de-midia-design.md`).
