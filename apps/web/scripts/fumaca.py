@@ -71,7 +71,7 @@ def rodar():
 
         # o simulado guarda convites e links no localStorage: cada rodada começa num contexto limpo, como este
         pg.goto(f"{BASE}/salas?sem-sessao")
-        pg.wait_for_url("**/login?next=%2Fsalas")
+        pg.wait_for_url("**/login?next=%2Fsalas%3Fsem-sessao")  # o next leva caminho e query
         passo("sem sessão vai ao login com o next")
 
         pg.goto(f"{BASE}/convite#convite-simulado")
