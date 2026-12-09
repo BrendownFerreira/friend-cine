@@ -270,8 +270,11 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
       return;
     }
     const id = (req.params as { '*'?: string })['*'];
-    const stored = id ? await store.getUpload(id).catch(() => null) : null;
-    requirePermission(req, permissionFor(stored?.metadata?.playableId != null));
+    // o id é um segmento só: com barra, o tus poderia ler outro envio que não o conferido aqui
+    if (!id || id.includes('/') || id.includes('%')) throw new AppError('NOT_FOUND', 'Envio não encontrado', 404);
+    const stored = await store.getUpload(id).catch(() => null);
+    // envio que não se consegue ler cobra a permissão mais restrita, nunca a mais frouxa
+    requirePermission(req, permissionFor(!stored || stored.metadata?.playableId != null));
   }
   const handle = async (req: FastifyRequest, reply: FastifyReply) => {
     await guard(req);
