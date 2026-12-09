@@ -255,6 +255,46 @@ describe('redefinição de senha por link', () => {
     expect((await redefinir(token, 'senha-nova-123')).status).toBe(200);
   });
 
+  it('quem gerou perdeu a permissão de gerar: o convite e o link deixam de valer', async () => {
+    await abrir();
+    const gestor = await accountSession(app, db, { permissions: ['invites.manage', 'accounts.manage'] });
+    const bia = await accountSession(app, db, { username: 'bia', permissions: [] });
+    const convite = await convidar('ana@x.com', gestor);
+    const link = (await gerarLink(bia.accountId, gestor)).json().token;
+    const { roleId } = await db.account.findUniqueOrThrow({ where: { id: gestor.accountId } });
+    await db.rolePermission.deleteMany({ where: { roleId } });
+    expect(await conferir(convite)).toEqual(invalido);
+    expect(await registrar(convite, 'senha-boa-123')).toEqual(invalido);
+    expect(await conferirLink(link)).toEqual(linkInvalido);
+    expect(await redefinir(link, 'senha-nova-123')).toEqual(linkInvalido);
+  });
+
+  it('convite para cargo que não é o Usuário: quem convidou precisa continuar com accounts.manage', async () => {
+    await abrir();
+    const gestor = await accountSession(app, db, { permissions: ['invites.manage', 'accounts.manage', 'catalog.write'] });
+    const curadoria = await novoCargo('curadoria', ['catalog.write']);
+    const convite = await convidar('ana@x.com', gestor, curadoria);
+    const { roleId } = await db.account.findUniqueOrThrow({ where: { id: gestor.accountId } });
+    await db.rolePermission.deleteMany({ where: { roleId, permission: 'accounts.manage' } });
+    expect(await registrar(convite, 'senha-boa-123')).toEqual(invalido);
+  });
+
+  it('senha trocada por outro caminho (a própria conta, o admin repondo, desligar a conta) mata o link pendente', async () => {
+    await abrir();
+    const bia = await accountSession(app, db, { username: 'bia', permissions: [] });
+    const gerar = async () => (await gerarLink(bia.accountId)).json().token as string;
+    let link = await gerar();
+    expect((await app.inject({ method: 'POST', url: '/api/v1/auth/password', headers: bia.headers, payload: { current: TEST_PASSWORD, next: 'outra-senha-123' } })).statusCode).toBe(200);
+    expect(await redefinir(link, 'senha-nova-123')).toEqual(linkInvalido);
+    link = await gerar();
+    expect((await app.inject({ method: 'POST', url: `/api/v1/accounts/${bia.accountId}/password`, headers: admin.headers, payload: { password: 'reposta-123456' } })).statusCode).toBe(200);
+    expect(await redefinir(link, 'senha-nova-123')).toEqual(linkInvalido);
+    link = await gerar();
+    for (const disabled of [true, false])
+      expect((await app.inject({ method: 'PATCH', url: `/api/v1/accounts/${bia.accountId}`, headers: admin.headers, payload: { disabled } })).statusCode).toBe(200);
+    expect(await redefinir(link, 'senha-nova-123')).toEqual(linkInvalido);
+  });
+
   it('conferir link válido devolve o rótulo da conta', async () => {
     await abrir();
     const bia = await accountSession(app, db, { username: 'bia', permissions: [] });

@@ -78,6 +78,8 @@ export async function revokeSession(db: Db, sessionId: number): Promise<void> {
 
 /** Encerra as sessões abertas da conta, menos `exceptSessionId` (a de quem trocou a senha). */
 export async function revokeAccountSessions(db: Db, accountId: number, exceptSessionId?: number): Promise<number> {
+  // todo caminho que derruba as sessões (senha trocada ou reposta, conta desligada) mata também o link de redefinição pendente
+  await db.accountToken.updateMany({ where: { kind: 'reset', accountId, usedAt: null, revokedAt: null }, data: { revokedAt: new Date() } });
   const r = await db.session.updateMany({
     where: { accountId, revokedAt: null, ...(exceptSessionId === undefined ? {} : { id: { not: exceptSessionId } }) },
     data: { revokedAt: new Date() },

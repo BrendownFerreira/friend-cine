@@ -9,17 +9,23 @@ import { requestAddress, setSessionCookie } from './guard.js';
 import { tooMany, type Limiter } from './limiter.js';
 import { hashPassword } from './password.js';
 import { createSession, loadAccount, revokeAccountSessions } from './sessions.js';
-import { consumeToken, findUsableToken, usable } from './tokens.js';
+import { consumeToken, findUsableToken, usable, type TokenKind } from './tokens.js';
 
-/** Quem criou o token ainda existe, está ligado e tem todas as permissões do cargo (que pode ter mudado depois do token). */
-async function creatorCovers(tx: Tx, createdBy: number | null, roleId: number): Promise<boolean> {
+/**
+ * Quem criou o token ainda existe, está ligado, ainda tem a permissão de gerar esse tipo de token e tem todas as permissões do
+ * cargo (que pode ter mudado depois do token). É a regra da criação (inviteRole, createResetLink), refeita na hora do uso.
+ */
+async function creatorCovers(tx: Tx, kind: TokenKind, createdBy: number | null, roleId: number): Promise<boolean> {
   if (createdBy === null) return false;
-  const perms = (id: number) => tx.rolePermission.findMany({ where: { roleId: id }, select: { permission: true } });
   const creator = await tx.account.findUnique({ where: { id: createdBy }, select: { disabledAt: true, roleId: true } });
   if (!creator || creator.disabledAt) return false;
-  const has = new Set((await perms(creator.roleId)).map((p) => p.permission));
+  const role = await tx.role.findUnique({ where: { id: roleId }, select: { slug: true, permissions: { select: { permission: true } } } });
+  if (!role) return false;
+  const has = new Set((await tx.rolePermission.findMany({ where: { roleId: creator.roleId }, select: { permission: true } })).map((p) => p.permission));
   // só as da lista do código: a que saiu dela é ignorada, como em toda conferência de permissão
-  const needed = (await perms(roleId)).map((p) => p.permission).filter((p) => (PERMISSIONS as readonly string[]).includes(p));
+  const needed: string[] = role.permissions.map((p) => p.permission).filter((p) => (PERMISSIONS as readonly string[]).includes(p));
+  if (kind === 'reset') needed.push('accounts.manage');
+  else needed.push('invites.manage', ...(role.slug === 'user' ? [] : ['accounts.manage']));
   return needed.every((p) => has.has(p));
 }
 
@@ -28,7 +34,7 @@ async function usableInvite(tx: Tx, token: string): Promise<{ id: number; email:
   const t = await findUsableToken(tx, 'invite', token);
   if (!t?.email || t.roleId === null) return null;
   if (await tx.account.findUnique({ where: { email: t.email }, select: { id: true } })) return null;
-  if (!(await creatorCovers(tx, t.createdBy, t.roleId))) return null;
+  if (!(await creatorCovers(tx, 'invite', t.createdBy, t.roleId))) return null;
   return { id: t.id, email: t.email, roleId: t.roleId };
 }
 
@@ -37,7 +43,7 @@ async function usableReset(tx: Tx, token: string) {
   const t = await findUsableToken(tx, 'reset', token);
   if (t?.accountId == null) return null;
   const account = await tx.account.findUnique({ where: { id: t.accountId }, select: { id: true, username: true, email: true, displayName: true, disabledAt: true, roleId: true } });
-  if (!account || account.disabledAt || !(await creatorCovers(tx, t.createdBy, account.roleId))) return null;
+  if (!account || account.disabledAt || !(await creatorCovers(tx, 'reset', t.createdBy, account.roleId))) return null;
   return { tokenId: t.id, account };
 }
 
