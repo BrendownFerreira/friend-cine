@@ -69,6 +69,23 @@ const LABEL_INCLUDE = {
 const ownVersion = (job: JobRow): Prisma.VersionWhereInput =>
   ({ id: job.target_id!, ...((job.payload as VideoPayload).origin === 'custom' ? { origin: 'custom' } : NOT_CUSTOM) });
 
+/**
+ * Versão que dá para assistir: pronta, com o HLS gravado, numa fonte cujo áudio não está mais por vir. Libera com alguma
+ * faixa ligada pronta ou sem nenhuma ligada na fila ou convertendo (sem áudio, todas desligadas ou todas falharam: toca
+ * mudo); com áudio ligado ainda a caminho, esperar evita a sala muda (o player não relê o master). O master, o `masterUrl`
+ * e quem decide se a sala abre usam esta condição.
+ */
+export const WATCHABLE_VERSION = {
+  state: 'ready',
+  hlsDir: { not: null },
+  source: {
+    OR: [
+      { audioTracks: { some: { enabled: 1, state: 'ready', renditionDir: { not: null } } } },
+      { audioTracks: { none: { enabled: 1, state: { in: ['queued', 'processing'] } } } },
+    ],
+  },
+} satisfies Prisma.VersionWhereInput;
+
 const KIND_LABEL: Record<JobKind, string> = {
   probe: 'análise', video: 'vídeo', audio: 'áudio', subtitle: 'legenda', thumbnails: 'miniaturas', preview: 'prévia',
 };
@@ -389,8 +406,8 @@ export class MediaService {
     const byTrack = [{ sourceId: 'asc' }, { streamIndex: 'asc' }] as const;
     const bySub = [{ sourceId: 'asc' }, ...SUB_ORDER] as const;
     const [ready, versions, audio, subs, jobs, ep] = await Promise.all([
-      // mesma condição do master(): sem versão pronta a URL daria 404
-      this.db.version.findMany({ where: { playableId: id, state: 'ready', hlsDir: { not: null } }, select: { sourceId: true } }),
+      // mesma condição do master(): sem versão assistível a URL daria 404
+      this.db.version.findMany({ where: { playableId: id, ...WATCHABLE_VERSION }, select: { sourceId: true } }),
       this.db.version.findMany({ where: { playableId: id } }),
       this.db.audioTrack.findMany({ where: { sourceId: inIds }, orderBy: [...byTrack] }),
       this.db.subtitleTrack.findMany({ where: { sourceId: inIds }, orderBy: [...bySub] }),
@@ -420,11 +437,11 @@ export class MediaService {
     };
   }
 
-  /** Master da fonte original (sem `sourceId`) ou de uma fonte custom. Nulo se não há versão pronta. */
+  /** Master da fonte original (sem `sourceId`) ou de uma fonte custom. Nulo se não há versão assistível. */
   async master(playableId: number, sourceId?: number): Promise<string | null> {
     const src = await this.db.source.findFirst({ where: sourceId === undefined ? { playableId, role: 'original' } : { id: sourceId, playableId } });
     if (!src) return null;
-    const versions = await this.db.version.findMany({ where: { sourceId: src.id, state: 'ready', hlsDir: { not: null } } });
+    const versions = await this.db.version.findMany({ where: { sourceId: src.id, ...WATCHABLE_VERSION } });
     if (!versions.length) return null;
     const [audio, subs] = await Promise.all([
       this.db.audioTrack.findMany({
@@ -609,15 +626,18 @@ export class MediaService {
       settle: async (job, outcome, error) => {
         const v = await this.db.version.findFirst({ where: ownVersion(job) });
         if (!v) return; // apagada, ou virou de outro tipo: o fim deste job não é dela
+        const rel = `${v.playableId}/${(job.payload as VideoPayload).sourceId}/video/${v.slot}`;
         if (outcome === 'done') {
           await this.db.version.updateMany({ where: ownVersion(job), data: { state: 'ready', error: null, updatedAt: now() } });
         } else if (outcome === 'canceled' && v.slot !== 'original' && v.origin === 'generated') {
           await this.setVersionOff(this.db, v.id);
-          this.remove(`${v.playableId}/${(job.payload as VideoPayload).sourceId}/video/${v.slot}`);
+          this.remove(rel);
         } else {
           await this.db.version.updateMany({
             where: ownVersion(job), data: { state: 'failed', error: outcome === 'canceled' ? 'Cancelado' : error, updatedAt: now() },
           });
+          // a saída parcial é só deste job; se a linha ainda aponta para a pasta (versão refeita), ela fica
+          if (v.hlsDir !== rel) this.removeOld(rel, '');
         }
       },
       requeued: async (job) => {
@@ -628,7 +648,12 @@ export class MediaService {
   }
 
   private audioHandler(): JobHandler {
-    return this.trackHandler('audio', async (job, ctx) => {
+    const partial = async (id: number) => {
+      const t = await this.db.audioTrack.findUnique({ where: { id }, include: { source: { select: { playableId: true } } } });
+      const rel = t && `${t.source.playableId}/${t.sourceId}/audio/${t.id}`;
+      return rel && t.renditionDir !== rel ? [rel] : [];
+    };
+    return this.trackHandler('audio', partial, async (job, ctx) => {
       const t = await this.db.audioTrack.findUnique({ where: { id: job.target_id! } });
       if (!t) throw new Error('A faixa foi removida');
       const src = await this.source(t.sourceId);
@@ -643,7 +668,13 @@ export class MediaService {
   }
 
   private subtitleHandler(): JobHandler {
-    return this.trackHandler('subtitle', async (job, ctx) => {
+    // só a extraída passa pela fila; a enviada mora em legendas/ e não é tocada aqui
+    const partial = async (id: number) => {
+      const t = await this.db.subtitleTrack.findUnique({ where: { id }, include: { source: { select: { playableId: true } } } });
+      const rel = t && t.streamIndex !== null && `${t.source.playableId}/${t.sourceId}/subs/${t.id}.vtt`;
+      return rel && t.vttPath !== rel ? [rel, rel.replace(/\.vtt$/, '.m3u8')] : [];
+    };
+    return this.trackHandler('subtitle', partial, async (job, ctx) => {
       const t = await this.db.subtitleTrack.findUnique({ where: { id: job.target_id! } });
       if (!t) throw new Error('A legenda foi removida');
       if (t.streamIndex === null) throw new Error('A legenda enviada não passa pela extração');
@@ -657,7 +688,8 @@ export class MediaService {
     });
   }
 
-  private trackHandler(kind: 'audio' | 'subtitle', run: JobHandler['run']): JobHandler {
+  /** `partial`: a saída parcial do job que falhou ou foi cancelada, vazia se a linha da faixa ainda aponta para ela. */
+  private trackHandler(kind: 'audio' | 'subtitle', partial: (id: number) => Promise<string[]>, run: JobHandler['run']): JobHandler {
     const set = async (id: number | null, state: string) => {
       const args = { where: { id: id! }, data: { state, updatedAt: now() } };
       await (kind === 'audio' ? this.db.audioTrack.updateMany(args) : this.db.subtitleTrack.updateMany(args));
@@ -665,7 +697,10 @@ export class MediaService {
     return {
       run,
       started: (job) => set(job.target_id, 'processing'),
-      settle: (job, outcome) => set(job.target_id, outcome === 'done' ? 'ready' : 'failed'),
+      settle: async (job, outcome) => {
+        await set(job.target_id, outcome === 'done' ? 'ready' : 'failed');
+        if (outcome !== 'done' && job.target_id !== null) for (const rel of await partial(job.target_id)) this.removeOld(rel, '');
+      },
       requeued: (job) => set(job.target_id, 'queued'),
     };
   }

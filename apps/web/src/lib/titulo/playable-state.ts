@@ -1,19 +1,24 @@
 import type { Slot, VersionState } from '@friend-cine/shared';
 
-type Input = { originalState: VersionState | null; versions?: { state: VersionState }[] };
+/** `sources`, quando há o detalhe do playable: a API só dá `masterUrl` com versão pronta e áudio resolvido. */
+type Input = { originalState: VersionState | null; versions?: { state: VersionState }[]; sources?: { masterUrl: string | null }[] };
 
 /** "T2:E3" */
 export const episodeLabel = (seasonNumber: number, number: number): string => `T${seasonNumber}:E${number}`;
 
 export const NO_READY_VERSION = 'Nenhuma versão pronta';
 const IN_PREPARATION = 'Versões em preparo';
+const AUDIO_IN_PREPARATION = 'Áudio em preparo';
 /** Rótulos de estado de versão, os mesmos no editor e na fila. */
 export const versionStateText: Record<VersionState, string> = { off: 'Desligada', queued: 'Na fila', processing: 'Processando', ready: 'Pronta', failed: 'Falhou' };
 
-/** Regra única de "dá para assistir": basta uma versão pronta, em qualquer posição. */
-export function watchState({ originalState, versions = [] }: Input): { canWatch: boolean; reason: string | null } {
+/** Regra única de "dá para assistir": uma versão pronta, em qualquer posição; com as fontes, também o master (o áudio). */
+export function watchState({ originalState, versions = [], sources }: Input): { canWatch: boolean; reason: string | null } {
   const states = [originalState, ...versions.map((v) => v.state)];
-  if (states.includes('ready')) return { canWatch: true, reason: null };
+  if (states.includes('ready')) {
+    if (!sources || sources.some((s) => s.masterUrl !== null)) return { canWatch: true, reason: null };
+    return { canWatch: false, reason: AUDIO_IN_PREPARATION };
+  }
   if (states.some((s) => s === 'queued' || s === 'processing')) return { canWatch: false, reason: IN_PREPARATION };
   return { canWatch: false, reason: NO_READY_VERSION };
 }
