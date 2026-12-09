@@ -8,6 +8,7 @@
   import { readVideoProgress, resumeFrom, saveProgress } from '../../../lib/assistir/progress';
   import { trackProgress } from '../../../lib/assistir/track';
   import Player from '../../../lib/player/Player.svelte';
+  import { renewSource } from '../../../lib/player/recovery';
   import type { PlayerAdapter } from '../../../lib/sala/sync';
   import { episodeLabel, pickRoomSource } from '../../../lib/titulo/playable-state';
   import WatchTogether from '../../../lib/titulo/WatchTogether.svelte';
@@ -308,7 +309,7 @@
               <button type="button" onclick={fromStart}>Começar do início</button>
             </div>
           {/if}
-          <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={detail.title.name} {onready}>
+          <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={detail.title.name} {onready} renew={() => renewSource(() => detail, loadPlayable)}>
             {#snippet layer()}
               {#if endOpen}
                 <EndScreen

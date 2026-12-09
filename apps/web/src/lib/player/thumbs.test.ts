@@ -30,4 +30,8 @@ describe('thumbs', () => {
     const c = parseThumbsVtt('00:00:00.000 --> 00:00:10.000\nsprite-0.jpg?sig=abc#xywh=0,0,240,135\n', '/m/t.vtt');
     expect(c[0]!.url).toBe('/m/sprite-0.jpg?sig=abc');
   });
+  it('sprite relativo ao vtt assinado herda o token; com origem própria, sai absoluto', () => {
+    expect(parseThumbsVtt(vtt, '/s/tok.sig/12/1/thumbs/thumbs.vtt')[0]!.url).toBe('/s/tok.sig/12/1/thumbs/sprite-0.jpg');
+    expect(parseThumbsVtt(vtt, 'https://midia.exemplo.test/s/tok.sig/12/1/thumbs/thumbs.vtt')[0]!.url).toBe('https://midia.exemplo.test/s/tok.sig/12/1/thumbs/sprite-0.jpg');
+  });
 });
