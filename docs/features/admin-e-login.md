@@ -84,7 +84,7 @@ As públicas são uma lista fechada, conferida por teste contra a tabela inteira
 - as de `PUBLIC_ROUTES` (`packages/shared`): `GET /api/v1/health`, `GET /api/v1/auth/me`, o login, a saída, a troca de senha (as duas
   conferem a sessão por dentro e valem com a troca pendente) e as quatro rotas de token (conferir e usar o convite, conferir e usar a
   redefinição);
-- `GET /s/*` e os dois `master.m3u8` dos playables, **públicos com token**: a guarda os deixa passar sem cookie, e quem confere é o servidor
+- `GET /s/*` e os dois `master.m3u8` dos playables, **públicos com token**: a guarda os deixa passar sem cookie, e quem confere é a API e o servidor
   de mídia (`/s/*`) ou a própria rota (o master, com `?t=`), porque o Chromecast não manda o cookie. `/media/*` não existe mais.
 
 Os arquivos do site (a SPA, e a resposta dela para caminho desconhecido) abrem sem sessão: sem eles não há tela de login. Um caminho do

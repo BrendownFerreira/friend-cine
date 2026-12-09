@@ -12,7 +12,7 @@ Toda resposta do servidor (API, arquivos do SPA e 404) leva `Content-Security-Po
 | Rota | Observações |
 |---|---|
 | `GET /api/v1/health` | `status`, `uptime` do processo, `version`, `tmdbAvailable`, `hwEncoder`, `dbDriver` e `mediaServer` (`up`, `down`, `unknown`, `unconfigured`, `key_mismatch` ou `dir_mismatch`; ver [mídia](../midia.md#se-o-servidor-de-mídia-cai)); nenhuma credencial nem caminho |
-| `GET /s/*` | público com token; repassa ao servidor de mídia, que confere o token (ver "Servidor de mídia" abaixo) |
+| `GET /s/*` | público com token; a API confere o token e repassa ao servidor de mídia, que o confere de novo (ver "Servidor de mídia" abaixo) |
 | `GET /api/v1/playables/:id/master.m3u8` e `GET /api/v1/playables/:id/sources/:sourceId/master.m3u8` | públicos com token: o `?t=<token>` faz o papel do cookie (403 sem ele ou com token que não confere; 503 `MEDIA_UNAVAILABLE` com o servidor de vídeo fora do ar) |
 | `GET /api/v1/metrics` | métricas para a tela da fila (abaixo); só `node:os`, `fs.statfs` e duas contagens na tabela `jobs` |
 | `POST /api/v1/rooms` | cria uma sala no registro em memória (pede sessão; lê o vídeo no banco e grava na Atividade com a conta de quem criou); ver "Salas: `POST /api/v1/rooms`" abaixo |
@@ -83,7 +83,7 @@ Variáveis do `.env` da API (todas pelo nome; os valores nunca vão para log, re
 
 Portão: confere o Go na subida e a cada 10 s (`MEDIA_HEALTH_INTERVAL_MS`), com prazo de 2 s (`MEDIA_CONTROL_TIMEOUT_MS`), e na hora de um pedido com o estado diferente de `up`; os estados estão em [mídia](../midia.md#se-o-servidor-de-mídia-cai).
 
-Repasse de `GET /s/*`: é `public` (a guarda não pede cookie; a conferência é o token). Vão ao Go `Range`, `If-Range`, `If-None-Match`, `If-Modified-Since` e `Accept-Encoding`; voltam os cabeçalhos da resposta menos os de salto; o corpo passa em fluxo e o cancelamento do navegador fecha o pedido ao Go. Erro de conexão responde 503 `MEDIA_UNAVAILABLE` e marca o Go como `down`.
+Repasse de `GET /s/*`: é `public` (a guarda não pede cookie; a conferência é o token). Vão ao Go `Range`, `If-Range`, `If-None-Match`, `If-Modified-Since` e `Accept-Encoding`; voltam só os cabeçalhos de conteúdo, cache e CORS de uma lista fixa (ver [mídia](../midia.md#o-repasse-de-s)); caminho com `%` ou fora do formato é 404 sem chamar o Go, token que não confere é 403 em texto; o corpo passa em fluxo e o cancelamento do navegador fecha o pedido ao Go. Erro de conexão responde 503 `MEDIA_UNAVAILABLE` e marca o Go como `down`.
 
 Testes: `apps/api/test/mediaserver.token.test.ts` (o assinador contra os vetores do Go), `mediaserver.config.test.ts`, `mediaserver.control.test.ts` e `mediaserver.e2e.test.ts` (sobe o binário de verdade em portas efêmeras; sem `go` no PATH, pula com aviso). Os de links, repasse, portão, master e revogação usam um "Go de mentira" (`mediaserver.go-de-mentira.ts`) no lugar do binário.
 

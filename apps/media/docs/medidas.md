@@ -39,7 +39,7 @@ Notas:
 - **D** é o caso que o desenho quer otimizar: 50 pessoas pedem o mesmo pedaço no mesmo instante, a cada 6 s. A mediana de 58 ms e o p99 de 741 ms são o que o servidor de mídia precisa vencer com cache de descritores, leitura antecipada e envio pelo kernel.
 - **C** durou 232 s porque 20% das pessoas leem a 256 KiB/s: mostra quanto um leitor lento segura uma conexão, e a vazão total despenca por isso, não por falha do servidor.
 - Nenhum pedido falhou em nenhuma rodada.
-- Os números do desenho para comparar: o servidor novo tem de ser **no mínimo tão rápido quanto esta linha de base** em A, B e D, e não pior que a rota `/media` da API atual.
+- Os números do desenho para comparar: o servidor novo tem de ser **no mínimo tão rápido quanto esta linha de base** em A, B e D, e não pior que a rota `/media` da API de então (a rota não existe mais; ver o histórico abaixo).
 
 ## Roteiro da junção
 
@@ -62,18 +62,15 @@ $f = "$env:TEMP\fcc.exe"; $k = "0123456789abcdef0123456789abcdef"
 
 Antes de medir D, repetir com o aquecimento ligado (`POST /controle/aquecer` com o prefixo `1/`) e anotar a diferença. Ligar e desligar a leitura antecipada por configuração e comparar em A e B: o desenho manda ela ficar só se a medição mostrar ganho. Se o `-chave` e `MEDIA_SIGNING_KEY` não casarem, o relatório mostra erros `403`.
 
-### Contra a rota `/media` da API atual
+### Histórico: contra a rota `/media` da API (removida)
 
-Não suba a API deste repositório com o `.env` da raiz: ele aponta para o banco de produção e a API aplica migrações ao iniciar. Use uma **cópia** com `.env` próprio, banco descartável e `DATA_DIR` apontando para a pasta de mídia de mentira (a API serve `DATA_DIR/media/`, então a pasta gerada tem de ficar em `<DATA_DIR>/media/`; gere com `-pasta <DATA_DIR>\media`). A rota não assina, então use `-base` sem token:
+Não suba a API deste repositório com o `.env` da raiz: ele aponta para o banco de produção e a API aplica migrações ao iniciar. Use uma **cópia** com `.env` próprio, banco descartável e `DATA_DIR` apontando para a pasta de mídia de mentira (a API serve `DATA_DIR/media/`, então a pasta gerada tem de ficar em `<DATA_DIR>/media/`; gere com `-pasta <DATA_DIR>\media`). A rota não assinava, então se usava `-base` sem token:
 
 ```powershell
 & $f rodar -base http://127.0.0.1:<porta-da-api> -pessoas 100 -pedacos 60   # a base é a raiz de /media: ajustar -playlist para media/1/1/video/index.m3u8
 ```
 
-Comparar as quatro rodadas lado a lado com a linha de base acima e registrar uma tabela nova aqui, com data, máquina e versão.
-
-**Pendente:** esta comparação não foi feita. Exige subir uma cópia da API com banco descartável, e o
-`.env` da raiz aponta para o banco de produção.
+**Nunca foi feita, e a rota `/media` não existe mais** (o vídeo sai por link assinado, `/s/*`). O que a substitui é o roteiro de [Roteiro de medida: o Go direto e pela API](../../../docs/midia.md#roteiro-de-medida-o-go-direto-e-pela-api), que mede o servidor de mídia direto e pela API que repassa, com as quatro rodadas, e deixa a tabela de resultados a preencher.
 
 ## Junção: `friend-cine-media` contra a referência (2026-12-08)
 
@@ -173,5 +170,5 @@ D 3 vezes, E 5 vezes. Valores: mediana das rodadas, com a faixa entre parêntese
 - Nada foi medido em rede de verdade nem com o cliente em outra máquina: a limitação é a do loopback.
 - Benchmarks de Go do caminho quente (token, pedaço pequeno e grande) pertencem ao núcleo do servidor, não a esta ferramenta (estão em `docs/decisoes.md`).
 - Repetir tudo no Linux (a produção): a leitura antecipada ligada e desligada em A e B, o custo do `os.Root`, e D com o cache de arquivos do sistema frio (no Windows não há como esvaziá-lo sem privilégio, então "frio" e "quente" aqui são aproximados).
-- Comparação com a rota `/media` da API atual, numa cópia com banco descartável.
+- Medir o custo do repasse da API (o roteiro está em `docs/midia.md`, tabela de resultados ainda vazia).
 - D e E com mais repetições ou mais pessoas, para reduzir a faixa.

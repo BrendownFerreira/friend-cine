@@ -5,8 +5,8 @@ assinado e é orquestrado pela API numa porta de controle. Só a biblioteca padr
 
 É uma das três peças instaláveis do Friend Cine (a API e a web são as outras), com scripts próprios em
 `scripts/`. Instala-se como serviço (OpenRC, `friend-cine-media`), escuta só em `127.0.0.1` e é alcançado
-pela API por endereço e segredo configurados. A API ainda não o usa: esta etapa só o deixa instalado e
-respondendo à saúde (`docs/design/2026-12-09-midia-pelo-servidor-go-design.md`).
+pela API por endereço e segredo configurados. A API o usa: assina os links, repassa `/s/*` a ele e o acompanha pelo canal de controle
+(`docs/midia.md`; desenho em `docs/design/2026-12-09-midia-pelo-servidor-go-design.md`).
 
 ## Instalar, configurar, implantar
 
@@ -33,7 +33,10 @@ entrando por chave.
    | `MEDIA_URL` | `http://127.0.0.1:4100` |
    | `MEDIA_CONTROL_URL` | `http://127.0.0.1:4101` |
    | `MEDIA_PUBLIC_URL` | vazio (links relativos, pela API) |
-   | `MEDIA_DIR` | a mesma pasta de `apps/media/.env.producao` |
+
+   A API não lê `MEDIA_DIR` (ela grava em `DATA_DIR/media`). Que as duas peças vejam a mesma pasta é
+   conferido pela saúde da API: com o Go em `127.0.0.1`, ela grava um arquivo de sonda e o pede pelo Go;
+   se não voltar, `mediaServer` fica `dir_mismatch`.
 
 2. **Implantar:**
 

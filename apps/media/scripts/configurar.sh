@@ -74,6 +74,6 @@ A API precisa destas linhas no .env.producao dela (na raiz do repositório), com
   MEDIA_SIGNING_KEY, MEDIA_SIGNING_KEY_ID e MEDIA_CONTROL_TOKEN  (copie de $ARQ, sem mostrar na tela:)
     grep -E '^MEDIA_(SIGNING_KEY|SIGNING_KEY_ID|CONTROL_TOKEN)=' $ARQ >> .env.producao
   MEDIA_URL=http://127.0.0.1:4100  MEDIA_CONTROL_URL=http://127.0.0.1:4101  MEDIA_PUBLIC_URL=  (sem segredo; escreva à mão)
-  MEDIA_DIR=<a mesma pasta de mídia do $ARQ>
+A API não lê MEDIA_DIR: ela grava em DATA_DIR/media. A saúde dela (mediaServer: dir_mismatch) avisa se as duas peças veem pastas diferentes.
 Depois: apps/media/scripts/implantar.sh
 FIM
