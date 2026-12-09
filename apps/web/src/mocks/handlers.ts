@@ -219,13 +219,9 @@ const mockQueue = () => {
   return fila === 'vazia' ? [] : fila === 'sem-falha' ? fixtures.jobs.filter((j) => j.state !== 'failed') : fixtures.jobs;
 };
 
-// o que o visitante (sem sessão) ainda faz: salas e auth. Toda outra escrita e as leituras de gestão pedem sessão, como a API.
-const OPEN_WRITES = new Set<keyof typeof routes>(['createRoom', 'closeRoom']);
-const MANAGE_READS = new Set<keyof typeof routes>([
-  'listJobs', 'metrics', 'getDisk', 'listIncoming', 'listActivity', 'getTorrents', 'getLooseSubtitles', 'tmdbSearch', 'listAccounts', 'listRoles', 'listSessions', 'listSettings', 'listMySessions',
-]);
-function guard(name: keyof typeof routes, method: string) {
-  if ((PUBLIC_ROUTES as readonly string[]).includes(name) || (method === 'GET' && !MANAGE_READS.has(name)) || OPEN_WRITES.has(name)) return;
+// o site inteiro está atrás do login: só as rotas públicas respondem ao visitante. O simulado não confere permissão por rota.
+function guard(name: keyof typeof routes) {
+  if ((PUBLIC_ROUTES as readonly string[]).includes(name)) return;
   if (!mockAuth.logged()) throw new Fail('UNAUTHORIZED', 'Entre com a sua conta', 401);
   if (mockAuth.mustChange()) throw new Fail('FORBIDDEN', 'Troque a senha antes de continuar', 403);
 }
@@ -849,7 +845,7 @@ const routeHandlers = (Object.keys(routes) as (keyof typeof routes)[]).map((name
       return r.data;
     };
     try {
-      guard(name, route.method);
+      guard(name);
       const body = request.method === 'GET' || request.method === 'DELETE' ? undefined : await request.json().catch(() => undefined);
       const ctx: Ctx = {
         params: check(route.params, params),

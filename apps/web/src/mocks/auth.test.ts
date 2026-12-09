@@ -18,13 +18,10 @@ const call = async (name: keyof typeof routes, body?: unknown, path?: string) =>
 beforeEach(() => mockAuth.reset());
 
 describe('sessão simulada', () => {
-  it('visitante: me volta com conta nula, gestão dá 401 e sala continua aberta', async () => {
+  it('visitante: só as rotas públicas respondem; catálogo e salas dão 401', async () => {
     expect((await call('authMe')).json).toEqual({ account: null, mail: false });
-    expect((await call('metrics')).status).toBe(401);
-    expect((await call('listJobs')).status).toBe(401);
+    for (const n of ['listRooms', 'listTitles', 'metrics', 'listJobs'] as const) expect((await call(n)).status, n).toBe(401);
     expect((await call('createCollection', { name: 'x', kind: 'franchise' })).status).toBe(401);
-    expect((await call('listRooms')).status).toBe(200);
-    expect((await call('listTitles')).status).toBe(200);
   });
   it('login errado tem mensagem única; "limite" simula o 429', async () => {
     const wrong = await call('authLogin', { username: 'admin', password: 'errada' });

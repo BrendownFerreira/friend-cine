@@ -4,6 +4,17 @@ O Friend Cine fica atrás do login: o **uso** (catálogo, assistir, salas e chat
 o que muda o acervo ou o servidor) pede, além dela, a permissão. Este arquivo descreve a parte da API; as telas estão em
 [telas](web-telas.md).
 
+## O que o dono decidiu
+
+- **Só entra quem foi convidado.** Não há cadastro aberto: a conta nasce de um convite (um link de uso único, preso a um e-mail) ou da
+  conta `admin` da primeira subida.
+- **Conta obrigatória.** Catálogo, salas e os dois sockets pedem sessão; sem ela, toda tela do site leva ao login.
+- **Mídia aberta por enquanto.** Os `master.m3u8` dos playables e `/media/*` seguem abertos até a frente da mídia, porque o Chromecast
+  os busca sem o cookie. `/images/*` pede sessão.
+- **Sem e-mail.** A porta de envio existe e está desligada. O dono copia o link do convite (ou da redefinição) na tela de
+  administração e o manda à pessoa por onde quiser.
+- **Recarregar `/convite` perde o token** (a tela apaga o fragmento do endereço): a pessoa abre o link de novo.
+
 ## Contas, cargos e permissões
 
 - Uma **conta** tem usuário e e-mail (os dois minúsculos e únicos, cada um opcional, mas ao menos um deles), nome mostrado, senha
@@ -75,7 +86,8 @@ As públicas são uma lista fechada, conferida por teste contra a tabela inteira
 - os dois `master.m3u8` dos playables e `/media/*`: o Chromecast os busca sem o cookie, então seguem abertos até a frente da mídia.
 
 Os arquivos do site (a SPA, e a resposta dela para caminho desconhecido) abrem sem sessão: sem eles não há tela de login. Um caminho do
-backend que não existe responde 401 sem sessão e 404 com ela. As imagens (`/images`) pedem sessão e saem com
+backend que não existe responde 401 sem sessão e 404 com ela. A guarda exige sessão quando o endereço **ou** a rota que casou é do
+backend: o roteador decodifica `/%61pi/...` para `/api/...` antes de casar, e olhar só o endereço deixaria o caminho codificado furar. As imagens (`/images`) pedem sessão e saem com
 `Cache-Control: private`.
 
 O envio de arquivos (`/uploads`) pede sessão em todos os métodos (a guarda global) e, por dentro, `incoming.manage` para arquivo novo ou
@@ -149,6 +161,8 @@ Rotas públicas, com o token no corpo (nunca na URL):
   troca a senha pela conta). Devolve `{ token, expiresAt }` uma vez só; a tela monta `<origem da aba>/redefinir#<token>`. Gerar outro
   revoga o anterior.
 - Vale por 24 horas, uma vez só.
+- No uso, a API reconfere quem gerou o link: ele ainda existe, está ligado e cobre as permissões do cargo **atual** da conta (se o
+  cargo da conta passou a ter permissão que quem gerou não tem, o link morre). Não passando, a resposta é a de link inválido.
 - `POST /api/v1/auth/reset/check` (`{ token }`) devolve `{ account }`, o usuário da conta, senão o e-mail.
 - `POST /api/v1/auth/reset` (`{ token, password }`) troca a senha, desliga a troca pendente, consome o link e encerra todas as sessões
   da conta.
@@ -162,6 +176,20 @@ A porta existe (`apps/api/src/mail`), desligada: sem `MAIL_DRIVER` (o padrão) o
 `mail: false`. Nenhum driver existe ainda, então qualquer outro valor recusa a subida com `MAIL_DRIVER "<valor>" ainda não existe: deixe
 vazio`. Os textos do convite e da redefinição já estão escritos (`inviteMail`, `resetMail`); o botão "Enviar por e-mail" e o "Esqueci a
 senha" com formulário chegam com o driver de SMTP.
+
+## Conferência depois de publicar
+
+Publicar fecha o site para quem não tem conta. Depois de publicar:
+
+1. Entre com a conta `admin` (pelo usuário) e troque a senha, se ainda for a primeira vez.
+2. Se quiser, ponha o seu e-mail em `/admin/contas`: a conta passa a entrar também por ele.
+3. Em `/admin/convites`, gere um convite, copie o link e abra numa janela anônima.
+4. Crie a conta: ela deve ir ao Início, sem o link "Administração".
+5. Numa janela anônima sem sessão, abra qualquer tela do site (por exemplo `/salas`): deve levar ao login e voltar à tela depois de entrar.
+6. Confira que o Chromecast ainda toca (o `master.m3u8` e `/media/*` seguem abertos).
+7. Mande os convites. Se perder o acesso, no servidor: `npm run admin:repor`.
+
+A migração `0011` não tem volta: a cópia do banco feita antes de publicar (`db:copiar` ou `db:ensaio`) é o caminho de retorno.
 
 ## O que ainda não existe
 

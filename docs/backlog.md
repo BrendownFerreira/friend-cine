@@ -108,8 +108,8 @@ Do que sobrou da [entrega do torrent](features/torrent.md); cada item já tem li
 
 ## Outros itens
 
-- Login, cargos e permissões, e com isso proteger `/media` e o catálogo; convidado que só vê a sala
-  (ver `docs/design/2026-12-07-sala-com-senha-design.md`, "Fica para depois").
+- Proteger `/media` e os `master.m3u8` com a sessão (o login e os cargos já existem; ficam abertos por causa do Chromecast);
+  convidado que só vê a sala (ver `docs/design/2026-12-07-sala-com-senha-design.md`, "Fica para depois").
 - Rodar como serviço do Windows (ver o README).
 - Banco da produção sem a chave estrangeira `subtitle_tracks_source_id_fkey` (desvio antigo, achado no
   ensaio da migração 0004).
@@ -128,8 +128,7 @@ celular não continua na TV, e limpar o navegador apaga o histórico.
 O que o dono quer: o servidor saber, por pessoa, qual episódio foi visto e onde ela parou, para a retomada e a
 faixa "Continue assistindo" atravessarem aparelhos.
 
-- Depende do login de usuário comum (hoje `/login` é só da administração). Por apelido não serve: apelido não
-  tem senha, e quem digitar o apelido de outra pessoa veria e sobrescreveria o progresso dela.
+- Depende da conta de cada pessoa, que já existe (o site inteiro pede login). O progresso hoje fica no navegador.
 - Forma provável: uma tabela de progresso por conta e vídeo (posição, duração, visto, quando), rotas de ler e
   gravar, e o navegador continuando como reserva para quem não tem conta.
 - Ao entrar com a conta pela primeira vez, o progresso do navegador sobe para o servidor (o mais recente
