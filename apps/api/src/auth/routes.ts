@@ -38,16 +38,23 @@ export function authRoutes(app: FastifyInstance): void {
     async (req, reply) => {
       const username = req.body.username.toLowerCase();
       const address = requestAddress(req);
-      const keys = [`ip:${address}`, `user:${username}`];
-      const wait = limiter.waitMs(...keys);
+      // só por endereço: uma chave por usuário deixaria qualquer visitante trancar o dono fora errando a senha dele de propósito
+      const key = `ip:${address}`;
+      const wait = limiter.waitMs(key);
       if (wait > 0) tooMany(reply, wait);
-      const conta = await app.db.account.findUnique({ where: { username }, select: { id: true, passwordHash: true, disabledAt: true } });
-      const ok = await verifyPassword(req.body.password, conta?.passwordHash ?? (await (dummy ??= hashPassword('-'))));
-      if (!conta || !ok || conta.disabledAt) {
-        limiter.fail(...keys);
-        throw new AppError('UNAUTHORIZED', WRONG, 401);
+      if (!limiter.reserve(key)) tooMany(reply, 1000);
+      let conta: { id: number; passwordHash: string; disabledAt: Date | null } | null;
+      try {
+        conta = await app.db.account.findUnique({ where: { username }, select: { id: true, passwordHash: true, disabledAt: true } });
+        const ok = await verifyPassword(req.body.password, conta?.passwordHash ?? (await (dummy ??= hashPassword('-'))));
+        if (!conta || !ok || conta.disabledAt) {
+          limiter.fail(key);
+          throw new AppError('UNAUTHORIZED', WRONG, 401);
+        }
+        limiter.success(key);
+      } finally {
+        limiter.release(key);
       }
-      limiter.success(...keys);
       const header = req.headers['user-agent'];
       const { token, expiresAt } = await createSession(app.db, conta.id, { ip: address, userAgent: header ?? null });
       await app.db.account.update({ where: { id: conta.id }, data: { lastLoginAt: new Date() } });

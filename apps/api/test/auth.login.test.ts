@@ -56,7 +56,7 @@ describe('POST /auth/login', () => {
     expect(await db.activity.count()).toBe(0);
   });
 
-  it('limitado: depois de 6 erros espera, por usuário e por endereço, mesmo com a senha certa', async () => {
+  it('limitado: depois de 6 erros o endereço espera, mesmo com a senha certa; outro endereço não é afetado', async () => {
     await abrir();
     await accountSession(app, db, { username: 'ana' });
     await accountSession(app, db, { username: 'bia' });
@@ -65,7 +65,7 @@ describe('POST /auth/login', () => {
     expect(certo.statusCode).toBe(429);
     expect(certo.json().error.code).toBe('TOO_MANY_REQUESTS');
     expect(Number(certo.headers['retry-after'])).toBeGreaterThan(0);
-    expect((await login('ana', TEST_PASSWORD, { remoteAddress: '10.9.9.9' })).statusCode).toBe(429); // outro endereço, mesmo usuário
+    expect((await login('ana', TEST_PASSWORD, { remoteAddress: '10.9.9.9' })).statusCode).toBe(200); // outro endereço: errar a senha de alguém não o tranca fora
     expect((await login('bia', TEST_PASSWORD)).statusCode).toBe(429); // mesmo endereço, outro usuário
     expect((await login('bia', TEST_PASSWORD, { remoteAddress: '10.9.9.9' })).statusCode).toBe(200);
   });
@@ -154,5 +154,16 @@ describe('POST /auth/password', () => {
     const res = await trocar({}, 'qualquer-uma', 'senha-nova-boa');
     expect(res.statusCode).toBe(401);
     expect(res.json().error.code).toBe('UNAUTHORIZED');
+  });
+});
+
+describe('limite de login: tentativas simultâneas', () => {
+  it('a sexta tentativa em andamento da mesma chave é recusada antes de qualquer trabalho', () => {
+    const l = createLimiter();
+    for (let i = 0; i < 5; i++) expect(l.reserve('ip:1')).toBe(true);
+    expect(l.reserve('ip:1')).toBe(false);
+    expect(l.reserve('ip:2')).toBe(true);
+    l.release('ip:1');
+    expect(l.reserve('ip:1')).toBe(true);
   });
 });
