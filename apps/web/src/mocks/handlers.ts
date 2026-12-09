@@ -1,5 +1,5 @@
 // Handlers do MSW: uma implementação por rota do contrato. As mutações alteram `fixtures` em memória.
-import { IMAGES_PREFIX, IMDB_UNKNOWN, INVITE_INVALID, MEDIA_PREFIX, PUBLIC_ROUTES, RESET_INVALID, parseImdbId, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
+import { IMAGES_PREFIX, IMDB_UNKNOWN, INVITE_INVALID, PUBLIC_ROUTES, RESET_INVALID, parseImdbId, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
 import { delay, http, HttpResponse } from 'msw';
 import {
   autoRatings, buildPlayable, categoryRef, fixtures, genreRef, people, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, titlesWithPerson, type CollectionItemRow, type MockCollection,
