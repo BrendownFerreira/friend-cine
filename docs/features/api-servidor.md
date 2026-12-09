@@ -14,6 +14,7 @@ Toda resposta do servidor (API, arquivos do SPA e 404) leva `Content-Security-Po
 | `GET /api/v1/health` | `status`, `uptime` do processo, `version`, `tmdbAvailable`, `hwEncoder` e `dbDriver`; nenhuma credencial nem caminho |
 | `GET /api/v1/metrics` | métricas para a tela da fila (abaixo); só `node:os`, `fs.statfs` e duas contagens na tabela `jobs` |
 | `POST /api/v1/rooms` | cria uma sala no registro em memória (pede sessão; lê o vídeo no banco e grava na Atividade com a conta de quem criou); ver "Salas: `POST /api/v1/rooms`" abaixo |
+| `GET /api/v1/progress` e `PUT /api/v1/progress` | o progresso de quem assiste, da conta da sessão (pedem sessão, sem permissão própria; só enxergam a conta da sessão); ver "Progresso: `GET` e `PUT /api/v1/progress`" abaixo |
 
 ### `GET /api/v1/metrics`
 
@@ -41,6 +42,23 @@ Contrato em `routes.createRoom`; código em `apps/api/src/rooms/routes.ts` e `re
 | `startAt` | segundos, número `>= 0` (negativo, texto, `NaN` e `Infinity` dão 400); omitido vale 0. A sala nasce **pausada** nessa posição. Com a duração do vídeo conhecida, o valor é limitado a ela (`min(startAt, duração)`, então um número enorme vira a duração); sem duração conhecida vale como veio |
 
 `startAt` não é campo da sala: não entra no `RoomSchema` nem na Atividade. Quem entra recebe a posição pelo estado do `room:welcome`. Testes em `apps/api/test/rooms.routes.test.ts` (bloco `startAt`).
+
+## Progresso: `GET` e `PUT /api/v1/progress`
+
+Contratos em `routes.getProgress` e `routes.syncProgress` (esquemas em `packages/shared/src/domain/progress.ts`); código em `apps/api/src/progress/routes.ts`. As duas pedem só sessão e só enxergam a conta dela: nenhuma rota recebe id de conta (um `accountId` no corpo é descartado pelo esquema e não muda nada), nenhuma outra listagem traz o progresso, gravar não grava Atividade e o conteúdo do lote não vai para o log. `GET` devolve `{ items, hidden }` da conta (conta nova: as duas listas vazias); `PUT` recebe `{ items, hidden }`, ambas opcionais, e devolve o estado final do que foi mandado.
+
+| Ponto | Regra |
+|---|---|
+| Dois relógios por registro | `watchedAt`: quando a pessoa assistiu (ordena a faixa "Continue assistindo" e decide "Tirar da lista"). `changedAt`: quando o registro mudou, e é ele que decide quem vence. Marcar como visto muda o `changedAt` e mantém o `watchedAt`. Os tirados da lista (`hidden`) têm `hiddenAt` (nulo: devolvido à lista) e `changedAt` |
+| O mais recente vence | só grava se não há linha ou se o `changedAt` que chegou é **maior** que o guardado; igual ou menor é ignorado (a resposta devolve o que o servidor tem). Vale por vídeo e, nos tirados da lista, por título |
+| Data no futuro | `changedAt` e `watchedAt` além da hora do servidor viram a hora do servidor (lida uma vez para o lote todo); o registro não trava o vídeo por horas, e uma gravação de hora certa logo depois vence |
+| O que não existe | vídeo ou título que não existe é ignorado, sem erro, e não volta na resposta; o resto do lote grava. O título de cada vídeo vem do banco, nunca do pedido |
+| Teto | no máximo 200 itens (`PROGRESS_BATCH_MAX`) e 200 tirados da lista por pedido; acima, 400 `VALIDATION` e nada é gravado |
+| Resposta | itens em ordem crescente de `playableId` e tirados da lista de `titleId`, só os dos vídeos e títulos mandados que existem, já com o que ficou depois da regra |
+| Tabelas | `watch_progress` (uma linha por conta e vídeo: posição, duração, visto, `watched_at`, `changed_at`) e `watch_hidden` (uma por conta e título), da migração `0012_progresso` (nos dois bancos). Apagar o vídeo, o título ou a conta apaga as linhas (`ON DELETE CASCADE`). `db:trazer` leva as duas |
+| Corrida | dois pedidos criando a mesma linha: o que perde a criação (violação de único) cai de novo na atualização condicional, e vale o mais recente dos dois |
+
+Testes em `apps/api/test/progress.test.ts` e `apps/api/test/db.migracao-0012.test.ts`; contrato em `packages/shared/test/progress.test.ts`.
 
 ## Testes
 

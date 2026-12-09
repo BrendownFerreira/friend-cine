@@ -118,19 +118,3 @@ Do que sobrou da [entrega do torrent](features/torrent.md); cada item já tem li
 - Adivinhação automática da Entrada pelo nome do torrent ou da pasta (ex.: "Sons of Anarchy 1ª Temporada
   (2008)" com arquivos `01 - Pilot.mp4` saíram todos como filme). Baixa prioridade: o id do IMDb forçado
   cobre quando ela erra (ver `docs/design/2026-12-08-forcar-id-imdb-na-entrada-design.md`).
-
-## Progresso de quem assiste no servidor
-
-Conversa de 2026-12-09. Hoje a posição em que cada pessoa parou fica só no navegador (`localStorage`): a faixa
-"Continue assistindo" do Início, o "Continuar" do título e as barras dos cartazes saem daí. Quem começa no
-celular não continua na TV, e limpar o navegador apaga o histórico.
-
-O que o dono quer: o servidor saber, por pessoa, qual episódio foi visto e onde ela parou, para a retomada e a
-faixa "Continue assistindo" atravessarem aparelhos.
-
-- Depende da conta de cada pessoa, que já existe (o site inteiro pede login). O progresso hoje fica no navegador.
-- Forma provável: uma tabela de progresso por conta e vídeo (posição, duração, visto, quando), rotas de ler e
-  gravar, e o navegador continuando como reserva para quem não tem conta.
-- Ao entrar com a conta pela primeira vez, o progresso do navegador sobe para o servidor (o mais recente
-  de cada vídeo vence).
-- "Marcar como visto" e "tirar da lista" já existem no navegador e passam a valer na conta.

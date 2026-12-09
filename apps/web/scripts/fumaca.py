@@ -6,7 +6,7 @@ Sobe `npm -w @friend-cine/web run dev:mock` na porta 5299. Começa como visitant
 o convite simulado (`/convite#convite-simulado`) cria a conta convidada, que vai ao Início sem o link "Administração".
 Com essa conta percorre catálogo, título,
 "Assistir junto", sala que chega com a janela de compartilhar aberta, vídeo tocando e uma mensagem no chat,
-e depois assistir sozinho (vídeo tocando, posição gravada), a retomada ao recarregar e "Abrir como sala". No fim volta à admin
+e depois assistir sozinho (vídeo tocando, posição gravada), a retomada ao recarregar, a posição no servidor simulado e "Abrir como sala". No fim volta à admin
 (`?com-sessao`) e gera um convite em /admin/convites, com o link para copiar. Sai com código 1 em
 erro de JS da página, passo que não acontece ou tempo esgotado. O servidor é sempre derrubado.
 Requer: pip install playwright && playwright install chromium; mídia gerada com `npm run mock:media`.
@@ -130,6 +130,10 @@ def rodar():
         pg.reload()
         pg.get_by_text("Retomando de").wait_for()
         passo("retoma de onde parou")
+
+        # a posição gravada sobe para a conta (o simulado a guarda por conta no localStorage)
+        pg.wait_for_function("(localStorage.getItem('friend-cine:mock-progresso') || '').includes('\"position\"')")
+        passo("a posição chegou ao servidor simulado")
 
         # abrir como sala a partir da tela de assistir: pausa, cria a sala na posição e chega com a janela de compartilhar
         pg.get_by_role("button", name="Abrir como sala").click()

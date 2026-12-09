@@ -8,6 +8,7 @@ import { mockAdmin } from './admin';
 import { mockAuth } from './auth';
 import { mockLinks } from './convites';
 import { mockDisk } from './disk';
+import { mockProgress } from './progresso';
 import { mockRoomPasswords } from './room-passwords';
 import { mockRoomStart } from './room-start';
 import { mockNextEpisode } from './room-video';
@@ -292,15 +293,9 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     log(c, 'setting', null, 'update', `Configuração "${s.key}" alterada`, null, s.value);
     return s;
   },
-  // mínimo da Task 1 do progresso: a Task 3 troca por um "servidor" por conta, com a regra do mais recente
-  getProgress: () => ({ items: [], hidden: [] }),
-  syncProgress: ({ body }) => ({
-    items: body.items.flatMap((i: { playableId: number }) => {
-      const p = fixtures.playables.find((v) => v.playable.id === i.playableId);
-      return p ? [{ ...i, titleId: p.title.id }] : [];
-    }),
-    hidden: body.hidden,
-  }),
+  // a guarda simulada já garante a sessão
+  getProgress: () => mockProgress.get(mockAuth.me().account!.id),
+  syncProgress: ({ body }) => mockProgress.sync(mockAuth.me().account!.id, body),
   inviteCheck: ({ body }) => ({ email: must(mockAuth.inviteEmail(body.token) ?? undefined, INVITE_INVALID) }),
   authRegister: ({ body }) => ({ account: must(mockAuth.register(body.token, body.password) ?? undefined, INVITE_INVALID) }),
   resetCheck: ({ body }) => ({ account: must(mockAuth.resetLabel(body.token) ?? undefined, RESET_INVALID) }),
