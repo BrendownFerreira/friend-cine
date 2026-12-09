@@ -373,7 +373,7 @@ const activity: Activity[] = [
   { id: 4, actor: 'Dono', entity: 'job', entityId: 6, action: 'retry', summary: 'Tarefa reiniciada: Noites de Cobre T2:E2, 1080p', before: { state: 'failed' }, after: { state: 'queued' } },
   { id: 5, actor: 'Dono', entity: 'playable', entityId: 3, action: 'classify', summary: 'Arquivo classificado como Noites de Cobre T1:E3', before: null, after: { titleId: 3 } },
   { id: 6, actor: 'Beto', entity: 'room', entityId: null, action: 'create', summary: 'Sala "Sessão de sexta" criada', before: null, after: { name: 'Sessão de sexta' } },
-].map((a, i) => ActivitySchema.parse({ ...a, at: ago(i * 9 + 1), createdAt: ago(i * 9 + 1), updatedAt: ago(i * 9 + 1) }));
+].map((a, i) => ActivitySchema.parse({ ...a, accountId: null, at: ago(i * 9 + 1), createdAt: ago(i * 9 + 1), updatedAt: ago(i * 9 + 1) }));
 
 const rooms: Room[] = [
   { id: 'sala-sexta', name: 'Sessão de sexta', playableId: pidOf(1), titleName: 'Rua das Acácias (SIMULADO)', episodeLabel: null, posterUrl: `${IMAGES_PREFIX}/poster-01.jpg`, memberCount: 3, hasPassword: false },

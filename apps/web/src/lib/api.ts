@@ -1,7 +1,7 @@
 import { ACTOR_HEADER, ApiErrorSchema, encodeActor, routes, type ErrorCode } from '@friend-cine/shared';
 import { get } from 'svelte/store';
 import type { z } from 'zod';
-import { nickname } from './nickname';
+import { actorName } from './auth/actor';
 
 export class ApiClientError extends Error {
   constructor(
@@ -15,6 +15,10 @@ export class ApiClientError extends Error {
 }
 
 type Routes = typeof routes;
+
+// 401/403 numa rota de gestão (não nas de auth): quem cuida da sessão decide o que fazer (ver lib/auth/session.ts)
+let authFailure: ((status: 401 | 403) => void) | null = null;
+export const onAuthFailure = (fn: (status: 401 | 403) => void) => void (authFailure = fn);
 // o campo vira opcional quando a rota não o declara ou quando todos os seus campos têm padrão (ex.: paginação)
 type InputOf<K extends keyof Routes, F extends 'params' | 'query' | 'body'> = Routes[K] extends Record<F, infer S extends z.ZodType>
   ? Partial<z.input<S>> extends z.input<S>
@@ -50,7 +54,7 @@ export async function apiCall<K extends keyof Routes>(name: K, input: CallInput<
   ).toString();
   if (search) url += `?${search}`;
 
-  const headers = new Headers({ [ACTOR_HEADER]: encodeActor(get(nickname)) });
+  const headers = new Headers({ [ACTOR_HEADER]: encodeActor(get(actorName)) });
   if (body !== undefined) headers.set('content-type', 'application/json');
   let res: Response;
   try {
@@ -59,8 +63,9 @@ export async function apiCall<K extends keyof Routes>(name: K, input: CallInput<
     throw new ApiClientError('INTERNAL', 'Sem conexão com o servidor', 0);
   }
 
-  const json: unknown = await res.json().catch(() => undefined);
+  const json: unknown = res.status === 204 ? null : await res.json().catch(() => undefined);
   if (!res.ok) {
+    if ((res.status === 401 || res.status === 403) && !String(name).startsWith('auth')) authFailure?.(res.status);
     const parsed = ApiErrorSchema.safeParse(json);
     if (parsed.success) throw new ApiClientError(parsed.data.error.code, parsed.data.error.message, res.status);
     throw new ApiClientError('INTERNAL', `Resposta inesperada da API (${res.status})`, res.status);

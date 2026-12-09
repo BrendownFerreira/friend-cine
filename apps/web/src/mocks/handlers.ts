@@ -4,6 +4,7 @@ import { delay, http, HttpResponse } from 'msw';
 import {
   autoRatings, buildPlayable, categoryRef, fixtures, genreRef, people, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, titlesWithPerson, type CollectionItemRow, type MockCollection,
 } from './fixtures';
+import { mockAuth } from './auth';
 import { mockDisk } from './disk';
 import { mockRoomPasswords } from './room-passwords';
 import { mockRoomStart } from './room-start';
@@ -52,7 +53,7 @@ const ok = { ok: true } as const;
 const log = (c: Ctx, entity: string, entityId: number | null, action: string, summary: string, before: unknown = null, after: unknown = null) => {
   const at = now();
   [before, after] = [before && structuredClone(before), after && structuredClone(after)]; // o log guarda o retrato, não o objeto vivo
-  fixtures.activity.unshift({ id: nextId(fixtures.activity), at, actor: c.actor, entity, entityId, action, before, after, summary, createdAt: at, updatedAt: at } as never);
+  fixtures.activity.unshift({ id: nextId(fixtures.activity), at, actor: c.actor, accountId: null, entity, entityId, action, before, after, summary, createdAt: at, updatedAt: at } as never);
 };
 
 const playableOf = (id: number) => must(fixtures.playables.find((p) => p.playable.id === id), 'Vídeo não encontrado');
@@ -212,7 +213,31 @@ const mockQueue = () => {
   return fila === 'vazia' ? [] : fila === 'sem-falha' ? fixtures.jobs.filter((j) => j.state !== 'failed') : fixtures.jobs;
 };
 
+// o que o visitante (sem sessão) ainda faz: salas e auth. Toda outra escrita e as leituras de gestão pedem sessão, como a API.
+const OPEN_WRITES = new Set<keyof typeof routes>(['createRoom', 'closeRoom']);
+const MANAGE_READS = new Set<keyof typeof routes>(['listJobs', 'metrics', 'getDisk', 'listIncoming', 'listActivity', 'getTorrents', 'getLooseSubtitles', 'tmdbSearch']);
+function guard(name: keyof typeof routes, method: string) {
+  if (name.startsWith('auth') || (method === 'GET' && !MANAGE_READS.has(name)) || OPEN_WRITES.has(name)) return;
+  if (!mockAuth.logged()) throw new Fail('UNAUTHORIZED', 'Entre com a sua conta', 401);
+  if (mockAuth.mustChange()) throw new Fail('FORBIDDEN', 'Troque a senha antes de continuar', 403);
+}
+
 const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
+  authMe: () => mockAuth.me(),
+  authLogin: ({ body }) => {
+    const r = mockAuth.login(body.username, body.password);
+    if (r.status === 429) throw new Fail('TOO_MANY_REQUESTS', 'Muitas tentativas. Tente de novo em 30 s.', 429);
+    if (r.status === 401) throw new Fail('UNAUTHORIZED', 'Usuário ou senha incorretos', 401);
+    return { account: r.account };
+  },
+  authLogout: () => void mockAuth.logout(),
+  authPassword: ({ body }) => {
+    if (!mockAuth.logged()) throw new Fail('UNAUTHORIZED', 'Entre com a sua conta', 401);
+    if (body.next === body.current) throw new Fail('VALIDATION', 'A senha nova precisa ser diferente da atual', 400);
+    const a = mockAuth.changePassword(body.current, body.next);
+    if (!a) throw new Fail('VALIDATION', 'Senha atual incorreta', 400);
+    return { account: a };
+  },
   health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite' }),
   getDisk: () => mockDisk(),
   getTorrents: () => listTorrents(),
@@ -722,6 +747,7 @@ const routeHandlers = (Object.keys(routes) as (keyof typeof routes)[]).map((name
       return r.data;
     };
     try {
+      guard(name, route.method);
       const body = request.method === 'GET' || request.method === 'DELETE' ? undefined : await request.json().catch(() => undefined);
       const ctx: Ctx = {
         params: check(route.params, params),
@@ -729,7 +755,8 @@ const routeHandlers = (Object.keys(routes) as (keyof typeof routes)[]).map((name
         body: route.body ? check(route.body, body) : undefined,
         actor: decodeActor(request.headers.get(ACTOR_HEADER) ?? undefined) ?? 'Anônimo',
       };
-      return HttpResponse.json(impl[name](ctx) as never);
+      const result = impl[name](ctx);
+      return name === 'authLogout' ? new HttpResponse(null, { status: 204 }) : HttpResponse.json(result as never);
     } catch (e) {
       if (e instanceof Fail || e instanceof MockFail) return fail(e.code, e.message, e.status);
       throw e;
