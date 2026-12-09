@@ -3,7 +3,7 @@
 // ETag e 304 como o Go, e tem o canal de controle (saúde e revogar) no mesmo endereço.
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
+import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -37,6 +37,16 @@ export interface FakeGo {
   acceptAnyToken: boolean;
   /** o id de arranque que a saúde manda (null: um Go sem o campo); forget() e start() trocam */
   arranque: string | null;
+  /** todo pedido de revogar responde 500, sem gravar */
+  failRevoke: boolean;
+  /** prende o próximo pedido de revogar: `chegou` resolve quando ele chega, `soltar(status)` responde, sem gravar */
+  holdNextRevoke(): { chegou: Promise<void>; soltar(status: number): void };
+  /** como o MEDIA_MAX_CONN_POR_IP do Go: acima disto, a conexão nova é aceita e fechada na hora (todos chegam de 127.0.0.1) */
+  maxConn: number;
+  /** respostas de lento.bin, grande.bin, gotejando.bin e parado.bin que fecharam antes do fim */
+  cutShort: number;
+  /** fecha as conexões paradas entre pedidos (as livres do agente da API) */
+  closeIdle(): void;
   /** solta o resto do lento.bin */
   release(): void;
   /** como um reinício: zera o tempo no ar, troca o arranque e esquece as revogações */
@@ -55,6 +65,7 @@ const relValido = (rel: string) => rel !== '' && rel.split('/').every((s) => s !
 export async function startFakeGo(o: { keyId: string; key: string; dir: string; controlSecret: string }): Promise<FakeGo> {
   let startedAt = Date.now();
   let releasers: (() => void)[] = [];
+  const revokeHolds: ((res: ServerResponse) => void)[] = [];
   const fake: FakeGo = {
     url: '',
     requests: [],
@@ -64,6 +75,20 @@ export async function startFakeGo(o: { keyId: string; key: string; dir: string; 
     keys: [o.keyId],
     acceptAnyToken: false,
     arranque: randomBytes(16).toString('hex'),
+    failRevoke: false,
+    holdNextRevoke() {
+      let chegou!: () => void;
+      const chegada = new Promise<void>((r) => (chegou = r));
+      let preso: ServerResponse | null = null;
+      revokeHolds.push((res) => {
+        preso = res;
+        chegou();
+      });
+      return { chegou: chegada, soltar: (status) => void preso?.writeHead(status).end() };
+    },
+    maxConn: Infinity,
+    cutShort: 0,
+    closeIdle: () => server.closeIdleConnections(),
     release() {
       for (const r of releasers) r();
       releasers = [];
@@ -98,6 +123,9 @@ export async function startFakeGo(o: { keyId: string; key: string; dir: string; 
         let b = '';
         req.on('data', (c: Buffer) => (b += c.toString('utf8')));
         req.on('end', () => {
+          if (fake.failRevoke) return void res.writeHead(500).end();
+          const hold = revokeHolds.shift();
+          if (hold) return hold(res);
           const { sessao, ate } = JSON.parse(b) as { sessao: string; ate: number };
           // como o Go: prazo que já passou ou além de 30 dias é recusado
           const agoraS = Math.floor(Date.now() / 1000);
@@ -116,10 +144,35 @@ export async function startFakeGo(o: { keyId: string; key: string; dir: string; 
     if (!relValido(rel)) return proibido();
     if (!fake.acceptAnyToken && verifyToken(token, rel, [{ id: o.keyId, secret: o.key }], { revoked: fake.revoked }).reason !== 'ok') return proibido();
 
+    // grande.bin: 64 MiB respeitando a contrapressão; gotejando.bin: 1 byte a cada 100 ms, 25 bytes; parado.bin: nunca responde
+    if (/(grande|gotejando|parado)\.bin$/.test(rel)) {
+      res.on('close', () => {
+        if (!res.writableFinished) fake.cutShort++;
+      });
+      if (rel.endsWith('parado.bin')) return;
+      const grande = rel.endsWith('grande.bin');
+      const total = grande ? 1024 : 25;
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(grande ? total * 64 * 1024 : total) });
+      let sent = 0;
+      const next = () => {
+        while (!res.destroyed && sent < total) {
+          sent++;
+          const ok = res.write(grande ? Buffer.alloc(64 * 1024, 3) : Buffer.from('g'));
+          if (sent === total) return void res.end();
+          if (!grande) return void setTimeout(next, 100);
+          if (!ok) return void res.once('drain', next);
+        }
+      };
+      next();
+      return;
+    }
+
     if (rel.endsWith('lento.bin')) {
       fake.finished = false;
       res.on('close', () => {
-        if (!res.writableFinished) fake.aborted = true;
+        if (res.writableFinished) return;
+        fake.aborted = true;
+        fake.cutShort++;
       });
       res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(LENTO_PRIMEIRO + LENTO_RESTO) });
       res.write(Buffer.alloc(LENTO_PRIMEIRO, 1));
@@ -153,6 +206,12 @@ export async function startFakeGo(o: { keyId: string; key: string; dir: string; 
     res.end(req.method === 'HEAD' ? undefined : bytes);
   });
 
+  let open = 0;
+  server.on('connection', (socket) => {
+    if (open >= fake.maxConn) return void socket.destroy();
+    open++;
+    socket.once('close', () => open--);
+  });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   const { port } = server.address() as AddressInfo;
   fake.url = `http://127.0.0.1:${port}`;

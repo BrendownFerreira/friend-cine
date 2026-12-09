@@ -13,7 +13,8 @@ export type VerifyResult = { reason: 'ok'; session: string; keyId: string } | { 
 
 const MAX_TOKEN = 1024;
 const MIN_SECRET = 32;
-const HOUR = 3600;
+/** unidade de arredondamento da validade do link (`linkExpiry`) */
+export const HOUR = 3600;
 
 const nowS = () => Math.floor(Date.now() / 1000);
 const hmac = (secret: string, data: Buffer) => createHmac('sha256', secret).update(data).digest();

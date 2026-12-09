@@ -1,10 +1,10 @@
 // Quem perde a sessão perde o vídeo: todo caminho que encerra sessão manda a revogação ao servidor de mídia, a que não
 // chega fica devida (o banco é a fila) e vai antes do próximo repasse, e um reinício do Go faz a API reenviar tudo.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SESSION_COOKIE } from '../src/auth/guard.js';
 import { createSession, hashToken, revokeAccountSessions } from '../src/auth/sessions.js';
 import { createMediaGate } from '../src/mediaserver/gate.js';
-import { linkExpiry, signToken } from '../src/mediaserver/token.js';
+import { HOUR, linkExpiry, signToken, verifyToken } from '../src/mediaserver/token.js';
 import { accountSession, TEST_PASSWORD, type TestSession } from './auth.helpers.js';
 import { CHAVE, KEY_ID, mediaConfigFor, openMediaWorld, TTL, type MediaWorld } from './mediaserver.go-de-mentira.js';
 
@@ -53,12 +53,12 @@ afterEach(async () => {
 });
 
 describe('revogação no servidor de mídia quando a sessão acaba', () => {
-  it('sair revoga no Go a sessão de quem saiu, até a maior validade de um link emitido agora (linkExpiry)', async () => {
+  it('sair revoga no Go a sessão de quem saiu, até a maior validade de um link emitido agora (linkExpiry) mais uma hora de folga', async () => {
     const antes = agora();
     expect((await sair(s1)).statusCode).toBe(204);
     const ate = w.go.revoked.get(String(s1.sessionId))!;
-    expect(ate).toBeGreaterThanOrEqual(linkExpiry(antes, TTL));
-    expect(ate).toBeLessThanOrEqual(linkExpiry(agora(), TTL));
+    expect(ate).toBeGreaterThanOrEqual(linkExpiry(antes, TTL) + HOUR);
+    expect(ate).toBeLessThanOrEqual(linkExpiry(agora(), TTL) + HOUR);
     expect(revogadaNoGo(s2)).toBe(false);
   });
 
@@ -210,9 +210,9 @@ describe('revogação no servidor de mídia quando a sessão acaba', () => {
     expect(await status(direto(l.thumbs))).toBe(403);
   });
 
-  it('revogação mais velha que validade + 1 h não é reenviada', async () => {
+  it('revogação mais velha que validade + 2 h (1 h de arredondamento e 1 h de folga) não é reenviada', async () => {
     await sair(s1);
-    const velha = new Date((agora() - (TTL + 3600 + 60)) * 1000);
+    const velha = new Date((agora() - (TTL + 2 * 3600 + 60)) * 1000);
     await w.db.session.update({ where: { id: s2.sessionId }, data: { revokedAt: velha } });
     w.go.forget();
     await w.app.mediaGate.check();
@@ -222,8 +222,8 @@ describe('revogação no servidor de mídia quando a sessão acaba', () => {
   it('revogação dentro da janela cujo link já venceu não vai ao Go (que a recusaria) e não derruba o portão', async () => {
     await sair(s1);
     const horaCheia = Math.floor(agora() / 3600) * 3600;
-    // linkExpiry(horaCheia - TTL, TTL) = horaCheia: o link mais longo desta sessão venceu na última hora cheia
-    await w.db.session.update({ where: { id: s2.sessionId }, data: { revokedAt: new Date((horaCheia - TTL) * 1000) } });
+    // linkExpiry(horaCheia - TTL - 1 h, TTL) + 1 h de folga = horaCheia: o prazo desta revogação venceu na última hora cheia
+    await w.db.session.update({ where: { id: s2.sessionId }, data: { revokedAt: new Date((horaCheia - TTL - 3600) * 1000) } });
     w.go.forget();
     expect(await w.app.mediaGate.check()).toBe('up');
     expect([revogadaNoGo(s1), revogadaNoGo(s2)]).toEqual([true, false]);
@@ -247,5 +247,96 @@ describe('revogação no servidor de mídia quando a sessão acaba', () => {
     expect(aviso).toBeDefined();
     expect(Object.keys(aviso!).sort()).toEqual(['hostname', 'kind', 'level', 'msg', 'pid', 'time']);
     expect(logs.join('\n')).not.toContain(token);
+  });
+});
+
+describe('corridas da revogação', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const idas = () => w.go.requests.filter((r) => r.path === '/controle/revogar').length;
+
+  it('a ida da revogação falha enquanto uma conferência em voo termina bem: o portão não fica up sem o Go saber, e ela chega na seguinte', async () => {
+    const gate = w.app.mediaGate;
+    let soltar!: () => void;
+    const preso = new Promise<void>((r) => (soltar = r));
+    let chegou!: () => void;
+    const noGancho = new Promise<void>((r) => (chegou = r));
+    let primeira = true;
+    // o gancho da passagem para up segura a conferência depois do reenvio, como um Go lento no fim dela
+    gate.onReconnect(async () => {
+      if (!primeira) return;
+      primeira = false;
+      chegou();
+      await preso;
+    });
+    gate.markDown();
+    const emVoo = gate.check();
+    await noGancho;
+    w.go.failRevoke = true;
+    expect((await sair(s1)).statusCode).toBe(204);
+    w.go.failRevoke = false;
+    soltar();
+    expect(await emVoo).not.toBe('up');
+    expect(revogadaNoGo(s1)).toBe(false);
+    expect(await gate.check()).toBe('up');
+    expect(revogadaNoGo(s1)).toBe(true);
+  });
+
+  it('revogação devida: uma tentativa por conferência, o portão não sobe antes de o Go confirmar, e confirmada não vai de novo', async () => {
+    const gate = w.app.mediaGate;
+    w.go.failRevoke = true;
+    // direto no portão, sem o banco: só a lista de devidas a leva
+    await gate.revoke([s2.sessionId]);
+    const antes = idas();
+    expect(await gate.check()).not.toBe('up');
+    expect(idas()).toBe(antes + 1);
+    expect(await gate.check()).not.toBe('up');
+    expect(idas()).toBe(antes + 2);
+    w.go.failRevoke = false;
+    expect(await gate.check()).toBe('up');
+    expect(revogadaNoGo(s2)).toBe(true);
+    const depois = idas();
+    expect(await gate.check()).toBe('up');
+    expect(idas()).toBe(depois);
+  });
+
+  it('revogação devida sai também na conferência sem reenvio geral (o portão em up)', async () => {
+    const gate = w.app.mediaGate;
+    const ida = w.go.holdNextRevoke();
+    const revogando = gate.revoke([s2.sessionId]);
+    await ida.chegou;
+    expect(gate.state).toBe('up');
+    expect(await gate.check()).toBe('up');
+    expect(revogadaNoGo(s2)).toBe(true);
+    ida.soltar(500);
+    await revogando;
+  });
+
+  it('link assinado 1 s depois da revogação, na virada da hora, vence até o prazo dela', async () => {
+    expect(TTL % HOUR).toBe(0);
+    const T = (Math.floor(agora() / HOUR) + 1) * HOUR; // T + TTL cai na hora cheia: 1 s depois já é a hora seguinte
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(T * 1000);
+    await w.app.mediaGate.revoke([s1.sessionId]);
+    const prazo = w.go.revoked.get(String(s1.sessionId))!;
+    vi.setSystemTime((T + 1) * 1000);
+    const token = w.app.mediaGate.links.forSession(s1.sessionId).token(w.playableId);
+    const { e } = JSON.parse(Buffer.from(token.split('.')[0]!, 'base64url').toString('utf8')) as { e: number };
+    expect(e).toBe(T + TTL + HOUR);
+    expect(e).toBeLessThanOrEqual(prazo);
+    // no último segundo do link o conferidor do Go ainda o recusa
+    expect(verifyToken(token, `${w.playableId}/x`, [{ id: KEY_ID, secret: CHAVE }], { now: e - 1, revoked: w.go.revoked }).reason).toBe('revogado');
+  });
+
+  it('encerrada antes de validade + 1 h, com o prazo (folga incluída) ainda por vir: o Go reiniciado a recebe', async () => {
+    const horaCheia = Math.floor(agora() / HOUR) * HOUR;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime((horaCheia + 1800) * 1000);
+    // mais velha que agora - TTL - 1 h; linkExpiry dela = horaCheia, e o prazo com a folga, horaCheia + 1 h
+    await w.db.session.update({ where: { id: s2.sessionId }, data: { revokedAt: new Date((horaCheia + 1 - TTL - HOUR) * 1000) } });
+    w.go.forget();
+    expect(await w.app.mediaGate.check()).toBe('up');
+    expect(w.go.revoked.get(String(s2.sessionId))).toBe(horaCheia + HOUR);
   });
 });

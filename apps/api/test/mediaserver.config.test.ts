@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadMediaConfig } from '../src/mediaserver/config.js';
+import { HOUR, linkExpiry } from '../src/mediaserver/token.js';
 
 const chave = 'a'.repeat(64);
 const token = 'b'.repeat(64);
@@ -80,8 +81,16 @@ describe('loadMediaConfig', () => {
     }
   });
 
-  // teto = 30 dias - 1 h de arredondamento - 5 min de renovação da sessão: o link nunca passa do fim da sessão que o pediu
-  const TETO = 30 * 86400 - 3600 - 300;
+  // teto = 30 dias - 1 h de arredondamento - 1 h de folga da revogação - 5 min de renovação da sessão: o link nunca passa do
+  // fim da sessão que o pediu, e o prazo da revogação cabe nos 30 dias que o Go aceita
+  const TETO = 30 * 86400 - 2 * HOUR - 300;
+  it('com a validade no teto, o prazo da revogação (linkExpiry + 1 h de folga) cabe nos 30 dias do Go no pior arredondamento', () => {
+    const agora = 1_800_000_000;
+    const pior = agora + (HOUR - ((agora + TETO) % HOUR)) + 1; // agora + TETO passa 1 s da hora cheia
+    expect((pior + TETO) % HOUR).toBe(1);
+    expect(linkExpiry(pior, TETO) + HOUR - pior).toBeLessThanOrEqual(30 * 86400);
+  });
+
   it('id da chave fora de [A-Za-z0-9_-]{1,32} e validade que não é inteiro entre 60 s e o teto recusam', () => {
     expect(erroDe({ ...completo, MEDIA_SIGNING_KEY_ID: 'com espaço' })).toContain('MEDIA_SIGNING_KEY_ID');
     expect(erroDe({ ...completo, MEDIA_SIGNING_KEY_ID: 'x'.repeat(33) })).toContain('MEDIA_SIGNING_KEY_ID');

@@ -76,7 +76,7 @@ export async function readSession(db: Db, token: string): Promise<ReadSession | 
  * Quem avisa o servidor de mídia (o portão, `MediaGate`): os links de vídeo dessas sessões deixam de abrir. Nunca lança: a
  * falha fica devida e vai no reenvio (o banco é a fila), então sair e desligar a conta não dependem do Go.
  * Sessão que vence por tempo não passa por aqui, nem precisa: o link vale no máximo a duração + 1 h de arredondamento
- * (teto de 30 dias - 1 h - 5 min, mediaserver/config.ts), e a sessão, quando o link sai, vale ainda ao menos 30 dias - 5 min
+ * (teto de 30 dias - 2 h - 5 min, mediaserver/config.ts: a outra hora é a folga da revogação), e a sessão, quando o link sai, vale ainda ao menos 30 dias - 5 min
  * (renovada pelo uso no máximo a cada 5 min): o link vence antes dela.
  */
 export interface SessionRevoker {

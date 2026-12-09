@@ -1,7 +1,7 @@
 // Configuração da API para falar com o servidor de mídia (apps/media). Nomes do desenho
 // (docs/design/2026-12-09-midia-pelo-servidor-go-design.md): a chave e o token são os mesmos valores do .env da peça.
 // Mensagens de erro nomeiam a variável, nunca o valor.
-import type { SigningKey } from './token.js';
+import { HOUR, type SigningKey } from './token.js';
 
 export interface MediaConfig {
   /** endereço interno dos dados do Go, para o repasse de /s/* (sem barra final) */
@@ -18,10 +18,11 @@ export interface MediaConfig {
 
 const MIN_SECRET = 32; // o mesmo mínimo do Go
 const MIN_TTL_S = 60;
-// a revogação vai até a maior validade emitida (agora + duração + até 1 h de arredondamento) e o Go recusa revogar além de 30 dias;
-// os 5 min a menos são a renovação da sessão (30 dias, regravados no máximo a cada 5 min, auth/sessions.ts): com eles o
-// link nunca vale além do fim da sessão que o pediu, e a sessão que vence por tempo não precisa de revogação
-const MAX_TTL_S = 30 * 86400 - 3600 - 300;
+// a revogação vai até a maior validade emitida (agora + duração + até 1 h de arredondamento) mais 1 h de folga (o link assinado
+// logo depois cai na hora seguinte, gate.ts) e o Go recusa revogar além de 30 dias; os 5 min a menos são a renovação da sessão
+// (30 dias, regravados no máximo a cada 5 min, auth/sessions.ts): com eles o link nunca vale além do fim da sessão que o pediu,
+// e a sessão que vence por tempo não precisa de revogação
+const MAX_TTL_S = 30 * 86400 - 2 * HOUR - 300;
 const REQUIRED = ['MEDIA_URL', 'MEDIA_CONTROL_URL', 'MEDIA_CONTROL_TOKEN', 'MEDIA_SIGNING_KEY'] as const;
 
 /** null quando nenhuma das obrigatórias está preenchida (a API sobe sem vídeo); configuração pela metade ou inválida lança */
