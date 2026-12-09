@@ -109,9 +109,9 @@ describe('onda final: URLs, enums e lista', () => {
   });
   it('atividade tem entidade e ação em enum', () => {
     expect(ActivityEntity.options).toEqual(['title', 'season', 'episode', 'playable', 'source', 'version', 'audio_track',
-      'subtitle_track', 'job', 'incoming', 'room', 'collection', 'category', 'genre', 'tag', 'torrent']);
+      'subtitle_track', 'job', 'incoming', 'room', 'collection', 'category', 'genre', 'tag', 'torrent', 'account', 'role', 'session', 'setting']);
     expect(ActivityAction.options).toEqual(['create', 'update', 'delete', 'classify', 'discard', 'upload', 'replace',
-      'activate', 'deactivate', 'cancel', 'retry', 'download']);
+      'activate', 'deactivate', 'cancel', 'retry', 'download', 'login', 'logout']);
     const a = { id: 1, at: now, actor: 'Ana', entity: 'title', entityId: 1, action: 'create', before: null, after: null,
       summary: 's', createdAt: now, updatedAt: now };
     expect(ActivitySchema.safeParse(a).success).toBe(true);

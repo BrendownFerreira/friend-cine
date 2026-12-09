@@ -6,6 +6,7 @@ import {
 import { ActivityEntity, AgeRating, CollectionKind, CollectionRole, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
 import { MAGNET_MAX, TORRENT_FILE_MAX_BYTES, TorrentSchema } from '../domain/torrent.js';
 import { CreatedRoomSchema, RoomPassword, RoomSchema } from '../domain/room.js';
+import { NewPasswordSchema, SessionAccountSchema } from '../domain/auth.js';
 import { IMDB_INVALID, parseImdbId } from '../rules/imdb.js';
 import { LanguageCodeSchema } from '../rules/language.js';
 
@@ -497,5 +498,21 @@ export const routes = {
   closeRoom: {
     method: 'DELETE', path: `${V1}/rooms/:id`, params: z.object({ id: z.string().min(1) }),
     body: z.object({ ownerKey: z.string().max(128).optional() }).nullish(), response: ok,
+  },
+  /** cria a sessão e grava o cookie `fc_session`; erro sempre igual para usuário ou senha errados */
+  authLogin: {
+    method: 'POST', path: `${V1}/auth/login`,
+    body: z.object({ username: z.string().trim().min(1).max(64), password: z.string().min(1).max(256) }),
+    response: z.object({ account: SessionAccountSchema }),
+  },
+  /** encerra a sessão do cookie (se houver) e o apaga; responde 204 sem corpo */
+  authLogout: { method: 'POST', path: `${V1}/auth/logout`, response: z.null() },
+  /** sempre 200: sem sessão, `account` é nulo */
+  authMe: { method: 'GET', path: `${V1}/auth/me`, response: z.object({ account: SessionAccountSchema.nullable() }) },
+  /** troca a senha da conta da sessão e encerra as outras sessões dela */
+  authPassword: {
+    method: 'POST', path: `${V1}/auth/password`,
+    body: z.object({ current: z.string().min(1).max(256), next: NewPasswordSchema }),
+    response: z.object({ account: SessionAccountSchema }),
   },
 } as const satisfies Record<string, RouteDef>;

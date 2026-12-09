@@ -22,6 +22,7 @@
     "db:copiar": "npm -w @friend-cine/api run db:copiar --",
     "db:ensaio": "npm -w @friend-cine/api run db:ensaio --",
     "db:trazer": "npm -w @friend-cine/api run db:trazer --",
+    "admin:repor": "npm -w @friend-cine/api run admin:repor",
     "test:mysql": "node scripts/test-mysql.mjs"
   },
   "devDependencies": {

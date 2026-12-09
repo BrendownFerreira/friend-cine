@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { ensureDefaults } from './auth/seed.js';
 import { loadConfig } from './config.js';
 import { ajustarNomesDobrados } from './db/ajustar-nomes.js';
 import { copiaNaPartida } from './db/copiar.js';
@@ -21,6 +22,9 @@ await copiaNaPartida(config, db).catch(async (err: unknown) => {
   await db.$disconnect();
   process.exit(1);
 });
+// depois da cópia: o banco antigo copiado não tem contas, e o admin padrão só nasce se não houver nenhuma
+if ((await ensureDefaults(db, config)).createdAdmin)
+  console.log(`Conta ${config.ADMIN_USERNAME} criada com a senha de ADMIN_PASSWORD (padrão: admin): entre e troque-a já.`);
 // apps/api/{src,dist} → apps/web/build
 const webBuild = fileURLToPath(new URL('../../web/build', import.meta.url));
 const webDir = existsSync(webBuild) ? webBuild : undefined; // sem build do SPA, só a API responde

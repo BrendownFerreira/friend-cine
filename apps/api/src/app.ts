@@ -7,6 +7,8 @@ import { jsonSchemaTransform, serializerCompiler, validatorCompiler } from 'fast
 import type { Config } from './config.js';
 import type { Server as SocketServer } from 'socket.io';
 import type { Db } from './db/index.js';
+import { installGuard } from './auth/guard.js';
+import { authRoutes } from './auth/routes.js';
 import { errorHandler } from './errors.js';
 import { createDiskGate, type DiskGate } from './disk/gate.js';
 import { diskRoutes } from './routes/disk.js';
@@ -56,6 +58,9 @@ export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs }: Bu
     await app.io?.close();
   });
 
+  // a guarda antes do swagger, que copia os hooks ao ser registrado (/api/docs também passa por ela)
+  installGuard(app);
+
   // só o quadro do YouTube sem cookies; uma diretiva só não restringe script, estilo nem imagem; antes do swagger, que copia os hooks ao ser registrado
   app.addHook('onRequest', async (_req, reply) => {
     reply.header('Content-Security-Policy', 'frame-src https://www.youtube-nocookie.com');
@@ -76,6 +81,7 @@ export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs }: Bu
     return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Recurso não encontrado' } });
   });
 
+  authRoutes(app);
   healthRoutes(app, config, hwEncoder);
   metricsRoutes(app, config, hwEncoder);
   diskRoutes(app);
