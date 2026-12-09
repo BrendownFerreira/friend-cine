@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { collectionName } from '../../src/catalog/collections.js';
+import { accountSession } from '../auth.helpers.js';
 import { closeApps, makeApp, seedMovie } from './helpers.js';
 
 afterEach(closeApps);
@@ -301,16 +302,19 @@ describe('coleções', () => {
       expect(await c.db.collectionItem.count()).toBe(1);
     });
 
-    it('sem apelido não preenche', async () => {
+    it('sem sessão não preenche', async () => {
       const { c } = await setup();
-      expect((await c.app.inject({ method: 'POST', url: FILL })).statusCode).toBe(400);
+      expect((await c.app.inject({ method: 'POST', url: FILL })).statusCode).toBe(401);
     });
   });
 
-  it('sem apelido não cria', async () => {
+  it('sem sessão não cria (401); conta sem collections.manage, 403', async () => {
     const c = await makeApp();
     const res = await c.app.inject({ method: 'POST', url: C, payload: { names: { 'pt-BR': 'X' } } });
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error.message).toContain('Informe seu apelido');
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.code).toBe('UNAUTHORIZED');
+    const outra = await accountSession(c.app, c.db, { permissions: ['catalog.write'] });
+    expect((await c.app.inject({ method: 'POST', url: C, headers: outra.headers, payload: { names: { 'pt-BR': 'X' } } })).statusCode).toBe(403);
+    expect(await c.db.collection.count()).toBe(0);
   });
 });

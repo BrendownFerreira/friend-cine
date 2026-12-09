@@ -1,9 +1,10 @@
 import type { ActivityAction, ActivityEntity } from '@friend-cine/shared';
 import { Prisma } from './generated/mysql/client.js';
+import type { Actor } from './actor.js';
 import type { Db } from './db/index.js';
 
 export interface ActivityInput {
-  actor: string;
+  actor: Actor;
   entity: ActivityEntity;
   entityId: number | null;
   action: ActivityAction;
@@ -20,7 +21,7 @@ export async function recordActivity(tx: Prisma.TransactionClient | Db, a: Activ
   const now = new Date();
   await tx.activity.create({
     data: {
-      at: now, actor: a.actor, entity: a.entity, entityId: a.entityId, action: a.action,
+      at: now, actor: a.actor.name, accountId: a.actor.accountId, entity: a.entity, entityId: a.entityId, action: a.action,
       before: json(a.before), after: json(a.after), summary: a.summary, createdAt: now, updatedAt: now,
     },
   });

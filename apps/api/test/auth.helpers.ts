@@ -36,6 +36,8 @@ export interface AccountSessionOptions {
   /** permissões do cargo da conta; padrão: todas (cargo `admin`) */
   permissions?: readonly Permission[];
   username?: string;
+  /** nome mostrado (o autor nas atividades); padrão: o usuário */
+  displayName?: string;
   mustChangePassword?: boolean;
 }
 
@@ -63,7 +65,7 @@ export async function accountSession(_app: FastifyInstance, db: Db, o: AccountSe
   if (faltam.length) await db.rolePermission.createMany({ data: faltam.map((permission) => ({ roleId: role.id, permission })) });
   const username = o.username ?? `conta${id}-${Date.now()}`;
   const conta = await db.account.create({
-    data: { username, displayName: username.slice(0, 32), passwordHash: await (testHash ??= hashPassword(TEST_PASSWORD)), roleId: role.id, mustChangePassword: o.mustChangePassword ?? false, ...ts },
+    data: { username, displayName: o.displayName ?? username.slice(0, 32), passwordHash: await (testHash ??= hashPassword(TEST_PASSWORD)), roleId: role.id, mustChangePassword: o.mustChangePassword ?? false, ...ts },
   });
   const { token } = await createSession(db, conta.id, { ip: '127.0.0.1', userAgent: 'teste' });
   const cookie = `${SESSION_COOKIE}=${token}`;

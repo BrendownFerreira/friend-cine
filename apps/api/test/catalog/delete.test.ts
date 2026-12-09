@@ -92,11 +92,11 @@ describe('deleteTitle', () => {
     expect(await activity(db)).toEqual([]);
     expect(exists(dataDir, `media/${playableId}/poster.jpg`)).toBe(true);
   });
-  it('404, 400 sem ator e 400 com deleteOriginals inválido', async () => {
+  it('404, 401 sem sessão e 400 com deleteOriginals inválido', async () => {
     const { app, db, actorHeaders } = await makeApp();
     const { titleId } = await seedMovie(db);
     expect((await app.inject({ method: 'DELETE', url: '/api/v1/titles/999', headers: actorHeaders })).statusCode).toBe(404);
-    expect((await app.inject({ method: 'DELETE', url: `/api/v1/titles/${titleId}` })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/titles/${titleId}` })).statusCode).toBe(401);
     expect((await app.inject({ method: 'DELETE', url: `/api/v1/titles/${titleId}?deleteOriginals=xyz`, headers: actorHeaders })).statusCode).toBe(400);
     expect(await count(db, 'title')).toBe(1);
   });
@@ -131,13 +131,13 @@ describe('deletePlayable', () => {
     expect(exists(dataDir, `originals/${playableId}`)).toBe(false);
     expect(await incoming(db)).toEqual([]);
   });
-  it('se beforeDeleteMedia lançar, nada muda; 404; 400 sem ator', async () => {
+  it('se beforeDeleteMedia lançar, nada muda; 404; 401 sem sessão', async () => {
     const { app, db, actorHeaders } = await makeApp({ hooks: { beforeDeleteMedia: async () => { throw new Error('x'); } } });
     const { playableId } = await seedMovie(db);
     expect((await app.inject({ method: 'DELETE', url: `/api/v1/playables/${playableId}`, headers: actorHeaders })).statusCode).toBe(500);
     expect(await count(db, 'playable')).toBe(1);
     expect((await app.inject({ method: 'DELETE', url: '/api/v1/playables/999', headers: actorHeaders })).statusCode).toBe(404);
-    expect((await app.inject({ method: 'DELETE', url: `/api/v1/playables/${playableId}` })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/playables/${playableId}` })).statusCode).toBe(401);
   });
 });
 
@@ -206,7 +206,7 @@ describe('deleteSource', () => {
     expect(exists(dataDir, `originals/${playableId}/2.mp4`)).toBe(true);
     expect(await incoming(db)).toHaveLength(1);
   });
-  it('original → 400 e nada muda; 404; 400 sem ator', async () => {
+  it('original → 400 e nada muda; 404; 401 sem sessão', async () => {
     const { app, db, actorHeaders } = await makeApp();
     const { playableId, sourceId } = await seedMovie(db);
     const res = await app.inject({ method: 'DELETE', url: `/api/v1/sources/${sourceId}`, headers: actorHeaders });
@@ -214,7 +214,7 @@ describe('deleteSource', () => {
     expect(res.json().error.code).toBe('VALIDATION');
     expect(await count(db, 'source')).toBe(1);
     expect((await app.inject({ method: 'DELETE', url: '/api/v1/sources/999', headers: actorHeaders })).statusCode).toBe(404);
-    expect((await app.inject({ method: 'DELETE', url: `/api/v1/sources/${playableId}` })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/sources/${playableId}` })).statusCode).toBe(401);
   });
   it('se beforeDeleteMedia lançar, nada muda', async () => {
     const { app, db, actorHeaders } = await makeApp({ hooks: { beforeDeleteMedia: async () => { throw new Error('x'); } } });

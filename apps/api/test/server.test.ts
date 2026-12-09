@@ -7,6 +7,7 @@ import { insertIncoming, suggestFromFilename } from '../src/catalog/incoming-sto
 import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db/index.js';
 import { createServer, type Server } from '../src/server.js';
+import { adminSession } from './auth.helpers.js';
 import { seedMovie } from './catalog/helpers.js';
 import { testDb } from './db.helpers.js';
 
@@ -19,6 +20,7 @@ afterEach(async () => {
   }
 });
 
+// apelido: o que quem só assiste manda (salas)
 const headers = { [ACTOR_HEADER]: encodeActor('Ana') };
 
 async function start(encoder: 'cpu' | 'nvenc' = 'cpu') {
@@ -46,7 +48,7 @@ describe('createServer: as partes ligadas', () => {
     writeFileSync(path.join(dataDir, rel), 'video');
     const id = await insertIncoming(db, { path: rel, originalName: 'Duna.2021.mkv', size: 5, ...suggestFromFilename('Duna.2021.mkv') });
     const res = await app.inject({
-      method: 'POST', url: `/api/v1/incoming/${id}/classify`, headers,
+      method: 'POST', url: `/api/v1/incoming/${id}/classify`, headers: (await adminSession(app, db)).headers,
       payload: { newTitle: { kind: 'movie', name: 'Duna', year: 2021 } },
     });
     expect(res.statusCode).toBe(200);
@@ -61,7 +63,7 @@ describe('createServer: as partes ligadas', () => {
     const room = await app.inject({ method: 'POST', url: '/api/v1/rooms', headers, payload: { playableId, name: 'Sessão' } });
     expect(room.statusCode).toBe(200);
     const roomId = room.json().id as string;
-    const del = await app.inject({ method: 'DELETE', url: `/api/v1/titles/${titleId}`, headers });
+    const del = await app.inject({ method: 'DELETE', url: `/api/v1/titles/${titleId}`, headers: (await adminSession(app, db)).headers });
     expect(del.statusCode).toBe(200);
     expect((await app.inject({ url: `/api/v1/rooms/${roomId}` })).statusCode).toBe(404);
   });

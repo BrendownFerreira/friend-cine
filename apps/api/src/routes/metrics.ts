@@ -30,7 +30,7 @@ export function metricsRoutes(app: FastifyInstance, config: Config, hwEncoder: (
 
   app.withTypeProvider<ZodTypeProvider>().get(
     routes.metrics.path,
-    { schema: { response: { 200: routes.metrics.response } } },
+    { schema: { response: { 200: routes.metrics.response } }, config: { permission: 'server.read' } },
     async () => {
       const sample = cpuSample();
       const usage = cpuUsage(last, sample);

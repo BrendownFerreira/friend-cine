@@ -4,7 +4,7 @@ import { MEDIA_PREFIX, routes } from '@friend-cine/shared';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { requireActor } from '../actor.js';
+import { actorOf } from '../auth/guard.js';
 import { AppError } from '../errors.js';
 import type { MediaService } from './service.js';
 
@@ -56,32 +56,36 @@ export async function mediaPlugin(app: FastifyInstance, { media }: MediaPluginOp
   const d = routes;
   r.get(d.getPlayable.path, { schema: { params: d.getPlayable.params, response: { 200: d.getPlayable.response } } },
     async (req) => media.getPlayable(req.params.id));
-  r.post(d.activateVersion.path, { schema: { params: d.activateVersion.params, response: { 200: d.activateVersion.response } } },
-    async (req) => media.activateVersion(req.params.id, req.params.slot, requireActor(req)));
-  r.post(d.refreshThumbnails.path, { schema: { params: d.refreshThumbnails.params, response: { 200: d.refreshThumbnails.response } } },
-    async (req) => media.refreshThumbnails(req.params.id, requireActor(req)));
-  r.post(d.deactivateVersion.path, { schema: { params: d.deactivateVersion.params, response: { 200: d.deactivateVersion.response } } },
-    async (req) => media.deactivateVersion(req.params.id, req.params.slot, requireActor(req)));
+  r.post(d.activateVersion.path, { config: { permission: 'media.manage' }, schema: { params: d.activateVersion.params, response: { 200: d.activateVersion.response } } },
+    async (req) => media.activateVersion(req.params.id, req.params.slot, actorOf(req)));
+  r.post(d.refreshThumbnails.path, { config: { permission: 'media.manage' }, schema: { params: d.refreshThumbnails.params, response: { 200: d.refreshThumbnails.response } } },
+    async (req) => media.refreshThumbnails(req.params.id, actorOf(req)));
+  r.post(d.deactivateVersion.path, { config: { permission: 'media.manage' }, schema: { params: d.deactivateVersion.params, response: { 200: d.deactivateVersion.response } } },
+    async (req) => media.deactivateVersion(req.params.id, req.params.slot, actorOf(req)));
   r.patch(d.updateAudioTrack.path, {
+    config: { permission: 'media.manage' },
     schema: { params: d.updateAudioTrack.params, body: d.updateAudioTrack.body, response: { 200: d.updateAudioTrack.response } },
-  }, async (req) => media.updateAudioTrack(req.params.id, req.body, requireActor(req)));
+  }, async (req) => media.updateAudioTrack(req.params.id, req.body, actorOf(req)));
   r.patch(d.updateSubtitleTrack.path, {
+    config: { permission: 'media.manage' },
     schema: { params: d.updateSubtitleTrack.params, body: d.updateSubtitleTrack.body, response: { 200: d.updateSubtitleTrack.response } },
-  }, async (req) => media.updateSubtitleTrack(req.params.id, req.body, requireActor(req)));
+  }, async (req) => media.updateSubtitleTrack(req.params.id, req.body, actorOf(req)));
   r.post(d.addSubtitle.path, {
+    config: { permission: 'media.manage' },
     schema: { params: d.addSubtitle.params, body: d.addSubtitle.body, response: { 200: d.addSubtitle.response } },
     bodyLimit: 3 * 1024 * 1024,
-  }, async (req) => media.addSubtitle(req.params.id, req.body, requireActor(req)));
+  }, async (req) => media.addSubtitle(req.params.id, req.body, actorOf(req)));
   r.delete(d.deleteSubtitleTrack.path, {
+    config: { permission: 'media.manage' },
     schema: { params: d.deleteSubtitleTrack.params, response: { 200: d.deleteSubtitleTrack.response } },
   }, async (req) => {
-    await media.deleteSubtitleTrack(req.params.id, requireActor(req));
+    await media.deleteSubtitleTrack(req.params.id, actorOf(req));
     return { ok: true as const };
   });
-  r.get(d.listJobs.path, { schema: { querystring: d.listJobs.query, response: { 200: d.listJobs.response } } },
+  r.get(d.listJobs.path, { config: { permission: 'queue.manage' }, schema: { querystring: d.listJobs.query, response: { 200: d.listJobs.response } } },
     async (req) => media.listJobs(req.query));
-  r.post(d.cancelJob.path, { schema: { params: d.cancelJob.params, response: { 200: d.cancelJob.response } } },
-    async (req) => media.cancelJob(req.params.id, requireActor(req)));
-  r.post(d.retryJob.path, { schema: { params: d.retryJob.params, response: { 200: d.retryJob.response } } },
-    async (req) => media.retryJob(req.params.id, requireActor(req)));
+  r.post(d.cancelJob.path, { config: { permission: 'queue.manage' }, schema: { params: d.cancelJob.params, response: { 200: d.cancelJob.response } } },
+    async (req) => media.cancelJob(req.params.id, actorOf(req)));
+  r.post(d.retryJob.path, { config: { permission: 'queue.manage' }, schema: { params: d.retryJob.params, response: { 200: d.retryJob.response } } },
+    async (req) => media.retryJob(req.params.id, actorOf(req)));
 }

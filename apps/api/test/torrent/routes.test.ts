@@ -1,6 +1,7 @@
 import { routes } from '@friend-cine/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { unavailableEngine } from '../../src/torrent/engine.js';
+import { accountSession } from '../auth.helpers.js';
 import { closeApps } from '../catalog/helpers.js';
 import type { FakeEngine } from './fake-engine.js';
 import { makeTorrent, makeTorrentApp, waitFor } from './helpers.js';
@@ -19,7 +20,7 @@ const at = (path: string, id: number, tail = '') => path.replace(':id', String(i
 describe('torrent sem motor', () => {
   it('GET /torrents sem motor responde available false e as rotas que mexem respondem 503', async () => {
     const { app, actorHeaders } = await makeTorrentApp({ engine: unavailableEngine });
-    const list = await app.inject({ method: 'GET', url: T });
+    const list = await app.inject({ method: 'GET', url: T, headers: actorHeaders });
     expect(list.statusCode).toBe(200);
     expect(routes.getTorrents.response.parse(list.json())).toEqual({ available: false, items: [] });
 
@@ -40,7 +41,7 @@ describe('torrent com o FakeEngine', () => {
   it('ciclo magnet → tick (metadados) → start → advance → complete pelas rotas', async () => {
     const { app, actorHeaders, engine, dataDir } = await makeTorrentApp();
     const fake = engine as FakeEngine;
-    const get = async () => routes.getTorrents.response.parse((await app.inject({ method: 'GET', url: T })).json());
+    const get = async () => routes.getTorrents.response.parse((await app.inject({ method: 'GET', url: T, headers: actorHeaders })).json());
     const bodies: string[] = [];
 
     const added = await app.inject({ method: 'POST', url: routes.addTorrentMagnet.path, headers: actorHeaders, payload: { magnet: MAGNET } });
@@ -60,13 +61,13 @@ describe('torrent com o FakeEngine', () => {
     bodies.push(started.body);
     expect(started.statusCode).toBe(200);
     expect(routes.startTorrent.response.parse(started.json())).toMatchObject({ state: 'queued', chosenSize: 500 });
-    const disk = routes.getDisk.response.parse((await app.inject({ method: 'GET', url: routes.getDisk.path })).json());
+    const disk = routes.getDisk.response.parse((await app.inject({ method: 'GET', url: routes.getDisk.path, headers: actorHeaders })).json());
     expect(disk.committed).toBe(500);
 
     fake.advance(HASH, 200, 1200, 5);
     const moving = await waitFor(async () => (await get()).items.find((t) => t.state === 'downloading' && t.downloaded === 200));
     expect(moving).toMatchObject({ rate: 1200, peers: 5 });
-    expect((await app.inject({ method: 'GET', url: routes.getDisk.path })).json().committed).toBe(300);
+    expect((await app.inject({ method: 'GET', url: routes.getDisk.path, headers: actorHeaders })).json().committed).toBe(300);
 
     const paused = await app.inject({ method: 'POST', url: at(routes.controlTorrent.path, card.id, 'pause'), headers: actorHeaders });
     expect(routes.controlTorrent.response.parse(paused.json()).state).toBe('paused');
@@ -101,7 +102,7 @@ describe('torrent com o FakeEngine', () => {
     const started = await app.inject({
       method: 'POST', url: at(routes.startTorrent.path, card.id), headers: actorHeaders, payload: { fileIds: [card.files[0]!.id] },
     });
-    const all = [added.body, started.body, (await app.inject({ method: 'GET', url: T })).body];
+    const all = [added.body, started.body, (await app.inject({ method: 'GET', url: T, headers: actorHeaders })).body];
     // shortcut: a rota de legendas soltas é da Tarefa 8; o mesmo teste ganha a resposta dela lá
     const dir = JSON.stringify(dataDir).slice(1, -1);
     for (const b of all) {
@@ -112,8 +113,9 @@ describe('torrent com o FakeEngine', () => {
     }
   });
 
-  it('sem x-actor → 400', async () => {
-    const { app } = await makeTorrentApp();
+  it('sem sessão → 401; conta sem torrent.manage → 403', async () => {
+    const { app, db } = await makeTorrentApp();
+    const outra = await accountSession(app, db, { permissions: ['incoming.manage'] });
     const calls = [
       { url: routes.addTorrentMagnet.path, payload: { magnet: MAGNET } },
       { url: routes.addTorrentFile.path, payload: { filename: 'a.torrent', content: 'AAAA' } },
@@ -122,9 +124,12 @@ describe('torrent com o FakeEngine', () => {
     ];
     for (const c of calls) {
       const res = await app.inject({ method: 'POST', ...c });
-      expect(res.statusCode, c.url).toBe(400);
-      expect(res.json().error).toMatchObject({ code: 'VALIDATION', message: 'Informe seu apelido' });
+      expect(res.statusCode, c.url).toBe(401);
+      expect(res.json().error.code).toBe('UNAUTHORIZED');
+      expect((await app.inject({ method: 'POST', ...c, headers: outra.headers })).statusCode, c.url).toBe(403);
     }
+    expect((await app.inject({ method: 'GET', url: T })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'GET', url: T, headers: outra.headers })).statusCode).toBe(403);
   });
 
   it('start sem espaço → 507 com INSUFFICIENT_STORAGE', async () => {
@@ -139,7 +144,7 @@ describe('torrent com o FakeEngine', () => {
     expect(res.statusCode).toBe(507);
     expect(res.json().error.code).toBe('INSUFFICIENT_STORAGE');
     expect((engine as FakeEngine).calls).toEqual([]);
-    const list = routes.getTorrents.response.parse((await app.inject({ method: 'GET', url: T })).json());
+    const list = routes.getTorrents.response.parse((await app.inject({ method: 'GET', url: T, headers: actorHeaders })).json());
     expect(list.items[0]!.state).toBe('choosing');
   });
 

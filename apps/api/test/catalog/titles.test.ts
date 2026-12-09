@@ -58,9 +58,9 @@ describe('createTitle', () => {
     await app.inject({ method: 'POST', url: T, headers: actorHeaders, payload: { kind: 'movie', name: 'X', backdropPath: '/b.png' } });
     expect((await db.title.findFirstOrThrow()).backdropPath).toBe('tmdb/w1280/b.png');
   });
-  it('400 sem ator e nada gravado', async () => {
+  it('401 sem sessão e nada gravado', async () => {
     const { app, db } = await makeApp();
-    expect((await app.inject({ method: 'POST', url: T, payload: { kind: 'movie', name: 'X' } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'POST', url: T, payload: { kind: 'movie', name: 'X' } })).statusCode).toBe(401);
     expect(await db.title.count()).toBe(0);
   });
   it('400 com corpo inválido e com imagem fora do padrão (sem ficar nada gravado)', async () => {
@@ -119,11 +119,11 @@ describe('updateTitle', () => {
     expect(act.before).toMatchObject({ name: 'Duna' });
     expect(act.after).toMatchObject({ name: 'Duna 2', genres: [{ name: 'A' }] });
   });
-  it('404, 400 sem ator, 400 de validação', async () => {
+  it('404, 401 sem sessão, 400 de validação', async () => {
     const { app, db, actorHeaders } = await makeApp();
     const { titleId } = await seedMovie(db);
     expect((await app.inject({ method: 'PATCH', url: `${T}/999`, headers: actorHeaders, payload: { name: 'x' } })).statusCode).toBe(404);
-    expect((await app.inject({ method: 'PATCH', url: `${T}/${titleId}`, payload: { name: 'x' } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PATCH', url: `${T}/${titleId}`, payload: { name: 'x' } })).statusCode).toBe(401);
     expect((await app.inject({ method: 'PATCH', url: `${T}/${titleId}`, headers: actorHeaders, payload: { name: '' } })).statusCode).toBe(400);
     expect((await app.inject({ method: 'PATCH', url: `${T}/${titleId}`, headers: actorHeaders, payload: { backdropPath: 'zzz' } })).statusCode).toBe(400);
     expect(await db.activity.count()).toBe(0);
@@ -371,13 +371,13 @@ describe('updateEpisode', () => {
     const conflito = await orConflict('Temporada repetida', async () => { throw err; }).catch((e: unknown) => e);
     expect(conflito).toMatchObject({ status: 409, code: 'CONFLICT', message: 'Temporada repetida' });
   });
-  it('404, 400 sem ator, 400 de validação e 409 de número repetido', async () => {
+  it('404, 401 sem sessão, 400 de validação e 409 de número repetido', async () => {
     const { app, db, actorHeaders } = await makeApp();
     const a = await seedEpisode(db, { episode: 1 });
     const b = await seedEpisode(db, { titleId: a.titleId, episode: 2 });
     const patch = (id: number, payload: object, headers: Record<string, string> = actorHeaders) => app.inject({ method: 'PATCH', url: `${E}/${id}`, headers, payload });
     expect((await patch(999, { name: 'x' })).statusCode).toBe(404);
-    expect((await patch(a.episodeId, { name: 'x' }, {})).statusCode).toBe(400);
+    expect((await patch(a.episodeId, { name: 'x' }, {})).statusCode).toBe(401);
     expect((await patch(a.episodeId, { number: -1 })).statusCode).toBe(400);
     const dup = await patch(b.episodeId, { number: 1 });
     expect(dup.statusCode).toBe(409);

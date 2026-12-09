@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { z } from 'zod';
 import type { Prisma } from '../generated/mysql/client.js';
 import { recordActivity } from '../activity.js';
-import { requireActor } from '../actor.js';
+import { actorOf } from '../auth/guard.js';
 import { AppError } from '../errors.js';
 import { orConflict, retryOnConflict } from './conflict.js';
 import { toPlayable } from './mappers.js';
@@ -153,6 +153,7 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
   };
 
   typed.get(routes.listIncoming.path, {
+    config: { permission: 'incoming.manage' },
     schema: { querystring: routes.listIncoming.query, response: { 200: routes.listIncoming.response } },
   }, async (req) => {
     const { page, pageSize } = req.query;
@@ -190,9 +191,10 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
   });
 
   typed.post(routes.identifyIncoming.path, {
+    config: { permission: 'incoming.manage' },
     schema: { params: routes.identifyIncoming.params, body: routes.identifyIncoming.body, response: { 200: routes.identifyIncoming.response } },
   }, async (req) => {
-    const actor = requireActor(req);
+    const actor = actorOf(req);
     const row = await mustIncoming(req.params.id);
     const match = await ctx.tmdb.find(parseImdbId(req.body.imdbId)!); // o ImdbRef já garantiu o código
     const from = await db.torrentFile.findFirst({ where: { incomingId: row.id }, select: { torrent: { select: { name: true } } } });
@@ -215,9 +217,10 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
   });
 
   typed.post(routes.classifyIncoming.path, {
+    config: { permission: 'incoming.manage' },
     schema: { params: routes.classifyIncoming.params, body: routes.classifyIncoming.body, response: { 200: routes.classifyIncoming.response } },
   }, async (req) => {
-    const actor = requireActor(req);
+    const actor = actorOf(req);
     const b = req.body;
     const row = await mustIncoming(req.params.id);
     const link = await torrentFileOf(row.id);
@@ -362,9 +365,10 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
   });
 
   typed.delete(routes.discardIncoming.path, {
+    config: { permission: 'incoming.manage' },
     schema: { params: routes.discardIncoming.params, response: { 200: routes.discardIncoming.response } },
   }, async (req) => {
-    const actor = requireActor(req);
+    const actor = actorOf(req);
     const row = await mustIncoming(req.params.id);
     // nunca apaga fora das pastas de entrada/originais/torrents, nem arquivo que uma fonte usa
     const outside = () => new AppError('CONFLICT', 'Caminho fora das pastas de entrada; não é possível descartar', 409);

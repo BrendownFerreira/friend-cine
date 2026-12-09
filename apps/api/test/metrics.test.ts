@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { cpuUsage } from '../src/routes/metrics.js';
+import { accountSession } from './auth.helpers.js';
 import { testDb } from './db.helpers.js';
 
 async function withApp(dataDir: string, run: (app: Awaited<ReturnType<typeof buildApp>>, db: Awaited<ReturnType<typeof testDb>>) => Promise<void>) {
@@ -23,7 +24,11 @@ describe('métricas', () => {
     await withApp(os.tmpdir(), async (app, db) => {
       const at = new Date();
       for (const state of ['queued', 'queued', 'running', 'done']) await db.job.create({ data: { kind: 'video', resource: 'gpu', state, createdAt: at, updatedAt: at } });
-      const res = await app.inject('/api/v1/metrics');
+      expect((await app.inject('/api/v1/metrics')).statusCode).toBe(401);
+      const outra = await accountSession(app, db, { permissions: ['queue.manage'] });
+      expect((await app.inject({ url: '/api/v1/metrics', headers: outra.headers })).statusCode).toBe(403);
+      const { headers } = await accountSession(app, db, { permissions: ['server.read'] });
+      const res = await app.inject({ url: '/api/v1/metrics', headers });
       expect(res.statusCode).toBe(200);
       const m = routes.metrics.response.parse(res.json());
       expect(m.process.jobs).toEqual({ queued: 2, running: 1 });
@@ -44,8 +49,9 @@ describe('métricas', () => {
   });
 
   it('pasta de dados que não existe dá disco null, não erro', async () => {
-    await withApp(path.join(os.tmpdir(), 'fcine-nao-existe-' + Date.now()), async (app) => {
-      const res = await app.inject('/api/v1/metrics');
+    await withApp(path.join(os.tmpdir(), 'fcine-nao-existe-' + Date.now()), async (app, db) => {
+      const { headers } = await accountSession(app, db, { permissions: ['server.read'] });
+      const res = await app.inject({ url: '/api/v1/metrics', headers });
       expect(res.statusCode).toBe(200);
       expect(res.json().system.disk).toBeNull();
     });

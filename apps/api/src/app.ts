@@ -58,7 +58,7 @@ export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs }: Bu
     await app.io?.close();
   });
 
-  // a guarda antes do swagger, que copia os hooks ao ser registrado (/api/docs também passa por ela)
+  // a guarda antes de qualquer rota: o onRoute dela recusa a rota de escrita sem declaração, e /api/docs também passa por ela
   installGuard(app);
 
   // só o quadro do YouTube sem cookies; uma diretiva só não restringe script, estilo nem imagem; antes do swagger, que copia os hooks ao ser registrado
@@ -70,7 +70,13 @@ export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs }: Bu
     openapi: { info: { title: 'Friend Cine', version: '3.0.0' } },
     transform: jsonSchemaTransform,
   });
-  await app.register(swaggerUi, { routePrefix: '/api/docs' });
+  // /api/docs atrás de server.read: toda rota que o swagger-ui registra (página, json, yaml, estáticos) recebe a permissão
+  await app.register(async (docs) => {
+    docs.addHook('onRoute', (route) => {
+      route.config = { ...route.config, permission: 'server.read' };
+    });
+    await docs.register(swaggerUi, { routePrefix: '/api/docs' });
+  });
 
   // o @fastify/static resolve cada pedido dentro de webDir (recusa .. e caminhos fora da raiz)
   if (webDir) await app.register(fastifyStatic, { root: webDir });

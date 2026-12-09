@@ -2,7 +2,7 @@ import { GENRE_MAX, routes } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { recordActivity } from '../activity.js';
-import { requireActor } from '../actor.js';
+import { actorOf } from '../auth/guard.js';
 import type { Db } from '../db/index.js';
 import { AppError } from '../errors.js';
 import type { TmdbClient } from '../tmdb/client.js';
@@ -12,6 +12,7 @@ import { TITLE_INCLUDE } from './mappers.js';
 import { ensureLinked, linksMatch, planLinks, replaceLinks } from './pessoas.js';
 import { ensureTags, setTitleTags } from './tags.js';
 import { fold, imageRel, resolveCollectionRefs, titleOut } from './titles.js';
+import type { Actor } from '../actor.js';
 
 // o caminho do TMDB vira relativo como o pôster; fora do padrão vira "sem imagem" em vez de derrubar o refresh
 const relOrNull = (path: string | null, size: 'w500' | 'w1280'): string | null => {
@@ -28,7 +29,7 @@ const logoRel = (path: string | null) => relOrNull(path, 'w500');
  * palavras-chave) e a coleção do filme. Nunca sobrescreve o que já tem valor (vale o que a pessoa escreveu), e uma coleção
  * que o título recusou não volta. Título sem vínculo com o TMDB não é tocado; sem nada vazio, nem consulta o TMDB.
  */
-export async function completeTitleFromTmdb(db: Db, tmdb: TmdbClient, titleId: number, actor: string): Promise<void> {
+export async function completeTitleFromTmdb(db: Db, tmdb: TmdbClient, titleId: number, actor: Actor): Promise<void> {
   type Row = NonNullable<Awaited<ReturnType<typeof read>>>;
   const read = () => db.title.findUnique({ where: { id: titleId }, include: TITLE_INCLUDE });
   const empties = (r: Row) => ({
@@ -72,7 +73,7 @@ export async function completeTitleFromTmdb(db: Db, tmdb: TmdbClient, titleId: n
  * elenco, direção, criação e empresas, trailer e logo. Nome, sinopse, imagens, gêneros e a faixa manual não são tocados. Sem mudança, não grava; a
  * atividade só é registrada quando mudou algum campo do título (créditos e empresas não entram no antes e depois).
  */
-export async function refreshTitleTmdb(db: Db, tmdb: TmdbClient, titleId: number, actor: string, o: { fresh: boolean }) {
+export async function refreshTitleTmdb(db: Db, tmdb: TmdbClient, titleId: number, actor: Actor, o: { fresh: boolean }) {
   const row = await db.title.findUnique({ where: { id: titleId }, include: TITLE_INCLUDE });
   if (!row) throw new AppError('NOT_FOUND', 'Título não encontrado', 404);
   if (row.tmdbId === null || (row.tmdbKind !== 'movie' && row.tmdbKind !== 'tv')) throw new AppError('CONFLICT', 'Este título não tem vínculo com o TMDB', 409);
@@ -109,6 +110,6 @@ export async function refreshTitleTmdb(db: Db, tmdb: TmdbClient, titleId: number
 export function tmdbRefreshRoutes(app: FastifyInstance, tmdb: TmdbClient): void {
   const typed = app.withTypeProvider<ZodTypeProvider>();
   const r = routes.refreshTitleTmdb;
-  typed.post(r.path, { schema: { params: r.params, response: { 200: r.response } } }, async (req) =>
-    refreshTitleTmdb(app.db, tmdb, req.params.id, requireActor(req), { fresh: true }));
+  typed.post(r.path, { config: { permission: 'catalog.write' }, schema: { params: r.params, response: { 200: r.response } } }, async (req) =>
+    refreshTitleTmdb(app.db, tmdb, req.params.id, actorOf(req), { fresh: true }));
 }

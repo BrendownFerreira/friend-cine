@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { ACTOR_HEADER, encodeActor } from '@friend-cine/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { drain, makeH264, seed, setupMedia } from './fixtures.js';
 
@@ -20,7 +19,6 @@ vi.mock('../../src/media/ffmpeg.js', async (original) => {
   };
 });
 
-const actor = { [ACTOR_HEADER]: encodeActor('Bruno') };
 const TIMEOUT = 60_000;
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -67,7 +65,7 @@ describe('conversão que falha ou é cancelada não deixa a saída parcial no di
   }, TIMEOUT);
 
   it('cancelar a versão original no meio apaga a pasta parcial', async () => {
-    const { db, media: svc, app, sourceId, onDisk, base } = await setup();
+    const { db, media: svc, app, actor, sourceId, onDisk, base } = await setup();
     dub.mode = 'hang';
     await svc.sourceAdded(sourceId);
     const out = onDisk(`${base}/video/original/index.m3u8`);
@@ -82,7 +80,7 @@ describe('conversão que falha ou é cancelada não deixa a saída parcial no di
   }, TIMEOUT);
 
   it('refazer uma versão cuja linha ainda aponta para a pasta: a falha não a apaga', async () => {
-    const { db, media: svc, app, playableId, sourceId, onDisk, base } = await setup();
+    const { db, media: svc, app, actor, playableId, sourceId, onDisk, base } = await setup();
     await svc.sourceAdded(sourceId);
     await drain(db, svc.queue); // probe real; o resto falha
     // 360p que já esteve pronta: a linha guarda o hlsDir, e o job novo escreve na mesma pasta

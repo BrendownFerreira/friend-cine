@@ -1,6 +1,7 @@
 import type { Permission } from '@friend-cine/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { requireActor } from '../actor.js';
+import type { IncomingHttpHeaders } from 'node:http';
+import { requireActor, type Actor } from '../actor.js';
 import { AppError } from '../errors.js';
 import { clientAddress } from '../rooms/address.js';
 import { readSession, type ReadSession } from './sessions.js';
@@ -13,7 +14,7 @@ declare module 'fastify' {
     open?: true;
   }
   interface FastifyRequest {
-    /** conta da sessão do cookie, ou nula (posta pelo preHandler global) */
+    /** conta da sessão do cookie, ou nula (posta pela guarda global no onRequest) */
     account: ReadSession | null;
   }
 }
@@ -64,36 +65,45 @@ export function requirePermission(req: { account: ReadSession | null }, permissi
 }
 
 /** Quem fez: a conta da sessão, se houver; senão o apelido do cabeçalho, como hoje (ausente → 400). */
-export function actorOf(req: FastifyRequest): { name: string; accountId: number | null } {
+export function actorOf(req: FastifyRequest): Actor {
   if (req.account) return { name: req.account.displayName, accountId: req.account.id };
   return { name: requireActor(req), accountId: null };
 }
 
-/** Origin presente e de outro host: escrita vinda de outro site (o cookie é Lax, mas a conferência fica explícita). */
-function crossOrigin(req: FastifyRequest): boolean {
-  const origin = req.headers.origin;
+/** Origin presente e de outro host: pedido vindo de outro site (o cookie é Lax, mas a conferência fica explícita). */
+export function crossOrigin(headers: IncomingHttpHeaders): boolean {
+  const origin = headers.origin;
   if (!origin) return false;
   try {
-    return new URL(origin).host !== req.headers.host;
+    return new URL(origin).host !== headers.host;
   } catch {
     return true; // "null" e lixo: não é o próprio site
   }
 }
 
+const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
 /**
- * preHandler global: lê o cookie, põe `req.account` (renovando o cookie quando a sessão renova) e aplica a guarda das rotas
- * que declaram `config.permission` ou `config.open`. Rota sem nenhum dos dois passa como antes.
+ * Guarda global no onRequest (antes de ler e validar o corpo): lê o cookie, põe `req.account` (renovando o cookie quando a
+ * sessão renova) e aplica a permissão de `config.permission`; `config.open` só confere o Origin. Rota que não é de leitura
+ * sem nenhum dos dois nem chega a ser registrada.
  */
 export function installGuard(app: FastifyInstance): void {
   app.decorateRequest('account', null);
-  app.addHook('preHandler', async (req, reply) => {
-    const token = readSessionCookie(req.headers.cookie);
+  app.addHook('onRoute', (route) => {
+    const { permission, open } = route.config ?? {};
+    const methods = [route.method].flat();
+    if (!permission && !open && methods.some((m) => !READ_METHODS.has(m)))
+      throw new Error(`Rota ${methods.join(',')} ${route.url} sem config.permission nem config.open`);
+  });
+  app.addHook('onRequest', async (req, reply) => {
+    // arquivos de vídeo e imagem são abertos e pedidos aos montes (segmentos HLS): não pagam uma leitura de sessão cada
+    const token = /^\/(media|images)\//.test(req.url) ? null : readSessionCookie(req.headers.cookie);
     req.account = token ? await readSession(app.db, token) : null;
     if (token && req.account?.renewedUntil) setSessionCookie(req, reply, token, req.account.renewedUntil);
-    const { permission, open } = req.routeOptions.config;
-    // shortcut: rota sem declaração passa sem guarda até a etapa que marca todas as rotas
-    if (!permission && !open) return;
-    if (req.method !== 'GET' && req.method !== 'HEAD' && crossOrigin(req)) throw new AppError('FORBIDDEN', 'Pedido de outra origem recusado', 403);
+    if (req.is404) return;
+    const { permission } = req.routeOptions.config;
+    if (!READ_METHODS.has(req.method) && crossOrigin(req.headers)) throw new AppError('FORBIDDEN', 'Pedido de outra origem recusado', 403);
     if (permission) requirePermission(req, permission);
   });
 }

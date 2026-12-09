@@ -2,12 +2,13 @@ import { routes } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { recordActivity } from '../activity.js';
-import { requireActor } from '../actor.js';
+import { actorOf } from '../auth/guard.js';
 import type { Db } from '../db/index.js';
 import { AppError } from '../errors.js';
 import type { TmdbClient, TmdbEpisode, TmdbSeason } from '../tmdb/client.js';
 import { orConflict, retryOnConflict } from './conflict.js';
 import { imageRel } from './titles.js';
+import type { Actor } from '../actor.js';
 
 export interface SyncResult { seasonsCreated: number; seasonsUpdated: number; episodesCreated: number; episodesUpdated: number }
 
@@ -61,7 +62,7 @@ const same = <T extends object>(a: T, b: T): boolean => (Object.keys(a) as (keyo
  * Uma transação só, enxuta (anime tem centenas de episódios; o teto da transação é 15 s): a rede já foi lida antes dela.
  * Só regrava a linha cujo valor muda (cada comando paga uma ida e volta ao banco), e só então conta como atualizada.
  */
-function write(db: Db, titleId: number, seasons: TmdbSeason[], actor: string): Promise<SyncResult> {
+function write(db: Db, titleId: number, seasons: TmdbSeason[], actor: Actor): Promise<SyncResult> {
   return db.$transaction(async (tx) => {
     const result: SyncResult = { seasonsCreated: 0, seasonsUpdated: 0, episodesCreated: 0, episodesUpdated: 0 };
     const local = new Map((await tx.season.findMany({ where: { titleId }, select: { id: true, number: true, name: true, overview: true, posterPath: true } })).map((s) => [s.number, s]));
@@ -109,7 +110,7 @@ function write(db: Db, titleId: number, seasons: TmdbSeason[], actor: string): P
   });
 }
 
-async function run(db: Db, tmdb: TmdbClient, titleId: number, actor: string): Promise<SyncResult> {
+async function run(db: Db, tmdb: TmdbClient, titleId: number, actor: Actor): Promise<SyncResult> {
   const title = await db.title.findUnique({ where: { id: titleId }, select: { kind: true, tmdbId: true, tmdbKind: true } });
   if (!title) throw new AppError('NOT_FOUND', 'Título não encontrado', 404);
   if (title.kind !== 'series' || title.tmdbKind !== 'tv' || title.tmdbId === null) throw new AppError('CONFLICT', 'Este título não tem série do TMDB', 409);
@@ -140,7 +141,7 @@ const running = new Map<number, Promise<SyncResult>>();
  * atividade. Se já há sincronização do título rodando,
  * devolve a mesma promessa (o classify em lote não dispara uma por arquivo; o botão espera a que roda).
  */
-export function syncSeasons(db: Db, tmdb: TmdbClient, titleId: number, actor: string): Promise<SyncResult> {
+export function syncSeasons(db: Db, tmdb: TmdbClient, titleId: number, actor: Actor): Promise<SyncResult> {
   const current = running.get(titleId);
   if (current) return current;
   const promise = run(db, tmdb, titleId, actor).finally(() => running.delete(titleId));
@@ -151,8 +152,8 @@ export function syncSeasons(db: Db, tmdb: TmdbClient, titleId: number, actor: st
 export function tmdbSyncRoutes(app: FastifyInstance, tmdb: TmdbClient): void {
   const typed = app.withTypeProvider<ZodTypeProvider>();
   const r = routes.syncTitleTmdb;
-  typed.post(r.path, { schema: { params: r.params, response: { 200: r.response } } }, async (req) => {
-    const actor = requireActor(req);
+  typed.post(r.path, { config: { permission: 'catalog.write' }, schema: { params: r.params, response: { 200: r.response } } }, async (req) => {
+    const actor = actorOf(req);
     return syncSeasons(app.db, tmdb, req.params.id, actor);
   });
 }

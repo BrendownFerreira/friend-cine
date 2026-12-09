@@ -9,14 +9,14 @@ let app: FastifyInstance;
 let db: Db;
 afterEach(() => app?.close());
 
-/** App com rotas de teste: uma de escrita guardada, uma leitura guardada, uma aberta, uma sem declaração e uma que diz quem fez. */
+/** App com rotas de teste: uma de escrita guardada, uma leitura guardada, uma aberta, uma leitura sem declaração e uma que diz quem fez. */
 async function abrir(env: Record<string, string> = {}) {
   ({ app, db } = await makeAuthApp(env));
   app.post('/api/v1/teste/guardada', { config: { permission: 'catalog.write' } }, () => ({ ok: true }));
   app.get('/api/v1/teste/leitura', { config: { permission: 'activity.read' } }, () => ({ ok: true }));
   app.post('/api/v1/teste/aberta', { config: { open: true } }, () => ({ ok: true }));
-  app.post('/api/v1/teste/livre', () => ({ ok: true }));
-  app.post('/api/v1/teste/autor', (req) => actorOf(req));
+  app.get('/api/v1/teste/livre', () => ({ ok: true }));
+  app.post('/api/v1/teste/autor', { config: { open: true } }, (req) => actorOf(req));
 }
 
 const post = (url: string, headers: Record<string, string> = {}) => app.inject({ method: 'POST', url, headers });
@@ -35,10 +35,35 @@ describe('guarda', () => {
     expect((await post('/api/v1/teste/guardada', admin.headers)).statusCode).toBe(200);
   });
 
-  it('rota sem declaração passa como antes, sem sessão e de qualquer origem; a aberta não pede sessão', async () => {
+  it('leitura sem declaração e a rota aberta não pedem sessão', async () => {
     await abrir();
-    expect((await post('/api/v1/teste/livre', { origin: 'https://outro.example' })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: '/api/v1/teste/livre', headers: { origin: 'https://outro.example' } })).statusCode).toBe(200);
     expect((await post('/api/v1/teste/aberta')).statusCode).toBe(200);
+  });
+
+  it('rota de escrita sem permission nem open não chega a ser registrada', async () => {
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'] as const) {
+      ({ app, db } = await makeAuthApp());
+      expect(() => app.route({ method, url: '/api/v1/teste/esquecida', handler: () => ({ ok: true }) })).toThrow(/sem config.permission nem config.open/);
+      await app.close();
+    }
+    ({ app, db } = await makeAuthApp());
+    expect(() => app.route({ method: ['GET', 'POST'], url: '/api/v1/teste/mista', handler: () => ({ ok: true }) })).toThrow(/sem config/);
+  });
+
+  it('sem sessão é 401 antes de ler o corpo: corpo inválido ou grande demais não muda a resposta', async () => {
+    await abrir();
+    const json = { 'content-type': 'application/json' };
+    expect((await app.inject({ method: 'POST', url: '/api/v1/teste/guardada', headers: json, payload: '{quebrado' })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'POST', url: '/api/v1/teste/guardada', headers: json, payload: 'x'.repeat(2 * 1024 * 1024) })).statusCode).toBe(401);
+    const admin = await adminSession(app, db);
+    expect((await app.inject({ method: 'POST', url: '/api/v1/teste/guardada', headers: { ...json, ...admin.headers }, payload: '{quebrado' })).statusCode).toBe(400);
+  });
+
+  it('pedido a rota que não existe segue 404, com ou sem sessão', async () => {
+    await abrir();
+    expect((await post('/api/v1/teste/nao-existe')).statusCode).toBe(404);
+    expect((await post('/api/v1/teste/nao-existe', { origin: 'https://outro.example' })).statusCode).toBe(404);
   });
 
   it('troca de senha pendente: só me, password e logout respondem', async () => {

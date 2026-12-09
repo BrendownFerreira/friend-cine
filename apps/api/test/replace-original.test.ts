@@ -1,10 +1,10 @@
-import { ACTOR_HEADER, encodeActor } from '@friend-cine/shared';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import type { Db } from '../src/db/index.js';
 import { createServer, type Server } from '../src/server.js';
+import { adminSession } from './auth.helpers.js';
 import { drain, makeClip, mediaDb, seed } from './media/fixtures.js';
 
 const open: { server: Server; db: Db; dir: string }[] = [];
@@ -26,7 +26,7 @@ it('trocar a original com a 720p gerando: depois do probe da nova, a 720p é ger
   open.push({ server, db, dir });
   const { app, media } = server;
   const base = await app.listen({ port: 0, host: '127.0.0.1' });
-  const headers = { [ACTOR_HEADER]: encodeActor('Ana') };
+  const { headers } = await adminSession(app, db);
 
   // original longa (a 720p demora a gerar) guardada onde o catálogo guarda
   const { playableId, sourceId } = await seed(db, makeClip(dir, 'velha.mkv', 1920, 1080, 40));
@@ -76,7 +76,7 @@ it('troca leva a legenda enviada (mesmos language, label, isDefault, forced, ena
   open.push({ server, db, dir });
   const { app, media } = server;
   const base = await app.listen({ port: 0, host: '127.0.0.1' });
-  const headers = { [ACTOR_HEADER]: encodeActor('Ana') };
+  const { headers } = await adminSession(app, db);
 
   const { playableId, sourceId } = await seed(db, makeClip(dir, 'velha.mkv', 640, 360, 2));
   const rel = `originals/${playableId}/${sourceId}.mkv`;

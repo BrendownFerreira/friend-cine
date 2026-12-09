@@ -10,6 +10,7 @@ import { requireActor } from '../src/actor.js';
 import { AppError } from '../src/errors.js';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
+import { accountSession } from './auth.helpers.js';
 import { testDb } from './db.helpers.js';
 import { attachSocket } from '../src/socket.js';
 
@@ -24,7 +25,7 @@ const make = async (webDir: string | undefined = fixtureWeb) => {
   app.addHook('onClose', async () => {
     await db.$disconnect();
   });
-  app.withTypeProvider<ZodTypeProvider>().post('/api/v1/_teste', { schema: { body: z.object({ n: z.number() }) } }, async (r) => r.body);
+  app.withTypeProvider<ZodTypeProvider>().post('/api/v1/_teste', { config: { open: true }, schema: { body: z.object({ n: z.number() }) } }, async (r) => r.body);
   app.get('/api/v1/_ator', async (r) => ({ actor: requireActor(r) }));
   app.get('/api/v1/_conflito', async () => {
     throw new AppError('CONFLICT', 'Já existe', 409, { campo: 'nome' });
@@ -152,9 +153,14 @@ describe('app', () => {
     expect(bad.json().error.code).toBe('VALIDATION');
   });
 
-  it('OpenAPI em /api/docs', async () => {
+  it('OpenAPI em /api/docs: só com sessão e server.read', async () => {
     const app = (open = await make());
-    expect((await app.inject('/api/docs/json')).statusCode).toBe(200);
+    for (const url of ['/api/docs', '/api/docs/json', '/api/docs/yaml', '/api/docs/static/index.html'])
+      expect((await app.inject(url)).statusCode, url).toBe(401);
+    const semPermissao = await accountSession(app, app.db, { permissions: ['activity.read'] });
+    expect((await app.inject({ url: '/api/docs/json', headers: semPermissao.headers })).statusCode).toBe(403);
+    const leitor = await accountSession(app, app.db, { permissions: ['server.read'] });
+    expect((await app.inject({ url: '/api/docs/json', headers: leitor.headers })).statusCode).toBe(200);
   });
 
   it('socket.io conecta em /rooms', async () => {

@@ -6,6 +6,7 @@ import { buildApp } from '../../src/app.js';
 import { loadConfig } from '../../src/config.js';
 import { createTmdbClient } from '../../src/tmdb/client.js';
 import { tmdbRoutes } from '../../src/tmdb/routes.js';
+import { adminSession } from '../auth.helpers.js';
 import { testDb } from '../db.helpers.js';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -14,6 +15,8 @@ const show = { id: 2, name: 'Série', original_name: 'Show', first_air_date: '20
 
 let open: Awaited<ReturnType<typeof buildApp>> | undefined;
 let openDb: Awaited<ReturnType<typeof testDb>> | undefined;
+/** cookie de admin do último app montado (as buscas no TMDB pedem catalog.write) */
+let auth: Record<string, string> = {};
 afterEach(async () => {
   await open?.close();
   await openDb?.$disconnect();
@@ -28,6 +31,7 @@ const make = async (fetchImpl: typeof fetch, apiKey?: string) => {
     db: (openDb = await testDb()),
   }));
   tmdbRoutes(app, tmdb);
+  auth = (await adminSession(app, openDb!)).headers;
   return { app, tmdb };
 };
 const urlOf = (f: ReturnType<typeof vi.fn>, i = 0) => new URL(String(f.mock.calls[i]![0]));
@@ -38,7 +42,7 @@ describe('tmdb', () => {
   it('detalhe do filme traz coleção e palavras-chave', async () => {
     const f = vi.fn(async () => json({ ...movie, belongs_to_collection: colecao, keywords: { keywords: [{ id: 4565, name: 'dystopia' }, null, { name: 'sem id' }] } }));
     const { app } = await make(f as never, 'k3y');
-    const d = (await app.inject('/api/v1/tmdb/movie/1')).json();
+    const d = (await app.inject({ url: '/api/v1/tmdb/movie/1', headers: auth })).json();
     expect(d.collection).toEqual({ tmdbId: 131635, name: 'Jogos Vorazes: Coleção', posterPath: '/c.jpg', backdropPath: null });
     expect(d.keywords).toEqual([{ tmdbId: 4565, name: 'dystopia', tagId: null, tagName: null }]);
     expect(d.suggested).toEqual({ categoryIds: [], genreIds: [] });
@@ -48,7 +52,7 @@ describe('tmdb', () => {
   it('série lê keywords.results e não tem coleção', async () => {
     const f = vi.fn(async () => json({ ...show, keywords: { results: [{ id: 7, name: 'time travel' }] } }));
     const { app } = await make(f as never, 'k3y');
-    const d = (await app.inject('/api/v1/tmdb/tv/2')).json();
+    const d = (await app.inject({ url: '/api/v1/tmdb/tv/2', headers: auth })).json();
     expect(d.collection).toBeNull();
     expect(d.keywords).toEqual([{ tmdbId: 7, name: 'time travel', tagId: null, tagName: null }]);
   });
@@ -62,14 +66,14 @@ describe('tmdb', () => {
         names: { create: [{ lang: 'en', name: 'dystopia', nameFold: 'dystopia' }, { lang: 'pt-BR', name: 'Distopia', nameFold: 'distopia' }] },
       },
     });
-    expect((await app.inject('/api/v1/tmdb/movie/1')).json().keywords[0]).toMatchObject({ tagId: tag.id, tagName: 'Distopia' });
+    expect((await app.inject({ url: '/api/v1/tmdb/movie/1', headers: auth })).json().keywords[0]).toMatchObject({ tagId: tag.id, tagName: 'Distopia' });
   });
 
   it('sugere categorias e gêneros do catálogo por ids; id do TMDB sem gênero no catálogo não sugere nem cria', async () => {
     const f = vi.fn(async () => json({ ...movie, original_language: 'ja', genres: [{ id: 16, name: 'Animação' }, { id: 10759, name: 'Ação e Aventura' }, { id: 10770, name: 'Cinema TV' }] }));
     const { app } = await make(f as never, 'k3y');
     const antes = await openDb!.genre.count();
-    const d = (await app.inject('/api/v1/tmdb/movie/1')).json();
+    const d = (await app.inject({ url: '/api/v1/tmdb/movie/1', headers: auth })).json();
     const bySlug = async (slugs: string[]) => (await openDb!.genre.findMany({ where: { slug: { in: slugs } } })).map((g) => g.id).sort();
     const anime = await openDb!.category.findUniqueOrThrow({ where: { slug: 'anime' } });
     expect(d.suggested.categoryIds).toEqual([anime.id]);
@@ -82,20 +86,20 @@ describe('tmdb', () => {
       String(u).includes('/search/') ? json({ results: [null, { ...movie, id: undefined }, { ...movie, id: 1.5 }, movie] })
       : json({ ...movie, runtime: 0, genres: [null, { name: 'Sem id' }, { id: 18, name: 'Drama' }] }));
     const { app } = await make(f as never, 'k3y');
-    const s = await app.inject('/api/v1/tmdb/search?q=filme&kind=movie');
+    const s = await app.inject({ url: '/api/v1/tmdb/search?q=filme&kind=movie', headers: auth });
     expect(s.statusCode).toBe(200);
     expect(s.json().items.map((i: { tmdbId: number }) => i.tmdbId)).toEqual([1]);
-    const d = await app.inject('/api/v1/tmdb/movie/1');
+    const d = await app.inject({ url: '/api/v1/tmdb/movie/1', headers: auth });
     expect(d.json()).toMatchObject({ runtime: null, genres: [{ tmdbId: 18, name: 'Drama' }] });
     const g = vi.fn(async () => new Response('null'));
     const { app: app2 } = await make(g as never, 'k3y');
-    expect((await app2.inject('/api/v1/tmdb/search?q=x')).json()).toEqual({ items: [] });
+    expect((await app2.inject({ url: '/api/v1/tmdb/search?q=x', headers: auth })).json()).toEqual({ items: [] });
   });
 
   it('busca filme com ano e mapeia', async () => {
     const f = vi.fn(async () => json({ results: [movie] }));
     const { app } = await make(f as never, 'k3y');
-    const res = await app.inject('/api/v1/tmdb/search?q=filme&kind=movie&year=2010');
+    const res = await app.inject({ url: '/api/v1/tmdb/search?q=filme&kind=movie&year=2010', headers: auth });
     expect(res.json().items).toEqual([
       { tmdbId: 1, tmdbKind: 'movie', name: 'Filme', originalName: 'Movie', year: 2010, overview: null, posterPath: '/p.jpg' },
     ]);
@@ -130,9 +134,9 @@ describe('tmdb', () => {
       .mockResolvedValueOnce(json({ ...movie, runtime: 120, genres: [{ id: 1, name: 'Ação' }], backdrop_path: '/b.jpg', original_language: 'en' }))
       .mockResolvedValueOnce(json({ ...show, episode_run_time: [45], genres: [] }));
     const { app } = await make(f as never, 'k3y');
-    const m = await app.inject('/api/v1/tmdb/movie/1');
+    const m = await app.inject({ url: '/api/v1/tmdb/movie/1', headers: auth });
     expect(m.json()).toMatchObject({ tmdbId: 1, genres: [{ tmdbId: 1, name: 'Ação' }], originalLanguage: 'en', runtime: 120, backdropPath: '/b.jpg' });
-    const t = await app.inject('/api/v1/tmdb/tv/2');
+    const t = await app.inject({ url: '/api/v1/tmdb/tv/2', headers: auth });
     expect(t.json()).toMatchObject({ tmdbId: 2, tmdbKind: 'tv', originalLanguage: null, runtime: 45, backdropPath: null });
   });
 
@@ -169,7 +173,7 @@ describe('tmdb', () => {
     const f = vi.fn();
     const { app, tmdb } = await make(f as never, undefined);
     expect(tmdb.available).toBe(false);
-    const res = await app.inject('/api/v1/tmdb/search?q=x');
+    const res = await app.inject({ url: '/api/v1/tmdb/search?q=x', headers: auth });
     expect(res.statusCode).toBe(503);
     expect(res.json().error.code).toBe('TMDB_UNAVAILABLE');
     expect(f).not.toHaveBeenCalled();
@@ -179,22 +183,22 @@ describe('tmdb', () => {
     const f = vi.fn();
     const { app } = await make(f as never, 'k3y');
     f.mockResolvedValueOnce(json({}, 500));
-    expect((await app.inject('/api/v1/tmdb/movie/1')).statusCode).toBe(503);
+    expect((await app.inject({ url: '/api/v1/tmdb/movie/1', headers: auth })).statusCode).toBe(503);
     f.mockResolvedValueOnce(json({}, 401));
-    expect((await app.inject('/api/v1/tmdb/movie/1')).statusCode).toBe(503);
+    expect((await app.inject({ url: '/api/v1/tmdb/movie/1', headers: auth })).statusCode).toBe(503);
     f.mockRejectedValueOnce(new Error('rede'));
-    expect((await app.inject('/api/v1/tmdb/movie/1')).json().error.code).toBe('TMDB_UNAVAILABLE');
+    expect((await app.inject({ url: '/api/v1/tmdb/movie/1', headers: auth })).json().error.code).toBe('TMDB_UNAVAILABLE');
     f.mockResolvedValueOnce(json({}, 404));
-    const nf = await app.inject('/api/v1/tmdb/movie/1');
+    const nf = await app.inject({ url: '/api/v1/tmdb/movie/1', headers: auth });
     expect(nf.statusCode).toBe(404);
     expect(nf.json().error.code).toBe('NOT_FOUND');
   });
 
   it('query e params inválidos dão 400', async () => {
     const { app } = await make(vi.fn() as never, 'k3y');
-    expect((await app.inject('/api/v1/tmdb/search')).statusCode).toBe(400);
-    expect((await app.inject('/api/v1/tmdb/search?q=x&kind=anime')).statusCode).toBe(400);
-    expect((await app.inject('/api/v1/tmdb/movie/abc')).statusCode).toBe(400);
+    expect((await app.inject({ url: '/api/v1/tmdb/search', headers: auth })).statusCode).toBe(400);
+    expect((await app.inject({ url: '/api/v1/tmdb/search?q=x&kind=anime', headers: auth })).statusCode).toBe(400);
+    expect((await app.inject({ url: '/api/v1/tmdb/movie/abc', headers: auth })).statusCode).toBe(400);
   });
 
   it('temporada traz episódios com nome, sinopse, imagem e data', async () => {

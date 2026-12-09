@@ -37,7 +37,7 @@ describe('listIncoming: torrent e legendas', () => {
         { path: 'Serie.S01E01.eng.srt', content: SRT, chosen: false },
       ],
     });
-    const items = (await t.app.inject({ url: IN })).json().items;
+    const items = (await t.app.inject({ url: IN, headers: t.actorHeaders })).json().items;
     expect(items).toHaveLength(3);
     expect(items[0].torrent).toBeNull();
     expect(items[1].torrent).toEqual({
@@ -53,7 +53,7 @@ describe('listIncoming: torrent e legendas', () => {
   it('a resposta não traz o caminho do servidor', async () => {
     const t = await setup();
     await seedTorrent(t.db, t.dataDir, { videos: ['Filme.mkv'], subs: [{ path: 'Filme.srt' }] });
-    const text = (await t.app.inject({ url: IN })).payload;
+    const text = (await t.app.inject({ url: IN, headers: t.actorHeaders })).payload;
     expect(text).not.toContain('torrents/');
     expect(text).not.toContain(t.dataDir);
   });

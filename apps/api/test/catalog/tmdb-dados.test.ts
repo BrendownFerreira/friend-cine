@@ -357,7 +357,7 @@ describe('vínculo com o TMDB no PATCH e no refresh', () => {
         };
       },
     };
-    const out = await refreshTitleTmdb(db, tmdb as never, titleId, 'ator', { fresh: true });
+    const out = await refreshTitleTmdb(db, tmdb as never, titleId, { name: 'ator', accountId: null }, { fresh: true });
     expect(out.tmdbId).toBe(777);
     expect(await db.title.findUniqueOrThrow({ where: { id: titleId } })).toMatchObject({ tagline: null, ageRating: null });
     expect(await db.activity.count({ where: { entity: 'title', entityId: titleId, action: 'update' } })).toBe(0);

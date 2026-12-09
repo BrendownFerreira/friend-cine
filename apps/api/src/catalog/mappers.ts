@@ -100,7 +100,7 @@ export const toPlayable = (r: PlayableRow): Playable => ({
 });
 
 export const toActivity = (r: ActivityRow): Activity => ({
-  id: r.id, at: r.at.toISOString(), actor: r.actor, entity: r.entity as Activity['entity'], entityId: r.entityId,
+  id: r.id, at: r.at.toISOString(), actor: r.actor, accountId: r.accountId, entity: r.entity as Activity['entity'], entityId: r.entityId,
   action: r.action as Activity['action'], before: r.before ?? null, after: r.after ?? null,
   summary: r.summary, createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString(),
 });

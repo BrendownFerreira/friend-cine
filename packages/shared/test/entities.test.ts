@@ -112,9 +112,11 @@ describe('onda final: URLs, enums e lista', () => {
       'subtitle_track', 'job', 'incoming', 'room', 'collection', 'category', 'genre', 'tag', 'torrent', 'account', 'role', 'session', 'setting']);
     expect(ActivityAction.options).toEqual(['create', 'update', 'delete', 'classify', 'discard', 'upload', 'replace',
       'activate', 'deactivate', 'cancel', 'retry', 'download', 'login', 'logout']);
-    const a = { id: 1, at: now, actor: 'Ana', entity: 'title', entityId: 1, action: 'create', before: null, after: null,
+    const a = { id: 1, at: now, actor: 'Ana', accountId: null, entity: 'title', entityId: 1, action: 'create', before: null, after: null,
       summary: 's', createdAt: now, updatedAt: now };
     expect(ActivitySchema.safeParse(a).success).toBe(true);
+    expect(ActivitySchema.safeParse({ ...a, accountId: 7 }).success).toBe(true);
+    expect(ActivitySchema.safeParse({ ...a, accountId: undefined }).success).toBe(false);
     expect(ActivitySchema.safeParse({ ...a, entity: 'filme' }).success).toBe(false);
     expect(ActivitySchema.safeParse({ ...a, action: 'explodir' }).success).toBe(false);
   });

@@ -1,12 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { ACTOR_HEADER, encodeActor, SUBTITLE_MAX_BYTES } from '@friend-cine/shared';
+import { SUBTITLE_MAX_BYTES } from '@friend-cine/shared';
 import { afterEach, expect, it } from 'vitest';
 import { parseProbe } from '../../src/media/probe.js';
 import { drain, makeH264, seed, setupMedia, tempDir } from './fixtures.js';
 
-const actor = { [ACTOR_HEADER]: encodeActor('Bruno') };
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const c of cleanup.splice(0)) await c();
@@ -14,7 +13,7 @@ afterEach(async () => {
 
 const SRT = '1\n00:00:01,000 --> 00:00:03,000\nOlá\n\n2\n00:00:05,000 --> 00:00:07,500\nMundo\n';
 const post = (t: Awaited<ReturnType<typeof setupMedia>>, sourceId: number, payload: object) =>
-  t.app.inject({ method: 'POST', url: `/api/v1/sources/${sourceId}/subtitles`, headers: actor, payload });
+  t.app.inject({ method: 'POST', url: `/api/v1/sources/${sourceId}/subtitles`, headers: t.actor, payload });
 
 async function ready() {
   const t = await setupMedia();
@@ -55,7 +54,7 @@ it('apagar uma linha que sumiu (outro id com o mesmo vttPath): 404 e os arquivos
   await t.db.subtitleTrack.delete({ where: { id: old.id } });
   const at = new Date();
   await t.db.subtitleTrack.create({ data: { sourceId, streamIndex: null, language: 'por', format: 'webvtt', supported: 1, state: 'ready', vttPath: row.vttPath, createdAt: at, updatedAt: at } });
-  expect((await t.app.inject({ method: 'DELETE', url: `/api/v1/subtitle-tracks/${old.id}`, headers: actor })).statusCode).toBe(404);
+  expect((await t.app.inject({ method: 'DELETE', url: `/api/v1/subtitle-tracks/${old.id}`, headers: t.actor })).statusCode).toBe(404);
   expect(existsSync(vtt)).toBe(true);
   expect(await t.db.activity.count({ where: { action: 'delete' } })).toBe(0);
 });
@@ -78,7 +77,7 @@ it('a rota recusa .ass com a mensagem do formato', async () => {
 
 it('addSubtitleText aceita .srt: faixa pronta sem streamIndex, arquivos no disco e atividade', async () => {
   const { t, playableId, sourceId } = await ready();
-  const s = await t.media.addSubtitleText(sourceId, { name: 'Filme.pt-BR.srt', ext: 'srt', language: 'pt-BR', label: null, content: SRT }, 'Bruno');
+  const s = await t.media.addSubtitleText(sourceId, { name: 'Filme.pt-BR.srt', ext: 'srt', language: 'pt-BR', label: null, content: SRT }, { name: 'Bruno', accountId: null });
   expect(s).toMatchObject({ sourceId, streamIndex: null, language: 'pt-BR', label: null, state: 'ready' });
   expect(s.vttUrl).toMatch(new RegExp(`^/media/${playableId}/legendas/[0-9a-f-]+\\.vtt$`));
   expect(existsSync(file(t, s.vttUrl!.slice('/media/'.length)))).toBe(true);
@@ -91,9 +90,9 @@ const hasFfmpeg = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status 
 it.skipIf(!hasFfmpeg)('addSubtitleText aceita .ass (FFmpeg real) e grava o rótulo (sem estilo)', async () => {
   const { t, sourceId } = await ready();
   const ass = '[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Olá\n';
-  const a = await t.media.addSubtitleText(sourceId, { name: 'a.ass', ext: 'ass', language: 'eng', label: null, content: ass }, 'Bruno');
+  const a = await t.media.addSubtitleText(sourceId, { name: 'a.ass', ext: 'ass', language: 'eng', label: null, content: ass }, { name: 'Bruno', accountId: null });
   expect(a.label).toBe('(sem estilo)');
-  const b = await t.media.addSubtitleText(sourceId, { name: 'b.ssa', ext: 'ssa', language: 'por', label: 'Português', content: ass }, 'Bruno');
+  const b = await t.media.addSubtitleText(sourceId, { name: 'b.ssa', ext: 'ssa', language: 'por', label: 'Português', content: ass }, { name: 'Bruno', accountId: null });
   expect(b.label).toBe('Português (sem estilo)');
   const vtt = readFileSync(file(t, a.vttUrl!.slice('/media/'.length)), 'utf8');
   expect(vtt).toMatch(/^WEBVTT\n\n00:00:01\.000 --> 00:00:03\.000\nOlá\n$/);
@@ -101,7 +100,7 @@ it.skipIf(!hasFfmpeg)('addSubtitleText aceita .ass (FFmpeg real) e grava o rótu
 
 it('addSubtitleText: .ass sem falas falha e não deixa arquivo nem linha', async () => {
   const { t, playableId, sourceId } = await ready();
-  await expect(t.media.addSubtitleText(sourceId, { name: 'a.ass', ext: 'ass', language: 'por', label: null, content: '[Script Info]\n' }, 'Bruno')).rejects.toThrow();
+  await expect(t.media.addSubtitleText(sourceId, { name: 'a.ass', ext: 'ass', language: 'por', label: null, content: '[Script Info]\n' }, { name: 'Bruno', accountId: null })).rejects.toThrow();
   expect(await t.db.subtitleTrack.count({ where: { sourceId } })).toBe(0);
   expect(existsSync(file(t, `${playableId}/legendas`)) ? readdirSync(file(t, `${playableId}/legendas`)) : []).toEqual([]);
 });
@@ -130,7 +129,7 @@ it('apagar enviada: linha e arquivos somem; extraída dá 409', async () => {
   const { t, sourceId } = await ready();
   const s = (await post(t, sourceId, { filename: 'a.srt', language: 'por', label: null, content: SRT })).json();
   const vtt = file(t, s.vttUrl.slice('/media/'.length));
-  const del = await t.app.inject({ method: 'DELETE', url: `/api/v1/subtitle-tracks/${s.id}`, headers: actor });
+  const del = await t.app.inject({ method: 'DELETE', url: `/api/v1/subtitle-tracks/${s.id}`, headers: t.actor });
   expect(del.statusCode).toBe(200);
   expect(del.json()).toEqual({ ok: true });
   expect(await t.db.subtitleTrack.count({ where: { id: s.id } })).toBe(0);
@@ -140,8 +139,8 @@ it('apagar enviada: linha e arquivos somem; extraída dá 409', async () => {
 
   const at = new Date();
   const emb = await t.db.subtitleTrack.create({ data: { sourceId, streamIndex: 2, language: 'eng', format: 'subrip', supported: 1, createdAt: at, updatedAt: at } });
-  expect((await t.app.inject({ method: 'DELETE', url: `/api/v1/subtitle-tracks/${emb.id}`, headers: actor })).statusCode).toBe(409);
-  expect((await t.app.inject({ method: 'DELETE', url: '/api/v1/subtitle-tracks/99999', headers: actor })).statusCode).toBe(404);
+  expect((await t.app.inject({ method: 'DELETE', url: `/api/v1/subtitle-tracks/${emb.id}`, headers: t.actor })).statusCode).toBe(409);
+  expect((await t.app.inject({ method: 'DELETE', url: '/api/v1/subtitle-tracks/99999', headers: t.actor })).statusCode).toBe(404);
 });
 
 it('probe de novo mantém a enviada', async () => {
@@ -174,7 +173,7 @@ it('PATCH de idioma: grava canônico nas duas tabelas e recusa formato inválido
   const at = new Date();
   const a = await t.db.audioTrack.create({ data: { sourceId, streamIndex: 1, language: 'und', codec: 'aac', channels: 2, createdAt: at, updatedAt: at } });
   const s = (await post(t, sourceId, { filename: 'a.srt', language: 'por', label: null, content: SRT })).json();
-  const patch = (url: string, payload: object) => t.app.inject({ method: 'PATCH', url, headers: actor, payload });
+  const patch = (url: string, payload: object) => t.app.inject({ method: 'PATCH', url, headers: t.actor, payload });
   const ra = await patch(`/api/v1/audio-tracks/${a.id}`, { language: 'pt-br' });
   expect(ra.statusCode).toBe(200);
   expect(ra.json().language).toBe('pt-BR');

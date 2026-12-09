@@ -9,6 +9,7 @@ import { loadConfig, type Config } from '../../src/config.js';
 import type { Db } from '../../src/db/index.js';
 import { mediaPlugin } from '../../src/media/plugin.js';
 import { createMedia, type MediaService } from '../../src/media/service.js';
+import { accountSession } from '../auth.helpers.js';
 import { novoBancoTeste } from '../db.helpers.js';
 
 export const tempDir = () => mkdtempSync(path.join(tmpdir(), 'friend-cine-midia-'));
@@ -86,24 +87,25 @@ export async function mediaDb(dataDir: string): Promise<{ db: Db; config: Config
   return { db, config: { ...config, DB_DRIVER, DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, DB_FILE } };
 }
 
-/** App com o plugin de mídia (codificador CPU) num banco de teste novo; fechar o app fecha o banco. */
-export async function openMedia(dataDir: string): Promise<{ db: Db; media: MediaService; app: FastifyInstance }> {
+/** App com o plugin de mídia (codificador CPU) num banco de teste novo; fechar o app fecha o banco. `actor`: cookie de admin ("Bruno"). */
+export async function openMedia(dataDir: string): Promise<{ db: Db; media: MediaService; app: FastifyInstance; actor: Record<string, string> }> {
   const { db, config } = await mediaDb(dataDir);
   const media = createMedia({ db, config, encoder: 'cpu' });
   const app = await buildApp({ config, db });
   app.addHook('onClose', async () => db.$disconnect());
   await app.register(mediaPlugin, { media });
   await app.ready();
-  return { db, media, app };
+  const { headers: actor } = await accountSession(app, db, { username: 'bruno', displayName: 'Bruno' });
+  return { db, media, app, actor };
 }
 
 /** Banco de teste, mídia (codificador CPU) e app com o plugin; `close()` apaga a pasta temporária. */
-export async function setupMedia(): Promise<{ dir: string; db: Db; media: MediaService; app: FastifyInstance; close(): Promise<void> }> {
+export async function setupMedia(): Promise<{ dir: string; db: Db; media: MediaService; app: FastifyInstance; actor: Record<string, string>; close(): Promise<void> }> {
   const dir = tempDir();
-  const { db, media, app } = await openMedia(path.join(dir, 'data'));
+  const { db, media, app, actor } = await openMedia(path.join(dir, 'data'));
   const close = async () => {
     await app.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   };
-  return { dir, db, media, app, close };
+  return { dir, db, media, app, actor, close };
 }
