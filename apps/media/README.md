@@ -162,7 +162,7 @@ Só na porta `MEDIA_CONTROL_LISTEN`, todas com `Authorization: Bearer <MEDIA_CON
 AUTH="Authorization: Bearer $MEDIA_CONTROL_TOKEN"
 C=http://127.0.0.1:4101
 
-# saúde: versão, tempo no ar, disco livre, mídia acessível, ids das chaves
+# saúde: versão, tempo no ar, arranque (id aleatório do processo, muda a cada reinício), disco livre, mídia acessível, ids das chaves
 curl -H "$AUTH" $C/controle/saude
 
 # métricas em JSON, ou em texto Prometheus

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -154,6 +155,30 @@ func TestSaude(t *testing.T) {
 	if s.Versao != "teste-1.2.3" || s.NoAr < 90 || s.NoAr > 120 || !s.MidiaAcessivel ||
 		len(s.Chaves) != 1 || s.Chaves[0] != "1" || s.DiscoLivre == nil || *s.DiscoLivre == 0 {
 		t.Errorf("saúde inesperada: %+v (%s)", s, w.Body.String())
+	}
+}
+
+func TestSaudeArranque(t *testing.T) {
+	leia := func(a *ambiente) string {
+		var s struct {
+			Arranque string `json:"arranque"`
+		}
+		w := a.ctl("GET", "/controle/saude", "")
+		if err := json.Unmarshal(w.Body.Bytes(), &s); err != nil {
+			t.Fatal(err)
+		}
+		return s.Arranque
+	}
+	a, b := novo(t, nil), novo(t, nil)
+	x := leia(a)
+	if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(x) {
+		t.Fatalf("arranque = %q, esperado 32 hex", x)
+	}
+	if leia(a) != x {
+		t.Error("arranque mudou entre chamadas do mesmo processo")
+	}
+	if leia(b) == x {
+		t.Error("duas instâncias com o mesmo arranque")
 	}
 }
 
