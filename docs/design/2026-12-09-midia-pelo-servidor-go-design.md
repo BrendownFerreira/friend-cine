@@ -1,6 +1,6 @@
 # Mídia pelo servidor em Go
 
-Terceira frente da plataforma, depois das contas e do progresso na conta. Estado: aguardando a aprovação do dono
+Terceira frente da plataforma, depois das contas e do progresso na conta. Estado: aprovado pelo dono em 2026-12-09 (o instalador do Windows fica fora desta frente: decisão de quem planeja, sem resposta do dono)
 (revisto com as respostas dele de 2026-12-09).
 Continua `docs/design/2026-12-08-servidor-de-midia-design.md` ("Frentes seguintes", itens 1 e 3) e fecha o que
 `docs/design/2026-12-09-contas-convite-e-login-obrigatorio-design.md` deixou aberto de propósito.
