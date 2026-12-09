@@ -8,8 +8,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
 import { createMediaControl } from '../src/mediaserver/control.js';
+import { PROXY_LIMITS } from '../src/mediaserver/proxy.js';
 import { linkExpiry, signToken, type SigningKey } from '../src/mediaserver/token.js';
 import { accountSession, makeAuthApp } from './auth.helpers.js';
 
@@ -65,7 +66,7 @@ function esperarSubida(p: ChildProcess): Promise<{ publico: string; controle: st
 }
 
 /** sobe o binário nos endereços dados (127.0.0.1:0 = porta efêmera) e espera o "servidor no ar" */
-async function subirGo(listen: string, controlListen: string): Promise<void> {
+async function subirGo(listen: string, controlListen: string, extra: Record<string, string> = {}): Promise<void> {
   // ambiente limpo de MEDIA_* de fora; cwd sem .env, então o Go lê só o que vai aqui
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('MEDIA_')));
   proc = spawn(binario, [], {
@@ -79,6 +80,7 @@ async function subirGo(listen: string, controlListen: string): Promise<void> {
       MEDIA_SIGNING_KEY_ID: chave.id,
       MEDIA_CONTROL_TOKEN: tokenControle,
       MEDIA_SHUTDOWN_TIMEOUT: '2s',
+      ...extra,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -209,4 +211,44 @@ describe.skipIf(!temGo)('servidor de mídia de verdade: token.ts e control.ts co
       await closing;
     }
   });
+
+  it('Go com limite de 5 conexões: uma sessão que prende conexões recebe 429, outra sessão toca e o portão continua up', async () => {
+    writeFileSync(path.join(tmp, 'media', '12', 'hls', 'grande.m4s'), Buffer.alloc(32 * 1024 * 1024, 7));
+    await matarGo();
+    await subirGo('127.0.0.1:0', '127.0.0.1:0', { MEDIA_MAX_CONN_POR_IP: '5' });
+    // 2 por sessão: as presas, o pedido honesto e a sonda do portão cabem nas 5 do Go
+    PROXY_LIMITS.perSession = 2;
+    const { app } = await makeAuthApp({ DATA_DIR: tmp }, {
+      media: { url: `http://${publico}`, controlUrl: `http://${controle}`, controlToken: tokenControle, signingKey: chave, linkTtlS: 21600, publicUrl: null },
+    });
+    const presos: ReturnType<typeof connect>[] = [];
+    try {
+      await app.listen({ port: 0, host: '127.0.0.1' });
+      expect(app.mediaGate.state).toBe('up');
+      const port = (app.server.address() as AddressInfo).port;
+      const alvo = app.mediaGate.links.forSession(5).url('12/hls/grande.m4s');
+      // pedem o arquivo grande e nunca leem além da linha de status
+      const status = Array.from({ length: 10 }, () => {
+        const s = connect(port, '127.0.0.1', () => s.write(`GET ${alvo} HTTP/1.1\r\nHost: x\r\n\r\n`));
+        s.on('error', () => undefined);
+        presos.push(s);
+        return new Promise<string>((resolve) => {
+          s.once('readable', () => resolve(String(s.read(12) ?? '').slice(9, 12)));
+          s.once('close', () => resolve('fechou'));
+        });
+      });
+      const st = await Promise.all(status);
+      expect([st.filter((x) => x === '200').length, st.filter((x) => x === '429').length]).toEqual([2, 8]);
+      const honesto = await fetch(`http://127.0.0.1:${port}${app.mediaGate.links.forSession(6).url('12/hls/seg-00001.m4s')}`, { headers: { range: 'bytes=0-9' } });
+      expect(honesto.status).toBe(206);
+      expect(Buffer.from(await honesto.arrayBuffer()).equals(pedaco.subarray(0, 10))).toBe(true);
+      expect(app.mediaGate.state).toBe('up');
+    } finally {
+      for (const s of presos) s.destroy();
+      PROXY_LIMITS.perSession = 16;
+      const closing = app.close();
+      app.server.closeAllConnections();
+      await closing;
+    }
+  }, 30_000);
 });

@@ -25,15 +25,23 @@ const safeDecode = (s: string): string => {
 };
 
 /**
- * Troca o token do caminho (/s/<token>/...) e o valor de `t=` da consulta por ***. Compara depois de decodificar, porque o
- * roteador casa "/%73/..." com /s/* e o leitor da consulta lê "%74=" como t.
+ * A forma do token (token.ts): a carga é JSON que começa por `{"`, em base64url "eyJ", e a assinatura tem 43 caracteres.
+ * Um id de imagem ou um nome com ponto não começa assim nem termina em 43 caracteres depois do ponto.
+ */
+const TOKEN_SHAPE = /(?<![A-Za-z0-9_.-])eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g;
+
+/**
+ * Troca por *** o token do caminho (/s/<token>/...), todo trecho com a forma de um token onde quer que esteja ("//s/",
+ * "/./s/", "/s//") e o valor de todo parâmetro t ("?t=", ";t=", "t[]=", "t%5B%5D="). Compara depois de decodificar,
+ * porque o roteador casa "/%73/..." com /s/* e o leitor da consulta lê "%74=" como t.
  */
 export function redactMediaToken(url: string): string {
   const q = url.indexOf('?');
   const segs = (q < 0 ? url : url.slice(0, q)).split('/');
   if (segs.length > 2 && safeDecode(segs[1]!) === 's') segs[2] = '***';
-  const query = q < 0 ? '' : url.slice(q).replace(/([?&])([^=&]*)=([^&]*)/g, (m, sep: string, k: string) => (safeDecode(k) === 't' ? `${sep}${k}=***` : m));
-  return segs.join('/') + query;
+  return (segs.join('/') + (q < 0 ? '' : url.slice(q)))
+    .replace(TOKEN_SHAPE, '***')
+    .replace(/([?&;])([^=&;]*)=([^&;]*)/g, (m, sep: string, k: string) => (safeDecode(k).replace(/\[[^\]]*\]$/, '') === 't' ? `${sep}${k}=***` : m));
 }
 
 export function createMediaLinks(o: { key: SigningKey; ttlS: number; publicUrl: string | null; now?: () => number; revoked?: ReadonlyMap<string, number> }) {

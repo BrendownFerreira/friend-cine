@@ -41,7 +41,9 @@ describe('portão do servidor de mídia', () => {
     w.go.keys = ['9'];
     w.app.mediaGate.markDown();
     expect(await w.app.mediaGate.check()).toBe('key_mismatch');
-    const r = await fetch(`${w.base}/s/x/${w.playableId}/a.m4s`);
+    // o token vale para a API (a chave dela): o Go de outra chave é que está fora; token inválido dá 403 antes de olhar o portão
+    const d = (await w.app.inject({ url: `/api/v1/playables/${w.playableId}`, headers: w.session.headers })).json();
+    const r = await fetch(`${w.base}${d.sources[0].thumbsUrl}`);
     expect(r.status).toBe(503);
     expect((await w.app.inject('/api/v1/health')).json().mediaServer).toBe('key_mismatch');
   });

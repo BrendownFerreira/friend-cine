@@ -76,4 +76,21 @@ describe('links assinados de mídia', () => {
     expect(redactMediaToken('/api/v1/titles?q=s')).toBe('/api/v1/titles?q=s');
     expect(redactMediaToken('/sala/abc.def')).toBe('/sala/abc.def');
   });
+
+  it('redactMediaToken tira o token em qualquer grafia que chega ao log, e o valor de t com chave enfeitada', () => {
+    const K = rel.forSession(7).token(12);
+    const grafias = [
+      `//s/${K}/12/a.m4s`, `/s//${K}/12/a.m4s`, `/./s/${K}/12/a.m4s`,
+      `/api/v1/playables/12/master.m3u8?t[]=${K}`, `/api/v1/playables/12/master.m3u8?t%5B%5D=${K}`, `/api/v1/playables/12/master.m3u8;t=${K}`,
+    ];
+    for (const u of grafias) expect(redactMediaToken(u), u).not.toContain(K.split('.')[1]);
+    expect(redactMediaToken('/api/v1/playables/12/master.m3u8?t[]=curto')).toBe('/api/v1/playables/12/master.m3u8?t[]=***');
+    expect(redactMediaToken('/x;t=curto')).toBe('/x;t=***');
+    // o que não tem a forma do token fica: id longo de imagem, nome com ponto, outro parâmetro
+    const comuns = [
+      '/api/v1/images/tmdb/w500/8Gxv8gSFCU0XGDykEGv7zR1n2ua.jpg', '/api/v1/images/a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2.webp',
+      '/api/v1/titles?q=eyJhbGciOi.texto&page=2', '/api/v1/titles?tipo=filme',
+    ];
+    for (const u of comuns) expect(redactMediaToken(u), u).toBe(u);
+  });
 });
