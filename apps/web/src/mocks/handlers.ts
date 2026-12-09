@@ -759,7 +759,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const at = now();
     const t = {
       id: nextId(fixtures.playables.flatMap((x) => x.subtitleTracks)), sourceId: c.params.id, streamIndex: null, language: c.body.language, label: c.body.label,
-      format: 'webvtt', forced: false, enabled: true, isDefault: false, supported: true, vttUrl: `${MEDIA_PREFIX}/demo/subs/pt.vtt`, state: 'ready', createdAt: at, updatedAt: at,
+      format: 'webvtt', forced: false, enabled: true, isDefault: false, supported: true, vttUrl: `/s/simulado/demo/subs/pt.vtt`, state: 'ready', createdAt: at, updatedAt: at,
     } as unknown as (typeof p.subtitleTracks)[number];
     p.subtitleTracks.push(t);
     log(c, 'subtitle_track', t.id, 'upload', `Legenda enviada em "${p.title.name}": ${c.body.filename}`);

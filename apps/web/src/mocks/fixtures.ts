@@ -1,6 +1,6 @@
 // Dados SIMULADOS do modo de desenvolvimento sem API. Cada item passa pelo schema do shared.
 import {
-  ActivitySchema, AudioTrackSchema, CollectionSchema, EpisodeListItemSchema, IMAGES_PREFIX, IncomingFileSchema, JobSchema, LooseSubtitleSchema, MEDIA_PREFIX, PlayableDetailSchema,
+  ActivitySchema, AudioTrackSchema, CollectionSchema, EpisodeListItemSchema, IMAGES_PREFIX, IncomingFileSchema, JobSchema, LooseSubtitleSchema, PlayableDetailSchema,
   CompanySchema, PersonSchema, RoomSchema, SeasonSchema, SubtitleTrackSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema,
   type Activity, type AgeRating, type AgeRatingSource, type CollectionRole, type EpisodeListItem, type Job, type Room, type Season, type SeasonListItem, type Slot, type TitleKind,
   type VersionState,
@@ -12,7 +12,7 @@ export type IncomingFile = z.infer<typeof IncomingFileSchema>;
 export type LooseSubtitle = z.infer<typeof LooseSubtitleSchema>;
 export type PlayableDetail =z.infer<typeof PlayableDetailSchema>;
 
-const DEMO = `${MEDIA_PREFIX}/demo`;
+const DEMO = '/s/simulado/demo'; // link assinado de mentira: o simulado ignora o token
 export const MOCK_MASTER = `${DEMO}/master.m3u8`;
 const THUMBS = `${DEMO}/thumbs/thumbs.vtt`;
 const PREVIEW = `${DEMO}/preview.mp4`;
