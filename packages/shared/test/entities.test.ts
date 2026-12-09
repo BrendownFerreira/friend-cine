@@ -109,7 +109,7 @@ describe('onda final: URLs, enums e lista', () => {
   });
   it('atividade tem entidade e ação em enum', () => {
     expect(ActivityEntity.options).toEqual(['title', 'season', 'episode', 'playable', 'source', 'version', 'audio_track',
-      'subtitle_track', 'job', 'incoming', 'room', 'collection', 'category', 'genre', 'tag', 'torrent', 'account', 'role', 'session', 'setting']);
+      'subtitle_track', 'job', 'incoming', 'room', 'collection', 'category', 'genre', 'tag', 'torrent', 'account', 'role', 'session', 'setting', 'invite']);
     expect(ActivityAction.options).toEqual(['create', 'update', 'delete', 'classify', 'discard', 'upload', 'replace',
       'activate', 'deactivate', 'cancel', 'retry', 'download', 'login', 'logout']);
     const a = { id: 1, at: now, actor: 'Ana', accountId: null, entity: 'title', entityId: 1, action: 'create', before: null, after: null,

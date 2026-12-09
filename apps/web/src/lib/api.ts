@@ -1,7 +1,5 @@
-import { ACTOR_HEADER, ApiErrorSchema, encodeActor, routes, type ErrorCode } from '@friend-cine/shared';
-import { get } from 'svelte/store';
+import { ApiErrorSchema, PUBLIC_ROUTES, routes, type ErrorCode } from '@friend-cine/shared';
 import type { z } from 'zod';
-import { actorName } from './auth/actor';
 
 export class ApiClientError extends Error {
   constructor(
@@ -16,9 +14,12 @@ export class ApiClientError extends Error {
 
 type Routes = typeof routes;
 
-// 401/403 numa rota de gestão (não nas de auth): quem cuida da sessão decide o que fazer (ver lib/auth/session.ts)
+// 401/403 numa rota que pede sessão (fora de PUBLIC_ROUTES, onde o 401 é só "senha errada" ou "link inválido"): quem cuida da sessão decide o que fazer (ver lib/auth/session.ts)
 let authFailure: ((status: 401 | 403) => void) | null = null;
 export const onAuthFailure = (fn: (status: 401 | 403) => void) => void (authFailure = fn);
+/** Para quem fala sem passar por `apiCall` (o aperto de mão do socket) avisar a mesma coisa. */
+export const reportAuthFailure = (status: 401 | 403) => authFailure?.(status);
+const isPublic = (name: string) => (PUBLIC_ROUTES as readonly string[]).includes(name);
 // o campo vira opcional quando a rota não o declara ou quando todos os seus campos têm padrão (ex.: paginação)
 type InputOf<K extends keyof Routes, F extends 'params' | 'query' | 'body'> = Routes[K] extends Record<F, infer S extends z.ZodType>
   ? Partial<z.input<S>> extends z.input<S>
@@ -27,8 +28,8 @@ type InputOf<K extends keyof Routes, F extends 'params' | 'query' | 'body'> = Ro
   : { [P in F]?: never };
 type CallInput<K extends keyof Routes> = InputOf<K, 'params'> & InputOf<K, 'query'> & InputOf<K, 'body'>;
 
-/** Chama uma rota do contrato: monta o caminho, envia o apelido e valida a resposta com o schema. */
-export async function apiCall<K extends keyof Routes>(name: K, input: CallInput<K>): Promise<z.infer<Routes[K]['response']>> {
+/** Chama uma rota do contrato: monta o caminho e valida a resposta com o schema. A conta vai no cookie da sessão. `keepalive`: o pedido sobrevive ao fechar da página. */
+export async function apiCall<K extends keyof Routes>(name: K, input: CallInput<K>, init?: { keepalive?: boolean }): Promise<z.infer<Routes[K]['response']>> {
   const route: { method: string; path: string; params?: z.ZodType; query?: z.ZodType; response: z.ZodType } = routes[name];
   const { params, query, body } = input as { params?: unknown; query?: unknown; body?: unknown };
 
@@ -54,18 +55,18 @@ export async function apiCall<K extends keyof Routes>(name: K, input: CallInput<
   ).toString();
   if (search) url += `?${search}`;
 
-  const headers = new Headers({ [ACTOR_HEADER]: encodeActor(get(actorName)) });
+  const headers = new Headers();
   if (body !== undefined) headers.set('content-type', 'application/json');
   let res: Response;
   try {
-    res = await fetch(url, { method: route.method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    res = await fetch(url, { method: route.method, headers, body: body === undefined ? undefined : JSON.stringify(body), keepalive: init?.keepalive });
   } catch {
     throw new ApiClientError('INTERNAL', 'Sem conexão com o servidor', 0);
   }
 
   const json: unknown = res.status === 204 ? null : await res.json().catch(() => undefined);
   if (!res.ok) {
-    if ((res.status === 401 || res.status === 403) && !String(name).startsWith('auth')) authFailure?.(res.status);
+    if ((res.status === 401 || res.status === 403) && !isPublic(String(name))) authFailure?.(res.status);
     const parsed = ApiErrorSchema.safeParse(json);
     if (parsed.success) throw new ApiClientError(parsed.data.error.code, parsed.data.error.message, res.status);
     throw new ApiClientError('INTERNAL', `Resposta inesperada da API (${res.status})`, res.status);

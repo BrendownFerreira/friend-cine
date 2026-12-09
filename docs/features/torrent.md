@@ -13,7 +13,7 @@ Requisitos funcionais:
 - Entregar cada vídeo baixado à Entrada e ligar as legendas ao vídeo (par automático) ou guardá-las como soltas.
 - Recusar qualquer gravação que passe da reserva de disco (10 GB, `DISK_RESERVE_GB`).
 
-Não-requisitos: login ou permissão para torrent, busca de torrents, semear, abrir porta no roteador, baixar o que não é vídeo nem legenda, outro cliente além do Transmission.
+Não-requisitos: busca de torrents, semear, abrir porta no roteador, baixar o que não é vídeo nem legenda, outro cliente além do Transmission.
 
 ## Fluxo
 
@@ -136,7 +136,7 @@ Migração `0006_torrent` (MariaDB e SQLite, escrita à mão): três tabelas nov
 | `state` | um dos nove estados acima |
 | `total_size`, `chosen_size`, `downloaded` | bytes: de todos os arquivos, dos escolhidos e já baixados dos escolhidos |
 | `error` | mensagem do motor ou texto fixo nosso, nunca com URL ou credencial |
-| `added_by` | apelido de quem adicionou (cabeçalho `x-actor`) |
+| `added_by` | nome mostrado da conta que adicionou |
 | `dismissed_at` | nulo enquanto o card está visível |
 | `identity` | JSON, nulo sem id: o título do TMDB resolvido pelo id do IMDb dado no "Baixar" (`imdbId`, `tmdb`, `season`), usado na entrega (migração `0009_torrent_identidade`) |
 | `created_at`, `updated_at` | datas |
@@ -170,7 +170,7 @@ Fora do banco: o conteúdo do `.torrent` em `DATA_DIR/torrents/<id>.torrent` (mo
 
 ## Rotas
 
-Contrato em `packages/shared/src/api/routes.ts` (o contrato tem hoje 61 rotas). Todas as que mudam algo exigem o cabeçalho `x-actor` (400 `VALIDATION` "Informe seu apelido" sem ele). Erros saem em `{ error: { code, message } }`.
+Contrato em `packages/shared/src/api/routes.ts` (o contrato tem hoje 61 rotas). Todas pedem sessão com `torrent.manage` (401 sem sessão, 403 sem a permissão; ver [área administrativa](admin-e-login.md)). Erros saem em `{ error: { code, message } }`.
 
 | Rota | Corpo | Resposta | Erros |
 |---|---|---|---|
@@ -243,13 +243,13 @@ Concorrência: tudo que muda estado e fala com o motor (adicionar, baixar, pausa
 
 ## Quem pode (RBAC)
 
-O site não tem login. O torrent é aberto a todos, como o envio. O "ator" é só o apelido no cabeçalho `x-actor`, que vai para a Atividade e para `torrents.added_by`; não autentica ninguém.
+O site fica atrás do login. Quem fez é a conta da sessão: o nome mostrado dela vai para a Atividade e para `torrents.added_by`.
 
-| Ação | Quem | Apelido (`x-actor`) |
-|---|---|---|
-| ver torrents, legendas soltas e o disco (GET) | qualquer um | não exige |
-| adicionar, baixar, pausar, retomar, cancelar, dispensar | qualquer um | exige |
-| apagar legenda solta, ligá-la a uma fonte | qualquer um | exige |
+| Ação | Quem |
+|---|---|
+| ver e mexer nos torrents (listar, adicionar, baixar, pausar, retomar, cancelar, dispensar) | sessão com `torrent.manage` |
+| legendas soltas (listar, apagar, ligar a uma fonte) | sessão com `incoming.manage` |
+| o disco (`GET /api/v1/disk`) | sessão com `server.read` |
 
 Atividade: entidade `torrent` com as ações `create` (adicionado, com o info hash, nunca o magnet), `cancel` e `download` (concluído, com o tamanho escolhido); cada vídeo entregue entra como item da Entrada (`upload`).
 
@@ -358,7 +358,7 @@ Em relação ao desenho aprovado:
 
 | Limite | Por que importa | Mitigação |
 |---|---|---|
-| **GET cego a rastreador ou webseed.** A API não faz a busca; o Transmission faz, a mando de quem enviou o magnet ou o `.torrent` (`announce`, `url-list`) | com o torrent aberto a todos, alguém pode apontar um rastreador `http` para um endereço da rede interna | o magnet é reduzido a `xt`, `dn` e 10 rastreadores `http`, `https` ou `udp`; o resto fica com um firewall de saída no servidor que impeça o Transmission de falar com a rede interna |
+| **GET cego a rastreador ou webseed.** A API não faz a busca; o Transmission faz, a mando de quem enviou o magnet ou o `.torrent` (`announce`, `url-list`) | quem tem `torrent.manage` pode apontar um rastreador `http` para um endereço da rede interna | o magnet é reduzido a `xt`, `dn` e 10 rastreadores `http`, `https` ou `udp`; o resto fica com um firewall de saída no servidor que impeça o Transmission de falar com a rede interna |
 | **Rastreador `http` ou `udp` aponta para host interno** | mesmo ponto | mesmo: firewall de saída |
 | **Pares em IP interno (DHT e PEX).** O `settings.json` não desliga DHT nem PEX (padrão do Transmission: ligados), então ele conecta em pares de qualquer endereço, inclusive IPs internos que um par anuncie | conexões de saída para a rede interna a mando de terceiros | mesmo: firewall de saída; o aviso também está em [instalação](../instalacao.md#torrent) |
 | **Torrent órfão no Transmission** quando o `torrent-add` do magnet estoura o prazo (15 s) depois de o Transmission já ter adicionado e a limpeza também falha | a API já conhece o info hash (o `btih` do magnet) e, ao desistir do `torrent-add`, manda removê-lo por ele, em melhor esforço, sem os dados (o hash pode ser de um torrent já entregue cuja parada falhou, e com os dados o Transmission apagaria a pasta dele), e apaga à mão só a pasta da linha nova; o órfão só sobra se o motor aceitou o add depois de a API desistir ou se essa remoção falhou, e então ele fica sem o limite de 1 KB/s (que vem numa segunda chamada) e a API já apagou o card | prazo curto por chamada, remoção por hash quando o add estoura e limpeza do que a API acabou de adicionar quando é o `torrent-set` que falha; um órfão aparece na lista do Transmission e se remove à mão com o `transmission-remote` (pacote à parte: `apk add transmission-remote`) |

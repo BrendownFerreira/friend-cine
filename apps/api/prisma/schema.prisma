@@ -54,6 +54,8 @@ model Title {
   categories       TitleCategory[]
   credits          TitleCredit[]
   companies        TitleCompany[]
+  watchProgress    WatchProgress[]
+  watchHidden      WatchHidden[]
 
   @@index([nameFold])
   @@index([originalNameFold])
@@ -249,6 +251,7 @@ model Playable {
   sources   Source[]
   versions  Version[]
   jobs      Job[]
+  watchProgress WatchProgress[]
 
   @@unique([titleId, episodeId])
   @@map("playables")
@@ -576,10 +579,11 @@ model CollectionRefusal {
   @@map("collection_refusals")
 }
 
-// conta de administração (o usuário comum vem depois); username único e minúsculo (CHECK na 0010)
+// conta; username e email únicos e minúsculos (CHECK na 0010 e na 0011), opcionais, mas ao menos um dos dois (CHECK na 0011)
 model Account {
   id                 Int        @id @default(autoincrement())
-  username           String     @unique @db.VarChar(32)
+  username           String?    @unique @db.VarChar(32)
+  email              String?    @unique @db.VarChar(254)
   // até 32, porque vira o apelido nas salas
   displayName        String     @map("display_name") @db.VarChar(32)
   // scrypt com sal e parâmetros no próprio texto (src/auth/password.ts); nunca sai da API
@@ -595,6 +599,10 @@ model Account {
   sessions           Session[]
   settings           Setting[]
   activities         Activity[]
+  tokens             AccountToken[] @relation("AccountTokenAccount")
+  createdTokens      AccountToken[] @relation("AccountTokenCreatedBy")
+  watchProgress      WatchProgress[]
+  watchHidden        WatchHidden[]
 
   @@index([roleId], map: "accounts_role_id")
   @@map("accounts")
@@ -610,6 +618,7 @@ model Role {
   updatedAt   DateTime         @map("updated_at")
   permissions RolePermission[]
   accounts    Account[]
+  tokens      AccountToken[]
 
   @@map("roles")
 }
@@ -641,6 +650,70 @@ model Session {
   @@index([accountId], map: "sessions_account_id")
   @@index([expiresAt], map: "sessions_expires_at")
   @@map("sessions")
+}
+
+// token de uso único: convite (`invite`, e-mail e cargo) ou redefinição de senha (`reset`, a conta); tipo por CHECK na 0011.
+// O token sai uma vez só, na resposta de quem o gera; aqui fica o SHA-256 dele em hexadecimal
+model AccountToken {
+  id        Int       @id @default(autoincrement())
+  kind      String    @db.VarChar(16)
+  // minúsculo (CHECK na 0011); na redefinição, o e-mail da conta, se ela tiver
+  email     String?   @db.VarChar(254)
+  accountId Int?      @map("account_id")
+  roleId    Int?      @map("role_id")
+  tokenHash String    @unique @map("token_hash") @db.VarChar(64)
+  createdBy Int?      @map("created_by")
+  createdAt DateTime  @map("created_at")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  revokedAt DateTime? @map("revoked_at")
+  account   Account?  @relation("AccountTokenAccount", fields: [accountId], references: [id], onDelete: Cascade)
+  role      Role?     @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  creator   Account?  @relation("AccountTokenCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([email], map: "account_tokens_email")
+  @@index([accountId], map: "account_tokens_account_id")
+  @@index([roleId], map: "account_tokens_role_id")
+  @@index([createdBy], map: "account_tokens_created_by")
+  @@map("account_tokens")
+}
+
+// progresso de quem assiste, um por conta e vídeo; só a própria conta lê e grava. O título vem do vídeo (nunca do pedido).
+// changedAt decide quem vence (o mais recente), watchedAt é quando a pessoa assistiu; ambos cortados na hora do servidor
+model WatchProgress {
+  id         Int      @id @default(autoincrement())
+  accountId  Int      @map("account_id")
+  playableId Int      @map("playable_id")
+  titleId    Int      @map("title_id")
+  // CHECK na 0012: posição >= 0, duração nula ou > 0
+  position   Float
+  duration   Float?
+  finished   Boolean
+  watchedAt  DateTime @map("watched_at")
+  changedAt  DateTime @map("changed_at")
+  account    Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  playable   Playable @relation(fields: [playableId], references: [id], onDelete: Cascade)
+  title      Title    @relation(fields: [titleId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, playableId])
+  @@index([playableId], map: "watch_progress_playable_id")
+  @@index([titleId], map: "watch_progress_title_id")
+  @@map("watch_progress")
+}
+
+// títulos que a conta tirou da lista de continuar assistindo; hiddenAt nulo: devolvido à lista
+model WatchHidden {
+  id        Int       @id @default(autoincrement())
+  accountId Int       @map("account_id")
+  titleId   Int       @map("title_id")
+  hiddenAt  DateTime? @map("hidden_at")
+  changedAt DateTime  @map("changed_at")
+  account   Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  title     Title     @relation(fields: [titleId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, titleId])
+  @@index([titleId], map: "watch_hidden_title_id")
+  @@map("watch_hidden")
 }
 
 // chaves e valores válidos são uma lista do código compartilhado; nasce vazia

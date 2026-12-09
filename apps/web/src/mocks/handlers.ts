@@ -1,12 +1,14 @@
 // Handlers do MSW: uma implementação por rota do contrato. As mutações alteram `fixtures` em memória.
-import { ACTOR_HEADER, IMAGES_PREFIX, IMDB_UNKNOWN, MEDIA_PREFIX, decodeActor, parseImdbId, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
+import { IMAGES_PREFIX, IMDB_UNKNOWN, INVITE_INVALID, MEDIA_PREFIX, PUBLIC_ROUTES, RESET_INVALID, parseImdbId, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
 import { delay, http, HttpResponse } from 'msw';
 import {
   autoRatings, buildPlayable, categoryRef, fixtures, genreRef, people, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, titlesWithPerson, type CollectionItemRow, type MockCollection,
 } from './fixtures';
 import { mockAdmin } from './admin';
 import { mockAuth } from './auth';
+import { mockLinks } from './convites';
 import { mockDisk } from './disk';
+import { mockProgress } from './progresso';
 import { mockRoomPasswords } from './room-passwords';
 import { mockRoomStart } from './room-start';
 import { mockNextEpisode } from './room-video';
@@ -34,6 +36,16 @@ class Fail extends Error {
     super(message);
   }
 }
+// o progresso é da conta da sessão simulada; a conta de que a aba acha que é só serve para recusar, como na API
+const minhaConta = (account: number) => {
+  const id = mockAuth.me().account!.id;
+  if (id !== account) throw new Fail('ACCOUNT_MISMATCH', 'A conta desta aba não é a da sessão. Recarregando a sessão.', 409);
+  return id;
+};
+// a permissão da sessão simulada, como a guarda da API (só a conta convidadora fica aquém da admin)
+const need = (permission: 'accounts.manage' | 'invites.manage') => {
+  if (!mockAuth.can(permission)) throw new Fail('FORBIDDEN', 'Sua conta não tem permissão para isso', 403);
+};
 // a mensagem inteira vem de quem chama, com o gênero certo ("Sala não encontrada")
 const must = <T>(value: T | undefined, message: string): T => {
   if (value === undefined) throw new Fail('NOT_FOUND', message, 404);
@@ -214,13 +226,9 @@ const mockQueue = () => {
   return fila === 'vazia' ? [] : fila === 'sem-falha' ? fixtures.jobs.filter((j) => j.state !== 'failed') : fixtures.jobs;
 };
 
-// o que o visitante (sem sessão) ainda faz: salas e auth. Toda outra escrita e as leituras de gestão pedem sessão, como a API.
-const OPEN_WRITES = new Set<keyof typeof routes>(['createRoom', 'closeRoom']);
-const MANAGE_READS = new Set<keyof typeof routes>([
-  'listJobs', 'metrics', 'getDisk', 'listIncoming', 'listActivity', 'getTorrents', 'getLooseSubtitles', 'tmdbSearch', 'listAccounts', 'listRoles', 'listSessions', 'listSettings',
-]);
-function guard(name: keyof typeof routes, method: string) {
-  if (name.startsWith('auth') || (method === 'GET' && !MANAGE_READS.has(name)) || OPEN_WRITES.has(name)) return;
+// o site inteiro está atrás do login: só as rotas públicas respondem ao visitante. O simulado não confere permissão por rota.
+function guard(name: keyof typeof routes) {
+  if ((PUBLIC_ROUTES as readonly string[]).includes(name)) return;
   if (!mockAuth.logged()) throw new Fail('UNAUTHORIZED', 'Entre com a sua conta', 401);
   if (mockAuth.mustChange()) throw new Fail('FORBIDDEN', 'Troque a senha antes de continuar', 403);
 }
@@ -241,7 +249,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     if (!a) throw new Fail('VALIDATION', 'Senha atual incorreta', 400);
     return { account: a };
   },
-  listAccounts: () => mockAdmin.listAccounts(),
+  listAccounts: () => (need('accounts.manage'), mockAdmin.listAccounts()),
   createAccount: (c) => {
     const a = mockAdmin.createAccount(c.body);
     log(c, 'account', a.id, 'create', `Conta "${a.username}" criada`, null, a);
@@ -262,7 +270,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     if (count > 0) log(c, 'account', account.id, 'logout', `Sessões da conta "${account.username}" encerradas (${count})`);
     return { count };
   },
-  listRoles: () => mockAdmin.listRoles(),
+  listRoles: () => (need('accounts.manage'), mockAdmin.listRoles()),
   createRole: (c) => {
     const r = mockAdmin.createRole(c.body);
     log(c, 'role', r.id, 'create', `Cargo "${r.name}" criado`, null, r);
@@ -290,6 +298,53 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const s = mockAdmin.updateSetting(c.params.key, c.body.value, mockAuth.me().account?.displayName ?? c.actor);
     log(c, 'setting', null, 'update', `Configuração "${s.key}" alterada`, null, s.value);
     return s;
+  },
+  // a guarda simulada já garante a sessão
+  getProgress: ({ query }) => mockProgress.get(minhaConta(query.account)),
+  syncProgress: ({ query, body }) => mockProgress.sync(minhaConta(query.account), body),
+  inviteCheck: ({ body }) => ({ email: must(mockAuth.inviteEmail(body.token) ?? undefined, INVITE_INVALID) }),
+  authRegister: ({ body }) => ({ account: must(mockAuth.register(body.token, body.password) ?? undefined, INVITE_INVALID) }),
+  resetCheck: ({ body }) => ({ account: must(mockAuth.resetLabel(body.token) ?? undefined, RESET_INVALID) }),
+  authReset: ({ body }) => {
+    if (!mockAuth.useResetLink(body.token)) throw new Fail('NOT_FOUND', RESET_INVALID, 404);
+    return ok;
+  },
+  authProfile: ({ body }) => ({ account: mockAuth.setDisplayName(body.displayName) }),
+  listMySessions: () => ({ items: mockAuth.mySessions() }),
+  endMySession: ({ params }) => {
+    const r = mockAuth.endMySession(params.id);
+    if (r === 'current') throw new Fail('CONFLICT', 'Para esta sessão, use "Sair"', 409);
+    if (r === 'missing') throw new Fail('NOT_FOUND', 'Sessão não encontrada', 404);
+    return ok;
+  },
+  listInvites: () => (need('invites.manage'), mockLinks.listInvites()),
+  createInvite: (c) => {
+    need('invites.manage');
+    const role = mockAdmin.userRole();
+    if (c.body.roleId !== undefined && c.body.roleId !== role.id) need('accounts.manage');
+    const out = mockLinks.createInvite(c.body.email, c.body.roleId, mockAuth.me().account?.displayName ?? c.actor);
+    log(c, 'invite', out.link.id, 'create', `Convite para "${out.link.email}" criado (${out.role.name})`, null, out.link);
+    return { invite: out.link, token: out.token };
+  },
+  renewInvite: (c) => {
+    need('invites.manage');
+    const out = mockLinks.renewInvite(c.params.id, mockAuth.me().account?.displayName ?? c.actor);
+    log(c, 'invite', out.link.id, 'create', `Convite para "${out.link.email}" gerado de novo`, out.before, out.link);
+    return { invite: out.link, token: out.token };
+  },
+  revokeInvite: (c) => {
+    need('invites.manage');
+    const out = mockLinks.revokeInvite(c.params.id);
+    log(c, 'invite', c.params.id, 'cancel', `Convite para "${out.email}" revogado`, out.before);
+    return ok;
+  },
+  createResetLink: (c) => {
+    need('accounts.manage');
+    if (c.params.id === 1) throw new Fail('CONFLICT', 'Para a sua conta, use "Trocar senha"', 409);
+    const label = mockAdmin.labelOf(c.params.id);
+    const out = mockLinks.createResetLink(c.params.id, mockAuth.me().account?.displayName ?? c.actor);
+    log(c, 'account', c.params.id, 'update', `Link de redefinição gerado para a conta "${label}"`);
+    return out;
   },
   health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite' }),
   getDisk: () => mockDisk(),
@@ -791,7 +846,7 @@ const logoHandler = http.get(`${IMAGES_PREFIX}/logo-:id.svg`, ({ params }) => {
 
 const routeHandlers = (Object.keys(routes) as (keyof typeof routes)[]).map((name) => {
   const route: RouteDef = routes[name];
-  const method = route.method.toLowerCase() as 'get' | 'post' | 'patch' | 'delete';
+  const method = route.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
   return http[method](route.path, async ({ request, params }) => {
     await delay(120);
     const check = (schema: RouteDef['params'], value: unknown) => {
@@ -800,13 +855,13 @@ const routeHandlers = (Object.keys(routes) as (keyof typeof routes)[]).map((name
       return r.data;
     };
     try {
-      guard(name, route.method);
+      guard(name);
       const body = request.method === 'GET' || request.method === 'DELETE' ? undefined : await request.json().catch(() => undefined);
       const ctx: Ctx = {
         params: check(route.params, params),
         query: check(route.query, Object.fromEntries(new URL(request.url).searchParams)),
         body: route.body ? check(route.body, body) : undefined,
-        actor: decodeActor(request.headers.get(ACTOR_HEADER) ?? undefined) ?? 'Anônimo',
+        actor: mockAuth.me().account?.displayName ?? 'Anônimo',
       };
       const result = impl[name](ctx);
       return name === 'authLogout' ? new HttpResponse(null, { status: 204 }) : HttpResponse.json(result as never);

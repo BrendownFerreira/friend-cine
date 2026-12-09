@@ -1,4 +1,4 @@
-import { ACTOR_HEADER, ApiErrorSchema, encodeActor, IMAGES_PREFIX, MEDIA_PREFIX, UPLOAD_PATH } from '@friend-cine/shared';
+import { ApiErrorSchema, IMAGES_PREFIX, MEDIA_PREFIX, UPLOAD_PATH } from '@friend-cine/shared';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,7 +6,6 @@ import { io as connect } from 'socket.io-client';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { requireActor } from '../src/actor.js';
 import { AppError } from '../src/errors.js';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
@@ -25,12 +24,12 @@ const make = async (webDir: string | undefined = fixtureWeb) => {
   app.addHook('onClose', async () => {
     await db.$disconnect();
   });
-  app.withTypeProvider<ZodTypeProvider>().post('/api/v1/_teste', { config: { open: true }, schema: { body: z.object({ n: z.number() }) } }, async (r) => r.body);
-  app.get('/api/v1/_ator', async (r) => ({ actor: requireActor(r) }));
-  app.get('/api/v1/_conflito', async () => {
+  // rotas de teste públicas: aqui se confere o formato dos erros, não a guarda
+  app.withTypeProvider<ZodTypeProvider>().post('/api/v1/_teste', { config: { public: true }, schema: { body: z.object({ n: z.number() }) } }, async (r) => r.body);
+  app.get('/api/v1/_conflito', { config: { public: true } }, async () => {
     throw new AppError('CONFLICT', 'Já existe', 409, { campo: 'nome' });
   });
-  app.get('/api/v1/_quebra', async () => {
+  app.get('/api/v1/_quebra', { config: { public: true } }, async () => {
     throw new Error('segredo interno');
   });
   return app;
@@ -45,11 +44,13 @@ afterEach(async () => {
 describe('app', () => {
   it('health, 404 JSON e SPA', async () => {
     const app = (open = await make());
+    const { headers } = await accountSession(app, app.db, { permissions: [] });
     expect((await app.inject('/api/v1/health')).json()).toMatchObject({ status: 'ok' });
-    const nf = await app.inject('/api/v1/nao-existe');
+    const nf = await app.inject({ url: '/api/v1/nao-existe', headers });
     expect(nf.statusCode).toBe(404);
     expect(nf.json()).toEqual({ error: { code: 'NOT_FOUND', message: expect.any(String) } });
-    expect((await app.inject('/media/x.m4s')).statusCode).toBe(404);
+    // sem o plugin da mídia não há rota pública em /media, e ali o cookie nem é lido: o curinga do site pede a sessão
+    expect((await app.inject({ url: '/media/x.m4s', headers })).statusCode).toBe(401);
     const spa = await app.inject('/titulo/42');
     expect(spa.statusCode).toBe(200);
     expect(spa.headers['content-type']).toContain('text/html');
@@ -57,8 +58,9 @@ describe('app', () => {
 
   it('política de conteúdo: libera só o quadro do YouTube sem cookies, na página e na API', async () => {
     const app = (open = await make());
+    const { headers } = await accountSession(app, app.db, { permissions: [] });
     for (const url of ['/titulo/42', '/api/v1/health', '/api/v1/nao-existe']) {
-      expect((await app.inject(url)).headers['content-security-policy'], url).toBe('frame-src https://www.youtube-nocookie.com');
+      expect((await app.inject({ url, headers })).headers['content-security-policy'], url).toBe('frame-src https://www.youtube-nocookie.com');
     }
   });
 
@@ -104,10 +106,31 @@ describe('app', () => {
     expect(boom.json()).toEqual({ error: { code: 'INTERNAL', message: 'Erro interno' } });
   });
 
+  it('arquivos do site abertos sem sessão: / e /qualquer-rota devolvem o index.html', async () => {
+    const app = (open = await make());
+    for (const url of ['/', '/qualquer-rota', '/titulo/42?x=1']) {
+      const r = await app.inject(url);
+      expect(r.statusCode, url).toBe(200);
+      expect(r.headers['content-type'], url).toContain('text/html');
+    }
+  });
+
+  it('caminho do backend que não existe: 401 sem sessão, 404 JSON com sessão', async () => {
+    const app = (open = await make());
+    const sem = await app.inject('/api/v1/nada');
+    expect(sem.statusCode).toBe(401);
+    expect(sem.json().error.code).toBe('UNAUTHORIZED');
+    const { headers } = await accountSession(app, app.db, { permissions: [] });
+    const com = await app.inject({ url: '/api/v1/nada', headers });
+    expect(com.statusCode).toBe(404);
+    expect(com.json()).toEqual({ error: { code: 'NOT_FOUND', message: expect.any(String) } });
+  });
+
   it('caminhos do backend (e só eles) respondem 404 JSON; o resto é o SPA', async () => {
     const app = (open = await make());
-    for (const url of ['/images/x.jpg', '/uploads/x', '/uploads', '/socket.io/x', '/api', '/api?x=1', `${MEDIA_PREFIX}/a`, `${IMAGES_PREFIX}`, UPLOAD_PATH]) {
-      const r = await app.inject(url);
+    const { headers } = await accountSession(app, app.db, { permissions: [] });
+    for (const url of ['/images/x.jpg', '/uploads/x', '/uploads', '/socket.io/x', '/api', '/api?x=1', MEDIA_PREFIX, `${IMAGES_PREFIX}`, UPLOAD_PATH]) {
+      const r = await app.inject({ url, headers });
       expect(r.statusCode, url).toBe(404);
       expect(r.json(), url).toEqual({ error: { code: 'NOT_FOUND', message: expect.any(String) } });
     }
@@ -115,17 +138,6 @@ describe('app', () => {
       const r = await app.inject(url);
       expect(r.statusCode, url).toBe(200);
       expect(r.headers['content-type'], url).toContain('text/html');
-    }
-  });
-
-  it('requireActor: apelido codificado volta igual; ausente ou inválido dá 400 no formato único', async () => {
-    const app = (open = await make());
-    const ok = await app.inject({ url: '/api/v1/_ator', headers: { [ACTOR_HEADER]: encodeActor('João 🎬') } });
-    expect(ok.json()).toEqual({ actor: 'João 🎬' });
-    for (const headers of [{}, { [ACTOR_HEADER]: '' }, { [ACTOR_HEADER]: '%E0%A4%A' }, { [ACTOR_HEADER]: encodeActor('x'.repeat(33)) }]) {
-      const r = await app.inject({ url: '/api/v1/_ator', headers });
-      expect(r.statusCode).toBe(400);
-      expect(r.json()).toEqual({ error: { code: 'VALIDATION', message: 'Informe seu apelido' } });
     }
   });
 
@@ -165,11 +177,12 @@ describe('app', () => {
 
   it('socket.io conecta em /rooms', async () => {
     const app = (open = await make());
+    const { cookie } = await accountSession(app, app.db, { permissions: [] });
     await app.ready();
     attachSocket(app.server, app);
     await app.listen({ port: 0, host: '127.0.0.1' });
     const { port } = app.server.address() as AddressInfo;
-    const client = connect(`http://127.0.0.1:${port}/rooms`, { transports: ['websocket'] });
+    const client = connect(`http://127.0.0.1:${port}/rooms`, { transports: ['websocket'], extraHeaders: { cookie } });
     await new Promise<void>((res, rej) => {
       client.on('connect', res);
       client.on('connect_error', rej);

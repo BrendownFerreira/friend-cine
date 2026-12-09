@@ -137,7 +137,7 @@ async function vinculado(t: T, name = 'F') {
   return m.titleId;
 }
 const refresh = (t: T, id: number) => t.app.inject({ method: 'POST', url: REFRESH(id), headers: t.actorHeaders });
-const detalhe = async (t: T, id: number) => (await t.app.inject(`/api/v1/titles/${id}`)).json();
+const detalhe = async (t: T, id: number) => (await t.app.inject({ url: `/api/v1/titles/${id}`, headers: t.actorHeaders })).json();
 
 describe('refresh grava pessoas e empresas', () => {
   it('grava elenco, direção e empresas; o detalhe os devolve na ordem, com URL das imagens', async () => {
@@ -302,20 +302,20 @@ describe('filtro por pessoa e GET /people/:id', () => {
     const dir = (await t.db.person.findUniqueOrThrow({ where: { tmdbId: 7 } })).id;
     // a mesma pessoa em dois títulos, em papéis diferentes
     await t.db.titleCredit.create({ data: { titleId: b.titleId, personId: dir, role: 'creator', character: null, position: 0 } });
-    const ids = async (person: number) => ((await t.app.inject(`/api/v1/titles?person=${person}&sort=name`)).json().items as { id: number }[]).map((i) => i.id);
+    const ids = async (person: number) => ((await t.app.inject({ url: `/api/v1/titles?person=${person}&sort=name`, headers: t.actorHeaders })).json().items as { id: number }[]).map((i) => i.id);
     expect(await ids(ator)).toEqual([a]);
     expect(await ids(dir)).toEqual([a, b.titleId]);
     expect(await ids(99999)).toEqual([]);
-    expect((await t.app.inject('/api/v1/titles?person=99999')).json().total).toBe(0);
+    expect((await t.app.inject({ url: '/api/v1/titles?person=99999', headers: t.actorHeaders })).json().total).toBe(0);
   });
 
   it('getPerson devolve a pessoa; 404 se não existe', async () => {
     const t = await montar(() => filme({ credits: credits([[10, 'Ana', 'Rosa']]) }));
     await refresh(t, await vinculado(t));
     const p = await t.db.person.findUniqueOrThrow({ where: { tmdbId: 10 } });
-    const r = await t.app.inject(`/api/v1/people/${p.id}`);
+    const r = await t.app.inject({ url: `/api/v1/people/${p.id}`, headers: t.actorHeaders });
     expect(r.statusCode).toBe(200);
     expect(r.json()).toEqual({ id: p.id, tmdbId: 10, name: 'Ana', photoUrl: '/images/tmdb/w185/p10.jpg' });
-    expect((await t.app.inject('/api/v1/people/99999')).statusCode).toBe(404);
+    expect((await t.app.inject({ url: '/api/v1/people/99999', headers: t.actorHeaders })).statusCode).toBe(404);
   });
 });

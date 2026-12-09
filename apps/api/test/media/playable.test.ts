@@ -18,7 +18,7 @@ it('só com uma versão custom pronta: a original não tem masterUrl (o master d
     where: { playableId, slot: '360p' }, data: { state: 'ready', origin: 'custom', sourceId: custom, hlsDir: `${playableId}/${custom}/video/360p` },
   });
 
-  const res = await t.app.inject(`/api/v1/playables/${playableId}`);
+  const res = await t.app.inject({ url: `/api/v1/playables/${playableId}`, headers: t.actor });
   expect(res.statusCode).toBe(200);
   const byId = Object.fromEntries((res.json().sources as { id: number; masterUrl: string | null }[]).map((s) => [s.id, s.masterUrl]));
   expect(byId[sourceId]).toBeNull();
@@ -53,7 +53,7 @@ describe('assistível só com o áudio resolvido: versão pronta não basta enqu
         },
       });
     }
-    const d = (await t.app.inject(`/api/v1/playables/${playableId}`)).json() as { sources: { masterUrl: string | null }[] };
+    const d = (await t.app.inject({ url: `/api/v1/playables/${playableId}`, headers: t.actor })).json() as { sources: { masterUrl: string | null }[] };
     expect(d.sources[0]!.masterUrl).toBe(assistivel ? `/api/v1/playables/${playableId}/master.m3u8` : null);
     expect((await t.app.inject(`/api/v1/playables/${playableId}/master.m3u8`)).statusCode).toBe(assistivel ? 200 : 404);
   });
@@ -69,8 +69,8 @@ it('getPlayable de episódio traz temporada, número e nome; o de filme traz epi
   const { id: episodeId } = await t.db.episode.create({ data: { seasonId, number: 3, name: 'O Farol', createdAt: now, updatedAt: now } });
   const { id: epPlayable } = await t.db.playable.create({ data: { titleId, episodeId, createdAt: now, updatedAt: now } });
 
-  const ep = (await t.app.inject(`/api/v1/playables/${epPlayable}`)).json();
+  const ep = (await t.app.inject({ url: `/api/v1/playables/${epPlayable}`, headers: t.actor })).json();
   expect(ep.episode).toEqual({ seasonNumber: 2, number: 3, name: 'O Farol' });
-  const filme = (await t.app.inject(`/api/v1/playables/${movie.playableId}`)).json();
+  const filme = (await t.app.inject({ url: `/api/v1/playables/${movie.playableId}`, headers: t.actor })).json();
   expect(filme.episode).toBeNull();
 });

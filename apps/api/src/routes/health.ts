@@ -12,7 +12,7 @@ export const { version } = JSON.parse(readFileSync(new URL('../../package.json',
 export function healthRoutes(app: FastifyInstance, config: Config, hwEncoder: () => string | null = () => null) {
   app.withTypeProvider<ZodTypeProvider>().get(
     routes.health.path,
-    { schema: { response: { 200: routes.health.response } } },
+    { config: { public: true }, schema: { response: { 200: routes.health.response } } },
     async () => ({
       status: 'ok' as const,
       uptime: process.uptime(),

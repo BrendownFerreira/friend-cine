@@ -14,7 +14,7 @@ const V1 = '/api/v1';
 type Ctx = Awaited<ReturnType<typeof makeApp>>;
 const send = (c: Ctx, method: 'POST' | 'PATCH' | 'DELETE', url: string, payload?: unknown, headers = c.actorHeaders) =>
   c.app.inject({ method, url: `${V1}${url}`, headers, payload: payload as never });
-const get = async (c: Ctx, url: string) => (await c.app.inject({ method: 'GET', url: `${V1}${url}` })).json();
+const get = async (c: Ctx, url: string) => (await c.app.inject({ method: 'GET', headers: c.actorHeaders, url: `${V1}${url}` })).json();
 const genre = async (db: Db, slug: string) => (await db.genre.findUniqueOrThrow({ where: { slug } })).id;
 const category = async (db: Db, slug: string) => (await db.category.findUniqueOrThrow({ where: { slug } })).id;
 

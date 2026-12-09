@@ -32,7 +32,7 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
   });
 
   it('probe grava a fonte e as faixas; H.264 vira cópia (passthrough) e tudo fica pronto', async () => {
-    const res = await ctx.app.inject(`/api/v1/playables/${ids.playableId}`);
+    const res = await ctx.app.inject({ url: `/api/v1/playables/${ids.playableId}`, headers: ctx.actor });
     expect(res.statusCode).toBe(200); // a resposta passou no schema do shared
     const d = routes.getPlayable.response.parse(res.json());
     expect(d.sources[0]).toMatchObject({ videoCodec: 'h264', width: 854, height: 480, hdr: false, pixFmt: 'yuv420p' });
@@ -74,7 +74,7 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
   });
 
   it('faixa desligada some do master sem regerar nada; padrão é único por fonte; atividade gravada', async () => {
-    const d = routes.getPlayable.response.parse((await ctx.app.inject(`/api/v1/playables/${ids.playableId}`)).json());
+    const d = routes.getPlayable.response.parse((await ctx.app.inject({ url: `/api/v1/playables/${ids.playableId}`, headers: ctx.actor })).json());
     const [eng, por] = d.audioTracks;
     const off = await ctx.app.inject({ method: 'PATCH', url: `/api/v1/audio-tracks/${por!.id}`, headers: ctx.actor, payload: { enabled: false } });
     expect(off.json()).toMatchObject({ enabled: false });
@@ -82,7 +82,7 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
     expect(m.match(/TYPE=AUDIO/g)).toHaveLength(1);
     await ctx.app.inject({ method: 'PATCH', url: `/api/v1/audio-tracks/${por!.id}`, headers: ctx.actor, payload: { enabled: true } });
     await ctx.app.inject({ method: 'PATCH', url: `/api/v1/audio-tracks/${eng!.id}`, headers: ctx.actor, payload: { isDefault: true, label: 'Original\u0007' } });
-    const after = routes.getPlayable.response.parse((await ctx.app.inject(`/api/v1/playables/${ids.playableId}`)).json());
+    const after = routes.getPlayable.response.parse((await ctx.app.inject({ url: `/api/v1/playables/${ids.playableId}`, headers: ctx.actor })).json());
     expect(after.audioTracks.map((a) => [a.isDefault, a.label])).toEqual([[true, 'Original'], [false, 'Português "dublado" nova linha']]);
     m = (await ctx.app.inject(`/api/v1/playables/${ids.playableId}/master.m3u8`)).body;
     expect(m).toContain('NAME="Original",LANGUAGE="eng",DEFAULT=YES');
@@ -104,7 +104,7 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
     expect(jobs.items[0]).toMatchObject({ kind: 'video', label: 'Filme Teste — 360p', resource: 'cpu' });
     expect(['queued', 'running']).toContain(jobs.items[0]!.state);
     await drain(ctx.db, media.queue);
-    const d = routes.getPlayable.response.parse((await ctx.app.inject(`/api/v1/playables/${ids.playableId}`)).json());
+    const d = routes.getPlayable.response.parse((await ctx.app.inject({ url: `/api/v1/playables/${ids.playableId}`, headers: ctx.actor })).json());
     expect(d.versions.find((v) => v.slot === '360p')).toMatchObject({ state: 'ready', width: 640, height: 360 });
     const m = (await ctx.app.inject(`/api/v1/playables/${ids.playableId}/master.m3u8`)).body;
     const inf = m.split('\n').filter((l) => l.startsWith('#EXT-X-STREAM-INF'));

@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createSession } from '../src/auth/sessions.js';
 import type { Db } from '../src/db/index.js';
-import { accountSession, makeAuthApp, type TestSession } from './auth.helpers.js';
+import { TEST_PASSWORD, accountSession, makeAuthApp, type TestSession } from './auth.helpers.js';
 
 let app: FastifyInstance;
 let db: Db;
@@ -124,6 +124,34 @@ describe('contas', () => {
     expect((await pedir('POST', `/accounts/${dona.accountId}/password`, { password: 'senha-nova-1' })).statusCode).toBe(409);
     expect((await pedir('POST', `/accounts/${bia.accountId}/password`, { password: '1234567' })).statusCode).toBe(400);
     expect((await pedir('POST', '/accounts/9999/password', { password: 'senha-nova-1' })).statusCode).toBe(404);
+  });
+
+  it('pôr e trocar o e-mail de uma conta: normalizado; repetido é 409; a lista mostra', async () => {
+    const bia = await accountSession(app, db, { username: 'bia', permissions: [] });
+    const caio = await accountSession(app, db, { username: 'caio', permissions: [] });
+    const patch = (s: TestSession, body: object) => pedir('PATCH', `/accounts/${s.accountId}`, body);
+    expect((await patch(bia, { email: ' Bia@X.com ' })).json().email).toBe('bia@x.com');
+    const repetido = await patch(caio, { email: 'bia@x.com' });
+    expect(repetido.statusCode).toBe(409);
+    expect(repetido.json().error.message).toBe('Já existe uma conta com esse e-mail');
+    expect((await patch(caio, { email: 'não é e-mail' })).statusCode).toBe(400);
+    expect((await patch(bia, { email: 'bia2@x.com' })).json()).toMatchObject({ username: 'bia', email: 'bia2@x.com' });
+    const lista = (await pedir('GET', '/accounts')).json().items as { username: string | null; email: string | null }[];
+    expect(lista.map((a) => [a.username, a.email])).toEqual([['bia', 'bia2@x.com'], ['caio', null], ['dona', null]]);
+    // a nova pessoa entra com o e-mail
+    expect((await login('bia2@x.com', TEST_PASSWORD)).statusCode).toBe(200);
+  });
+
+  it('conta sem usuário aparece pelo e-mail nos resumos da atividade e na lista, ordenada pelo rótulo', async () => {
+    const ana = await accountSession(app, db, { username: null, email: 'ana@x.com', permissions: ['catalog.write'] });
+    await accountSession(app, db, { username: null, email: 'zeca@x.com', permissions: [] });
+    expect((await pedir('POST', `/accounts/${ana.accountId}/password`, { password: 'senha-nova-1' })).statusCode).toBe(200);
+    expect((await pedir('PATCH', `/accounts/${ana.accountId}`, { displayName: 'Ana' })).statusCode).toBe(200);
+    expect(await db.activity.findMany({ where: { entity: 'account' }, orderBy: { id: 'asc' }, select: { summary: true } })).toEqual([
+      { summary: 'Senha da conta "ana@x.com" reposta' }, { summary: 'Conta "ana@x.com" editada' },
+    ]);
+    const lista = (await pedir('GET', '/accounts')).json().items as { username: string | null; email: string | null }[];
+    expect(lista.map((a) => a.username ?? a.email)).toEqual(['ana@x.com', 'dona', 'zeca@x.com']);
   });
 
   it('encerrar as sessões de uma conta; na própria, a atual fica', async () => {

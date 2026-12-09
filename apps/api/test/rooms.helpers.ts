@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import type { Db } from '../src/db/index.js';
 import { RoomRegistry, roomsPlugin, type Timers } from '../src/rooms/index.js';
+import { accountSession } from './auth.helpers.js';
 import { testDb } from './db.helpers.js';
 
 /** Relógio e timers controlados à mão: o socket.io real continua com os timers de verdade. */
@@ -43,6 +44,8 @@ export interface RoomsApp {
   moviePlayable: number;
   episodePlayable: number;
   seriesId: number;
+  /** sessão da conta "Ana" (cookie pronto para o inject) */
+  headers: Record<string, string>;
 }
 
 export async function makeRoomsApp(env: Record<string, string> = {}): Promise<RoomsApp> {
@@ -60,7 +63,8 @@ export async function makeRoomsApp(env: Record<string, string> = {}): Promise<Ro
   const season = await db.season.create({ data: { titleId: series.id, number: 1, ...at } });
   const episode = await db.episode.create({ data: { seasonId: season.id, number: 3, ...at } });
   const playable = async (titleId: number, episodeId: number | null) => (await db.playable.create({ data: { titleId, episodeId, ...at } })).id;
-  return { app, db, clock, moviePlayable: await playable(movie.id, null), episodePlayable: await playable(series.id, episode.id), seriesId: series.id };
+  const { headers } = await accountSession(app, db, { displayName: 'Ana' });
+  return { app, db, clock, moviePlayable: await playable(movie.id, null), episodePlayable: await playable(series.id, episode.id), seriesId: series.id, headers };
 }
 
 export async function seedVideo(db: Db, playableId: number, o: { duration?: number | null; state?: string; hlsDir?: string | null } = {}): Promise<void> {

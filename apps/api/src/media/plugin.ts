@@ -29,28 +29,35 @@ export async function mediaPlugin(app: FastifyInstance, { media }: MediaPluginOp
   app.addHook('preClose', async () => media.close());
 
   mkdirSync(media.mediaRoot, { recursive: true });
-  // o @fastify/static resolve dentro de root (recusa .. e caminhos fora) e responde Range/Accept-Ranges
-  await app.register(fastifyStatic, {
-    root: media.mediaRoot,
-    prefix: `${MEDIA_PREFIX}/`,
-    decorateReply: false,
-    cacheControl: false,
-    dotfiles: 'deny',
-    index: false,
-    setHeaders(reply, file) {
-      reply.header('Access-Control-Allow-Origin', '*');
-      // playlists e legendas mudam ao refazer; segmentos/imagens de uma pasta de fonte não mudam enquanto ela existe
-      reply.header('Cache-Control', /\.(m3u8|vtt)$/.test(file) ? 'no-cache' : 'public, max-age=86400');
-    },
+  // o Chromecast busca /media sem o cookie: público até a frente da mídia. Num plugin filho, para o onRoute marcar só o estático
+  await app.register(async (files) => {
+    files.addHook('onRoute', (route) => {
+      route.config = { ...route.config, public: true };
+    });
+    // o @fastify/static resolve dentro de root (recusa .. e caminhos fora) e responde Range/Accept-Ranges
+    await files.register(fastifyStatic, {
+      root: media.mediaRoot,
+      prefix: `${MEDIA_PREFIX}/`,
+      decorateReply: false,
+      cacheControl: false,
+      dotfiles: 'deny',
+      index: false,
+      setHeaders(reply, file) {
+        reply.header('Access-Control-Allow-Origin', '*');
+        // playlists e legendas mudam ao refazer; segmentos/imagens de uma pasta de fonte não mudam enquanto ela existe
+        reply.header('Cache-Control', /\.(m3u8|vtt)$/.test(file) ? 'no-cache' : 'public, max-age=86400');
+      },
+    });
   });
 
   const sendMaster = (reply: FastifyReply, body: string | null) => {
     if (body === null) throw new AppError('NOT_FOUND', 'Nenhuma versão pronta para tocar', 404);
     return cors(reply).header('Cache-Control', 'no-cache').type('application/vnd.apple.mpegurl').send(body);
   };
-  r.get('/api/v1/playables/:id/master.m3u8', { schema: { params: z.object({ id }) } },
+  // públicos como /media, pelo mesmo motivo (o Chromecast)
+  r.get('/api/v1/playables/:id/master.m3u8', { config: { public: true }, schema: { params: z.object({ id }) } },
     async (req, reply) => sendMaster(reply, await media.master(req.params.id)));
-  r.get('/api/v1/playables/:id/sources/:sourceId/master.m3u8', { schema: { params: z.object({ id, sourceId: id }) } },
+  r.get('/api/v1/playables/:id/sources/:sourceId/master.m3u8', { config: { public: true }, schema: { params: z.object({ id, sourceId: id }) } },
     async (req, reply) => sendMaster(reply, await media.master(req.params.id, req.params.sourceId)));
 
   const d = routes;

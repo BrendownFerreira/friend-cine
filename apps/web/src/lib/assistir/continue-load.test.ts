@@ -6,7 +6,7 @@ vi.mock('../api', () => ({ apiCall }));
 import { loadSeriesCard } from './continue-load';
 
 const title = { id: 3, name: 'Noites de Cobre', kind: 'series' as const, quality: '1080p', posterUrl: '/p.jpg', backdropUrl: '/b.jpg' };
-const progress = (playableId: number, finished = false) => ({ playableId, position: 600, duration: 1500, updatedAt: 1, finished });
+const progress = (playableId: number, finished = false) => ({ playableId, position: 600, duration: 1500, updatedAt: 1, finished, changedAt: 1 });
 const replies = (map: Record<string, unknown>) =>
   apiCall.mockImplementation((name: string) => (name in map ? Promise.resolve(map[name]) : Promise.reject(new Error('sem rota ' + name))));
 

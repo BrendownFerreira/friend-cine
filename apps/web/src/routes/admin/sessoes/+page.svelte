@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { OpenSession } from '@friend-cine/shared';
+  import { accountLabel, type OpenSession } from '@friend-cine/shared';
   import { tick } from 'svelte';
   import { apiCall } from '../../../lib/api';
   import { browserOf, dateTime } from '../../../lib/admin/display';
@@ -23,7 +23,7 @@
   let error = $state('');
   let title: HTMLHeadingElement | undefined = $state();
 
-  const who = (s: OpenSession) => `${s.account.displayName} (${s.account.username})`;
+  const who = (s: OpenSession) => `${s.account.displayName} (${accountLabel(s.account)})`;
 
   async function end() {
     const s = target;
@@ -36,7 +36,7 @@
       // a própria sessão acabou: sem conta, a moldura do /admin leva ao /login e volta para cá depois
       if (s.current) return void account.set(null);
       await sessions.reload();
-      notice = `Sessão de ${s.account.username} encerrada.`;
+      notice = `Sessão de ${accountLabel(s.account)} encerrada.`;
       await tick();
       title?.focus(); // a linha sumiu: o foco vai ao título da página
     } catch (e) {
@@ -70,7 +70,7 @@
         <li>
           <div class="who">
             <strong>{s.account.displayName}</strong>
-            <span class="user">{s.account.username}</span>
+            <span class="user">{accountLabel(s.account)}</span>
             {#if s.current}<TextBadge>esta sessão</TextBadge>{/if}
           </div>
           <p class="cell"><span class="k">Criada: </span><time datetime={s.createdAt} title={dateTime(s.createdAt)}>{formatRelative(s.createdAt)}</time></p>

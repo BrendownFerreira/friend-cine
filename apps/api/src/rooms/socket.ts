@@ -2,6 +2,7 @@ import { RoomClientEvents } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Socket } from 'socket.io';
 import type { z } from 'zod';
+import type { ReadSession } from '../auth/sessions.js';
 import { clientAddress } from './address.js';
 import { loadRoomVideo, nextEpisode } from './video.js';
 
@@ -65,9 +66,10 @@ export function bindRoomSocket(app: FastifyInstance): void {
 
     on('time:ping', ({ sentAt }) => void socket.emit('time:pong', { sentAt, serverAt: rooms.now() }));
 
-    on('room:join', ({ roomId, nickname, ownerKey, password }) => {
+    on('room:join', ({ roomId, ownerKey, password }) => {
       const previous = rooms.roomOf(socket.id);
-      const welcome = rooms.join(roomId, socket.id, nickname, { ownerKey, password, address });
+      // o nome vem da conta (guardNamespace pôs a sessão no aperto de mão)
+      const welcome = rooms.join(roomId, socket.id, (socket.data.account as ReadSession).displayName, { ownerKey, password, address });
       // recusa (sala inexistente ou senha): continua na anterior, recebendo os eventos dela
       if ('code' in welcome) {
         if (welcome.code !== 'PASSWORD_LOCKED') return void fail(welcome.code);

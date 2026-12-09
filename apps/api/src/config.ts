@@ -42,6 +42,8 @@ const ConfigSchema = z.object({
     .regex(/^[a-z0-9._-]{1,32}$/, { message: 'ADMIN_USERNAME aceita só letras, números, ponto, hífen e sublinhado (até 32)' })
     .default('admin'),
   ADMIN_PASSWORD: z.string().min(1).max(256).default('admin'),
+  /** envio de e-mail (src/mail); vazio: não envia e-mail. Nenhum driver existe ainda: outro valor recusa a subida */
+  MAIL_DRIVER: z.string().optional(),
   DB_DRIVER: z.enum(['mysql', 'sqlite']).default('sqlite'),
   DB_HOST: z.string().optional(),
   DB_PORT: z.coerce.number().int().min(1).max(65535).default(3306),

@@ -35,11 +35,11 @@ No accounts, no cloud, no subscription. Your files never leave your machine. The
 - **GPU transcoding when available.** NVIDIA NVENC, Intel Quick Sync (QSV), AMD AMF, Apple VideoToolbox and Linux VAAPI, with the CPU as a fallback.
 - **Resumable uploads.** Drag many files at once (tus protocol), or just copy them into a watched folder.
 - **Torrent into the inbox.** Drop a `.torrent` file or paste a magnet link: the server shows what the torrent holds, you pick the files (video and subtitles only), and Transmission downloads them straight into the inbox, with matching subtitles attached when you classify. Optional: it needs Transmission (`scripts/friend-cine.sh torrent` sets it up on Alpine). The server also keeps a free-space reserve (`DISK_RESERVE_GB`) that uploads, torrents and conversions respect.
-- **Activity log.** Every catalog change is recorded with the nickname of who made it.
+- **Activity log.** Every catalog change is recorded with the account that made it.
 - **Every screen.** PC, Android, iPhone and iPad, Smart TVs through the browser (a TV layout driven by the remote's arrow keys) and Chromecast.
 - **Your choice of database.** SQLite by default (a single file, nothing to install) or MariaDB/MySQL for a dedicated server, with versioned migrations.
 
-There is no login: each person just types a nickname.
+Only invited people get in: every person has an account (email and password), and the whole site (catalog, rooms and chat) sits behind the login. The owner signs in with the `admin` account, creates an invite in `/admin/convites`, copies the link and sends it; the link is single-use and tied to one email. There is no email sending (the port exists, switched off). Lost access: `npm run admin:repor`.
 
 ## Screenshots
 
@@ -114,6 +114,7 @@ The installer creates `.env` from `.env.example`:
 | `TRUST_CF_CONNECTING_IP` | `false`     | `true` only behind a Cloudflare tunnel: count wrong room passwords and login attempts per visitor |
 | `ADMIN_USERNAME` | `admin`             | User of the administrator account created on the first start (lowercase letters, digits, `.`, `-`, `_`) |
 | `ADMIN_PASSWORD` | `admin`             | Its first password; it must be changed on the first login (never logged, never in a response) |
+| `MAIL_DRIVER`    | empty               | Email sending for invites and password resets. Empty: no email is sent; no driver exists yet, so any other value refuses to start |
 
 ### Using MariaDB or MySQL
 

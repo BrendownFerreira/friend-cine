@@ -49,16 +49,33 @@ describe('trazerParaSqlite', () => {
     expect((await b.title.findUniqueOrThrow({ where: { id: 2 } })).name).toBe('Dois');
   });
 
-  it('trazer leva contas, cargos e configurações, mas não as sessões', async () => {
+  it('trazer leva contas, cargos e configurações, mas não as sessões nem os convites e links de redefinição', async () => {
     const [a, b] = [await novo(), await novo()];
     const role = await a.role.create({ data: { slug: 'admin', name: 'Admin', system: true, ...agora(), permissions: { create: [{ permission: 'catalog.write' }] } } });
     const conta = await a.account.create({ data: { username: 'ana', displayName: 'Ana', passwordHash: 'x', roleId: role.id, ...agora() } });
     await a.session.create({ data: { accountId: conta.id, tokenHash: 'a'.repeat(64), createdAt: new Date(), lastSeenAt: new Date(), expiresAt: new Date() } });
     await a.setting.create({ data: { key: 'k', value: { v: 1 }, updatedBy: conta.id, updatedAt: new Date() } });
+    await a.accountToken.create({ data: { kind: 'reset', accountId: conta.id, tokenHash: 'b'.repeat(64), createdAt: new Date(), expiresAt: new Date() } });
     const c = await trazerParaSqlite(a, b);
-    expect([c.accounts, c.roles, c.role_permissions, c.settings, c.sessions]).toEqual([1, 1, 1, 1, 0]);
+    expect([c.accounts, c.roles, c.role_permissions, c.settings, c.sessions, c.account_tokens]).toEqual([1, 1, 1, 1, 0, 0]);
     expect(await b.session.count()).toBe(0);
+    expect(await b.accountToken.count()).toBe(0);
     expect((await b.setting.findFirstOrThrow()).value).toEqual({ v: 1 });
+  });
+
+  it('trazer leva o progresso e os tirados da lista', async () => {
+    const [a, b] = [await novo(), await novo()];
+    const role = await a.role.create({ data: { slug: 'user', name: 'Usuário', system: true, ...agora() } });
+    const conta = await a.account.create({ data: { username: 'ana', displayName: 'Ana', passwordHash: 'x', roleId: role.id, ...agora() } });
+    const titulo = await a.title.create({ data: { kind: 'movie', name: 'Um', nameFold: 'um', ...agora() } });
+    const video = await a.playable.create({ data: { titleId: titulo.id, ...agora() } });
+    const quando = new Date('2026-12-09T10:00:00.000Z');
+    await a.watchProgress.create({ data: { accountId: conta.id, playableId: video.id, titleId: titulo.id, position: 600, duration: 7200, finished: false, watchedAt: quando, changedAt: quando } });
+    await a.watchHidden.create({ data: { accountId: conta.id, titleId: titulo.id, hiddenAt: quando, changedAt: quando } });
+    const c = await trazerParaSqlite(a, b);
+    expect([c.watch_progress, c.watch_hidden]).toEqual([1, 1]);
+    expect(await b.watchProgress.findFirstOrThrow()).toMatchObject({ position: 600, finished: false, watchedAt: quando, changedAt: quando });
+    expect(await b.watchHidden.findFirstOrThrow()).toMatchObject({ hiddenAt: quando });
   });
 
   it('trazer recusa versões diferentes', async () => {

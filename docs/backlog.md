@@ -108,8 +108,8 @@ Do que sobrou da [entrega do torrent](features/torrent.md); cada item já tem li
 
 ## Outros itens
 
-- Login, cargos e permissões, e com isso proteger `/media` e o catálogo; convidado que só vê a sala
-  (ver `docs/design/2026-12-07-sala-com-senha-design.md`, "Fica para depois").
+- Proteger `/media` e os `master.m3u8` com a sessão (o login e os cargos já existem; ficam abertos por causa do Chromecast);
+  convidado que só vê a sala (ver `docs/design/2026-12-07-sala-com-senha-design.md`, "Fica para depois").
 - Rodar como serviço do Windows (ver o README).
 - Banco da produção sem a chave estrangeira `subtitle_tracks_source_id_fkey` (desvio antigo, achado no
   ensaio da migração 0004).
@@ -118,20 +118,3 @@ Do que sobrou da [entrega do torrent](features/torrent.md); cada item já tem li
 - Adivinhação automática da Entrada pelo nome do torrent ou da pasta (ex.: "Sons of Anarchy 1ª Temporada
   (2008)" com arquivos `01 - Pilot.mp4` saíram todos como filme). Baixa prioridade: o id do IMDb forçado
   cobre quando ela erra (ver `docs/design/2026-12-08-forcar-id-imdb-na-entrada-design.md`).
-
-## Progresso de quem assiste no servidor
-
-Conversa de 2026-12-09. Hoje a posição em que cada pessoa parou fica só no navegador (`localStorage`): a faixa
-"Continue assistindo" do Início, o "Continuar" do título e as barras dos cartazes saem daí. Quem começa no
-celular não continua na TV, e limpar o navegador apaga o histórico.
-
-O que o dono quer: o servidor saber, por pessoa, qual episódio foi visto e onde ela parou, para a retomada e a
-faixa "Continue assistindo" atravessarem aparelhos.
-
-- Depende do login de usuário comum (hoje `/login` é só da administração). Por apelido não serve: apelido não
-  tem senha, e quem digitar o apelido de outra pessoa veria e sobrescreveria o progresso dela.
-- Forma provável: uma tabela de progresso por conta e vídeo (posição, duração, visto, quando), rotas de ler e
-  gravar, e o navegador continuando como reserva para quem não tem conta.
-- Ao entrar com a conta pela primeira vez, o progresso do navegador sobe para o servidor (o mais recente
-  de cada vídeo vence).
-- "Marcar como visto" e "tirar da lista" já existem no navegador e passam a valer na conta.

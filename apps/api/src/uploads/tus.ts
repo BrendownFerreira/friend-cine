@@ -281,9 +281,9 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
     reply.hijack();
     await server.handle(req.raw, reply.raw);
   };
-  // aberta para a guarda global (o Origin é conferido lá); a permissão depende dos metadados e sai de `guard`
-  app.all(UPLOAD_PATH, { config: { open: true } }, handle);
-  app.all(`${UPLOAD_PATH}/*`, { config: { open: true } }, handle);
+  // a guarda global pede a sessão e confere o Origin; a permissão depende dos metadados e sai de `guard`
+  app.all(UPLOAD_PATH, handle);
+  app.all(`${UPLOAD_PATH}/*`, handle);
 
   // envios parados expiram em 24 h; sem varrer, ficariam ocupando disco
   const sweep = setInterval(() => {

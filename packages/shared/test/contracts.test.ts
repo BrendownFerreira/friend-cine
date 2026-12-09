@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  routes, paginated, ApiErrorSchema, ACTOR_HEADER, ActorSchema, TitleSchema, UPLOAD_PATH, UploadMetadataSchema,
+  routes, PUBLIC_ROUTES, paginated, ApiErrorSchema, TitleSchema, UPLOAD_PATH, UploadMetadataSchema,
   masterPath, PlayableDetailSchema, TitleListItemSchema, ErrorCode, MEDIA_PREFIX, IMAGES_PREFIX, BACKEND_PREFIXES,
   RoomClientEvents, RoomServerEvents, JobServerEvents, ChatMessageSchema, RoomStateSchema, IncomingFileSchema, IncomingSubtitleSchema, LooseSubtitleSchema, IMDB_INVALID,
 } from '../src/index.js';
@@ -27,7 +27,7 @@ describe('contratos', () => {
     expect(routes.getTitle.path).toBe('/api/v1/titles/:id');
     expect(routes.activateVersion.method).toBe('POST');
     expect(routes.activateVersion.path).toBe('/api/v1/playables/:id/versions/:slot/activate');
-    expect(Object.keys(routes)).toHaveLength(83);
+    expect(Object.keys(routes)).toHaveLength(97);
     expect(routes.getDisk.response.safeParse({ free: null, total: null, reserve: 1, committed: 0 }).success).toBe(true);
     expect(ErrorCode.options).toContain('INSUFFICIENT_STORAGE');
     expect(routes.getRoom.path).toBe('/api/v1/rooms/:id');
@@ -35,6 +35,11 @@ describe('contratos', () => {
     expect(routes.deleteSource.path).toBe('/api/v1/sources/:id');
     expect(routes.discardIncoming.path).toBe('/api/v1/incoming/:id');
     expect(routes.updateEpisode.method).toBe('PATCH');
+  });
+  it('PUBLIC_ROUTES: lista fechada só com nomes de routes, sem repetição', () => {
+    expect(PUBLIC_ROUTES.filter((n) => !(n in routes))).toEqual([]);
+    expect(new Set(PUBLIC_ROUTES).size).toBe(PUBLIC_ROUTES.length);
+    expect([...PUBLIC_ROUTES].sort()).toEqual(['authLogin', 'authLogout', 'authMe', 'authPassword', 'authRegister', 'authReset', 'health', 'inviteCheck', 'resetCheck']);
   });
   it('id do IMDb: recusa texto sem id com a mensagem do desenho e aceita o endereço inteiro', () => {
     const r = routes.identifyIncoming.body.safeParse({ imdbId: 'abc' });
@@ -86,13 +91,18 @@ describe('contratos', () => {
     expect(routes.listJobs.query.parse({ playableId: '4', state: 'running' })).toMatchObject({ playableId: 4, state: 'running' });
     expect(routes.listActivity.query.parse({ entity: 'title', entityId: '3' })).toMatchObject({ entityId: 3 });
   });
-  it('erro e apelido', () => {
+  it('erro da API', () => {
     expect(ApiErrorSchema.safeParse({ error: { code: 'NOT_FOUND', message: 'Título não encontrado' } }).success).toBe(true);
     expect(ApiErrorSchema.safeParse({ error: { code: 'OUTRO', message: 'x' } }).success).toBe(false);
-    expect(ACTOR_HEADER).toBe('x-actor');
-    expect(ActorSchema.parse('  Ana ')).toBe('Ana');
-    expect(ActorSchema.safeParse('').success).toBe(false);
-    expect(ActorSchema.safeParse('x'.repeat(33)).success).toBe(false);
+  });
+  it('a conta: caminhos e métodos, e a sessão própria não traz a conta nem token', () => {
+    expect([routes.authProfile, routes.listMySessions, routes.endMySession].map((r) => `${r.method} ${r.path}`)).toEqual([
+      'PATCH /api/v1/auth/profile', 'GET /api/v1/auth/sessions', 'DELETE /api/v1/auth/sessions/:id',
+    ]);
+    expect(routes.authProfile.body.parse({ displayName: ' Ana ' })).toEqual({ displayName: 'Ana' });
+    expect(routes.authProfile.body.safeParse({ displayName: '' }).success).toBe(false);
+    expect(Object.keys(routes.listMySessions.response.shape.items.element.shape).sort()).toEqual(['createdAt', 'current', 'expiresAt', 'id', 'ip', 'lastSeenAt', 'userAgent']);
+    for (const n of ['authProfile', 'listMySessions', 'endMySession']) expect(PUBLIC_ROUTES as readonly string[]).not.toContain(n);
   });
   it('classifyIncoming exige titleId ou newTitle, um só', () => {
     const b = routes.classifyIncoming.body;
@@ -135,14 +145,16 @@ describe('contratos', () => {
     expect(RoomClientEvents['room:chat'].safeParse({ text: '' }).success).toBe(false);
     expect(RoomClientEvents['room:chat'].safeParse({ text: 'oi' }).success).toBe(true);
     expect(RoomClientEvents['room:chat'].safeParse({ text: 'x'.repeat(501) }).success).toBe(false);
-    expect(RoomClientEvents['room:join'].safeParse({ roomId: '', nickname: 'a' }).success).toBe(false);
+    expect(RoomClientEvents['room:join'].safeParse({ roomId: '' }).success).toBe(false);
     expect(RoomClientEvents['time:ping'].safeParse({ sentAt: 1 }).success).toBe(true);
     const state = { playing: true, position: 1, at: 2, rate: 1, waitingFor: ['m1'], controlsOpen: true, finished: false, upNext: null };
     expect(RoomServerEvents['room:state'].safeParse(state).success).toBe(true);
     expect(RoomServerEvents['room:state'].safeParse({ ...state, controlsOpen: undefined }).success).toBe(false);
     expect(RoomClientEvents['room:controls'].safeParse({ open: false }).success).toBe(true);
     expect(RoomClientEvents['room:controls'].safeParse({}).success).toBe(false);
-    expect(RoomClientEvents['room:join'].safeParse({ roomId: 'r1', nickname: 'a', ownerKey: 'k' }).success).toBe(true);
+    expect(RoomClientEvents['room:join'].safeParse({ roomId: 'r1', ownerKey: 'k' }).success).toBe(true);
+    // o nome vem da conta: um nickname mandado não chega ao servidor
+    expect(RoomClientEvents['room:join'].parse({ roomId: 'r1', nickname: 'Outro', ownerKey: 'k' })).toEqual({ roomId: 'r1', ownerKey: 'k' });
     const room = { id: 'r1', name: 'Sala', playableId: 1, titleName: 'X', episodeLabel: 'T1:E3', posterUrl: null,
       memberCount: 1, createdAt: '2026-12-05T00:00:00.000Z', hasPassword: false };
     const member = { id: 'm1', nickname: 'Ana', buffering: false, owner: true };

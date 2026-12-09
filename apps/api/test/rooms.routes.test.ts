@@ -1,4 +1,4 @@
-import { ACTOR_HEADER, encodeActor, IMAGES_PREFIX, RoomSchema, routes } from '@friend-cine/shared';
+import { IMAGES_PREFIX, RoomSchema, routes } from '@friend-cine/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { makeRoomsApp, seedVideo } from './rooms.helpers.js';
 
@@ -7,9 +7,10 @@ afterEach(async () => {
   await open?.app.close();
   open = undefined;
 });
-const headers = { [ACTOR_HEADER]: encodeActor('Ana') };
 const create = (playableId: number, name = 'Sessão', password?: string) =>
-  open!.app.inject({ method: 'POST', url: routes.createRoom.path, headers, payload: { playableId, name, password } });
+  open!.app.inject({ method: 'POST', url: routes.createRoom.path, headers: open!.headers, payload: { playableId, name, password } });
+/** leitura com a sessão da Ana */
+const get = (url: string) => open!.app.inject({ url, headers: open!.headers });
 
 describe('rotas de sala', () => {
   it('createRoom: playable inexistente → 404 NOT_FOUND', async () => {
@@ -19,10 +20,11 @@ describe('rotas de sala', () => {
     expect(r.json()).toEqual({ error: { code: 'NOT_FOUND', message: 'Vídeo não encontrado' } });
   });
 
-  it('createRoom: sem X-Actor → 400', async () => {
+  it('createRoom: sem sessão → 401, e o apelido do cabeçalho não basta', async () => {
     open = await makeRoomsApp();
-    const r = await open.app.inject({ method: 'POST', url: routes.createRoom.path, payload: { playableId: open.moviePlayable, name: 'x' } });
-    expect(r.statusCode).toBe(400);
+    const r = await open.app.inject({ method: 'POST', url: routes.createRoom.path, headers: { 'x-actor': 'Ana' }, payload: { playableId: open.moviePlayable, name: 'x' } });
+    expect(r.statusCode).toBe(401);
+    expect(r.json().error.code).toBe('UNAUTHORIZED');
     expect(open.app.rooms.list()).toHaveLength(0);
   });
 
@@ -38,27 +40,29 @@ describe('rotas de sala', () => {
     open = await makeRoomsApp();
     const ids = [] as string[];
     for (let i = 0; i < 3; i++) ids.push((await create(open.moviePlayable, `S${i}`)).json().id);
-    const page = (await open.app.inject('/api/v1/rooms?page=2&pageSize=2')).json();
+    const page = (await get('/api/v1/rooms?page=2&pageSize=2')).json();
     expect(page.total).toBe(3);
     expect(page.items.map((r: { id: string }) => r.id)).toEqual([ids[2]]);
-    expect((await open.app.inject(`/api/v1/rooms/${ids[0]}`)).json().id).toBe(ids[0]);
-    const nf = await open.app.inject('/api/v1/rooms/nope');
+    expect((await get(`/api/v1/rooms/${ids[0]}`)).json().id).toBe(ids[0]);
+    const nf = await get('/api/v1/rooms/nope');
     expect(nf.statusCode).toBe(404);
     expect(nf.json().error.code).toBe('NOT_FOUND');
   });
 
-  it('closeRoom: ok, grava activity; inexistente → 404; sem ator → 400', async () => {
+  it('closeRoom: ok, grava activity com a conta; inexistente → 404; sem sessão → 401', async () => {
     open = await makeRoomsApp();
+    const { headers } = open;
     const { id } = (await create(open.moviePlayable, 'Cine')).json();
-    expect((await open.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${id}` })).statusCode).toBe(400);
+    expect((await open.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${id}` })).statusCode).toBe(401);
     const r = await open.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${id}`, headers });
     expect(r.json()).toEqual({ ok: true });
     expect(open.app.rooms.get(id)).toBeUndefined();
     expect((await open.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${id}`, headers })).statusCode).toBe(404);
-    const rows = await open.db.activity.findMany({ orderBy: { id: 'asc' }, select: { actor: true, entity: true, entityId: true, action: true, summary: true } });
+    const rows = await open.db.activity.findMany({ orderBy: { id: 'asc' }, select: { actor: true, accountId: true, entity: true, entityId: true, action: true, summary: true } });
+    const ana = (await open.db.account.findFirstOrThrow({ where: { displayName: 'Ana' } })).id;
     expect(rows).toEqual([
-      { actor: 'Ana', entity: 'room', entityId: null, action: 'create', summary: expect.stringContaining('Cine') },
-      { actor: 'Ana', entity: 'room', entityId: null, action: 'delete', summary: expect.stringContaining(id) },
+      { actor: 'Ana', accountId: ana, entity: 'room', entityId: null, action: 'create', summary: expect.stringContaining('Cine') },
+      { actor: 'Ana', accountId: ana, entity: 'room', entityId: null, action: 'delete', summary: expect.stringContaining(id) },
     ]);
   });
 
@@ -69,7 +73,7 @@ describe('rotas de sala', () => {
     expect(r.json()).toMatchObject({ hasPassword: true });
     expect(r.json()).not.toHaveProperty('password');
     const id = r.json().id;
-    for (const body of [r.body, (await open.app.inject(`/api/v1/rooms/${id}`)).body, (await open.app.inject('/api/v1/rooms')).body]) {
+    for (const body of [r.body, (await get(`/api/v1/rooms/${id}`)).body, (await get('/api/v1/rooms')).body]) {
       expect(body).not.toContain('481516');
       expect(body).toContain('"hasPassword":true');
     }
@@ -101,7 +105,7 @@ describe('rotas de sala', () => {
 
   describe('startAt', () => {
     const withStart = (playableId: number, startAt?: unknown) =>
-      open!.app.inject({ method: 'POST', url: routes.createRoom.path, headers, payload: { playableId, name: 'Sessão', startAt } });
+      open!.app.inject({ method: 'POST', url: routes.createRoom.path, headers: open!.headers, payload: { playableId, name: 'Sessão', startAt } });
     const welcomeState = (roomId: string) => {
       const w = open!.app.rooms.join(roomId, 'm1', 'Ana', { address: '1.1.1.1' });
       if (!('state' in w)) throw new Error('entrada recusada');

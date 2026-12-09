@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { PERMISSIONS, type Permission } from '@friend-cine/shared';
+import { PERMISSIONS, PUBLIC_ROUTES, routes, type Permission } from '@friend-cine/shared';
 import type { FastifyInstance, RouteOptions } from 'fastify';
 import { io as connect } from 'socket.io-client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -26,19 +26,15 @@ vi.mock('../src/auth/guard.js', async (importOriginal) => {
   };
 });
 
-const LEITURA = new Set(['GET', 'HEAD', 'OPTIONS']);
-const UPLOADS = 'ALL /uploads';
 /**
- * As leituras que ficam sem permissão (desenho do admin, seção "API"): catálogo e título, imagens, mídia e manifestos (o
- * Chromecast busca sem cookie), salas, `auth/me` e a saúde. Cada uma vale para GET e HEAD; fora daqui, toda leitura pede permissão.
+ * As públicas (lista fechada): as de `PUBLIC_ROUTES` (saúde, `auth/me`, login, saída, troca de senha e as quatro de token), os
+ * dois `master.m3u8` e `/media/*` (o Chromecast busca sem cookie; abertos até a frente da mídia). Leitura vale para GET e HEAD.
  */
-const LEITURAS_ABERTAS = [
-  '/api/v1/health', '/api/v1/auth/me',
-  '/api/v1/titles', '/api/v1/titles/:id', '/api/v1/titles/:id/seasons', '/api/v1/titles/:id/similar', '/api/v1/seasons/:id/episodes',
-  '/api/v1/people/:id', '/api/v1/collections', '/api/v1/collections/:id', '/api/v1/categories', '/api/v1/genres', '/api/v1/tags',
-  '/api/v1/playables/:id', '/api/v1/playables/:id/next', '/api/v1/playables/:id/master.m3u8', '/api/v1/playables/:id/sources/:sourceId/master.m3u8',
-  '/api/v1/rooms', '/api/v1/rooms/:id',
-  '/images/*', '/media/*',
+const PUBLICAS = [
+  ...PUBLIC_ROUTES.flatMap((n) => (routes[n].method === 'GET' ? [`GET ${routes[n].path}`, `HEAD ${routes[n].path}`] : [`${routes[n].method} ${routes[n].path}`])),
+  'GET /api/v1/playables/:id/master.m3u8', 'HEAD /api/v1/playables/:id/master.m3u8',
+  'GET /api/v1/playables/:id/sources/:sourceId/master.m3u8', 'HEAD /api/v1/playables/:id/sources/:sourceId/master.m3u8',
+  'GET /media/*', 'HEAD /media/*',
 ];
 
 let app: FastifyInstance;
@@ -57,12 +53,12 @@ afterAll(async () => {
 
 /** Uma linha por rota e método; o app.all do tus vira uma linha só. */
 function rotas() {
-  const out = new Map<string, { method: string; url: string; permission?: Permission; open?: true }>();
+  const out = new Map<string, { method: string; url: string; permission?: Permission; public?: true }>();
   for (const r of coletadas) {
     const methods = [r.method].flat();
-    const { permission, open } = r.config ?? {};
-    if (methods.length > 3) out.set(`ALL ${r.url.replace(/\/\*$/, '')}`, { method: 'ALL', url: r.url, permission, open });
-    else for (const method of methods) out.set(`${method} ${r.url}`, { method, url: r.url, permission, open });
+    const { permission, public: pub } = r.config ?? {};
+    if (methods.length > 3) out.set(`ALL ${r.url.replace(/\/\*$/, '')}`, { method: 'ALL', url: r.url, permission, public: pub });
+    else for (const method of methods) out.set(`${method} ${r.url}`, { method, url: r.url, permission, public: pub });
   }
   return out;
 }
@@ -71,20 +67,25 @@ function rotas() {
 const concreto = (url: string) => url.replace(/:kind/, 'movie').replace(/:slot/, '360p').replace(/:action/, 'pause').replace(/:imdbId/, 'tt0000001').replace(/:\w+/g, '1').replace(/\*$/, 'x');
 
 describe('mundo fechado das rotas', () => {
-  it('toda rota que não é de leitura declara permission ou open', () => {
-    const soltas = [...rotas()].filter(([, r]) => r.method !== 'ALL' && !LEITURA.has(r.method) && !r.permission && !r.open).map(([k]) => k);
-    expect(soltas).toEqual([]);
+  it('as públicas são só as da lista fechada: PUBLIC_ROUTES, os dois master.m3u8 e /media/*', () => {
     expect(rotas().size).toBeGreaterThan(70);
+    expect([...rotas()].filter(([, r]) => r.public).map(([k]) => k).sort()).toEqual([...PUBLICAS].sort());
+    expect([...rotas()].filter(([, r]) => r.public && r.permission).map(([k]) => k)).toEqual([]);
   });
 
-  it('as abertas que não são de leitura são só as salas, o login e o envio (que se guarda por dentro)', () => {
-    const abertas = [...rotas()].filter(([, r]) => r.open).map(([k]) => k).sort();
-    expect(abertas).toEqual([UPLOADS, 'DELETE /api/v1/rooms/:id', 'POST /api/v1/auth/login', 'POST /api/v1/auth/logout', 'POST /api/v1/auth/password', 'POST /api/v1/rooms'].sort());
-  });
-
-  it('as leituras sem permissão são só as abertas do desenho (lista fechada): leitura de gestão nova sem permission falha aqui', () => {
-    const soltas = [...rotas()].filter(([, r]) => (r.method === 'GET' || r.method === 'HEAD') && !r.permission).map(([k]) => k).sort();
-    expect(soltas).toEqual(LEITURAS_ABERTAS.flatMap((url) => [`GET ${url}`, `HEAD ${url}`]).sort());
+  it('toda rota que não é pública: sem sessão é 401 UNAUTHORIZED, leitura e escrita', async () => {
+    const falhas: string[] = [];
+    let n = 0;
+    for (const [k, r] of rotas()) {
+      if (r.public) continue;
+      const method = (r.method === 'ALL' ? 'POST' : r.method) as 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+      const res = await app.inject({ method, url: concreto(r.url) });
+      n++;
+      // HEAD volta sem corpo: só o status
+      if (res.statusCode !== 401 || (method !== 'HEAD' && res.json().error.code !== 'UNAUTHORIZED')) falhas.push(`${k}: ${res.statusCode}`);
+    }
+    expect(falhas).toEqual([]);
+    expect(n).toBeGreaterThan(60);
   });
 
   it('cada rota com a permissão do desenho', () => {
@@ -143,6 +144,11 @@ describe('mundo fechado das rotas', () => {
       'PATCH /api/v1/accounts/:id': 'accounts.manage',
       'POST /api/v1/accounts/:id/password': 'accounts.manage',
       'DELETE /api/v1/accounts/:id/sessions': 'accounts.manage',
+      'POST /api/v1/accounts/:id/reset-link': 'accounts.manage',
+      'GET /api/v1/invites': 'invites.manage',
+      'POST /api/v1/invites': 'invites.manage',
+      'DELETE /api/v1/invites/:id': 'invites.manage',
+      'POST /api/v1/invites/:id/renew': 'invites.manage',
       'GET /api/v1/roles': 'accounts.manage',
       'POST /api/v1/roles': 'accounts.manage',
       'PATCH /api/v1/roles/:id': 'accounts.manage',
@@ -163,7 +169,7 @@ describe('mundo fechado das rotas', () => {
     const falhas: string[] = [];
     for (const [k, r] of rotas()) {
       if (!r.permission || r.method === 'HEAD') continue;
-      const method = r.method as 'GET' | 'POST' | 'PATCH' | 'DELETE';
+      const method = r.method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
       const url = concreto(r.url);
       const sem = await app.inject({ method, url });
       if (sem.statusCode !== 401 || sem.json().error.code !== 'UNAUTHORIZED') falhas.push(`${k} sem sessão: ${sem.statusCode}`);
@@ -173,33 +179,52 @@ describe('mundo fechado das rotas', () => {
     expect(falhas).toEqual([]);
   });
 
-  it('as leituras do catálogo, da mídia e das salas seguem abertas', async () => {
-    for (const url of ['/api/v1/health', '/api/v1/titles', '/api/v1/categories', '/api/v1/genres', '/api/v1/tags', '/api/v1/collections', '/api/v1/rooms', '/api/v1/auth/me'])
-      expect((await app.inject({ url })).statusCode, url).toBe(200);
+  it('com a sessão de uma conta sem permissão nenhuma, as leituras do catálogo e das salas respondem 200', async () => {
+    const s = await accountSession(app, db, { permissions: [] });
+    for (const url of ['/api/v1/titles', '/api/v1/categories', '/api/v1/genres', '/api/v1/tags', '/api/v1/collections', '/api/v1/rooms', `/api/v1/progress?account=${s.accountId}`])
+      expect((await app.inject({ url, headers: s.headers })).statusCode, url).toBe(200);
+  });
+
+  it('caminho escrito de outro jeito não fura a guarda: a rota casada decide, não o texto do endereço', async () => {
+    for (const url of ['/%61pi/v1/titles', '/api/v1/%74itles', '/%69mages/x', '/api/v1/titles;x=1'])
+      expect((await app.inject({ url })).statusCode, url).not.toBe(200);
+  });
+
+  it('/media/* e o master seguem abertos sem sessão', async () => {
+    for (const url of ['/media/nada.ts', '/api/v1/playables/999/master.m3u8', '/api/v1/playables/999/sources/9/master.m3u8'])
+      expect((await app.inject({ url })).statusCode, url).toBe(404);
+  });
+
+  it('troca de senha pendente barra a leitura do catálogo (403) e deixa as públicas', async () => {
+    const s = await accountSession(app, db, { mustChangePassword: true });
+    expect((await app.inject({ url: '/api/v1/titles', headers: s.headers })).statusCode).toBe(403);
+    expect((await app.inject({ url: '/api/v1/auth/me', headers: s.headers })).statusCode).toBe(200);
+    expect((await app.inject({ url: '/api/v1/health', headers: s.headers })).statusCode).toBe(200);
   });
 });
 
-describe('socket da fila (/jobs)', () => {
-  const abrir = async (cookie?: string) => {
-    await app.listen({ port: 0, host: '127.0.0.1' }).catch(() => undefined); // já escutando: segue
-    const { port } = app.server.address() as AddressInfo;
-    const socket = connect(`http://127.0.0.1:${port}/jobs`, { transports: ['websocket'], reconnection: false, extraHeaders: cookie ? { cookie } : {} });
-    try {
-      return await new Promise<{ ok: true } | { ok: false; code: unknown }>((resolve) => {
-        socket.once('connect', () => resolve({ ok: true }));
-        socket.once('connect_error', (err) => resolve({ ok: false, code: (err as Error & { data?: { code?: string } }).data?.code }));
-      });
-    } finally {
-      socket.disconnect();
-    }
-  };
+/** Abre um socket no espaço `ns` e diz se conectou ou o código do erro do aperto de mão. */
+async function abrir(ns: string, cookie?: string, extra: Record<string, string> = {}) {
+  await app.listen({ port: 0, host: '127.0.0.1' }).catch(() => undefined); // já escutando: segue
+  const { port } = app.server.address() as AddressInfo;
+  const socket = connect(`http://127.0.0.1:${port}${ns}`, { transports: ['websocket'], reconnection: false, extraHeaders: { ...extra, ...(cookie ? { cookie } : {}) } });
+  try {
+    return await new Promise<{ ok: true } | { ok: false; code: unknown }>((resolve) => {
+      socket.once('connect', () => resolve({ ok: true }));
+      socket.once('connect_error', (err) => resolve({ ok: false, code: (err as Error & { data?: { code?: string } }).data?.code }));
+    });
+  } finally {
+    socket.disconnect();
+  }
+}
 
+describe('socket da fila (/jobs)', () => {
   it('sem sessão recusa; sem queue.manage recusa; com ela conecta', async () => {
-    expect(await abrir()).toEqual({ ok: false, code: 'UNAUTHORIZED' });
-    expect(await abrir('fc_session=token-que-nao-existe')).toEqual({ ok: false, code: 'UNAUTHORIZED' });
-    expect(await abrir((await accountSession(app, db, { permissions: ['incoming.manage'] })).cookie)).toEqual({ ok: false, code: 'FORBIDDEN' });
-    expect(await abrir((await accountSession(app, db, { permissions: ['queue.manage'], mustChangePassword: true })).cookie)).toEqual({ ok: false, code: 'FORBIDDEN' });
-    expect(await abrir((await accountSession(app, db, { permissions: ['queue.manage'] })).cookie)).toEqual({ ok: true });
+    expect(await abrir('/jobs')).toEqual({ ok: false, code: 'UNAUTHORIZED' });
+    expect(await abrir('/jobs', 'fc_session=token-que-nao-existe')).toEqual({ ok: false, code: 'UNAUTHORIZED' });
+    expect(await abrir('/jobs', (await accountSession(app, db, { permissions: ['incoming.manage'] })).cookie)).toEqual({ ok: false, code: 'FORBIDDEN' });
+    expect(await abrir('/jobs', (await accountSession(app, db, { permissions: ['queue.manage'], mustChangePassword: true })).cookie)).toEqual({ ok: false, code: 'FORBIDDEN' });
+    expect(await abrir('/jobs', (await accountSession(app, db, { permissions: ['queue.manage'] })).cookie)).toEqual({ ok: true });
   });
 
   it('sessão encerrada, conta desligada ou permissão tirada depois de conectar: a conferência seguinte derruba a conexão', async () => {
@@ -234,6 +259,48 @@ describe('socket da fila (/jobs)', () => {
       await vi.advanceTimersByTimeAsync(1);
       const motivos = await Promise.race([Promise.all([encerrada.caiu, desligada.caiu, semPermissao.caiu]), espera(5000).then(() => 'tempo esgotado')]);
       expect(motivos).toEqual(['io server disconnect', 'io server disconnect', 'io server disconnect']);
+      await espera(200);
+      expect(fica.socket.connected).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      for (const s of abertos) s.disconnect();
+    }
+  });
+});
+
+describe('socket das salas (/rooms)', () => {
+  it('sem sessão recusa; troca pendente recusa; Origin de outro host recusa; com sessão conecta', async () => {
+    expect(await abrir('/rooms')).toEqual({ ok: false, code: 'UNAUTHORIZED' });
+    expect(await abrir('/rooms', (await accountSession(app, db, { mustChangePassword: true })).cookie)).toEqual({ ok: false, code: 'FORBIDDEN' });
+    expect(await abrir('/rooms', (await accountSession(app, db, { permissions: [] })).cookie, { origin: 'http://outro.site' })).toEqual({ ok: false, code: 'FORBIDDEN' });
+    expect(await abrir('/rooms', (await accountSession(app, db, { permissions: [] })).cookie)).toEqual({ ok: true });
+  });
+
+  it('sessão encerrada depois de conectar: a conferência seguinte derruba a conexão da sala', async () => {
+    await app.listen({ port: 0, host: '127.0.0.1' }).catch(() => undefined);
+    const { port } = app.server.address() as AddressInfo;
+    const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const abertos: ReturnType<typeof connect>[] = [];
+    try {
+      const conectar = async () => {
+        const s = await accountSession(app, db, { permissions: [] });
+        const socket = connect(`http://127.0.0.1:${port}/rooms`, { transports: ['websocket'], reconnection: false, extraHeaders: { cookie: s.cookie } });
+        abertos.push(socket);
+        await new Promise<void>((resolve, reject) => { socket.once('connect', () => resolve()); socket.once('connect_error', reject); });
+        const caiu = new Promise<string>((resolve) => socket.once('disconnect', resolve));
+        return { s, socket, caiu };
+      };
+      const fica = await conectar();
+      const encerrada = await conectar();
+      await db.session.updateMany({ where: { accountId: encerrada.s.accountId }, data: { revokedAt: new Date() } });
+
+      await vi.advanceTimersByTimeAsync(SOCKET_RECHECK_MS - 1);
+      await espera(200);
+      expect(encerrada.socket.connected).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await Promise.race([encerrada.caiu, espera(5000).then(() => 'tempo esgotado')])).toBe('io server disconnect');
       await espera(200);
       expect(fica.socket.connected).toBe(true);
     } finally {

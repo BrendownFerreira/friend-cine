@@ -29,6 +29,7 @@
     'chevron-right': 'm9.5 6 6 6-6 6',
     grid: 'M4.5 4.5h6v6h-6v-6ZM13.5 4.5h6v6h-6v-6ZM4.5 13.5h6v6h-6v-6ZM13.5 13.5h6v6h-6v-6Z',
     lock: 'M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v9h-13v-9Z',
+    mail: 'M4 6.5h16v11H4v-11ZM4 7l8 6 8-6',
   } as const;
 
   export type IconName = keyof typeof paths;

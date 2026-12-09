@@ -1,10 +1,10 @@
 import type { SessionAccount } from '@friend-cine/shared';
 import { PERMISSIONS } from '@friend-cine/shared';
 import { describe, expect, it } from 'vitest';
-import { ADMIN_NAV, canOpen, isCurrent, visibleNav } from './nav';
+import { ADMIN_NAV, canOpen, hasAdminArea, isCurrent, visibleNav } from './nav';
 
 const account = (permissions: SessionAccount['permissions']): SessionAccount => ({
-  id: 1, username: 'a', displayName: 'A', role: { id: 1, slug: 'r', name: 'R' }, permissions, mustChangePassword: false,
+  id: 1, username: 'a', email: null, displayName: 'A', role: { id: 1, slug: 'r', name: 'R' }, permissions, mustChangePassword: false,
 });
 
 describe('navegação do /admin', () => {
@@ -13,7 +13,7 @@ describe('navegação do /admin', () => {
     expect(visibleNav(undefined)).toEqual([]);
   });
   it('todas as permissões veem todos os itens, na ordem do desenho', () => {
-    expect(visibleNav(account([...PERMISSIONS])).map((i) => i.label)).toEqual(['Painel', 'Entrada', 'Fila', 'Títulos', 'Coleções', 'Classificação', 'Atividade', 'Contas', 'Cargos', 'Sessões', 'Configuração']);
+    expect(visibleNav(account([...PERMISSIONS])).map((i) => i.label)).toEqual(['Painel', 'Entrada', 'Fila', 'Títulos', 'Coleções', 'Classificação', 'Atividade', 'Contas', 'Convites', 'Cargos', 'Sessões', 'Configuração']);
   });
   it('cada item só aparece com a permissão dele', () => {
     expect(visibleNav(account([])).map((i) => i.label)).toEqual(['Painel']);
@@ -34,6 +34,13 @@ describe('navegação do /admin', () => {
     expect(canOpen(account(['classification.manage']), '/admin/classificacao')).toBe(true);
     expect(canOpen(account(['queue.manage']), '/admin/atividade')).toBe(false);
     expect(canOpen(account([]), '/admin/tela-que-nao-existe')).toBe(true);
+  });
+  it('hasAdminArea: nenhuma permissão não tem área; server.read tem o painel; invites.manage tem Convites', () => {
+    expect(hasAdminArea(account([]))).toBe(false);
+    expect(hasAdminArea(account(['server.read']))).toBe(true);
+    expect(hasAdminArea(account(['invites.manage']))).toBe(true);
+    expect(hasAdminArea(null)).toBe(false);
+    expect(hasAdminArea(undefined)).toBe(false);
   });
   it('item atual: o painel só em /admin exato', () => {
     expect(isCurrent('/admin', '/admin')).toBe(true);

@@ -7,7 +7,7 @@ const T = '/api/v1/titles';
 const C = '/api/v1/collections';
 type Ctx = Awaited<ReturnType<typeof makeApp>>;
 type Item = ({ titleId: number } | { collectionId: number }) & { role?: string };
-const get = async (c: Ctx, url: string) => (await c.app.inject({ method: 'GET', url })).json();
+const get = async (c: Ctx, url: string) => (await c.app.inject({ method: 'GET', headers: c.actorHeaders, url })).json();
 const post = async (c: Ctx, name: string, rest: object = {}) =>
   (await c.app.inject({ method: 'POST', url: C, headers: c.actorHeaders, payload: { names: { 'pt-BR': name }, ...rest } })).json() as { id: number };
 const patch = (c: Ctx, id: number, payload: object) => c.app.inject({ method: 'PATCH', url: `${C}/${id}`, headers: c.actorHeaders, payload });

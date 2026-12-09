@@ -55,7 +55,8 @@ export function imageRoutes(app: FastifyInstance, opts: { dataDir: string; fetch
     if (!exists && !(await download(rel, file))) throw notFound();
     return reply
       .type(type)
-      .header('Cache-Control', 'public, max-age=31536000, immutable')
+      // atrás do login: só o navegador de quem tem sessão guarda, nenhum cache no caminho
+      .header('Cache-Control', 'private, max-age=31536000, immutable')
       .send(fs.createReadStream(file));
   });
 }

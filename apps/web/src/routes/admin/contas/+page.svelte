@@ -1,8 +1,10 @@
 <script lang="ts">
-  import type { Account } from '@friend-cine/shared';
+  import { accountLabel, type Account } from '@friend-cine/shared';
   import { apiCall } from '../../../lib/api';
   import AccountModal from '../../../lib/admin/AccountModal.svelte';
   import { dateTime } from '../../../lib/admin/display';
+  import { resetLink } from '../../../lib/admin/invites';
+  import LinkModal from '../../../lib/admin/LinkModal.svelte';
   import { createLoad } from '../../../lib/admin/load.svelte';
   import Modal from '../../../lib/admin/Modal.svelte';
   import PasswordModal from '../../../lib/admin/PasswordModal.svelte';
@@ -29,7 +31,20 @@
   let error = $state('');
   const target = $derived(dialog && 'account' in dialog ? dialog.account : null);
   const isMe = (a: Account) => a.id === $me?.id;
-  const label = (a: Account) => `${a.displayName} (${a.username})`;
+  const label = (a: Account) => `${a.displayName} (${accountLabel(a)})`;
+
+  // o link de redefinição só existe aqui, enquanto a janela está aberta
+  let shown = $state<{ account: Account; link: string; expiresAt: string } | null>(null);
+  let linkError = $state('');
+  async function makeResetLink(a: Account) {
+    error = notice = linkError = '';
+    try {
+      const { token, expiresAt } = await apiCall('createResetLink', { params: { id: a.id } });
+      shown = { account: a, link: resetLink(location.origin, token), expiresAt };
+    } catch (e) {
+      linkError = messageOf(e);
+    }
+  }
 
   const close = () => (dialog = null);
   async function saved(text: string) {
@@ -47,10 +62,10 @@
     try {
       if (kind === 'toggle') {
         await apiCall('updateAccount', { params: { id: a.id }, body: { disabled: !a.disabledAt } });
-        await saved(`Conta ${a.username} ${a.disabledAt ? 'ligada' : 'desligada'}.`);
+        await saved(`Conta ${accountLabel(a)} ${a.disabledAt ? 'ligada' : 'desligada'}.`);
       } else if (kind === 'sessions') {
         const { count } = await apiCall('endAccountSessions', { params: { id: a.id } });
-        await saved(count === 0 ? `A conta ${a.username} não tinha sessões abertas.` : `${count} ${count === 1 ? 'sessão encerrada' : 'sessões encerradas'} da conta ${a.username}.`);
+        await saved(count === 0 ? `A conta ${accountLabel(a)} não tinha sessões abertas.` : `${count} ${count === 1 ? 'sessão encerrada' : 'sessões encerradas'} da conta ${accountLabel(a)}.`);
       }
     } catch (e) {
       error = messageOf(e);
@@ -74,6 +89,7 @@
   </header>
   <p class="lede">Quem entra na administração. Conta criada, ou com a senha reposta, precisa trocar a senha no primeiro acesso. Para trocar a sua, use <a href="/login/senha">Trocar senha</a>.</p>
   <p class="notice" role="status">{notice}</p>
+  {#if linkError}<p class="alert" role="alert">{linkError}</p>{/if}
 
   {#if loading}
     <div class="loading" aria-busy="true" aria-label="Carregando as contas">
@@ -91,7 +107,8 @@
         <li class:off={!!a.disabledAt}>
           <div class="who">
             <strong>{a.displayName}</strong>
-            <span class="user">{a.username}</span>
+            {#if a.username}<span class="user">{a.username}</span>{/if}
+            {#if a.email}<span class="user">{a.email}</span>{/if}
             {#if isMe(a)}<TextBadge>você</TextBadge>{/if}
           </div>
           <p class="cell"><span class="k">Cargo: </span>{a.role.name}</p>
@@ -101,13 +118,16 @@
           </p>
           <p class="cell"><span class="k">Último acesso: </span>{#if a.lastLoginAt}<time datetime={a.lastLoginAt} title={dateTime(a.lastLoginAt)}>{formatRelative(a.lastLoginAt)}</time>{:else}Nunca entrou{/if}</p>
           <div class="acts">
-            <Button variant="ghost" aria-label={`Editar a conta ${a.username}`} onclick={() => ask('edit', a)}>Editar</Button>
+            <Button variant="ghost" aria-label={`Editar a conta ${accountLabel(a)}`} onclick={() => ask('edit', a)}>Editar</Button>
             {#if !isMe(a)}
-              <Button variant="ghost" aria-label={`Repor a senha da conta ${a.username}`} onclick={() => ask('password', a)}>Repor senha</Button>
+              <Button variant="ghost" aria-label={`Repor a senha da conta ${accountLabel(a)}`} onclick={() => ask('password', a)}>Repor senha</Button>
+              {#if !a.disabledAt}
+                <Button variant="ghost" aria-label={`Gerar link de redefinição da conta ${accountLabel(a)}`} onclick={() => makeResetLink(a)}>Gerar link de redefinição</Button>
+              {/if}
             {/if}
-            <Button variant="ghost" aria-label={isMe(a) ? 'Encerrar as suas outras sessões' : `Encerrar as sessões da conta ${a.username}`} onclick={() => ask('sessions', a)}>{isMe(a) ? 'Encerrar outras sessões' : 'Encerrar sessões'}</Button>
+            <Button variant="ghost" aria-label={isMe(a) ? 'Encerrar as suas outras sessões' : `Encerrar as sessões da conta ${accountLabel(a)}`} onclick={() => ask('sessions', a)}>{isMe(a) ? 'Encerrar outras sessões' : 'Encerrar sessões'}</Button>
             {#if !isMe(a)}
-              <Button variant="ghost" aria-label={`${a.disabledAt ? 'Ligar' : 'Desligar'} a conta ${a.username}`} onclick={() => ask('toggle', a)}>{a.disabledAt ? 'Ligar' : 'Desligar'}</Button>
+              <Button variant="ghost" aria-label={`${a.disabledAt ? 'Ligar' : 'Desligar'} a conta ${accountLabel(a)}`} onclick={() => ask('toggle', a)}>{a.disabledAt ? 'Ligar' : 'Desligar'}</Button>
             {/if}
           </div>
           {#if isMe(a)}<p class="self">É a conta em que você entrou: ela não se desliga aqui, e a senha se troca em <a href="/login/senha">Trocar senha</a>.</p>{/if}
@@ -117,8 +137,17 @@
   {/if}
 </div>
 
-<AccountModal open={dialog?.kind === 'create' || dialog?.kind === 'edit'} account={dialog?.kind === 'edit' ? dialog.account : null} roles={roles.state.data?.items ?? []} onclose={close} onsaved={(a, created) => saved(created ? `Conta ${a.username} criada. Ela troca a senha no primeiro acesso.` : `Conta ${a.username} salva.`)} />
-<PasswordModal open={dialog?.kind === 'password'} account={dialog?.kind === 'password' ? dialog.account : null} onclose={close} onsaved={(a) => saved(`Senha da conta ${a.username} reposta. Ela troca a senha no próximo acesso.`)} />
+<AccountModal open={dialog?.kind === 'create' || dialog?.kind === 'edit'} account={dialog?.kind === 'edit' ? dialog.account : null} roles={roles.state.data?.items ?? []} onclose={close} onsaved={(a, created) => saved(created ? `Conta ${accountLabel(a)} criada. Ela troca a senha no primeiro acesso.` : `Conta ${accountLabel(a)} salva.`)} />
+<PasswordModal open={dialog?.kind === 'password'} account={dialog?.kind === 'password' ? dialog.account : null} onclose={close} onsaved={(a) => saved(`Senha da conta ${accountLabel(a)} reposta. Ela troca a senha no próximo acesso.`)} />
+<LinkModal
+  open={!!shown}
+  title={`Link de redefinição de ${shown ? accountLabel(shown.account) : ''}`}
+  link={shown?.link ?? ''}
+  copyLabel="Copiar link"
+  detail={shown ? `Quem abrir o link define uma senha nova para a conta ${accountLabel(shown.account)}. Vale até ${dateTime(shown.expiresAt)}, uma vez só.` : ''}
+  note="Se perder, gere outro link."
+  onclose={() => (shown = null)}
+/>
 <Modal
   open={dialog?.kind === 'toggle' || dialog?.kind === 'sessions'}
   title={dialog?.kind === 'sessions' ? (target && isMe(target) ? 'Encerrar as suas outras sessões?' : `Encerrar as sessões de ${target ? label(target) : ''}?`) : target?.disabledAt ? `Ligar a conta de ${target ? label(target) : ''}?` : `Desligar a conta de ${target ? label(target) : ''}?`}

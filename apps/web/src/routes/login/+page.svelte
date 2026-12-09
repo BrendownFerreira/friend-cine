@@ -1,17 +1,20 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
+  import type { SessionAccount } from '@friend-cine/shared';
   import { onMount } from 'svelte';
   import { ApiClientError } from '../../lib/api';
   import { account } from '../../lib/auth/actor';
   import AuthShell from '../../lib/auth/AuthShell.svelte';
   import Field from '../../lib/auth/Field.svelte';
-  import { loadSession, login, safeNext } from '../../lib/auth/session';
+  import { homeFor, loadSession, login, safeNext } from '../../lib/auth/session';
   import Button from '../../lib/ui/Button.svelte';
-  import Icon from '../../lib/ui/Icon.svelte';
 
   const next = $derived(safeNext(page.url.searchParams.get('next')));
-  const after = (mustChange: boolean) => (mustChange ? `/login/senha?next=${encodeURIComponent(next)}` : next);
+  // o destino pedido leva o fragmento de volta (a senha da sala, `#senha=`: ele nunca foi para o servidor); o destino padrão, não
+  const hash = () => (next ? location.hash : '');
+  const after = (a: SessionAccount) =>
+    a.mustChangePassword ? `/login/senha?next=${encodeURIComponent(next ?? homeFor(a))}${hash()}` : `${next ?? homeFor(a)}${hash()}`;
 
   let username = $state('');
   let password = $state('');
@@ -24,7 +27,7 @@
   // quem já tem sessão não precisa de formulário
   onMount(async () => {
     await loadSession();
-    if ($account && !busy) void goto(after($account.mustChangePassword), { replaceState: true });
+    if ($account && !busy) void goto(after($account), { replaceState: true });
   });
 
   async function submit(e: SubmitEvent) {
@@ -33,14 +36,14 @@
     error = '';
     limited = false;
     if (!username.trim() || !password) {
-      error = 'Informe o usuário e a senha.';
+      error = 'Informe o e-mail ou usuário e a senha.';
       (username.trim() ? passInput : userInput)?.focus();
       return;
     }
     busy = true;
     try {
       const a = await login(username.trim(), password);
-      await goto(after(a.mustChangePassword), { replaceState: true });
+      await goto(after(a), { replaceState: true });
     } catch (err) {
       limited = err instanceof ApiClientError && err.status === 429;
       error = err instanceof ApiClientError ? err.message : 'Não foi possível entrar. Tente de novo.';
@@ -54,11 +57,9 @@
 
 <svelte:head><title>Entrar | Friend Cine</title></svelte:head>
 
-<AuthShell title="Entrar" lead="Acesso à administração do Friend Cine.">
-  <p class="notice"><Icon name="alert" size={18} />Por enquanto, só a administração entra por aqui. Para assistir, não é preciso conta.</p>
-
+<AuthShell title="Entrar" lead="Entre para assistir com seus amigos.">
   <form onsubmit={submit} novalidate>
-    <Field id="usuario" label="Usuário" bind:value={username} bind:input={userInput} autocomplete="username" sharedError={error ? 'login-erro' : ''} />
+    <Field id="usuario" label="E-mail ou usuário" bind:value={username} bind:input={userInput} autocomplete="username" sharedError={error ? 'login-erro' : ''} />
     <Field id="senha" label="Senha" type="password" bind:value={password} bind:input={passInput} autocomplete="current-password" sharedError={error ? 'login-erro' : ''} />
     {#if error}
       <p id="login-erro" class="error" class:limited role="alert">
@@ -69,9 +70,10 @@
     <Button type="submit" variant="primary" loading={busy}>Entrar</Button>
   </form>
 
-  {#snippet footer()}
-    <a href="/">Voltar ao site</a>
-  {/snippet}
+  <details class="forgot">
+    <summary>Esqueci a senha</summary>
+    <p>Peça a quem te convidou um link de redefinição de senha.</p>
+  </details>
 </AuthShell>
 
 <style>
@@ -79,20 +81,24 @@
     display: grid;
     gap: 16px;
   }
-  .notice {
-    display: flex;
-    gap: 10px;
-    align-items: flex-start;
-    padding: 10px 12px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--raised);
+  .forgot {
     color: var(--muted);
     font-size: var(--text-sm);
   }
-  .notice :global(svg) {
-    flex: none;
-    margin-top: 1px;
+  .forgot summary {
+    display: flex;
+    align-items: center;
+    min-height: var(--tap);
+    cursor: pointer;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+  .forgot summary:hover {
+    color: var(--text);
+  }
+  .forgot p {
+    padding-bottom: 8px;
   }
   .error {
     padding: 10px 12px;

@@ -1,8 +1,8 @@
 import { get } from 'svelte/store';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { changes } from './changes';
 import { MAX_CARDS, hideFromContinue, listContinue, markSeen, markUnseen, movieCard, parseEpisodeLabel, remainingText, seriesCard } from './continue';
-import { readProgress, readVideoProgress, saveProgress } from './progress';
+import { readHidden, readProgress, readVideoProgress, readVideoRecord, saveProgress, setProgressOwner } from './progress';
 
 function store(initial: Record<string, string> = {}) {
   const m = new Map(Object.entries(initial));
@@ -17,10 +17,15 @@ function store(initial: Record<string, string> = {}) {
   });
   return m;
 }
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => setProgressOwner(1));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  setProgressOwner(null);
+});
 
-const rec = (playableId: number, position: number, updatedAt: number, extra: object = {}) => ({ playableId, position, duration: 7200, updatedAt, finished: false, ...extra });
-const put = (m: Map<string, string>, titleId: number, r: object) => void m.set(`friend-cine:progresso:${titleId}`, JSON.stringify(r));
+const rec = (playableId: number, position: number, updatedAt: number, extra: object = {}) => ({ playableId, position, duration: 7200, updatedAt, finished: false, changedAt: updatedAt, ...extra });
+const put = (m: Map<string, string>, titleId: number, r: object) => void m.set(`friend-cine:conta:1:progresso:${titleId}`, JSON.stringify(r));
 
 const movie = { id: 1, name: 'Rua das Acácias', kind: 'movie' as const, quality: '1080p', posterUrl: '/p.jpg', backdropUrl: '/b.jpg' };
 const series = { id: 3, name: 'Noites de Cobre', kind: 'series' as const, quality: '1080p', posterUrl: '/p3.jpg', backdropUrl: '/b3.jpg' };
@@ -31,9 +36,11 @@ describe('listar o que continuar', () => {
     put(m, 1, rec(10, 100, 1000));
     put(m, 2, rec(20, 100, 3000));
     put(m, 3, rec(30, 100, 2000));
-    m.set('friend-cine:progresso:4', '{lixo');
-    m.set('friend-cine:progresso:x', JSON.stringify(rec(40, 100, 9000)));
-    m.set('friend-cine:progresso-video:10', JSON.stringify(rec(10, 100, 9000)));
+    m.set('friend-cine:conta:1:progresso:4', '{lixo');
+    m.set('friend-cine:conta:1:progresso:x', JSON.stringify(rec(40, 100, 9000)));
+    m.set('friend-cine:conta:1:progresso-video:10', JSON.stringify(rec(10, 100, 9000)));
+    m.set('friend-cine:conta:2:progresso:5', JSON.stringify(rec(50, 100, 9000)));
+    m.set('friend-cine:progresso:6', JSON.stringify(rec(60, 100, 9000)));
     m.set('outra-coisa', 'x');
     expect(listContinue().map((e) => e.titleId)).toEqual([2, 3, 1]);
   });
@@ -63,13 +70,25 @@ describe('tirar da lista', () => {
     expect(listContinue().map((e) => e.titleId)).toEqual([1]);
   });
 
-  it('Desfazer devolve o cartão', () => {
+  it('Desfazer devolve o cartão com uma gravação nova', () => {
+    vi.useFakeTimers();
     const m = store();
     put(m, 1, rec(10, 100, 1000));
     const undo = hideFromContinue(1, 2000);
+    expect(readHidden(1)).toEqual({ hiddenAt: 2000, changedAt: 2000 });
+    vi.setSystemTime(6000);
     undo();
     expect(listContinue().map((e) => e.titleId)).toEqual([1]);
-    expect([...m.keys()].some((k) => k.includes('oculto'))).toBe(false);
+    expect(readHidden(1)).toEqual({ hiddenAt: null, changedAt: 6000 });
+  });
+
+  it('o Desfazer de outra conta não grava na conta que está ativa', () => {
+    const m = store();
+    put(m, 1, rec(10, 100, 1000));
+    const undo = hideFromContinue(1, 2000);
+    setProgressOwner(2);
+    undo();
+    expect([...m.keys()].filter((k) => k.includes(':conta:2:'))).toEqual([]);
   });
 
   it('avisa quem escuta as mudanças', () => {
@@ -93,7 +112,7 @@ describe('marcar como visto e não visto', () => {
   it('sem registro antes, grava um visto sem duração', () => {
     store();
     markSeen(1, [10], 5000);
-    expect(readProgress(1)).toEqual({ playableId: 10, position: 0, duration: null, updatedAt: 5000, finished: true });
+    expect(readProgress(1)).toEqual({ playableId: 10, position: 0, duration: null, updatedAt: 5000, finished: true, changedAt: 5000 });
   });
 
   it('marcar como visto não puxa o título para o topo: a data do registro que já existe fica', () => {
@@ -103,15 +122,18 @@ describe('marcar como visto e não visto', () => {
     expect(readProgress(1)?.updatedAt).toBe(1000);
   });
 
-  it('Desfazer devolve o registro como estava, ou apaga o que não existia', () => {
+  it('Desfazer devolve o registro como estava, com hora nova, e zera o que não existia', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(5000);
     const m = store();
     put(m, 1, rec(10, 100, 1000));
-    const before = [...m.entries()];
     markSeen(1, [10], 5000)();
-    expect([...m.entries()]).toEqual(before);
+    expect(readProgress(1)).toEqual({ playableId: 10, position: 100, duration: 7200, updatedAt: 1000, finished: false, changedAt: 5000 });
+    vi.setSystemTime(6000);
     markSeen(2, [20], 6000)();
     expect(readProgress(2)).toBeNull();
     expect(readVideoProgress(20)).toBeNull();
+    expect(readVideoRecord(20)).toMatchObject({ position: 0, finished: false, changedAt: 6000 });
   });
 
   it('episódio visto passa o registro do título para ele, mas não atropela um episódio que está no meio', () => {
@@ -132,20 +154,18 @@ describe('marcar como visto e não visto', () => {
     expect(readProgress(3)).toMatchObject({ playableId: 32, finished: true });
   });
 
-  it('não visto: apaga o registro do vídeo e o do título se for dele; Desfazer devolve', () => {
-    const m = store();
+  it('não visto: zera o vídeo com a hora de agora, e o título se era dele; Desfazer devolve', () => {
+    store();
     saveProgress(3, { playableId: 30, position: 1490, duration: 1500 }, 1000);
     saveProgress(3, { playableId: 31, position: 1490, duration: 1500 }, 2000);
-    const before = [...m.entries()];
-    const undo = markUnseen(3, [30]);
+    const undo = markUnseen(3, [30], 5000);
+    expect(readVideoRecord(30)).toEqual({ playableId: 30, position: 0, duration: 1500, updatedAt: 1000, finished: false, changedAt: 5000 });
     expect(readVideoProgress(30)).toBeNull();
     expect(readProgress(3)).toMatchObject({ playableId: 31 });
-    markUnseen(3, [31]);
+    markUnseen(3, [31], 5001);
     expect(readProgress(3)).toBeNull();
     undo();
     expect(readVideoProgress(30)).toMatchObject({ finished: true });
-    expect(m.size).toBeGreaterThan(0);
-    expect(before.length).toBeGreaterThan(0);
   });
 
   it('um registro antigo, só do título, também sai ao marcar como não visto', () => {

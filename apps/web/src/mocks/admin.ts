@@ -1,7 +1,7 @@
 // Contas, cargos, sessões e configurações simulados, com as regras principais da API: sempre sobra uma conta ligada com
 // accounts.manage, a conta logada (id 1, a do auth.ts) não se desliga nem repõe a própria senha, cargo de sistema não se
 // renomeia nem se apaga, o admin tem todas as permissões e cargo em uso não se apaga.
-import { PERMISSIONS, SETTINGS, type Account, type OpenSession, type Permission, type Role, type Setting } from '@friend-cine/shared';
+import { PERMISSIONS, SETTINGS, accountLabel, type Account, type OpenSession, type Permission, type Role, type Setting } from '@friend-cine/shared';
 import { MockFail } from './torrents';
 
 const ME = 1;
@@ -26,11 +26,11 @@ export function resetMockAdmin() {
     { id: 3, slug: 'curadoria', name: 'Curadoria', system: false, permissions: ['catalog.write', 'incoming.manage', 'media.manage', 'collections.manage'] },
   ];
   const conta = (id: number, username: string, displayName: string, roleId: number, extra: Partial<MockAccount> = {}): MockAccount => ({
-    id, username, displayName, roleId, mustChangePassword: false, disabledAt: null, lastLoginAt: ago(id * 90), createdAt: ago(60 * 24 * 30), ...extra,
+    id, username, email: null, displayName, roleId, mustChangePassword: false, disabledAt: null, lastLoginAt: ago(id * 90), createdAt: ago(60 * 24 * 30), ...extra,
   });
   accounts = [
     conta(1, 'admin', 'Administrador', 1),
-    conta(2, 'bia', 'Bia', 3),
+    conta(2, 'bia', 'Bia', 3, { email: 'bia@exemplo.com' }),
     conta(3, 'caio', 'Caio', 3, { mustChangePassword: true, lastLoginAt: null }),
     conta(4, 'davi', 'Davi', 3, { disabledAt: ago(60 * 24 * 3) }),
   ];
@@ -80,19 +80,20 @@ const slugOf = (name: string) => {
 };
 
 export const mockAdmin = {
-  listAccounts: () => ({ items: [...accounts].sort((a, b) => a.username.localeCompare(b.username)).map(toAccount) }),
+  listAccounts: () => ({ items: [...accounts].sort((a, b) => accountLabel(a).localeCompare(accountLabel(b))).map(toAccount) }),
   createAccount(b: { username: string; displayName?: string; roleId: number }) {
     if (accounts.some((a) => a.username === b.username)) throw fail('CONFLICT', 'Já existe uma conta com esse usuário');
     roleOf(b.roleId);
     const a: MockAccount = {
-      id: nextId(accounts), username: b.username, displayName: b.displayName ?? b.username, roleId: b.roleId,
+      id: nextId(accounts), username: b.username, email: null, displayName: b.displayName ?? b.username, roleId: b.roleId,
       mustChangePassword: true, disabledAt: null, lastLoginAt: null, createdAt: new Date().toISOString(),
     };
     accounts.push(a);
     return toAccount(a);
   },
   /** `what`: para o resumo da atividade */
-  updateAccount(id: number, b: { displayName?: string; roleId?: number; disabled?: boolean }) {
+  updateAccount(id: number, b: { displayName?: string; roleId?: number; disabled?: boolean; email?: string }) {
+    if (b.email !== undefined && accounts.some((a) => a.id !== id && a.email === b.email)) throw fail('CONFLICT', 'Já existe uma conta com esse e-mail');
     if (b.disabled && id === ME) throw fail('CONFLICT', 'A sua própria conta não pode ser desligada');
     const before = accountOf(id);
     if (b.roleId !== undefined) roleOf(b.roleId);
@@ -100,7 +101,7 @@ export const mockAdmin = {
     const on = b.disabled === false && !!before.disabledAt;
     keepManager(() => {
       const a = accountOf(id);
-      Object.assign(a, { ...(b.displayName !== undefined && { displayName: b.displayName }), ...(b.roleId !== undefined && { roleId: b.roleId }) });
+      Object.assign(a, { ...(b.displayName !== undefined && { displayName: b.displayName }), ...(b.roleId !== undefined && { roleId: b.roleId }), ...(b.email !== undefined && { email: b.email }) });
       if (off) a.disabledAt = new Date().toISOString();
       if (on) a.disabledAt = null;
     });
@@ -118,6 +119,18 @@ export const mockAdmin = {
     const a = accountOf(id);
     return { account: toAccount(a), count: endSessionsOf(id, id === ME ? ME_SESSION : undefined) };
   },
+
+  /** para os convites: o cargo como a lista de convites o mostra, o cargo Usuário e se o e-mail já é de uma conta */
+  roleRef: (id: number) => {
+    const r = roleOf(id);
+    return { id: r.id, slug: r.slug, name: r.name };
+  },
+  userRole: () => {
+    const r = roles.find((x) => x.slug === 'user')!;
+    return { id: r.id, slug: r.slug, name: r.name };
+  },
+  emailTaken: (email: string) => accounts.some((a) => a.email === email),
+  labelOf: (id: number) => accountLabel(accountOf(id)),
 
   listRoles: () => ({ items: roles.map(toRole) }),
   createRole(b: { name: string; permissions: Permission[] }) {
@@ -147,7 +160,7 @@ export const mockAdmin = {
   listSessions: () => ({
     items: [...sessions].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt)).map(({ accountId, ...s }): OpenSession => {
       const a = accountOf(accountId);
-      return { ...s, account: { id: a.id, username: a.username, displayName: a.displayName }, current: s.id === ME_SESSION };
+      return { ...s, account: { id: a.id, username: a.username, email: a.email, displayName: a.displayName }, current: s.id === ME_SESSION };
     }),
   }),
   isCurrentSession: (id: number) => id === ME_SESSION,
@@ -155,7 +168,7 @@ export const mockAdmin = {
     const s = sessions.find((x) => x.id === id);
     if (!s) throw fail('NOT_FOUND', 'Sessão não encontrada');
     sessions = sessions.filter((x) => x !== s);
-    return accountOf(s.accountId).username;
+    return accountLabel(accountOf(s.accountId));
   },
 
   listSettings: () => ({ items: Object.keys(SETTINGS).map(settingOf) }),

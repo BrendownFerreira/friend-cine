@@ -5,13 +5,14 @@
 
   /**
    * Diálogo de formulário ou de confirmação, com o erro da API dentro dele (perto de onde a pessoa agiu).
-   * O formulário é este: Enter num campo envia só ele. `submitLabel` vazio mostra só "Fechar". O foco vai ao primeiro campo
+   * O formulário é este: Enter num campo envia só ele. `submitLabel` vazio mostra só "Fechar"; `cancelLabel` troca o texto de "Cancelar". O foco vai ao primeiro campo
    * (ou a "Cancelar", se não há campo) e, ao fechar, volta ao controle que abriu.
    */
   type Props = {
     open: boolean;
     title: string;
     submitLabel: string;
+    cancelLabel?: string;
     busy?: boolean;
     error?: string;
     errorId?: string;
@@ -20,7 +21,7 @@
     onclose: () => void;
     children?: Snippet;
   };
-  let { open, title, submitLabel, busy = false, error = '', errorId, danger = false, onsubmit, onclose, children }: Props = $props();
+  let { open, title, submitLabel, cancelLabel = '', busy = false, error = '', errorId, danger = false, onsubmit, onclose, children }: Props = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
   const uid = $props.id();
@@ -61,7 +62,7 @@
     <div class="body">{@render children?.()}</div>
     {#if error}<p id={alertId} class="alert" role="alert">{error}</p>{/if}
     <div class="actions">
-      <Button type="button" variant="ghost" data-cancel onclick={close}>{submitLabel ? 'Cancelar' : 'Fechar'}</Button>
+      <Button type="button" variant="ghost" data-cancel onclick={close}>{cancelLabel || (submitLabel ? 'Cancelar' : 'Fechar')}</Button>
       {#if submitLabel}<Button type="submit" variant="primary" class={danger ? 'danger' : ''} loading={busy}>{submitLabel}</Button>{/if}
     </div>
   </form>

@@ -121,7 +121,7 @@ it('master lista a enviada depois das extraídas', async () => {
   const m = (await t.app.inject(`/api/v1/playables/${playableId}/master.m3u8`)).body;
   const langs = [...m.matchAll(/TYPE=SUBTITLES.*LANGUAGE="([^"]+)"/g)].map((x) => x[1]);
   expect(langs).toEqual(['eng', 'por']);
-  const d = (await t.app.inject(`/api/v1/playables/${playableId}`)).json();
+  const d = (await t.app.inject({ url: `/api/v1/playables/${playableId}`, headers: t.actor })).json();
   expect(d.subtitleTracks.map((x: { streamIndex: number | null }) => x.streamIndex)).toEqual([2, null]);
 });
 

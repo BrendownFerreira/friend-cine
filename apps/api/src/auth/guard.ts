@@ -1,7 +1,7 @@
-import type { Permission } from '@friend-cine/shared';
+import { BACKEND_PREFIXES, type Permission } from '@friend-cine/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { IncomingHttpHeaders } from 'node:http';
-import { requireActor, type Actor } from '../actor.js';
+import type { Actor } from '../actor.js';
 import { AppError } from '../errors.js';
 import { clientAddress } from '../rooms/address.js';
 import { readSession, type ReadSession } from './sessions.js';
@@ -10,8 +10,8 @@ declare module 'fastify' {
   interface FastifyContextConfig {
     /** permissão que a rota exige (sessão válida, sem troca de senha pendente) */
     permission?: Permission;
-    /** rota aberta que não é GET: sem sessão, mas com a conferência do Origin */
-    open?: true;
+    /** rota que não pede sessão (a escrita ainda confere o Origin); toda outra pede */
+    public?: true;
   }
   interface FastifyRequest {
     /** conta da sessão do cookie, ou nula (posta pela guarda global no onRequest) */
@@ -55,20 +55,32 @@ export function clearSessionCookie(req: FastifyRequest, reply: FastifyReply): vo
   reply.header('set-cookie', `${SESSION_COOKIE}=; Max-Age=0; ${cookieAttrs(req)}`);
 }
 
-/** Sem sessão → 401; troca de senha pendente ou sem a permissão → 403. Para o que não é rota do Fastify (tus, socket) também. */
-export function requirePermission(req: { account: ReadSession | null }, permission: Permission): ReadSession {
+/** Sem sessão → 401; troca de senha pendente → 403. Para o que não é rota do Fastify (tus, socket) também. */
+export function requireSession(req: { account: ReadSession | null }): ReadSession {
   const a = req.account;
   if (!a) throw new AppError('UNAUTHORIZED', 'Entre com a sua conta', 401);
   if (a.mustChangePassword) throw new AppError('FORBIDDEN', 'Troque a senha antes de continuar', 403);
+  return a;
+}
+
+/** `requireSession` e, além dela, a permissão (sem ela → 403). */
+export function requirePermission(req: { account: ReadSession | null }, permission: Permission): ReadSession {
+  const a = requireSession(req);
   if (!a.permissions.includes(permission)) throw new AppError('FORBIDDEN', 'Sua conta não tem permissão para isso', 403);
   return a;
 }
 
-/** Quem fez: a conta da sessão, se houver; senão o apelido do cabeçalho, como hoje (ausente → 400). */
+/** Quem fez: sempre a conta da sessão. */
 export function actorOf(req: FastifyRequest): Actor {
-  if (req.account) return { name: req.account.displayName, accountId: req.account.id };
-  return { name: requireActor(req), accountId: null };
+  const a = requireSession(req);
+  return { name: a.displayName, accountId: a.id };
 }
+
+// o prefixo inteiro ("/api", "/api/...", "/api?x"), nunca só o começo do texto ("/apiario" é rota do SPA)
+export const isBackendPath = (url: string): boolean => {
+  const path = url.split('?')[0] ?? '';
+  return BACKEND_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`));
+};
 
 /** Origin presente e de outro host: pedido vindo de outro site (o cookie é Lax, mas a conferência fica explícita). */
 export function crossOrigin(headers: IncomingHttpHeaders): boolean {
@@ -84,26 +96,25 @@ export function crossOrigin(headers: IncomingHttpHeaders): boolean {
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
- * Guarda global no onRequest (antes de ler e validar o corpo): lê o cookie, põe `req.account` (renovando o cookie quando a
- * sessão renova) e aplica a permissão de `config.permission`; `config.open` só confere o Origin. Rota que não é de leitura
- * sem nenhum dos dois nem chega a ser registrada.
+ * Guarda global no onRequest (antes de ler e validar o corpo), fechada por padrão e conferida em cada pedido (a documentação da
+ * API muda a configuração das rotas dela depois de registradas): lê o cookie e põe `req.account` (renovando o cookie quando a
+ * sessão renova); escrita de outra origem é 403; o pedido público segue; com `config.permission`, sessão e permissão; senão, sessão.
+ * Público: `config.public`, a resposta de 404 do Fastify e a leitura fora dos caminhos do backend (os arquivos do site e o SPA).
  */
 export function installGuard(app: FastifyInstance): void {
   app.decorateRequest('account', null);
-  app.addHook('onRoute', (route) => {
-    const { permission, open } = route.config ?? {};
-    const methods = [route.method].flat();
-    if (!permission && !open && methods.some((m) => !READ_METHODS.has(m)))
-      throw new Error(`Rota ${methods.join(',')} ${route.url} sem config.permission nem config.open`);
-  });
   app.addHook('onRequest', async (req, reply) => {
-    // arquivos de vídeo e imagem são abertos e pedidos aos montes (segmentos HLS): não pagam uma leitura de sessão cada
-    const token = /^\/(media|images)\//.test(req.url) ? null : readSessionCookie(req.headers.cookie);
+    // os pedaços de vídeo são abertos e pedidos aos montes (segmentos HLS): não pagam uma leitura de sessão cada
+    const token = req.url.startsWith('/media/') ? null : readSessionCookie(req.headers.cookie);
     req.account = token ? await readSession(app.db, token) : null;
     if (token && req.account?.renewedUntil) setSessionCookie(req, reply, token, req.account.renewedUntil);
     if (req.is404) return;
-    const { permission } = req.routeOptions.config;
-    if (!READ_METHODS.has(req.method) && crossOrigin(req.headers)) throw new AppError('FORBIDDEN', 'Pedido de outra origem recusado', 403);
+    const read = READ_METHODS.has(req.method);
+    if (!read && crossOrigin(req.headers)) throw new AppError('FORBIDDEN', 'Pedido de outra origem recusado', 403);
+    const { permission, public: isPublic } = req.routeOptions.config;
+    // pelo endereço e também pela rota que casou: o roteador decodifica "%61pi" para "api" antes de casar
+    if (isPublic === true || (read && !isBackendPath(req.url) && !isBackendPath(req.routeOptions.url ?? ''))) return;
     if (permission) requirePermission(req, permission);
+    else requireSession(req);
   });
 }

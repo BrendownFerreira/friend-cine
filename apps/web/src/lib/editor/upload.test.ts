@@ -27,7 +27,6 @@ vi.mock('tus-js-client', () => ({
   },
 }));
 
-import { nickname } from '../nickname';
 import { buildUploadMetadata, startUpload } from './upload';
 
 const file = new File(['x'], 'a.mkv');
@@ -63,10 +62,9 @@ describe('startUpload', () => {
     expect(created.options[0]).toMatchObject({ endpoint: '/uploads', metadata: { filename: 'a.mkv', playableId: '3', replaceOriginal: 'true' } });
     expect(created.starts).toBe(1);
   });
-  it('envia o apelido no cabeçalho x-actor', () => {
-    nickname.set('Ana Lúcia');
+  it('não manda o cabeçalho x-actor: quem envia é a conta do cookie', () => {
     startUpload(file, { filename: 'a.mkv' }, {});
-    expect(created.options[0]).toMatchObject({ headers: { 'x-actor': encodeURIComponent('Ana Lúcia') } });
+    expect(created.options[0]).not.toHaveProperty('headers');
   });
   it('mostra a mensagem do servidor quando o envio é recusado', () => {
     const onError = vi.fn();

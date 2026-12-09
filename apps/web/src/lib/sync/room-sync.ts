@@ -1,5 +1,6 @@
 import { writable, type Readable } from 'svelte/store';
 import type { Socket } from 'socket.io-client';
+import { reportAuthFailure } from '../api';
 import {
   RoomServerEvents,
   canControl,
@@ -67,8 +68,9 @@ const CLOSED_MESSAGES = {
 type ServerEvent = keyof typeof RoomServerEvents;
 type Payload<E extends ServerEvent> = ReturnType<(typeof RoomServerEvents)[E]['parse']>;
 
+/** `nickname` só serve ao simulado (o "você" da lista); a versão real não o manda: o servidor nomeia o membro pela conta da sessão. */
 export function createRoomSync(opts: { socket: Socket; roomId: string; nickname: string; player: PlayerAdapter; ownerKey?: string; password?: string }): RoomSync {
-  const { socket, roomId, nickname, player, ownerKey, password } = opts;
+  const { socket, roomId, player, ownerKey, password } = opts;
   let cur: SyncState = { playing: false, position: 0, at: 0, rate: 1, waitingFor: [], controlsOpen: true, finished: false, upNext: null, offsetMs: 0, drift: 0 };
   let memberList: Member[] = [];
   const state = writable(cur);
@@ -121,7 +123,7 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
   }
 
   function join() {
-    send('room:join', { roomId, nickname, ...(ownerKey && { ownerKey }), ...(password && { password }) });
+    send('room:join', { roomId, ...(ownerKey && { ownerKey }), ...(password && { password }) });
     startPings();
   }
 
@@ -178,7 +180,7 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
     socket.on(evt as string, handler);
     listeners.push([evt, handler]);
   }
-  const listenRaw = (evt: string, handler: () => void) => {
+  const listenRaw = (evt: string, handler: (arg?: unknown) => void) => {
     socket.on(evt, handler);
     listeners.push([evt, handler]);
   };
@@ -249,6 +251,17 @@ export function createRoomSync(opts: { socket: Socket; roomId: string; nickname:
     player.pause();
   });
   listenRaw('connect', join);
+  // o aperto de mão recusa sem sessão (401) ou com a troca de senha pendente (403): quem cuida da sessão leva ao login ou à troca
+  listenRaw('connect_error', (err) => {
+    const code = (err as { data?: { code?: unknown } } | undefined)?.data?.code;
+    if (code === 'UNAUTHORIZED') reportAuthFailure(401);
+    else if (code === 'FORBIDDEN') reportAuthFailure(403);
+  });
+  // o servidor derruba a conexão que deixou de valer (sessão encerrada), e o socket.io não volta sozinho depois disso: reconectar
+  // faz a conferência da entrada, que recusa com o motivo acima
+  listenRaw('disconnect', (reason) => {
+    if (reason === 'io server disconnect' && !closed) socket.connect();
+  });
 
   const offPlayer = [
     // sem eco: só reenvia o que diverge do estado da sala

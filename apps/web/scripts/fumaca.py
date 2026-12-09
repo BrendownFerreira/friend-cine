@@ -2,9 +2,12 @@
 
 Uso (da raiz do repositório): python apps/web/scripts/fumaca.py
 
-Sobe `npm -w @friend-cine/web run dev:mock` na porta 5299, percorre catálogo, título,
+Sobe `npm -w @friend-cine/web run dev:mock` na porta 5299. Começa como visitante: a tela do site leva ao login com o `next`;
+o convite simulado (`/convite#convite-simulado`) cria a conta convidada, que vai ao Início sem o link "Administração".
+Com essa conta percorre catálogo, título,
 "Assistir junto", sala que chega com a janela de compartilhar aberta, vídeo tocando e uma mensagem no chat,
-e depois assistir sozinho (vídeo tocando, posição gravada), a retomada ao recarregar e "Abrir como sala". Sai com código 1 em
+e depois assistir sozinho (vídeo tocando, posição gravada), a retomada ao recarregar, a posição no servidor simulado e "Abrir como sala". No fim volta à admin
+(`?com-sessao`) e gera um convite em /admin/convites, com o link para copiar. Sai com código 1 em
 erro de JS da página, passo que não acontece ou tempo esgotado. O servidor é sempre derrubado.
 Requer: pip install playwright && playwright install chromium; mídia gerada com `npm run mock:media`.
 """
@@ -57,7 +60,6 @@ def rodar():
     with sync_playwright() as p:
         nav = p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
         ctx = nav.new_context(viewport={"width": 1280, "height": 800})
-        ctx.add_init_script("localStorage.setItem('friend-cine:nickname', 'Fumaça')")
         pg = ctx.new_page()
         pg.set_default_timeout(TIMEOUT_MS)
         pg.on("pageerror", lambda e: erros.append(f"pageerror: {e}"))
@@ -66,6 +68,22 @@ def rodar():
 
         # sem API no modo simulado, o socket.io da sala recebe 404 e a sincronia local não depende dele
         pg.on("response", lambda r: r.status >= 400 and "/socket.io/" not in r.url and erros.append(f"http {r.status}: {r.url}"))
+
+        # o simulado guarda convites e links no localStorage: cada rodada começa num contexto limpo, como este
+        pg.goto(f"{BASE}/salas?sem-sessao")
+        pg.wait_for_url("**/login?next=%2Fsalas%3Fsem-sessao")  # o next leva caminho e query
+        passo("sem sessão vai ao login com o next")
+
+        pg.goto(f"{BASE}/convite#convite-simulado")
+        pg.get_by_label("E-mail").wait_for()
+        pg.wait_for_function("document.querySelector('#email')?.value === 'convidado@exemplo.com'")
+        assert pg.locator("header").count() == 0, "o cabeçalho do site apareceu na tela do convite"
+        pg.get_by_label("Senha", exact=True).fill("senha-boa-123")
+        pg.get_by_label("Repita a senha").fill("senha-boa-123")
+        pg.get_by_role("button", name="Criar conta").click()
+        pg.wait_for_url(BASE + "/")
+        assert pg.get_by_role("link", name="Administração").count() == 0, "a conta convidada viu a Administração"
+        passo("convite: registro e Início para quem só tem conta")
 
         pg.goto(BASE, wait_until="networkidle")
         cartao = pg.locator("a[href^='/titulo/']").filter(has_text="Rua das Acácias").first
@@ -113,12 +131,25 @@ def rodar():
         pg.get_by_text("Retomando de").wait_for()
         passo("retoma de onde parou")
 
+        # a posição gravada sobe para a conta (o simulado a guarda por conta no localStorage)
+        pg.wait_for_function("(localStorage.getItem('friend-cine:mock-progresso') || '').includes('\"position\"')")
+        passo("a posição chegou ao servidor simulado")
+
         # abrir como sala a partir da tela de assistir: pausa, cria a sala na posição e chega com a janela de compartilhar
         pg.get_by_role("button", name="Abrir como sala").click()
         pg.get_by_role("button", name="Criar sala").click()
         pg.wait_for_url("**/sala/**")
         pg.get_by_role("dialog", name="Compartilhar a sala").wait_for()
         passo("abrir como sala")
+
+        # o admin gera um convite: o link vem com o fragmento e há o botão para copiar
+        pg.goto(f"{BASE}/admin/convites?com-sessao")
+        pg.get_by_role("button", name="Convidar").click()
+        pg.get_by_label("E-mail").fill("amiga@exemplo.com")
+        pg.get_by_role("button", name="Criar convite").click()
+        pg.get_by_role("button", name="Copiar convite").wait_for()
+        assert "/convite#" in pg.locator("#link-gerado").input_value(), "o link do convite não tem o fragmento"
+        passo("admin gera convite com o link para copiar")
 
         nav.close()
     if erros:

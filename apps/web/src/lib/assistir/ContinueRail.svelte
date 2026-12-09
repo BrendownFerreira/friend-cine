@@ -13,7 +13,7 @@
   // a faixa só existe com o que continuar: sem registro, sem título na lista ou sem nada pronto, nem o cabeçalho aparece
   let { titles }: { titles: TitleListItem[] | null } = $props();
 
-  // o progresso fica só neste navegador; a lista de títulos que já chegou dá nome, fundo e se há versão pronta
+  // a cópia da conta neste navegador; a lista de títulos que já chegou dá nome, fundo e se há versão pronta
   type Slot = { key: string; entry: Entry; title: TitleListItem; card?: Card };
   const slots = $derived.by((): Slot[] => {
     void $changes;

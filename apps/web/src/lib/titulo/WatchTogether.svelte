@@ -5,7 +5,7 @@
   import { goto } from '$app/navigation';
   import { tick } from 'svelte';
   import { ApiClientError, apiCall } from '../api';
-  import { actorName } from '../auth/actor';
+  import { account } from '../auth/actor';
   import Button from '../ui/Button.svelte';
 
   // Diálogo "Assistir junto": nome da sala e criação; ao fechar, o foco volta a quem abriu.
@@ -23,7 +23,7 @@
   $effect(() => {
     if (!dialog) return;
     if (target && !dialog.open) {
-      name = `Sala de ${$actorName}`.slice(0, 60);
+      name = `Sala de ${$account?.displayName ?? ''}`.trim().slice(0, 60);
       error = '';
       password = '';
       passError = '';

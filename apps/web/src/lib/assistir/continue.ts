@@ -2,7 +2,10 @@ import type { NextEpisode, TitleListItem } from '@friend-cine/shared';
 import { formatDuration } from '../ui/format';
 import { notifyChange } from './changes';
 import { mainAction } from './main-action';
-import { TITLE_KEY_PREFIX, type Progress, key, progressRatio, readProgress, readVideoProgress, videoKey } from './progress';
+import {
+  type Progress, listTitleIds, markPending, progressOwner, progressRatio, readHidden, readProgress, readTitleRecord, readVideoRecord,
+  removeTitleRecord, serverNow, writeHidden, writeTitleRecord, writeVideoRecord,
+} from './progress';
 
 /** O que a faixa "Continue assistindo" mostra, no máximo. */
 export const MAX_CARDS = 12;
@@ -10,76 +13,48 @@ export const MAX_CARDS = 12;
 export type Undo = () => void;
 export type Entry = { titleId: number; progress: Progress };
 
-// "tirar da lista" guarda a hora; o título volta sozinho quando o registro dele fica mais novo que isso
-const hiddenKey = (titleId: number) => `friend-cine:continuar-oculto:${titleId}`;
-
-function hiddenAt(titleId: number): number {
-  try {
-    const n = Number(localStorage.getItem(hiddenKey(titleId)));
-    return Number.isFinite(n) ? n : 0;
-  } catch {
-    return 0;
-  }
-}
-
-/** Registros de título válidos e não ocultos, do mais recente para o mais antigo; sem armazenamento, vazio. */
+/** Registros de título válidos e não ocultos, do mais recente para o mais antigo; sem conta ou sem armazenamento, vazio. */
 export function listContinue(): Entry[] {
-  try {
-    const out: Entry[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      const id = k?.startsWith(TITLE_KEY_PREFIX) ? k.slice(TITLE_KEY_PREFIX.length) : '';
-      if (!/^\d+$/.test(id)) continue;
-      const titleId = Number(id);
-      const progress = readProgress(titleId);
-      if (progress && progress.updatedAt > hiddenAt(titleId)) out.push({ titleId, progress });
-    }
-    return out.sort((a, b) => b.progress.updatedAt - a.progress.updatedAt);
-  } catch {
-    return [];
+  const out: Entry[] = [];
+  for (const titleId of listTitleIds()) {
+    const progress = readProgress(titleId);
+    // "tirar da lista" guarda a hora; o título volta sozinho quando a pessoa assiste de novo (a data de assistir passa dela) ou quando é devolvido
+    const hiddenAt = readHidden(titleId)?.hiddenAt ?? null;
+    if (progress && (hiddenAt === null || progress.updatedAt > hiddenAt)) out.push({ titleId, progress });
   }
+  return out.sort((a, b) => b.progress.updatedAt - a.progress.updatedAt);
 }
 
-/** Guarda o que as chaves tinham e devolve a função que o repõe (ausente volta a ausente); nunca lança. */
-function snapshot(keys: string[]): Undo {
-  let before: [string, string | null][] = [];
-  try {
-    before = keys.map((k) => [k, localStorage.getItem(k)]);
-  } catch {
-    /* sem armazenamento: o desfazer não tem o que repor */
-  }
+/** O que a conta tinha nestes vídeos, no título e na lista; ao desfazer, vira gravação nova (a hora de agora), que vence a de antes em todo aparelho. */
+function snapshot(titleId: number, playableIds: number[], what: { hidden?: boolean }): Undo {
+  const owner = progressOwner();
+  const videos = playableIds.map((id) => [id, readVideoRecord(id)] as const);
+  const title = readTitleRecord(titleId);
+  const hidden = readHidden(titleId);
   return () => {
-    try {
-      for (const [k, v] of before) {
-        if (v === null) localStorage.removeItem(k);
-        else localStorage.setItem(k, v);
-      }
-    } catch {
-      /* idem */
+    if (owner === null || progressOwner() !== owner) return; // outra conta entrou: o desfazer não é dela
+    const now = serverNow();
+    if (what.hidden) writeHidden(titleId, { hiddenAt: hidden?.hiddenAt ?? null, changedAt: now });
+    else {
+      // vídeo que não existia volta zerado; o registro do título não sobe, então ausente volta a ausente
+      for (const [id, r] of videos) writeVideoRecord({ ...(r ?? zeroed(id, null, now)), changedAt: now });
+      if (title) writeTitleRecord(titleId, { ...title, changedAt: now });
+      else removeTitleRecord(titleId);
     }
+    markPending(what.hidden ? { hidden: [titleId] } : { videos: playableIds });
     notifyChange();
   };
 }
 
-function write(k: string, value: string | Progress) {
-  try {
-    localStorage.setItem(k, typeof value === 'string' ? value : JSON.stringify(value));
-  } catch {
-    /* sem armazenamento */
-  }
-}
-function remove(k: string) {
-  try {
-    localStorage.removeItem(k);
-  } catch {
-    /* sem armazenamento */
-  }
-}
+const zeroed = (playableId: number, old: Progress | null, now: number): Progress => ({
+  playableId, position: 0, duration: old?.duration ?? null, updatedAt: old?.updatedAt ?? now, finished: false, changedAt: now,
+});
 
 /** Tira o título da faixa sem apagar a posição; ele volta quando a pessoa assistir de novo. */
-export function hideFromContinue(titleId: number, now: number = Date.now()): Undo {
-  const undo = snapshot([hiddenKey(titleId)]);
-  write(hiddenKey(titleId), String(now));
+export function hideFromContinue(titleId: number, now: number = serverNow()): Undo {
+  const undo = snapshot(titleId, [], { hidden: true });
+  writeHidden(titleId, { hiddenAt: now, changedAt: now });
+  markPending({ hidden: [titleId] });
   notifyChange();
   return undo;
 }
@@ -89,27 +64,33 @@ export function hideFromContinue(titleId: number, now: number = Date.now()): Und
  * se estiver no meio de outro episódio, que continua sendo onde a pessoa está. A data do registro que já existe fica:
  * marcar não é assistir, e o cartão não pula para o começo da faixa.
  */
-export function markSeen(titleId: number, playableIds: number[], now: number = Date.now()): Undo {
-  const undo = snapshot([key(titleId), ...playableIds.map(videoKey)]);
-  const current = readProgress(titleId);
+export function markSeen(titleId: number, playableIds: number[], now: number = serverNow()): Undo {
+  const undo = snapshot(titleId, playableIds, {});
+  const current = readTitleRecord(titleId);
   let last: Progress | null = null;
   for (const id of playableIds) {
-    const old = readVideoProgress(id, titleId);
-    last = { playableId: id, position: old?.duration ?? old?.position ?? 0, duration: old?.duration ?? null, updatedAt: old?.updatedAt ?? current?.updatedAt ?? now, finished: true };
-    write(videoKey(id), last);
+    const old = readVideoRecord(id) ?? (current?.playableId === id ? current : null);
+    last = { playableId: id, position: old?.duration ?? old?.position ?? 0, duration: old?.duration ?? null, updatedAt: old?.updatedAt ?? current?.updatedAt ?? now, finished: true, changedAt: now };
+    writeVideoRecord(last);
   }
-  const inTheMiddle = current && !current.finished && !playableIds.includes(current.playableId);
-  if (last && !inTheMiddle) write(key(titleId), { ...last, updatedAt: current?.updatedAt ?? now });
+  const live = readProgress(titleId);
+  const inTheMiddle = live && !live.finished && !playableIds.includes(live.playableId);
+  if (last && !inTheMiddle) writeTitleRecord(titleId, { ...last, updatedAt: current?.updatedAt ?? now });
+  markPending({ videos: playableIds });
   notifyChange();
   return undo;
 }
 
-/** Apaga o registro destes vídeos, e o do título se ele aponta para um deles. */
-export function markUnseen(titleId: number, playableIds: number[]): Undo {
-  const undo = snapshot([key(titleId), ...playableIds.map(videoKey)]);
-  for (const id of playableIds) remove(videoKey(id));
-  const current = readProgress(titleId);
-  if (current && playableIds.includes(current.playableId)) remove(key(titleId));
+/**
+ * Zera o registro destes vídeos, e o do título se ele aponta para um deles, com a hora de agora: zerar atravessa aparelhos
+ * (apagar não, o outro mandaria o registro velho de volta) e as telas leem o zerado como sem registro.
+ */
+export function markUnseen(titleId: number, playableIds: number[], now: number = serverNow()): Undo {
+  const undo = snapshot(titleId, playableIds, {});
+  const current = readTitleRecord(titleId);
+  for (const id of playableIds) writeVideoRecord(zeroed(id, readVideoRecord(id) ?? (current?.playableId === id ? current : null), now));
+  if (current && playableIds.includes(current.playableId)) writeTitleRecord(titleId, zeroed(current.playableId, current, now));
+  markPending({ videos: playableIds });
   notifyChange();
   return undo;
 }

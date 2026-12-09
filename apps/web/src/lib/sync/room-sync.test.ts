@@ -3,6 +3,7 @@ import { get } from 'svelte/store';
 import type { Socket } from 'socket.io-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, Member, RoomState } from '@friend-cine/shared';
+import { onAuthFailure } from '../api';
 import { createRoomSync } from './room-sync';
 
 const SKEW = 5000; // o relógio do servidor está 5 s à frente
@@ -15,6 +16,7 @@ function fakeSocket() {
     connected: true,
     emit: vi.fn(),
     disconnect: vi.fn(),
+    connect: vi.fn(),
     on: (e: string, cb: (...a: unknown[]) => void) => (ee.on(e, cb), s),
     off: (e: string, cb: (...a: unknown[]) => void) => (ee.off(e, cb), s),
     fromServer: (e: string, data?: unknown) => ee.emit(e, data),
@@ -104,7 +106,7 @@ afterEach(() => vi.useRealTimers());
 describe('createRoomSync', () => {
   it('entra, mede o relógio com 5 pings pela menor RTT e refaz a cada 30 s', async () => {
     const sync = await start();
-    expect(socket.emit).toHaveBeenCalledWith('room:join', { roomId: 'r1', nickname: 'Ana' });
+    expect(socket.emit).toHaveBeenCalledWith('room:join', { roomId: 'r1' });
     expect(sentEvents(socket, 'time:ping')).toHaveLength(5);
     expect(get(sync.state).offsetMs).toBeCloseTo(SKEW, 5);
     await vi.advanceTimersByTimeAsync(30_000);
@@ -116,7 +118,7 @@ describe('createRoomSync', () => {
     socket = fakeSocket();
     player = fakePlayer();
     const sync = createRoomSync({ socket: socket as unknown as Socket, roomId: 'r1', nickname: 'Ana', player, password: '007' });
-    expect(socket.emit).toHaveBeenCalledWith('room:join', { roomId: 'r1', nickname: 'Ana', password: '007' });
+    expect(socket.emit).toHaveBeenCalledWith('room:join', { roomId: 'r1', password: '007' });
     sync.destroy();
   });
 
@@ -377,6 +379,34 @@ describe('createRoomSync', () => {
     sync.destroy();
   });
 
+  it('room:join não leva apelido: o nome é o da conta da sessão', async () => {
+    await start();
+    const [, payload] = socket.emit.mock.calls.find((c) => c[0] === 'room:join')!;
+    expect(payload).not.toHaveProperty('nickname');
+  });
+
+  it('recusa do aperto de mão: sem sessão avisa a sessão (401); com troca de senha pendente, 403; outro erro não avisa', async () => {
+    const avisos: number[] = [];
+    onAuthFailure((status) => avisos.push(status));
+    const sync = await start();
+    socket.fromServer('connect_error', Object.assign(new Error('Entre com a sua conta'), { data: { code: 'UNAUTHORIZED', status: 401 } }));
+    socket.fromServer('connect_error', Object.assign(new Error('Troque a senha antes de continuar'), { data: { code: 'FORBIDDEN', status: 403 } }));
+    socket.fromServer('connect_error', Object.assign(new Error('Erro interno'), { data: { code: 'INTERNAL', status: 500 } }));
+    socket.fromServer('connect_error', new Error('xhr poll error'));
+    expect(avisos).toEqual([401, 403]);
+    sync.destroy();
+    onAuthFailure(() => {});
+  });
+
+  it('o servidor derrubou a conexão (sessão que não vale mais): reconecta para passar pela conferência; queda de rede o socket.io refaz sozinho', async () => {
+    const sync = await start();
+    socket.fromServer('disconnect', 'transport close');
+    expect(socket.connect).not.toHaveBeenCalled();
+    socket.fromServer('disconnect', 'io server disconnect');
+    expect(socket.connect).toHaveBeenCalledOnce();
+    sync.destroy();
+  });
+
   it('AUTOPLAY_BLOCKED some no play/playing e o welcome limpa erros menos ROOM_CLOSED', async () => {
     const sync = await start(true, 0);
     socket.fromServer('room:error', { code: 'AUTOPLAY_BLOCKED', message: 'x' });
@@ -490,7 +520,7 @@ describe('controles travados pelo dono', () => {
     socket = fakeSocket();
     player = fakePlayer();
     const sync = createRoomSync({ socket: socket as unknown as Socket, roomId: 'r1', nickname: 'Ana', player, ownerKey: 'k123' });
-    expect(socket.emit).toHaveBeenCalledWith('room:join', { roomId: 'r1', nickname: 'Ana', ownerKey: 'k123' });
+    expect(socket.emit).toHaveBeenCalledWith('room:join', { roomId: 'r1', ownerKey: 'k123' });
     sync.destroy();
   });
 });

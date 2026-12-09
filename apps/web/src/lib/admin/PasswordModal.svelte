@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { NewPasswordSchema, type Account } from '@friend-cine/shared';
+  import { NewPasswordSchema, accountLabel, type Account } from '@friend-cine/shared';
   import { untrack } from 'svelte';
   import { apiCall } from '../api';
   import Field from '../auth/Field.svelte';
@@ -42,7 +42,7 @@
 </script>
 
 <Modal {open} title={account ? `Repor a senha de ${account.displayName}` : 'Repor a senha'} submitLabel="Repor senha" {busy} {error} errorId="senha-erro" onsubmit={submit} {onclose}>
-  {#if account}<p>Conta <strong>{account.username}</strong>. Combine a senha nova com a pessoa por um canal seguro.</p>{/if}
+  {#if account}<p>Conta <strong>{accountLabel(account)}</strong>. Combine a senha nova com a pessoa por um canal seguro.</p>{/if}
   <Field id="senha-nova" label="Senha nova" type="password" bind:value={password} autocomplete="new-password" error={fieldError} hint="Mínimo de 8 caracteres." sharedError={error ? 'senha-erro' : ''} />
   <p>Ao repor, as sessões abertas da conta são encerradas e a pessoa precisa trocar a senha no primeiro acesso.</p>
 </Modal>
