@@ -281,6 +281,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   listSessions: () => mockAdmin.listSessions(),
   endSession: (c) => {
     const username = mockAdmin.endSession(c.params.id);
+    if (mockAdmin.isCurrentSession(c.params.id)) mockAuth.logout(); // a própria sessão: o cookie some, como na API
     log(c, 'session', c.params.id, 'logout', `Sessão de "${username}" encerrada`);
     return ok;
   },

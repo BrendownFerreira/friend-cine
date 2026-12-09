@@ -150,6 +150,7 @@ export const mockAdmin = {
       return { ...s, account: { id: a.id, username: a.username, displayName: a.displayName }, current: s.id === ME_SESSION };
     }),
   }),
+  isCurrentSession: (id: number) => id === ME_SESSION,
   endSession(id: number) {
     const s = sessions.find((x) => x.id === id);
     if (!s) throw fail('NOT_FOUND', 'Sessão não encontrada');

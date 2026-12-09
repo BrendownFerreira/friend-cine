@@ -4,7 +4,6 @@
   import CategoriesPanel from '../../../lib/classificacao/CategoriesPanel.svelte';
   import GenresPanel from '../../../lib/classificacao/GenresPanel.svelte';
   import TagsPanel from '../../../lib/classificacao/TagsPanel.svelte';
-  import TmdbRefreshAll from '../../../lib/classificacao/TmdbRefreshAll.svelte';
 
   const tabs = [
     { id: 'categorias', label: 'Categorias' },
@@ -33,7 +32,6 @@
 <div class="wrap">
   <h1>Classificação</h1>
   <p class="intro">Os nomes que os títulos usam para se organizar. Cada um tem nome em pt-BR e em en; a tela mostra o pt-BR e, sem ele, o en.</p>
-  <TmdbRefreshAll />
 
   <div class="tabs" role="tablist" aria-label="Classificação">
     {#each tabs as t (t.id)}
