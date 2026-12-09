@@ -53,6 +53,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ### Corrigido
 
+- Player no celular: sair da tela cheia não volta mais para ela sozinho. A entrada automática ao deitar o aparelho disparava de novo enquanto a tela ainda girava de volta, e a pessoa ficava presa em tela cheia; agora só volta a entrar sozinho depois de o aparelho ficar em pé.
 - Filme não fica mais assistível enquanto o áudio ainda converte (tocava mudo até recarregar): aparece como em preparo até o áudio ficar pronto. Conversão que falha ou é cancelada apaga a saída parcial do disco. Ver [mídia](docs/midia.md).
 - Torrent readicionado depois de um erro nasce na pasta dele e entrega; dispensar o card antigo não apaga o que o novo baixa. Ver [torrent](docs/features/torrent.md).
 - Na Entrada, um arquivo não cai mais num título do acervo só por ter o mesmo nome: o ano, o formato e o id do TMDB também contam.

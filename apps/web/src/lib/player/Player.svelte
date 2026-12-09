@@ -50,6 +50,7 @@
   let volume = $state(1);
   let muted = $state(false);
   let fullscreen = $state(false);
+  let autoArmed = true;
   let visible = $state(true);
   let overControls = false;
   let menu = $state<Menu | null>(null);
@@ -288,6 +289,8 @@
   $effect(() => {
     const onFs = () => {
       fullscreen = document.fullscreenElement === root;
+      // saiu da tela cheia com o aparelho ainda deitado (ou a trava ainda soltando): só volta a entrar sozinho depois de ficar em pé
+      if (!fullscreen) autoArmed = false;
       if (fullscreen || !locked) return;
       locked = false;
       try {
@@ -311,7 +314,8 @@
     const o = orientation();
     if (!o) return;
     const onTurn = () => {
-      if (o.type.startsWith('landscape') && remoteMode() && !document.fullscreenElement && video && !video.paused) toggleFullscreen();
+      if (!o.type.startsWith('landscape')) return void (autoArmed = true);
+      if (autoArmed && remoteMode() && !document.fullscreenElement && video && !video.paused) toggleFullscreen();
     };
     o.addEventListener('change', onTurn);
     return () => o.removeEventListener('change', onTurn);
