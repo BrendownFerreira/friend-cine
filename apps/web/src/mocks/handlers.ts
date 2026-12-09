@@ -36,6 +36,12 @@ class Fail extends Error {
     super(message);
   }
 }
+// o progresso é da conta da sessão simulada; a conta de que a aba acha que é só serve para recusar, como na API
+const minhaConta = (account: number) => {
+  const id = mockAuth.me().account!.id;
+  if (id !== account) throw new Fail('ACCOUNT_MISMATCH', 'A conta desta aba não é a da sessão. Recarregando a sessão.', 409);
+  return id;
+};
 // a permissão da sessão simulada, como a guarda da API (só a conta convidadora fica aquém da admin)
 const need = (permission: 'accounts.manage' | 'invites.manage') => {
   if (!mockAuth.can(permission)) throw new Fail('FORBIDDEN', 'Sua conta não tem permissão para isso', 403);
@@ -294,8 +300,8 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     return s;
   },
   // a guarda simulada já garante a sessão
-  getProgress: () => mockProgress.get(mockAuth.me().account!.id),
-  syncProgress: ({ body }) => mockProgress.sync(mockAuth.me().account!.id, body),
+  getProgress: ({ query }) => mockProgress.get(minhaConta(query.account)),
+  syncProgress: ({ query, body }) => mockProgress.sync(minhaConta(query.account), body),
   inviteCheck: ({ body }) => ({ email: must(mockAuth.inviteEmail(body.token) ?? undefined, INVITE_INVALID) }),
   authRegister: ({ body }) => ({ account: must(mockAuth.register(body.token, body.password) ?? undefined, INVITE_INVALID) }),
   resetCheck: ({ body }) => ({ account: must(mockAuth.resetLabel(body.token) ?? undefined, RESET_INVALID) }),

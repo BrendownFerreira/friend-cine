@@ -1,6 +1,7 @@
 import { PROGRESS_BATCH_MAX, type ProgressState } from '@friend-cine/shared';
-import { apiCall } from '../api';
+import { ApiClientError, apiCall } from '../api';
 import { account } from '../auth/actor';
+import { loadSession } from '../auth/session';
 import { notifyChange } from './changes';
 import {
   LEGACY_PREFIXES, type HiddenRecord, type Progress, dropPending, isCleared, listHiddenIds, listTitleIds, listVideoIds, markPending, onPending,
@@ -114,14 +115,23 @@ export function adoptUnowned(): void {
   }
 }
 
+/**
+ * O cookie da sessão é do navegador todo: outra aba pode ter trocado de conta. O servidor recusa o pedido (409 ACCOUNT_MISMATCH, sem ler nem gravar)
+ * e aqui se relê a sessão: se a conta mudou, a assinatura de `startProgressSync` troca o dono e puxa a conta certa; se não mudou, nada se repete.
+ */
+const recusada = async (e: unknown): Promise<void> => {
+  if (e instanceof ApiClientError && e.code === 'ACCOUNT_MISMATCH') await loadSession();
+};
+
 /** Pede a conta, junta com a cópia deste navegador (o mais novo vence) e sobe o que o navegador tem de mais novo ou que a conta não tem. Falha: nada muda. */
 export async function pullProgress(): Promise<void> {
   const owner = progressOwner();
   if (owner === null) return;
   let state: ProgressState;
   try {
-    state = await apiCall('getProgress', {});
-  } catch {
+    state = await apiCall('getProgress', { query: { account: owner } });
+  } catch (e) {
+    await recusada(e);
     return;
   }
   if (progressOwner() !== owner) return; // outra conta entrou no meio do pedido: a resposta não é desta cópia
@@ -171,8 +181,9 @@ async function sendBatch(keepalive: boolean): Promise<boolean> {
   if (!items.length && !hidden.length) return false;
   let state: ProgressState;
   try {
-    state = await apiCall('syncProgress', { body: { items, hidden } }, keepalive ? { keepalive } : undefined);
-  } catch {
+    state = await apiCall('syncProgress', { query: { account: owner }, body: { items, hidden } }, keepalive ? { keepalive } : undefined);
+  } catch (e) {
+    await recusada(e); // recusada por ser de outra conta: a fila fica na chave da conta antiga
     return false; // a fila fica para a próxima vez
   }
   if (progressOwner() !== owner) return false;

@@ -181,7 +181,7 @@ describe('mundo fechado das rotas', () => {
 
   it('com a sessão de uma conta sem permissão nenhuma, as leituras do catálogo e das salas respondem 200', async () => {
     const s = await accountSession(app, db, { permissions: [] });
-    for (const url of ['/api/v1/titles', '/api/v1/categories', '/api/v1/genres', '/api/v1/tags', '/api/v1/collections', '/api/v1/rooms', '/api/v1/progress'])
+    for (const url of ['/api/v1/titles', '/api/v1/categories', '/api/v1/genres', '/api/v1/tags', '/api/v1/collections', '/api/v1/rooms', `/api/v1/progress?account=${s.accountId}`])
       expect((await app.inject({ url, headers: s.headers })).statusCode, url).toBe(200);
   });
 

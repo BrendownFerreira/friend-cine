@@ -35,6 +35,7 @@ const pagination = {
 };
 const paginationQuery = z.object(pagination);
 const idParams = z.object({ id: z.coerce.number().int().positive() });
+const progressAccountQuery = z.object({ account: z.coerce.number().int().positive() });
 const slotParams = z.object({ id: z.coerce.number().int().positive(), slot: Slot });
 const ok = z.object({ ok: z.literal(true) });
 /** token de convite ou de redefinição, no corpo */
@@ -579,15 +580,16 @@ export const routes = {
   updateSetting: {
     method: 'PATCH', path: `${V1}/settings/:key`, params: z.object({ key: z.string().min(1).max(64) }), body: z.object({ value: z.unknown() }), response: SettingSchema,
   },
-  // progresso de quem assiste: sempre da conta da sessão (nenhuma rota recebe id de conta), sem permissão própria
+  // progresso de quem assiste: sempre da conta da sessão, sem permissão própria. `account` é a conta de que a aba acha que é (o cookie vale
+  // para o navegador todo, e outra aba pode ter trocado de conta): só serve para o servidor recusar com 409 ACCOUNT_MISMATCH, nunca escolhe dados
   /** o que está na conta: um registro por vídeo e os títulos tirados da lista, em ordem crescente de vídeo e de título */
-  getProgress: { method: 'GET', path: `${V1}/progress`, response: ProgressStateSchema },
+  getProgress: { method: 'GET', path: `${V1}/progress`, query: progressAccountQuery, response: ProgressStateSchema },
   /**
    * grava em lote (até PROGRESS_BATCH_MAX de cada lista) e devolve o estado final dos vídeos e títulos mandados que existem. Por registro, vale
    * o `changedAt` mais recente (igual ou mais velho que o do servidor é ignorado); data no futuro vira a hora do servidor; vídeo ou título
    * inexistente é ignorado sem erro e não volta na resposta; o título de cada vídeo vem do servidor
    */
-  syncProgress: { method: 'PUT', path: `${V1}/progress`, body: ProgressBatchSchema, response: ProgressStateSchema },
+  syncProgress: { method: 'PUT', path: `${V1}/progress`, query: progressAccountQuery, body: ProgressBatchSchema, response: ProgressStateSchema },
 } as const satisfies Record<string, RouteDef>;
 
 /**

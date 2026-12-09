@@ -31,15 +31,17 @@ beforeEach(async () => {
 });
 afterEach(() => app?.close());
 
-const ler = (s: TestSession) => app.inject({ url: '/api/v1/progress', headers: s.headers });
-const gravar = (s: TestSession, corpo: object) => app.inject({ method: 'PUT', url: '/api/v1/progress', headers: s.headers, payload: corpo });
+// `conta`: a que o cliente acha que é (por padrão, a da própria sessão)
+const ler = (s: TestSession, conta: number | string = s.accountId) => app.inject({ url: `/api/v1/progress?account=${conta}`, headers: s.headers });
+const gravar = (s: TestSession, corpo: object, conta: number | string = s.accountId) =>
+  app.inject({ method: 'PUT', url: `/api/v1/progress?account=${conta}`, headers: s.headers, payload: corpo });
 const item = (playableId: number, changedAt: string, extra: object = {}) =>
   ({ playableId, position: 600, duration: 7200, finished: false, watchedAt: changedAt, changedAt, ...extra });
 
 describe('progresso na conta', () => {
   it('sem sessão, GET e PUT dão 401', async () => {
-    expect((await app.inject({ url: '/api/v1/progress' })).statusCode).toBe(401);
-    expect((await app.inject({ method: 'PUT', url: '/api/v1/progress', payload: { items: [] } })).statusCode).toBe(401);
+    expect((await app.inject({ url: '/api/v1/progress?account=1' })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'PUT', url: '/api/v1/progress?account=1', payload: { items: [] } })).statusCode).toBe(401);
   });
 
   it('conta nova lê as duas listas vazias; o PUT grava e o GET devolve, com o título tirado do vídeo', async () => {
@@ -117,5 +119,29 @@ describe('progresso na conta', () => {
     const r = await gravar(ana, { items: [item(p2, T1), item(p1, T1)], hidden: [{ titleId: t2, hiddenAt: T1, changedAt: T1 }, { titleId: t1, hiddenAt: T1, changedAt: T1 }] });
     expect(r.json().items.map((i: { playableId: number }) => i.playableId)).toEqual([p1, p2]);
     expect(r.json().hidden.map((h: { titleId: number }) => h.titleId)).toEqual([t1, t2]);
+  });
+
+  describe('a conta que a aba acha que é', () => {
+    it('a sessão da bia com a conta da ana: GET e PUT dão 409 ACCOUNT_MISMATCH e o PUT não grava nem na ana nem na bia', async () => {
+      await gravar(ana, { items: [item(p1, T1, { position: 100 })] });
+      const lido = await ler(bia, ana.accountId);
+      expect([lido.statusCode, lido.json().error?.code]).toEqual([409, 'ACCOUNT_MISMATCH']);
+      const posto = await gravar(bia, { items: [item(p1, T3, { position: 900 })], hidden: [{ titleId: t1, hiddenAt: T3, changedAt: T3 }] }, ana.accountId);
+      expect([posto.statusCode, posto.json().error?.code]).toEqual([409, 'ACCOUNT_MISMATCH']);
+      expect((await ler(ana)).json()).toEqual({ items: [expect.objectContaining({ position: 100, changedAt: T1 })], hidden: [] });
+      expect((await ler(bia)).json()).toEqual({ items: [], hidden: [] });
+    });
+
+    it('com a conta certa segue 200; sem a conta, ou com valor que não é inteiro positivo, é 400; conta que não existe é 409', async () => {
+      expect((await ler(ana)).statusCode).toBe(200);
+      expect((await gravar(ana, { items: [item(p1, T1)] })).statusCode).toBe(200);
+      for (const url of ['/api/v1/progress', '/api/v1/progress?account=', '/api/v1/progress?account=x', '/api/v1/progress?account=0']) {
+        expect((await app.inject({ url, headers: ana.headers })).statusCode, url).toBe(400);
+        expect((await app.inject({ method: 'PUT', url, headers: ana.headers, payload: { items: [item(p2, T2)] } })).statusCode, url).toBe(400);
+      }
+      expect((await ler(ana, 999_999)).statusCode).toBe(409);
+      expect((await gravar(ana, { items: [item(p2, T2)] }, 999_999)).statusCode).toBe(409);
+      expect((await ler(ana)).json().items.map((i: { playableId: number }) => i.playableId)).toEqual([p1]); // o 400 e o 409 não gravaram
+    });
   });
 });

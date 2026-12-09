@@ -11,17 +11,22 @@ import { trackProgress } from './track';
 
 type Linha = { playableId: number; titleId: number; position: number; duration: number | null; finished: boolean; watchedAt: string; changedAt: string };
 type Oculto = { titleId: number; hiddenAt: string | null; changedAt: string };
-type Pedido = { method: string; body: ProgressBatch & { items: { playableId: number; position: number }[] }; keepalive: boolean | undefined; conta: number };
+type Pedido = { method: string; body: ProgressBatch & { items: { playableId: number; position: number }[] }; keepalive: boolean | undefined; conta: number; account: number | null };
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
-/** Um servidor de mentira com a regra da API: por conta, o mais recente vence, o futuro é cortado e vídeo ou título que não existe é ignorado. */
+/**
+ * Um servidor de mentira com a regra da API: por conta, o mais recente vence, o futuro é cortado e vídeo ou título que não existe é ignorado.
+ * `conta` é a do cookie; o pedido do progresso leva `account` (a que a aba acha que é) e, se difere do cookie, é recusado com 409 sem tocar em nada.
+ */
 function servidor() {
   const linhas = new Map<string, Linha>();
   const ocultos = new Map<string, Oculto>();
   const esperando: Array<() => void> = [];
   const s = {
     pedidos: [] as Pedido[],
+    sessoes: 0, // quantas vezes a sessão foi relida (authMe)
+    sessaoDiz: null as number | null, // a conta que a leitura da sessão devolve, quando difere do cookie (para o caso que não deveria ocorrer)
     conta: 1,
     fora: false,
     falhaGet: false,
@@ -65,11 +70,17 @@ function servidor() {
     return estado(conta, { videos: itens.map((i) => i.playableId).filter((v) => s.videos[v] !== undefined), titulos: tirados.map((h) => h.titleId).filter((t) => s.titulos.has(t)) });
   };
   // o pedido é registrado na hora em que sai, e a conta é a do cookie desse momento
-  vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
+  vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+    if (url.startsWith('/api/v1/auth/me')) {
+      s.sessoes++;
+      return Promise.resolve(Response.json({ account: me(s.sessaoDiz ?? s.conta), mail: false }));
+    }
     const method = init.method ?? 'GET';
     const conta = s.conta;
+    const account = new URL(url, 'http://x').searchParams.get('account');
     const body = init.body ? (JSON.parse(String(init.body)) as Pedido['body']) : (undefined as never);
-    s.pedidos.push({ method, body, keepalive: init.keepalive, conta });
+    s.pedidos.push({ method, body, keepalive: init.keepalive, conta, account: account === null ? null : Number(account) });
+    if (Number(account) !== conta) return Promise.resolve(Response.json({ error: { code: 'ACCOUNT_MISMATCH', message: 'A conta desta aba não é a da sessão.' } }, { status: 409 }));
     if (s.fora || (s.falhaGet && method === 'GET')) return Promise.reject(new TypeError('fetch failed'));
     const responde = () => Response.json(method === 'GET' ? estado(conta) : aplicar(conta, body));
     if (s.parado) return new Promise<Response>((ok) => esperando.push(() => ok(responde())));
@@ -462,5 +473,67 @@ describe('a tela de assistir não espera a rede', () => {
     expect(() => saveProgress(7, { playableId: 12, position: 100, duration: 7200 }, 1000)).not.toThrow();
     await vi.runAllTimersAsync(); // rejeitaria se a junção lançasse
     await expect(flushProgress()).resolves.toBeUndefined();
+  });
+});
+
+describe('a conta da aba contra a da sessão', () => {
+  const voltarAVer = () => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  const contas = (metodo: string) => srv.pedidos.filter((p) => p.method === metodo).map((p) => p.account);
+
+  it('o GET e o PUT levam a conta que a aba acha que é', async () => {
+    entrar(1);
+    saveProgress(7, { playableId: 12, position: 100, duration: 7200 }, 1000);
+    await vi.runAllTimersAsync();
+    expect([contas('GET'), contas('PUT')]).toEqual([[1], [1]]);
+  });
+
+  it('409 no GET: a conta da sessão é outra; nada desce para a cópia da conta da aba, a sessão é relida uma vez e o pull seguinte é da conta nova', async () => {
+    entrar(1);
+    await vi.runAllTimersAsync();
+    srv.poe(2, 12, { position: 900, changedAt: 3000 }); // o progresso da conta que entrou em outra aba
+    srv.conta = 2;
+    srv.pedidos.length = 0;
+    srv.sessoes = 0;
+    voltarAVer(); // esta aba ainda acha que é a conta 1
+    await vi.runAllTimersAsync();
+    expect(contas('GET')).toEqual([1, 2]); // o da conta 1 foi recusado; depois da sessão relida, o da conta 2
+    expect(srv.sessoes).toBe(1);
+    expect(readVideoRecord(12)).toMatchObject({ position: 900 }); // a cópia da conta 2
+    setProgressOwner(1);
+    expect(readVideoRecord(12)).toBeNull(); // a da conta 1 ficou como estava
+    expect(readPending()).toEqual({ videos: [], hidden: [] });
+  });
+
+  it('409 no PUT: a fila da conta da aba fica intacta e não sobe para a conta da sessão; a sessão é relida uma vez', async () => {
+    entrar(1);
+    await vi.advanceTimersByTimeAsync(0);
+    saveProgress(7, { playableId: 12, position: 100, duration: 7200 }, 1000);
+    srv.conta = 2;
+    srv.pedidos.length = 0;
+    srv.sessoes = 0;
+    await vi.advanceTimersByTimeAsync(FLUSH_DELAY_MS);
+    await vi.runAllTimersAsync();
+    expect(contas('PUT')).toEqual([1]); // uma tentativa só, sem laço
+    expect(srv.sessoes).toBe(1);
+    expect(srv.linha(1, 12) ?? srv.linha(2, 12)).toBeUndefined(); // nada gravado, nem na conta da aba nem na da sessão
+    expect(contas('GET')).toEqual([2]); // a sessão virou a conta 2 e o pull dela saiu
+    setProgressOwner(1);
+    expect(readVideoRecord(12)).toMatchObject({ position: 100 });
+    expect(readPending()).toEqual({ videos: [12], hidden: [] }); // guardada na chave da conta 1 para quando ela voltar
+  });
+
+  it('se depois de relida a sessão ainda for a mesma da aba, não repete: um 409, uma releitura', async () => {
+    entrar(1);
+    await vi.runAllTimersAsync();
+    srv.conta = 2; // o servidor recusa a conta 1…
+    srv.sessaoDiz = 1; // …mas a leitura da sessão volta a dizer conta 1
+    srv.pedidos.length = 0;
+    srv.sessoes = 0;
+    voltarAVer();
+    await vi.runAllTimersAsync();
+    expect([contas('GET'), srv.sessoes]).toEqual([[1], 1]);
   });
 });

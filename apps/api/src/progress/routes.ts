@@ -2,11 +2,12 @@ import { routes, type ProgressState } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { requireSession } from '../auth/guard.js';
+import { AppError } from '../errors.js';
 import { isUniqueViolation, orConflict, retryOnConflict } from '../catalog/conflict.js';
 
 /**
- * O progresso de quem assiste, da conta da sessão: nenhuma rota recebe id de conta e nada aqui grava atividade nem registra o
- * conteúdo do lote. Todas pedem sessão (sem `public`, sem permissão própria).
+ * O progresso de quem assiste, da conta da sessão: o `account` do pedido (a conta de que a aba acha que é) só faz a rota recusar com 409
+ * quando difere da sessão, e nada aqui grava atividade nem registra o conteúdo do lote. Todas pedem sessão (sem `public`, sem permissão própria).
  */
 export function progressRoutes(app: FastifyInstance): void {
   const { db } = app;
@@ -27,10 +28,19 @@ export function progressRoutes(app: FastifyInstance): void {
     };
   };
 
-  typed.get(routes.getProgress.path, { schema: { response: { 200: routes.getProgress.response } } }, async (req) => ler(requireSession(req).id));
+  /** A conta da sessão, depois de conferir que é a que a aba diz: o cookie é do navegador todo e outra aba pode ter trocado de conta. */
+  const daSessao = (req: Parameters<typeof requireSession>[0], account: number): number => {
+    const { id } = requireSession(req);
+    if (id !== account) throw new AppError('ACCOUNT_MISMATCH', 'A conta desta aba não é a da sessão. Recarregando a sessão.', 409);
+    return id;
+  };
 
-  typed.put(routes.syncProgress.path, { schema: { body: routes.syncProgress.body, response: { 200: routes.syncProgress.response } } }, async (req) => {
-    const accountId = requireSession(req).id;
+  typed.get(routes.getProgress.path, { schema: { querystring: routes.getProgress.query, response: { 200: routes.getProgress.response } } }, async (req) =>
+    ler(daSessao(req, req.query.account)),
+  );
+
+  typed.put(routes.syncProgress.path, { schema: { querystring: routes.syncProgress.query, body: routes.syncProgress.body, response: { 200: routes.syncProgress.response } } }, async (req) => {
+    const accountId = daSessao(req, req.query.account);
     const { items, hidden } = req.body;
     // data no futuro vale a hora do servidor, lida uma vez para o lote todo
     const agora = Date.now();

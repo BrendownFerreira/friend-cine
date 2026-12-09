@@ -10,9 +10,10 @@ beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterAll(() => server.close());
 
 type Json = { items: { playableId: number; position: number; changedAt: string }[]; hidden: { titleId: number; hiddenAt: string | null; changedAt: string }[] };
-const call = async (name: keyof typeof routes, body?: unknown) => {
+// `conta`: a que a aba acha que é (por padrão, a da sessão simulada)
+const call = async (name: keyof typeof routes, body?: unknown, conta: number = mockAuth.me().account!.id) => {
   const route = routes[name];
-  const res = await fetch(new URL(route.path, location.href), { method: route.method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const res = await fetch(new URL(`${route.path}?account=${conta}`, location.href), { method: route.method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: res.status, json: (await res.json().catch(() => null)) as Json };
 };
 const T1 = '2026-12-01T10:00:00.000Z';
@@ -30,6 +31,15 @@ describe('progresso simulado', () => {
     mockAuth.actAs('guest');
     await call('syncProgress', { items: [item(1, T1)] });
     mockAuth.actAs('inviter');
+    expect((await call('getProgress')).json).toEqual({ items: [], hidden: [] });
+  });
+  it('conta da aba diferente da da sessão: GET e PUT dão 409 ACCOUNT_MISMATCH e nada grava', async () => {
+    mockAuth.actAs('guest');
+    const outra = mockAuth.me().account!.id + 1;
+    for (const [name, body] of [['getProgress', undefined], ['syncProgress', { items: [item(1, T1)] }]] as const) {
+      const r = await call(name, body, outra);
+      expect([name, r.status, (r.json as unknown as { error?: { code: string } }).error?.code]).toEqual([name, 409, 'ACCOUNT_MISMATCH']);
+    }
     expect((await call('getProgress')).json).toEqual({ items: [], hidden: [] });
   });
   it('o mais recente vence e a resposta devolve o que ficou; futuro cortado; vídeo inexistente ignorado', async () => {

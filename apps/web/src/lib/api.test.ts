@@ -21,8 +21,8 @@ describe('apiCall', () => {
   it('keepalive vai para o fetch', async () => {
     const fetchMock = vi.fn(async () => Response.json({ items: [], hidden: [] }));
     vi.stubGlobal('fetch', fetchMock);
-    await apiCall('getProgress', {}, { keepalive: true });
-    await apiCall('getProgress', {});
+    await apiCall('getProgress', { query: { account: 1 } }, { keepalive: true });
+    await apiCall('getProgress', { query: { account: 1 } });
     const init = (i: number) => (fetchMock.mock.calls[i] as unknown as [string, RequestInit])[1];
     expect(init(0).keepalive).toBe(true);
     expect(init(1).keepalive).toBeUndefined();
@@ -31,9 +31,9 @@ describe('apiCall', () => {
   it('PUT manda o corpo em JSON', async () => {
     const fetchMock = vi.fn(async () => Response.json({ items: [], hidden: [] }));
     vi.stubGlobal('fetch', fetchMock);
-    await apiCall('syncProgress', { body: { items: [], hidden: [{ titleId: 7, hiddenAt: null, changedAt: '2026-12-09T10:00:00.000Z' }] } });
+    await apiCall('syncProgress', { query: { account: 1 }, body: { items: [], hidden: [{ titleId: 7, hiddenAt: null, changedAt: '2026-12-09T10:00:00.000Z' }] } });
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('/api/v1/progress');
+    expect(url).toBe('/api/v1/progress?account=1');
     expect(init.method).toBe('PUT');
     expect(new Headers(init.headers).get('content-type')).toBe('application/json');
     expect(JSON.parse(String(init.body))).toEqual({ items: [], hidden: [{ titleId: 7, hiddenAt: null, changedAt: '2026-12-09T10:00:00.000Z' }] });

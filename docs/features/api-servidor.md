@@ -45,7 +45,7 @@ Contrato em `routes.createRoom`; código em `apps/api/src/rooms/routes.ts` e `re
 
 ## Progresso: `GET` e `PUT /api/v1/progress`
 
-Contratos em `routes.getProgress` e `routes.syncProgress` (esquemas em `packages/shared/src/domain/progress.ts`); código em `apps/api/src/progress/routes.ts`. As duas pedem só sessão e só enxergam a conta dela: nenhuma rota recebe id de conta (um `accountId` no corpo é descartado pelo esquema e não muda nada), nenhuma outra listagem traz o progresso, gravar não grava Atividade e o conteúdo do lote não vai para o log. `GET` devolve `{ items, hidden }` da conta (conta nova: as duas listas vazias); `PUT` recebe `{ items, hidden }`, ambas opcionais, e devolve o estado final do que foi mandado.
+Contratos em `routes.getProgress` e `routes.syncProgress` (esquemas em `packages/shared/src/domain/progress.ts`); código em `apps/api/src/progress/routes.ts`. As duas pedem só sessão e só enxergam a conta dela: quem manda é a sessão (um `accountId` no corpo é descartado pelo esquema e não muda nada). O pedido leva `?account=<id>`, obrigatório (400 sem ele): a conta de que a aba acha que é, porque o cookie vale para o navegador todo e outra aba pode ter trocado de conta; se difere da sessão, a resposta é 409 `ACCOUNT_MISMATCH` antes de ler ou gravar qualquer coisa. O parâmetro só recusa, nunca escolhe dados. Nenhuma outra listagem traz o progresso, gravar não grava Atividade e o conteúdo do lote não vai para o log. `GET` devolve `{ items, hidden }` da conta (conta nova: as duas listas vazias); `PUT` recebe `{ items, hidden }`, ambas opcionais, e devolve o estado final do que foi mandado.
 
 | Ponto | Regra |
 |---|---|

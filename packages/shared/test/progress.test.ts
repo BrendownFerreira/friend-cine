@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { PROGRESS_BATCH_MAX, ProgressBatchSchema, ProgressStateSchema, WatchProgressInputSchema, routes } from '../src/index.js';
+import { ErrorCode, PROGRESS_BATCH_MAX, ProgressBatchSchema, ProgressStateSchema, WatchProgressInputSchema, routes } from '../src/index.js';
 
 const item = { playableId: 1, position: 10, duration: null, finished: false, watchedAt: '2026-12-09T10:00:00.000Z', changedAt: '2026-12-09T10:00:00.000Z' };
 
 describe('progresso na conta', () => {
   it('caminhos e métodos do progresso', () => {
     expect([`${routes.getProgress.method} ${routes.getProgress.path}`, `${routes.syncProgress.method} ${routes.syncProgress.path}`]).toEqual(['GET /api/v1/progress', 'PUT /api/v1/progress']);
+  });
+
+  it('as duas rotas pedem a conta que a aba acha que é: inteiro positivo, vindo de texto', () => {
+    for (const r of [routes.getProgress, routes.syncProgress]) {
+      expect(r.query.parse({ account: '7' })).toEqual({ account: 7 });
+      for (const ruim of [{}, { account: '' }, { account: 'x' }, { account: '0' }, { account: '-1' }, { account: '1.5' }]) expect(r.query.safeParse(ruim).success, JSON.stringify(ruim)).toBe(false);
+    }
+    expect(ErrorCode.options).toContain('ACCOUNT_MISMATCH');
   });
 
   it('o lote não tem id de conta nem título por item, e tem teto de 200', () => {
