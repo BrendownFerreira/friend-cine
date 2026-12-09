@@ -88,7 +88,7 @@
     };
   });
 
-  // o que se vê na sala conta para o "Continuar" e as barras: cada navegador grava o próprio progresso, como no assistir
+  // o que se vê na sala conta para o "Continuar" e as barras: cada pessoa grava o próprio progresso, na conta, como no assistir
   $effect(() => {
     const d = detail;
     const src = source;

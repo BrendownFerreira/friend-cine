@@ -18,6 +18,27 @@ describe('apiCall', () => {
     expect(new Headers(init.headers).get('x-actor')).toBeNull();
   });
 
+  it('keepalive vai para o fetch', async () => {
+    const fetchMock = vi.fn(async () => Response.json({ items: [], hidden: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    await apiCall('getProgress', {}, { keepalive: true });
+    await apiCall('getProgress', {});
+    const init = (i: number) => (fetchMock.mock.calls[i] as unknown as [string, RequestInit])[1];
+    expect(init(0).keepalive).toBe(true);
+    expect(init(1).keepalive).toBeUndefined();
+  });
+
+  it('PUT manda o corpo em JSON', async () => {
+    const fetchMock = vi.fn(async () => Response.json({ items: [], hidden: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    await apiCall('syncProgress', { body: { items: [], hidden: [{ titleId: 7, hiddenAt: null, changedAt: '2026-12-09T10:00:00.000Z' }] } });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/v1/progress');
+    expect(init.method).toBe('PUT');
+    expect(new Headers(init.headers).get('content-type')).toBe('application/json');
+    expect(JSON.parse(String(init.body))).toEqual({ items: [], hidden: [{ titleId: 7, hiddenAt: null, changedAt: '2026-12-09T10:00:00.000Z' }] });
+  });
+
   it('erro no formato único vira ApiClientError', async () => {
     vi.stubGlobal('fetch', async () => Response.json({ error: { code: 'NOT_FOUND', message: 'Título não encontrado' } }, { status: 404 }));
     const err = await apiCall('getTitle', { params: { id: 7 } }).catch((e: unknown) => e);

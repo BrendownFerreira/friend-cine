@@ -28,8 +28,8 @@ type InputOf<K extends keyof Routes, F extends 'params' | 'query' | 'body'> = Ro
   : { [P in F]?: never };
 type CallInput<K extends keyof Routes> = InputOf<K, 'params'> & InputOf<K, 'query'> & InputOf<K, 'body'>;
 
-/** Chama uma rota do contrato: monta o caminho e valida a resposta com o schema. A conta vai no cookie da sessão. */
-export async function apiCall<K extends keyof Routes>(name: K, input: CallInput<K>): Promise<z.infer<Routes[K]['response']>> {
+/** Chama uma rota do contrato: monta o caminho e valida a resposta com o schema. A conta vai no cookie da sessão. `keepalive`: o pedido sobrevive ao fechar da página. */
+export async function apiCall<K extends keyof Routes>(name: K, input: CallInput<K>, init?: { keepalive?: boolean }): Promise<z.infer<Routes[K]['response']>> {
   const route: { method: string; path: string; params?: z.ZodType; query?: z.ZodType; response: z.ZodType } = routes[name];
   const { params, query, body } = input as { params?: unknown; query?: unknown; body?: unknown };
 
@@ -59,7 +59,7 @@ export async function apiCall<K extends keyof Routes>(name: K, input: CallInput<
   if (body !== undefined) headers.set('content-type', 'application/json');
   let res: Response;
   try {
-    res = await fetch(url, { method: route.method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    res = await fetch(url, { method: route.method, headers, body: body === undefined ? undefined : JSON.stringify(body), keepalive: init?.keepalive });
   } catch {
     throw new ApiClientError('INTERNAL', 'Sem conexão com o servidor', 0);
   }

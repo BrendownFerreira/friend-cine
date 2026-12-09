@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readProgress, saveProgress } from './progress';
+import { onPending, readProgress, saveProgress, setProgressOwner } from './progress';
 import { SAVE_EVERY_MS, trackProgress } from './track';
 
 function fakePlayer() {
@@ -28,12 +28,15 @@ const track = (player: Parameters<typeof trackProgress>[0]) => {
   return stop;
 };
 beforeEach(() => {
+  setProgressOwner(1);
   const m = new Map<string, string>();
-  vi.stubGlobal('localStorage', { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) });
+  vi.stubGlobal('localStorage', { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) });
   vi.useFakeTimers();
 });
 afterEach(() => {
   stops.splice(0).forEach((stop) => stop());
+  onPending(null);
+  setProgressOwner(null);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -87,6 +90,21 @@ describe('gravar o progresso enquanto assiste', () => {
     document.dispatchEvent(new Event('visibilitychange'));
     expect(readProgress(7)?.position).toBe(44);
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+  });
+
+  it('sair da página e esconder a aba pedem o envio na hora, com pressa', () => {
+    const f = fakePlayer();
+    const pedidos: boolean[] = [];
+    onPending((urgent) => pedidos.push(urgent));
+    track(f.player);
+    f.s.time = 33;
+    window.dispatchEvent(new Event('pagehide'));
+    expect(pedidos).toEqual([false, true]); // a gravação entra na fila; depois o pedido de envio
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    expect(pedidos.at(-1)).toBe(true);
+    expect(pedidos).toHaveLength(3); // a posição não mudou: não grava de novo, mas o envio é pedido
   });
 
   it('parar grava uma última vez, solta tudo e não grava mais', () => {

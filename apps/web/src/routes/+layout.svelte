@@ -6,6 +6,7 @@
   import { page } from '$app/state';
   import { onMount, type Snippet } from 'svelte';
   import { hasAdminArea } from '../lib/admin/nav';
+  import { startProgressSync } from '../lib/assistir/sync';
   import { account } from '../lib/auth/actor';
   import { isBare, loadSession, loginRedirect, logout } from '../lib/auth/session';
   import Icon from '../lib/ui/Icon.svelte';
@@ -38,7 +39,10 @@
     } catch {
       /* sem armazenamento: nada a limpar */
     }
+    // a cópia do progresso da conta se junta com a do servidor assim que a sessão carrega
+    const stop = startProgressSync();
     void loadSession();
+    return stop;
   });
   // sem sessão, toda tela do site leva ao login e volta (o /admin cuida do próprio redirecionamento)
   $effect(() => {

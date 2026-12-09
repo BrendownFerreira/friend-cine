@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Progress } from './progress';
 import { mainAction, usableProgress } from './main-action';
 
-const prog = (o: Partial<Progress> = {}): Progress => ({ playableId: 5, position: 4360, duration: 7200, updatedAt: 1, finished: false, ...o });
+const prog = (o: Partial<Progress> = {}): Progress => ({ playableId: 5, position: 4360, duration: 7200, updatedAt: 1, finished: false, changedAt: 1, ...o });
 const movie = { kind: 'movie', start: { playableId: 5, code: null }, progressCode: null } as const;
 const series = { kind: 'series', start: { playableId: 21, code: 'T1:E1' } } as const;
 
