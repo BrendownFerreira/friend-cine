@@ -72,7 +72,7 @@
       {@const n = data.next}
       <div class="next">
         <span class="info">
-          <b>{n.label}{n.name ? `, ${n.name}` : ''}</b>
+          <b>{n.label}{n.name ? ` · ${n.name}` : ''}</b>
           {#if secondsLeft !== null}
             <span class="count">Começa em {secondsLeft} s</span>
           {:else if notice}

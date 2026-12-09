@@ -539,6 +539,16 @@
     color: var(--muted);
   }
 
+  /* celular deitado: a largura sozinha faria o vídeo mais alto que a tela, com os controles fora de vista */
+  @media (orientation: landscape) and (max-height: 520px) and (max-width: 899px) {
+    .col {
+      width: min(100%, calc((100dvh - var(--header-h) - 16px) * 16 / 9));
+      margin-inline: auto;
+    }
+    .frame {
+      margin-inline: 0;
+    }
+  }
   @media (min-width: 900px) {
     .col {
       /* o vídeo cabe na altura sem cortar os controles; sem painel ao lado, a coluna fica no centro */

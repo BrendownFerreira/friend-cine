@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { AgeRating, AgeRatingSource } from '@friend-cine/shared';
+  import { changes } from '../assistir/changes';
   import { readProgress, progressRatio } from '../assistir/progress';
   import WatchBar from '../assistir/WatchBar.svelte';
   import { ratingShort } from '../ui/badges';
@@ -18,6 +19,7 @@
 
   // onde parou, pelo registro do título (o card de coleção não tem); visto até o fim não mostra barra, como nos streamings
   const ratio = $derived.by(() => {
+    void $changes;
     const id = /^\/titulo\/(\d+)$/.exec(href)?.[1];
     const p = id ? readProgress(Number(id)) : null;
     return p && !p.finished ? progressRatio(p) : null;

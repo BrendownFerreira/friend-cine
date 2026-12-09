@@ -241,7 +241,7 @@
           <ul class="list">
             <li class="row">
               <span class="info">
-                <b>{n.label}{n.name ? `, ${n.name}` : ''}</b>
+                <b>{n.label}{n.name ? ` · ${n.name}` : ''}</b>
                 {#if notice}<span class="sub">{notice}</span>{/if}
               </span>
               {#if n.ready && n.playableId !== null}

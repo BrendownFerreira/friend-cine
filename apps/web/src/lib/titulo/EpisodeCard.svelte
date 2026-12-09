@@ -1,10 +1,13 @@
 <script lang="ts">
   import type { EpisodeListItem } from '@friend-cine/shared';
+  import { changes } from '../assistir/changes';
+  import { markSeen, markUnseen } from '../assistir/continue';
   import { progressRatio, readVideoProgress } from '../assistir/progress';
   import WatchBar from '../assistir/WatchBar.svelte';
   import Icon from '../ui/Icon.svelte';
   import { formatDuration, localToday } from '../ui/format';
   import { HoverPreview, releaseVideo } from '../ui/hover-preview.svelte';
+  import { showNotice } from '../ui/notice';
   import { missingEpisodeLabel, watchState } from './playable-state';
 
   // shortcut: o contrato não traz duração por episódio; usa a duração do título (em minutos) como estimativa
@@ -12,7 +15,10 @@
   let { episode: e, runtime, titleId }: Props = $props();
 
   // o progresso mora no navegador (sem localStorage, a leitura dá null)
-  const ratio = $derived(e.playableId ? progressRatio(readVideoProgress(e.playableId, titleId)) : null);
+  const ratio = $derived.by(() => {
+    void $changes; // marcar visto, não visto ou desfazer, aqui ou em outra tela, atualiza a barra
+    return e.playableId ? progressRatio(readVideoProgress(e.playableId, titleId)) : null;
+  });
   const seen = $derived(ratio === 1 ? ', visto' : ratio !== null ? `, parou em ${Math.round(ratio * 100)}%` : '');
 
   const states = {
@@ -33,6 +39,14 @@
   let broken = $state<string | null>(null);
   const preview = new HoverPreview(() => (watch.canWatch ? e.previewUrl : null));
   const describedby = $derived(missing ? `missing-${e.id}` : watch.reason ? `why-${e.id}` : undefined);
+
+  // só episódio pronto: sem versão não há o que ter visto aqui. O mesmo botão desfaz o que fez, e o aviso também
+  function toggleSeen(button: HTMLElement) {
+    if (titleId === undefined || e.playableId === null) return;
+    const was = ratio === 1;
+    const undo = was ? markUnseen(titleId, [e.playableId]) : markSeen(titleId, [e.playableId]);
+    showNotice(`Episódio ${e.number} marcado como ${was ? 'não visto' : 'visto'}`, undo, () => button.focus({ preventScroll: true }));
+  }
 </script>
 
 {#snippet body()}
@@ -52,6 +66,7 @@
       <span class="name"><span class="num">{e.number}</span>{name}</span>
       <span class="meta">
         {#if runtime}<span>{formatDuration(runtime * 60)}</span>{/if}
+        {#if ratio === 1}<span class="seen-tag"><Icon name="check" size={14} />Visto</span>{/if}
         {#if missing}
           <span class="state off" id={`missing-${e.id}`}>{missing}</span>
         {:else if e.state !== 'ready'}
@@ -75,6 +90,11 @@
     </div>
   {/if}
   {#if watch.reason && !missing}<p class="why" id={`why-${e.id}`}>{watch.reason}</p>{/if}
+  {#if titleId !== undefined && watch.canWatch}
+    <button type="button" class="mark" onclick={(ev) => toggleSeen(ev.currentTarget)}>
+      <Icon name={ratio === 1 ? 'close' : 'check'} size={16} />{ratio === 1 ? 'Marcar como não visto' : 'Marcar como visto'}<span class="visually-hidden">: episódio {e.number}, {name}</span>
+    </button>
+  {/if}
 </li>
 
 <style>
@@ -212,6 +232,13 @@
     border-radius: 50%;
     background: currentColor;
   }
+  .seen-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--ok);
+    font-weight: 600;
+  }
   .info {
     color: var(--info);
   }
@@ -238,6 +265,32 @@
     margin: 0;
     color: var(--muted);
     font-size: var(--text-sm);
+  }
+  .mark {
+    justify-self: start;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    margin-left: -8px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .mark:hover {
+    color: var(--text);
+    background: color-mix(in srgb, var(--text) 8%, transparent);
+  }
+  /* no toque o alvo chega a 44 px */
+  @media (pointer: coarse) {
+    .mark {
+      min-height: var(--tap);
+    }
   }
   @media (min-width: 560px) {
     .card {
