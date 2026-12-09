@@ -40,7 +40,7 @@
     error = notice = linkError = '';
     try {
       const { token, expiresAt } = await apiCall('createResetLink', { params: { id: a.id } });
-      shown = { account: a, link: resetLink(location.origin, token), expiresAt };
+      shown = { account: a, link: resetLink(token), expiresAt };
     } catch (e) {
       linkError = messageOf(e);
     }

@@ -1,5 +1,6 @@
 import type { Invite, InviteState, SessionAccount } from '@friend-cine/shared';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { publicUrl } from '../auth/actor';
 import { INVITE_STATE_LABEL, canChooseRole, inviteActions, inviteLink, resetLink } from './invites';
 
 const convite = (state: InviteState): Invite => ({
@@ -10,10 +11,25 @@ const conta = (permissions: SessionAccount['permissions']): SessionAccount => ({
   id: 1, username: 'a', email: null, displayName: 'A', role: { id: 1, slug: 'r', name: 'R' }, permissions, mustChangePassword: false,
 });
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+  publicUrl.set(null);
+});
+
 describe('convites no /admin', () => {
-  it('links: convite e redefinição com o token no fragmento', () => {
-    expect(inviteLink('http://192.168.2.14:4000', 'abc')).toBe('http://192.168.2.14:4000/convite#abc');
-    expect(resetLink('https://x.trycloudflare.com', 'abc')).toBe('https://x.trycloudflare.com/redefinir#abc');
+  it('links: convite e redefinição saem com a origem da aba, o token no fragmento', () => {
+    vi.stubGlobal('location', { origin: 'http://192.168.2.14:4000' });
+    expect(inviteLink('abc')).toBe('http://192.168.2.14:4000/convite#abc');
+    expect(resetLink('abc')).toBe('http://192.168.2.14:4000/redefinir#abc');
+  });
+  it('links: com o publicUrl da API, ele troca a origem da aba e o token segue no fragmento, nunca na query', () => {
+    vi.stubGlobal('location', { origin: 'http://192.168.2.14:4000' });
+    publicUrl.set('https://cine.exemplo.com');
+    for (const [link, caminho] of [[inviteLink('abc'), '/convite'], [resetLink('abc'), '/redefinir']] as const) {
+      expect(link).toBe(`https://cine.exemplo.com${caminho}#abc`);
+      const u = new URL(link);
+      expect([u.search, u.hash]).toEqual(['', '#abc']);
+    }
   });
   it('ações por estado: pendente revoga e gera de novo; vencido e revogado só geram; usado nada', () => {
     expect(inviteActions(convite('pending'))).toEqual(['revoke', 'renew']);

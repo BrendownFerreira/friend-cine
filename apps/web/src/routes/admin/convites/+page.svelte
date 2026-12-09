@@ -38,7 +38,7 @@
   async function reveal(invite: Invite, token: string, heading: string) {
     creating = false;
     await tick();
-    shown = { invite, link: inviteLink(location.origin, token), title: heading };
+    shown = { invite, link: inviteLink(token), title: heading };
     void invites.reload();
   }
 

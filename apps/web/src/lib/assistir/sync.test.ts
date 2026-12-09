@@ -75,7 +75,7 @@ function servidor() {
   vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
     if (url.startsWith('/api/v1/auth/me')) {
       s.sessoes++;
-      return Promise.resolve(Response.json({ account: me(s.sessaoDiz ?? s.conta), mail: false }));
+      return Promise.resolve(Response.json({ account: me(s.sessaoDiz ?? s.conta), mail: false, publicUrl: null }));
     }
     const method = init.method ?? 'GET';
     const conta = s.conta;

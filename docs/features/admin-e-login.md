@@ -134,7 +134,7 @@ e ninguém convida para um cargo com permissão que não tem.
 | `DELETE /api/v1/invites/:id` | revoga o pendente (o que não está pendente: 409) |
 | `POST /api/v1/invites/:id/renew` | revoga o anterior, se pendente, e cria outro com o mesmo e-mail e cargo; devolve `{ invite, token }` (usado: 409) |
 
-- O token sai **uma vez só**, na resposta de quem cria ou gera de novo. A tela monta o link `<origem da aba>/convite#<token>`: o token
+- O token sai **uma vez só**, na resposta de quem cria ou gera de novo. A tela monta o link `<endereço público>/convite#<token>`: o token
   vai no fragmento, que o navegador não manda ao servidor. O banco guarda só o SHA-256 dele, e nem a lista nem a atividade o trazem.
 - Vale por 7 dias, uma vez só, preso ao e-mail. O e-mail aceita só ASCII e vale como o minúsculo.
 - E-mail que já tem conta: 409. Convite novo para um e-mail com convite pendente revoga o anterior (o link antigo deixa de valer).
@@ -158,7 +158,7 @@ Rotas públicas, com o token no corpo (nunca na URL):
 ## Redefinição de senha
 
 - `POST /api/v1/accounts/:id/reset-link` pede `accounts.manage` e todas as permissões do cargo da conta; para a própria conta é 409 (ela
-  troca a senha pela conta). Devolve `{ token, expiresAt }` uma vez só; a tela monta `<origem da aba>/redefinir#<token>`. Gerar outro
+  troca a senha pela conta). Devolve `{ token, expiresAt }` uma vez só; a tela monta `<endereço público>/redefinir#<token>`. Gerar outro
   revoga o anterior.
 - Vale por 24 horas, uma vez só.
 - No uso, a API reconfere quem gerou o link: ele ainda existe, está ligado e cobre as permissões do cargo **atual** da conta (se o
@@ -169,6 +169,13 @@ Rotas públicas, com o token no corpo (nunca na URL):
 - Link desconhecido, vencido, usado, revogado ou de conta desligada: 404 `NOT_FOUND` com "Este link de redefinição não vale mais. Peça
   outro a quem administra o Friend Cine."
 - A atividade registra `account`, `update` ao gerar (autor quem gerou) e ao usar (autor a própria conta), sem token.
+
+## Endereço público nos links
+
+Os links de convite, de redefinição e de compartilhar sala saem com o endereço que a API devolve em `publicUrl` (`GET /api/v1/auth/me`, com
+ou sem sessão, como `mail`), vindo de `PUBLIC_URL` no `.env`; sem ele (`publicUrl: null`), saem com o endereço da aba, como antes. Quem gera
+o convite pela rede local entrega, assim, um link que abre de fora. `PUBLIC_URL` aceita só a origem (`https://cine.exemplo.com` ou
+`http://192.168.2.14:4000`): caminho, barra no fim, usuário, senha ou outro esquema recusam a subida. O token segue no fragmento (`#`).
 
 ## Envio de e-mail
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import Button from '../ui/Button.svelte';
+  import { publicOrigin } from '../auth/actor';
   import { shareLink } from './password';
 
   // Janela "Compartilhar a sala": o link vai com ou sem a senha (no fragmento, que não chega ao servidor).
@@ -11,7 +12,7 @@
   let withPassword = $state(true);
   let status = $state('');
   let opener: HTMLElement | null = null;
-  const link = $derived(shareLink(location.origin, roomId, withPassword ? password : undefined));
+  const link = $derived(shareLink(publicOrigin(), roomId, withPassword ? password : undefined));
   const canShare = 'share' in navigator; // o app não tem SSR (+layout.ts)
 
   $effect(() => {

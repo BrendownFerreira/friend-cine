@@ -19,7 +19,7 @@ beforeEach(() => mockAuth.reset());
 
 describe('sessão simulada', () => {
   it('visitante: só as rotas públicas respondem; catálogo e salas dão 401', async () => {
-    expect((await call('authMe')).json).toEqual({ account: null, mail: false });
+    expect((await call('authMe')).json).toEqual({ account: null, mail: false, publicUrl: null });
     for (const n of ['listRooms', 'listTitles', 'metrics', 'listJobs'] as const) expect((await call(n)).status, n).toBe(401);
     expect((await call('createCollection', { name: 'x', kind: 'franchise' })).status).toBe(401);
   });
@@ -39,7 +39,7 @@ describe('sessão simulada', () => {
     expect(ok.json?.account?.mustChangePassword).toBe(false);
     expect((await call('metrics')).status).toBe(200);
     expect((await call('authLogout')).status).toBe(204);
-    expect((await call('authMe')).json).toEqual({ account: null, mail: false });
+    expect((await call('authMe')).json).toEqual({ account: null, mail: false, publicUrl: null });
     expect((await call('authLogin', { username: 'admin', password: 'uma-senha-boa' })).json?.account?.mustChangePassword).toBe(false);
   });
 });

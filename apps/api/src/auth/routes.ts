@@ -97,6 +97,7 @@ export function authRoutes(app: FastifyInstance): void {
   r.get(routes.authMe.path, { config: { public: true }, schema: { response: { 200: routes.authMe.response } } }, (req) => ({
     account: req.account ? publicAccount(req.account) : null,
     mail: app.mailer !== null,
+    publicUrl: app.config.PUBLIC_URL ?? null,
   }));
 
   r.post(

@@ -1,7 +1,7 @@
 import type { SessionAccount } from '@friend-cine/shared';
 import { get } from 'svelte/store';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { account, hasPermission } from './actor';
+import { account, hasPermission, publicOrigin, publicUrl } from './actor';
 import { can, changePassword, homeFor, isAuthPage, isBare, loadSession, login, loginRedirect, logout, safeNext } from './session';
 
 const conta = (over: Partial<SessionAccount> = {}): SessionAccount => ({
@@ -16,16 +16,30 @@ afterEach(() => {
 
 describe('sessão', () => {
   it('loadSession guarda a conta, ou null sem sessão, ou null se a rede falha', async () => {
-    vi.stubGlobal('fetch', answer({ account: conta(), mail: false }));
+    vi.stubGlobal('fetch', answer({ account: conta(), mail: false, publicUrl: null }));
     await loadSession();
     expect(get(account)?.displayName).toBe('Dono');
-    vi.stubGlobal('fetch', answer({ account: null, mail: false }));
+    vi.stubGlobal('fetch', answer({ account: null, mail: false, publicUrl: null }));
     await loadSession();
     expect(get(account)).toBeNull();
     vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new Error('rede'))));
     account.set(conta());
     await loadSession();
     expect(get(account)).toBeNull();
+  });
+  it('loadSession guarda o publicUrl da API, também sem sessão; sem ele (null) guarda null', async () => {
+    vi.stubGlobal('fetch', answer({ account: null, mail: false, publicUrl: 'https://cine.exemplo.com' }));
+    await loadSession();
+    expect(get(publicUrl)).toBe('https://cine.exemplo.com');
+    vi.stubGlobal('fetch', answer({ account: null, mail: false, publicUrl: null }));
+    await loadSession();
+    expect(get(publicUrl)).toBeNull();
+  });
+  it('publicOrigin: o publicUrl da API; sem ele, a origem da aba como antes', () => {
+    vi.stubGlobal('location', { origin: 'http://192.168.2.14:4000' });
+    expect(publicOrigin()).toBe('http://192.168.2.14:4000');
+    publicUrl.set('https://cine.exemplo.com');
+    expect(publicOrigin()).toBe('https://cine.exemplo.com');
   });
   it('login guarda a conta; erro da API sobe e não guarda', async () => {
     vi.stubGlobal('fetch', answer({ account: conta() }));

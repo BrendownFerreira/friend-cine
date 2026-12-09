@@ -34,6 +34,15 @@ const ConfigSchema = z.object({
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   /** atrás do túnel da Cloudflare: conta os erros de senha pelo CF-Connecting-IP (só de par loopback/privado) */
   TRUST_CF_CONNECTING_IP: z.enum(['true', '1', 'false', '0']).default('false').transform((v) => v === 'true' || v === '1'),
+  /** endereço pelo qual as pessoas de fora abrem o site; vai nos links de convite, redefinição e sala. Só a origem: sem caminho, barra final nem credencial */
+  PUBLIC_URL: z
+    .string()
+    .min(1)
+    // origin devolve só esquema, host e porta ("null" em javascript:, sem a credencial): igual ao valor, não sobrou nada além disso
+    .refine((v) => /^https?:\/\//.test(v) && URL.canParse(v) && new URL(v).origin === v, {
+      message: 'PUBLIC_URL deve ser só o endereço do site, como https://cine.exemplo.com ou http://192.168.2.14:4000 (http ou https, sem caminho, sem barra no fim, sem usuário nem senha)',
+    })
+    .optional(),
   /** conta de admin criada na primeira subida (sem conta nenhuma) e reposta por `npm run admin:repor`; a senha nunca vai para log */
   ADMIN_USERNAME: z
     .string()

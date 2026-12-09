@@ -2,7 +2,7 @@ import type { Permission, SessionAccount } from '@friend-cine/shared';
 import { derived, type Readable } from 'svelte/store';
 import { ApiClientError, apiCall, onAuthFailure } from '../api';
 import { hasAdminArea } from '../admin/nav';
-import { account, hasPermission } from './actor';
+import { account, hasPermission, publicUrl } from './actor';
 
 export { account };
 
@@ -11,7 +11,7 @@ let loading: Promise<void> | null = null;
 /** Lê a sessão do cookie (`authMe`). Falha de rede vale como sem sessão: a tela de entrada tenta de novo. */
 export function loadSession(): Promise<void> {
   loading ??= apiCall('authMe', {})
-    .then((r) => account.set(r.account))
+    .then((r) => (account.set(r.account), publicUrl.set(r.publicUrl)))
     .catch(() => account.set(null))
     .finally(() => (loading = null));
   return loading;

@@ -76,7 +76,7 @@ const SESSIONS: Record<Exclude<Who, 'inviter'>, { id: number; userAgent: string;
 const sessionsOf = (w: Who) => SESSIONS[w === 'inviter' ? 'guest' : w];
 
 export const mockAuth = {
-  me: () => ({ account: read().logged ? account(read()) : null, mail: false }),
+  me: () => ({ account: read().logged ? account(read()) : null, mail: false, publicUrl: null }),
   /** volta ao visitante com a senha padrão (os testes partem daqui) */
   reset: () => write({ ...VISITOR }),
   logged: () => read().logged,
