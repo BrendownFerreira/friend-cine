@@ -1,5 +1,5 @@
 import { PERMISSIONS, routes, type Account, type Role } from '@friend-cine/shared';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { recordActivity } from '../activity.js';
 import { actorOf } from '../auth/guard.js';
@@ -18,6 +18,17 @@ const conflict = (message: string) => new AppError('CONFLICT', message, 409);
 async function keepManager(tx: Tx): Promise<void> {
   const n = await tx.account.count({ where: { disabledAt: null, role: { permissions: { some: { permission: 'accounts.manage' } } } } });
   if (n === 0) throw conflict('Precisa sobrar ao menos uma conta ligada com a permissão de gerenciar contas');
+}
+
+/**
+ * Ninguém concede nem mexe no que não tem: quem pede precisa ter todas as permissões dadas (as do cargo que atribui, as do
+ * cargo da conta em que mexe, as do cargo que cria, edita ou apaga). Sem isso, accounts.manage sozinho chegaria a admin.
+ */
+function requireAll(req: FastifyRequest, permissions: readonly string[]): void {
+  const has = req.account?.permissions ?? [];
+  const missing = PERMISSIONS.filter((p) => permissions.includes(p) && !has.includes(p));
+  if (missing.length)
+    throw new AppError('FORBIDDEN', `Sua conta não tem todas as permissões envolvidas (falta ${missing.join(', ')}); ninguém concede nem altera o que não tem`, 403);
 }
 
 const accountSelect = {
@@ -73,7 +84,7 @@ export function accountRoutes(app: FastifyInstance): void {
     const { username, password, roleId } = req.body;
     const passwordHash = await hashPassword(password); // fora da transação: o scrypt é lento
     return orConflict('Já existe uma conta com esse usuário', () => db.$transaction(async (tx) => {
-      await roleOut(tx, roleId);
+      requireAll(req, (await roleOut(tx, roleId)).permissions);
       const now = new Date();
       const { id } = await tx.account.create({
         data: { username, displayName: req.body.displayName ?? username, passwordHash, roleId, mustChangePassword: true, createdAt: now, updatedAt: now },
@@ -95,7 +106,8 @@ export function accountRoutes(app: FastifyInstance): void {
     let turnedOff = false;
     const after = await db.$transaction(async (tx) => {
       const before = await accountOut(tx, id);
-      if (roleId !== undefined) await roleOut(tx, roleId);
+      requireAll(req, (await roleOut(tx, before.role.id)).permissions);
+      if (roleId !== undefined) requireAll(req, (await roleOut(tx, roleId)).permissions);
       const now = new Date();
       turnedOff = disabled === true && !before.disabledAt;
       const turnedOn = disabled === false && !!before.disabledAt;
@@ -119,7 +131,7 @@ export function accountRoutes(app: FastifyInstance): void {
     const { id } = req.params;
     // na própria conta a troca pede a senha atual (authPassword): uma sessão roubada não troca a senha sem ela
     if (id === actor.accountId) throw conflict('Para a sua conta, use "Trocar senha"');
-    await accountOut(db, id);
+    requireAll(req, (await roleOut(db, (await accountOut(db, id)).role.id)).permissions);
     const passwordHash = await hashPassword(req.body.password);
     const after = await db.$transaction(async (tx) => {
       await tx.account.update({ where: { id }, data: { passwordHash, mustChangePassword: true, updatedAt: new Date() } });
@@ -137,6 +149,7 @@ export function accountRoutes(app: FastifyInstance): void {
     const actor = actorOf(req);
     const { id } = req.params;
     const conta = await accountOut(db, id);
+    requireAll(req, (await roleOut(db, conta.role.id)).permissions);
     const count = await revokeAccountSessions(db, id, id === actor.accountId ? req.account?.sessionId : undefined);
     if (count > 0) await recordActivity(db, { actor, entity: 'account', entityId: id, action: 'logout', before: null, after: null, summary: `Sessões da conta "${conta.username}" encerradas (${count})` });
     return { count };
@@ -149,6 +162,7 @@ export function accountRoutes(app: FastifyInstance): void {
   typed.post(routes.createRole.path, { config, schema: { body: routes.createRole.body, response: { 200: routes.createRole.response } } }, async (req) => {
     const actor = actorOf(req);
     const { name, permissions } = req.body;
+    requireAll(req, permissions);
     // o único do slug só choca numa corrida entre dois pedidos com o mesmo nome
     return orConflict('Já existe um cargo com esse nome', () => db.$transaction(async (tx) => {
       const now = new Date();
@@ -169,6 +183,7 @@ export function accountRoutes(app: FastifyInstance): void {
     const { name, permissions } = req.body;
     return db.$transaction(async (tx) => {
       const before = await roleOut(tx, req.params.id);
+      requireAll(req, [...before.permissions, ...(permissions ?? [])]);
       if (before.system && name !== undefined && name !== before.name) throw conflict('Cargo de sistema não se renomeia');
       if (before.slug === 'admin' && permissions && PERMISSIONS.some((p) => !permissions.includes(p))) throw conflict('O cargo admin tem sempre todas as permissões');
       if (permissions) {
@@ -187,6 +202,7 @@ export function accountRoutes(app: FastifyInstance): void {
     const actor = actorOf(req);
     return db.$transaction(async (tx) => {
       const before = await roleOut(tx, req.params.id);
+      requireAll(req, before.permissions);
       if (before.system) throw conflict('Cargo de sistema não se apaga');
       if (before.accountCount > 0) throw conflict(`Cargo em uso por ${before.accountCount} ${before.accountCount === 1 ? 'conta' : 'contas'}`);
       await tx.role.delete({ where: { id: before.id } });

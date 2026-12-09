@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db/index.js';
 import { createServer } from '../src/server.js';
+import { SOCKET_RECHECK_MS } from '../src/socket.js';
 import { accountSession } from './auth.helpers.js';
 import { testDb } from './db.helpers.js';
 
@@ -27,6 +28,18 @@ vi.mock('../src/auth/guard.js', async (importOriginal) => {
 
 const LEITURA = new Set(['GET', 'HEAD', 'OPTIONS']);
 const UPLOADS = 'ALL /uploads';
+/**
+ * As leituras que ficam sem permissão (desenho do admin, seção "API"): catálogo e título, imagens, mídia e manifestos (o
+ * Chromecast busca sem cookie), salas, `auth/me` e a saúde. Cada uma vale para GET e HEAD; fora daqui, toda leitura pede permissão.
+ */
+const LEITURAS_ABERTAS = [
+  '/api/v1/health', '/api/v1/auth/me',
+  '/api/v1/titles', '/api/v1/titles/:id', '/api/v1/titles/:id/seasons', '/api/v1/titles/:id/similar', '/api/v1/seasons/:id/episodes',
+  '/api/v1/people/:id', '/api/v1/collections', '/api/v1/collections/:id', '/api/v1/categories', '/api/v1/genres', '/api/v1/tags',
+  '/api/v1/playables/:id', '/api/v1/playables/:id/next', '/api/v1/playables/:id/master.m3u8', '/api/v1/playables/:id/sources/:sourceId/master.m3u8',
+  '/api/v1/rooms', '/api/v1/rooms/:id',
+  '/images/*', '/media/*',
+];
 
 let app: FastifyInstance;
 let db: Db;
@@ -69,11 +82,9 @@ describe('mundo fechado das rotas', () => {
     expect(abertas).toEqual([UPLOADS, 'DELETE /api/v1/rooms/:id', 'POST /api/v1/auth/login', 'POST /api/v1/auth/logout', 'POST /api/v1/auth/password', 'POST /api/v1/rooms'].sort());
   });
 
-  it('as leituras de gestão pedem permissão', () => {
-    const gestao = /\/api\/v1\/(activity|jobs|metrics|disk|incoming|torrents|loose-subtitles|tmdb|accounts|roles|sessions|settings)\b|^\/api\/docs/;
-    const lidas = [...rotas()].filter(([, r]) => LEITURA.has(r.method) && gestao.test(r.url));
-    expect(lidas.length).toBeGreaterThan(10);
-    expect(lidas.filter(([, r]) => !r.permission).map(([k]) => k)).toEqual([]);
+  it('as leituras sem permissão são só as abertas do desenho (lista fechada): leitura de gestão nova sem permission falha aqui', () => {
+    const soltas = [...rotas()].filter(([, r]) => (r.method === 'GET' || r.method === 'HEAD') && !r.permission).map(([k]) => k).sort();
+    expect(soltas).toEqual(LEITURAS_ABERTAS.flatMap((url) => [`GET ${url}`, `HEAD ${url}`]).sort());
   });
 
   it('cada rota com a permissão do desenho', () => {
@@ -189,5 +200,45 @@ describe('socket da fila (/jobs)', () => {
     expect(await abrir((await accountSession(app, db, { permissions: ['incoming.manage'] })).cookie)).toEqual({ ok: false, code: 'FORBIDDEN' });
     expect(await abrir((await accountSession(app, db, { permissions: ['queue.manage'], mustChangePassword: true })).cookie)).toEqual({ ok: false, code: 'FORBIDDEN' });
     expect(await abrir((await accountSession(app, db, { permissions: ['queue.manage'] })).cookie)).toEqual({ ok: true });
+  });
+
+  it('sessão encerrada, conta desligada ou permissão tirada depois de conectar: a conferência seguinte derruba a conexão', async () => {
+    await app.listen({ port: 0, host: '127.0.0.1' }).catch(() => undefined);
+    const { port } = app.server.address() as AddressInfo;
+    const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    // só o setInterval é falso: o socket e o banco seguem no relógio de verdade
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const abertos: ReturnType<typeof connect>[] = [];
+    try {
+      const conectar = async () => {
+        const s = await accountSession(app, db, { permissions: ['queue.manage'] });
+        const socket = connect(`http://127.0.0.1:${port}/jobs`, { transports: ['websocket'], reconnection: false, extraHeaders: { cookie: s.cookie } });
+        abertos.push(socket);
+        await new Promise((resolve, reject) => { socket.once('connect', resolve); socket.once('connect_error', reject); });
+        const caiu = new Promise<string>((resolve) => socket.once('disconnect', resolve));
+        return { s, socket, caiu };
+      };
+      const fica = await conectar();
+      const encerrada = await conectar();
+      const desligada = await conectar();
+      const semPermissao = await conectar();
+      await db.session.updateMany({ where: { accountId: encerrada.s.accountId }, data: { revokedAt: new Date() } });
+      await db.account.update({ where: { id: desligada.s.accountId }, data: { disabledAt: new Date() } });
+      const cargo = (await db.account.findUniqueOrThrow({ where: { id: semPermissao.s.accountId } })).roleId;
+      await db.rolePermission.deleteMany({ where: { roleId: cargo } });
+
+      await vi.advanceTimersByTimeAsync(SOCKET_RECHECK_MS - 1);
+      await espera(200);
+      for (const c of [encerrada, desligada, semPermissao]) expect(c.socket.connected).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(1);
+      const motivos = await Promise.race([Promise.all([encerrada.caiu, desligada.caiu, semPermissao.caiu]), espera(5000).then(() => 'tempo esgotado')]);
+      expect(motivos).toEqual(['io server disconnect', 'io server disconnect', 'io server disconnect']);
+      await espera(200);
+      expect(fica.socket.connected).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      for (const s of abertos) s.disconnect();
+    }
   });
 });

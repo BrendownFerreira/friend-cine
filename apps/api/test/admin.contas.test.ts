@@ -92,17 +92,17 @@ describe('contas', () => {
     expect(rebaixar.json().error.message).toMatch(/gerenciar contas/);
     expect(await me(dona.cookie)).toMatchObject({ role: { slug: 'admin' } });
 
-    // gestor num cargo próprio; com a dona desligada, ele é o último
-    const gestor = await novoCargo('gestor', ['accounts.manage']);
+    // gestor num cargo próprio (com catalog.write, para poder dá-la); com a dona desligada, ele é o último
+    const gestor = await novoCargo('gestor', ['accounts.manage', 'catalog.write']);
     const gil = await accountSession(app, db, { username: 'gil', permissions: ['accounts.manage'] });
     await db.account.update({ where: { id: gil.accountId }, data: { roleId: gestor } });
     await db.account.update({ where: { id: dona.accountId }, data: { disabledAt: new Date() } });
     const tirar = await pedir('PATCH', `/roles/${gestor}`, { permissions: ['catalog.write'] }, gil.headers);
     expect(tirar.statusCode).toBe(409);
-    expect(await me(gil.cookie)).toMatchObject({ permissions: ['accounts.manage'] });
+    expect(await me(gil.cookie)).toMatchObject({ permissions: ['catalog.write', 'accounts.manage'] });
     expect((await pedir('PATCH', `/accounts/${gil.accountId}`, { roleId: leitor }, gil.headers)).statusCode).toBe(409);
-    // religada a dona, o gil pode deixar de ser gestor
-    expect((await pedir('PATCH', `/accounts/${dona.accountId}`, { disabled: false }, gil.headers)).statusCode).toBe(200);
+    // religada a dona (pelo banco: o gil não mexe numa admin), o gil pode deixar de ser gestor
+    await db.account.update({ where: { id: dona.accountId }, data: { disabledAt: null } });
     expect((await pedir('PATCH', `/roles/${gestor}`, { permissions: ['catalog.write'] }, gil.headers)).statusCode).toBe(200);
   });
 
@@ -184,5 +184,61 @@ describe('cargos', () => {
     expect(await db.role.count({ where: { id: livre } })).toBe(0);
     expect((await pedir('DELETE', `/roles/${livre}`)).statusCode).toBe(404);
     expect(await db.activity.findMany({ where: { entity: 'role' } })).toMatchObject([{ action: 'delete', summary: 'Cargo "livre" apagado' }]);
+  });
+});
+
+describe('ninguém concede nem mexe no que não tem', () => {
+  const recusa = (res: { statusCode: number; json: () => { error: { code: string } } }, quando: string) => {
+    expect(res.statusCode, quando).toBe(403);
+    expect(res.json().error.code, quando).toBe('FORBIDDEN');
+  };
+
+  it('quem só tem accounts.manage não se promove, não cria cargo maior nem mexe na conta ou no cargo de quem tem mais', async () => {
+    const gil = await accountSession(app, db, { username: 'gil', permissions: ['accounts.manage'] });
+    const admin = await cargo('admin');
+    const curadoria = await novoCargo('curadoria', ['catalog.write']);
+    const hashDona = async () => (await db.account.findUniqueOrThrow({ where: { id: dona.accountId } })).passwordHash;
+    const antes = await hashDona();
+
+    recusa(await pedir('PATCH', `/accounts/${gil.accountId}`, { roleId: admin }, gil.headers), 'promover a si mesmo');
+    expect(await me(gil.cookie)).toMatchObject({ permissions: ['accounts.manage'] });
+    recusa(await pedir('POST', '/accounts', { username: 'cumplice', password: 'senha-boa-1', roleId: curadoria }, gil.headers), 'criar conta num cargo maior');
+    recusa(await pedir('POST', '/roles', { name: 'Tudo', permissions: [...PERMISSIONS] }, gil.headers), 'criar cargo com tudo');
+    recusa(await pedir('POST', '/roles', { name: 'Meio', permissions: ['accounts.manage', 'catalog.write'] }, gil.headers), 'criar cargo com uma a mais');
+    recusa(await pedir('POST', `/accounts/${dona.accountId}/password`, { password: 'senha-nova-1' }, gil.headers), 'repor a senha da admin');
+    recusa(await pedir('PATCH', `/accounts/${dona.accountId}`, { disabled: true }, gil.headers), 'desligar a admin');
+    recusa(await pedir('PATCH', `/accounts/${dona.accountId}`, { displayName: 'x' }, gil.headers), 'editar a admin');
+    recusa(await pedir('DELETE', `/accounts/${dona.accountId}/sessions`, undefined, gil.headers), 'encerrar as sessões da admin');
+    recusa(await pedir('PATCH', `/roles/${curadoria}`, { name: 'Outra' }, gil.headers), 'editar cargo com o que não tem');
+    recusa(await pedir('PATCH', `/roles/${curadoria}`, { permissions: [] }, gil.headers), 'tirar do cargo o que não tem');
+    recusa(await pedir('DELETE', `/roles/${curadoria}`, undefined, gil.headers), 'apagar cargo com o que não tem');
+
+    expect(await hashDona()).toBe(antes);
+    expect(await me(dona.cookie)).toMatchObject({ role: { slug: 'admin' } });
+    expect(await db.account.count()).toBe(2);
+    expect(await db.role.count({ where: { slug: { in: ['tudo', 'meio'] } } })).toBe(0);
+    expect((await db.role.findUniqueOrThrow({ where: { id: curadoria }, include: { permissions: true } })).permissions).toHaveLength(1);
+    expect(await db.activity.count({ where: { entity: { in: ['account', 'role'] } } })).toBe(0);
+  });
+
+  it('dentro do que tem, ela cria conta num cargo sem permissões, edita esse cargo e cuida dessa conta', async () => {
+    const gil = await accountSession(app, db, { username: 'gil', permissions: ['accounts.manage'] });
+    const vazio = await novoCargo('vazio', []);
+    const nova = await pedir('POST', '/accounts', { username: 'nina', password: 'senha-boa-1', roleId: vazio }, gil.headers);
+    expect(nova.statusCode).toBe(200);
+    const nina = nova.json().id as number;
+    expect((await pedir('PATCH', `/roles/${vazio}`, { name: 'Gestão', permissions: ['accounts.manage'] }, gil.headers)).json()).toMatchObject({ name: 'Gestão', permissions: ['accounts.manage'] });
+    expect((await pedir('POST', '/roles', { name: 'Leitura', permissions: [] }, gil.headers)).statusCode).toBe(200);
+    expect((await pedir('PATCH', `/accounts/${nina}`, { displayName: 'Nina' }, gil.headers)).statusCode).toBe(200);
+    expect((await pedir('POST', `/accounts/${nina}/password`, { password: 'senha-nova-1' }, gil.headers)).statusCode).toBe(200);
+    expect((await pedir('DELETE', `/accounts/${nina}/sessions`, undefined, gil.headers)).statusCode).toBe(200);
+    expect((await pedir('PATCH', `/accounts/${nina}`, { disabled: true }, gil.headers)).statusCode).toBe(200);
+  });
+
+  it('a admin continua podendo tudo: cria cargo com tudo e promove quem quiser', async () => {
+    const gil = await accountSession(app, db, { username: 'gil', permissions: ['accounts.manage'] });
+    const tudo = (await pedir('POST', '/roles', { name: 'Tudo', permissions: [...PERMISSIONS] })).json().id as number;
+    expect((await pedir('PATCH', `/accounts/${gil.accountId}`, { roleId: tudo })).statusCode).toBe(200);
+    expect(await me(gil.cookie)).toMatchObject({ permissions: [...PERMISSIONS] });
   });
 });

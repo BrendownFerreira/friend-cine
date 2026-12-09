@@ -185,6 +185,30 @@ describe('upload tus: protocolo', () => {
     const [row] = await incomingPaths(db);
     expect(readFileSync(path.join(dataDir, row!), 'utf8')).toBe('abc');
   });
+  it('id com barra, com % ou URL com query → 404 antes do tus, mesmo apontando para um envio que existe', async () => {
+    const { create, send, patch } = await mk();
+    const loc = (await create({ filename: 'a.mkv' }, 3)).headers.get('location')!;
+    const id = loc.split('/').pop()!;
+    // o Fastify já decodifica o parâmetro uma vez (como o tus): o % que sobra é o de %2F e o da dupla codificação
+    const dupla = `${loc.slice(0, -1)}%25${loc.at(-1)!.charCodeAt(0).toString(16)}`;
+    for (const url of [`${loc}/x`, `/uploads/x/${id}`, `${loc}%2Fx`, dupla, `${loc}?x=1`]) {
+      const res = await send(url, 'DELETE');
+      expect(res.status, url).toBe(404);
+      expect(await res.json(), url).toEqual({ error: { code: 'NOT_FOUND', message: 'Envio não encontrado' } });
+      expect((await patch(url, Buffer.from('abc'))).status, url).toBe(404);
+    }
+    const head = await send(loc, 'HEAD');
+    expect(head.status).toBe(200);
+    expect(head.headers.get('upload-offset')).toBe('0');
+  });
+  it('envio que não existe cobra a permissão mais restrita: só incoming.manage → 403; media.manage chega ao tus (404)', async () => {
+    const t = await mk();
+    const entrada = await accountSession(t.app, t.db, { permissions: ['incoming.manage'] });
+    const midia = await accountSession(t.app, t.db, { permissions: ['media.manage'] });
+    for (const method of ['HEAD', 'DELETE']) expect((await t.send('/uploads/nao-existe', method, entrada.headers)).status, method).toBe(403);
+    expect((await t.patch('/uploads/nao-existe', Buffer.from('abc'), entrada.headers)).status).toBe(403);
+    expect((await t.patch('/uploads/nao-existe', Buffer.from('abc'), midia.headers)).status).toBe(404);
+  });
   it('erro do núcleo do tus sai em JSON: PATCH em URL inexistente → 404', async () => {
     const { patch } = await mk();
     const res = await patch('/uploads/nao-existe', Buffer.from('abc'));

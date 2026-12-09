@@ -1,7 +1,9 @@
 /** Erros livres antes da primeira espera. */
 const FREE = 5;
 const BASE_MS = 1000;
-const MAX_MS = 15 * 60_000;
+// curto de propósito: atrás do túnel sem TRUST_CF_CONNECTING_IP todos os visitantes dividem um endereço, e uma espera longa
+// por endereço deixaria qualquer um trancar o dono fora
+const MAX_MS = 60_000;
 /** Chave sem erro há este tempo é esquecida. */
 const FORGET_MS = 24 * 60 * 60_000;
 

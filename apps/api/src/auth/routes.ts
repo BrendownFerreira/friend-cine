@@ -40,7 +40,7 @@ export function authRoutes(app: FastifyInstance): void {
     async (req, reply) => {
       const username = req.body.username.toLowerCase();
       const address = requestAddress(req);
-      // duas chaves. Endereço: espera até 15 min, e um acerto NÃO a zera (acertar a própria conta não perdoa os palpites nas outras).
+      // duas chaves. Endereço: espera até 60 s, e um acerto NÃO a zera (acertar a própria conta não perdoa os palpites nas outras).
       // Usuário: espera de no máximo USER_MAX_WAIT_MS, que segura o palpite vindo de muitos endereços sem deixar um visitante
       // trancar o dono fora errando a senha dele de propósito; o acerto zera.
       const key = `ip:${address}`;
@@ -101,12 +101,18 @@ export function authRoutes(app: FastifyInstance): void {
       const key = `account:${a.id}`;
       const wait = limiter.waitMs(key);
       if (wait > 0) tooMany(reply, wait);
-      const { passwordHash } = await app.db.account.findUniqueOrThrow({ where: { id: a.id }, select: { passwordHash: true } });
-      if (!(await verifyPassword(req.body.current, passwordHash))) {
-        limiter.fail(key);
-        throw new AppError('VALIDATION', 'Senha atual incorreta', 400);
+      // reserva antes do scrypt, como no login: uma rajada simultânea não passa toda pela conferência antes do primeiro erro contar
+      if (!limiter.reserve(key)) tooMany(reply, 1000);
+      try {
+        const { passwordHash } = await app.db.account.findUniqueOrThrow({ where: { id: a.id }, select: { passwordHash: true } });
+        if (!(await verifyPassword(req.body.current, passwordHash))) {
+          limiter.fail(key);
+          throw new AppError('VALIDATION', 'Senha atual incorreta', 400);
+        }
+        limiter.success(key);
+      } finally {
+        limiter.release(key);
       }
-      limiter.success(key);
       if (req.body.next === req.body.current) throw new AppError('VALIDATION', 'A senha nova precisa ser diferente da atual', 400);
       const now = new Date();
       await app.db.account.update({ where: { id: a.id }, data: { passwordHash: await hashPassword(req.body.next), mustChangePassword: false, updatedAt: now } });

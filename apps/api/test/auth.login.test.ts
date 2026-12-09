@@ -82,9 +82,10 @@ describe('POST /auth/login', () => {
     expect(l.waitMs('k')).toBe(1000);
     l.fail('k');
     expect(l.waitMs('k')).toBe(2000);
+    // teto de 60 s por endereço: atrás do túnel todos os visitantes podem dividir um endereço, e o dono não fica trancado fora
     for (let i = 0; i < 40; i++) l.fail('k');
-    expect(l.waitMs('k')).toBe(15 * 60_000);
-    agora += 15 * 60_000;
+    expect(l.waitMs('k')).toBe(60_000);
+    agora += 60_000;
     expect(l.waitMs('k', 'outra')).toBe(0);
     l.success('k');
     l.fail('k');
@@ -150,6 +151,14 @@ describe('POST /auth/password', () => {
       await semSegredo(res.body, TEST_PASSWORD, 'curta7!', 'atual-errada', 'senha-nova-boa');
     }
     expect((await login('ana', TEST_PASSWORD)).statusCode).toBe(200);
+  });
+
+  it('rajada simultânea com a senha atual errada: passada a quinta em andamento, recusa antes do scrypt', async () => {
+    await abrir();
+    const s = await accountSession(app, db, { username: 'ana' });
+    const codigos = (await Promise.all(Array.from({ length: 10 }, () => trocar(s.headers, 'atual-errada', 'senha-nova-boa')))).map((r) => r.statusCode);
+    expect(codigos.filter((c) => c === 429).length).toBeGreaterThan(0);
+    expect(codigos.every((c) => c === 400 || c === 429)).toBe(true);
   });
 
   it('sem sessão é 401', async () => {
