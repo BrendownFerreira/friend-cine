@@ -12,6 +12,8 @@ import { connect, type AddressInfo } from 'node:net';
 import { createMediaControl } from '../src/mediaserver/control.js';
 import { PROXY_LIMITS } from '../src/mediaserver/proxy.js';
 import { linkExpiry, signToken, type SigningKey } from '../src/mediaserver/token.js';
+import type { FastifyInstance } from 'fastify';
+import type { Db } from '../src/db/index.js';
 import { accountSession, makeAuthApp } from './auth.helpers.js';
 
 const temGo = !spawnSync('go', ['version']).error;
@@ -37,6 +39,11 @@ async function status(url: string): Promise<number> {
   return res.status;
 }
 const assinar = (session: string, expiresAt = linkExpiry(agora(), 3600)) => signToken(chave, { expiresAt, prefix: '12/', session });
+/** id de uma sessão de verdade numa conta nova: o repasse da API recusa a sessão que o banco não conhece */
+async function sessaoNova(app: FastifyInstance, db: Db): Promise<number> {
+  const { accountId } = await accountSession(app, db);
+  return (await db.session.findFirstOrThrow({ where: { accountId }, select: { id: true } })).id;
+}
 
 /** espera a linha de log "servidor no ar" do Go, que traz os endereços reais */
 function esperarSubida(p: ChildProcess): Promise<{ publico: string; controle: string }> {
@@ -156,14 +163,15 @@ describe.skipIf(!temGo)('servidor de mídia de verdade: token.ts e control.ts co
   });
 
   it('pela API: o portão fica up (com a sonda da mesma pasta) e o repasse entrega o arquivo e o Range do Go', async () => {
-    const { app } = await makeAuthApp({ DATA_DIR: tmp }, {
+    const { app, db } = await makeAuthApp({ DATA_DIR: tmp }, {
       media: { url: `http://${publico}`, controlUrl: `http://${controle}`, controlToken: tokenControle, signingKey: chave, linkTtlS: 21600, publicUrl: null },
     });
     try {
       await app.listen({ port: 0, host: '127.0.0.1' });
       expect(app.mediaGate.state).toBe('up');
       const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
-      const url = `${base}${app.mediaGate.links.forSession(5).url('12/hls/seg-00001.m4s')}`;
+      const sessao = await sessaoNova(app, db);
+      const url = `${base}${app.mediaGate.links.forSession(sessao).url('12/hls/seg-00001.m4s')}`;
       const inteiro = await fetch(url);
       expect(inteiro.status).toBe(200);
       expect(Buffer.from(await inteiro.arrayBuffer()).equals(pedaco)).toBe(true);
@@ -171,7 +179,7 @@ describe.skipIf(!temGo)('servidor de mídia de verdade: token.ts e control.ts co
       expect(parte.status).toBe(206);
       expect([parte.headers.get('content-range'), parte.headers.get('accept-ranges')]).toEqual([`bytes 100-199/${pedaco.length}`, 'bytes']);
       expect(Buffer.from(await parte.arrayBuffer()).equals(pedaco.subarray(100, 200))).toBe(true);
-      const outro = await fetch(`${base}${app.mediaGate.links.forSession(5).url('13/hls/seg-00001.m4s')}`.replace('/13/', '/12/'));
+      const outro = await fetch(`${base}${app.mediaGate.links.forSession(sessao).url('13/hls/seg-00001.m4s')}`.replace('/13/', '/12/'));
       expect([outro.status, await outro.text()]).toEqual([403, 'proibido\n']);
     } finally {
       const closing = app.close();
@@ -218,7 +226,7 @@ describe.skipIf(!temGo)('servidor de mídia de verdade: token.ts e control.ts co
     await subirGo('127.0.0.1:0', '127.0.0.1:0', { MEDIA_MAX_CONN_POR_IP: '5' });
     // 2 por sessão: as presas, o pedido honesto e a sonda do portão cabem nas 5 do Go
     PROXY_LIMITS.perSession = 2;
-    const { app } = await makeAuthApp({ DATA_DIR: tmp }, {
+    const { app, db } = await makeAuthApp({ DATA_DIR: tmp }, {
       media: { url: `http://${publico}`, controlUrl: `http://${controle}`, controlToken: tokenControle, signingKey: chave, linkTtlS: 21600, publicUrl: null },
     });
     const presos: ReturnType<typeof connect>[] = [];
@@ -226,7 +234,7 @@ describe.skipIf(!temGo)('servidor de mídia de verdade: token.ts e control.ts co
       await app.listen({ port: 0, host: '127.0.0.1' });
       expect(app.mediaGate.state).toBe('up');
       const port = (app.server.address() as AddressInfo).port;
-      const alvo = app.mediaGate.links.forSession(5).url('12/hls/grande.m4s');
+      const alvo = app.mediaGate.links.forSession(await sessaoNova(app, db)).url('12/hls/grande.m4s');
       // pedem o arquivo grande e nunca leem além da linha de status
       const status = Array.from({ length: 10 }, () => {
         const s = connect(port, '127.0.0.1', () => s.write(`GET ${alvo} HTTP/1.1\r\nHost: x\r\n\r\n`));
@@ -239,7 +247,7 @@ describe.skipIf(!temGo)('servidor de mídia de verdade: token.ts e control.ts co
       });
       const st = await Promise.all(status);
       expect([st.filter((x) => x === '200').length, st.filter((x) => x === '429').length]).toEqual([2, 8]);
-      const honesto = await fetch(`http://127.0.0.1:${port}${app.mediaGate.links.forSession(6).url('12/hls/seg-00001.m4s')}`, { headers: { range: 'bytes=0-9' } });
+      const honesto = await fetch(`http://127.0.0.1:${port}${app.mediaGate.links.forSession(await sessaoNova(app, db)).url('12/hls/seg-00001.m4s')}`, { headers: { range: 'bytes=0-9' } });
       expect(honesto.status).toBe(206);
       expect(Buffer.from(await honesto.arrayBuffer()).equals(pedaco.subarray(0, 10))).toBe(true);
       expect(app.mediaGate.state).toBe('up');

@@ -3,6 +3,7 @@
 import { request, type IncomingHttpHeaders } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { linkExpiry, signToken } from '../src/mediaserver/token.js';
+import { accountSession } from './auth.helpers.js';
 import { CHAVE, KEY_ID, openMediaWorld, SEGREDO_CONTROLE, TTL, type MediaWorld } from './mediaserver.go-de-mentira.js';
 
 const key = { id: KEY_ID, secret: CHAVE };
@@ -113,8 +114,11 @@ describe('repasse de /s/* ao servidor de mídia', () => {
     const [carga, assin] = K.split('.') as [string, string];
     const adulterado = `${carga}.${assin[0] === 'A' ? 'B' : 'A'}${assin.slice(1)}`;
     const outroVideo = signToken(key, { expiresAt: linkExpiry(agora(), TTL), prefix: `${p + 1}/`, session: String(w.session.sessionId) });
-    const revogado = signToken(key, { expiresAt: linkExpiry(agora(), TTL), prefix: `${p}/`, session: 'sessao-revogada' });
-    w.go.revoked.set('sessao-revogada', agora() + 3600);
+    // uma sessão de verdade (a API recusa a que o banco não conhece), revogada só no Go
+    const { accountId } = await accountSession(w.app, w.db);
+    const { id } = await w.db.session.findFirstOrThrow({ where: { accountId }, select: { id: true } });
+    const revogado = signToken(key, { expiresAt: linkExpiry(agora(), TTL), prefix: `${p}/`, session: String(id) });
+    w.go.revoked.set(String(id), agora() + 3600);
     for (const t of [vencido, adulterado, outroVideo, revogado]) {
       const r = await fetch(`${w.base}/s/${t}/${segRel}`);
       expect([r.status, await r.text()]).toEqual([403, 'proibido\n']);

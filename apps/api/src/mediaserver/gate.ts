@@ -19,6 +19,9 @@ export const MEDIA_CONTROL_TIMEOUT_MS = 2_000;
 const EPHEMERAL_KEY_ID = 'efemera';
 const DEFAULT_TTL_S = 21600;
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const SESSION_ID = /^[1-9][0-9]*$/;
+/** sessões guardadas no mapa sessão → conta: muito acima das sessões vivas de um servidor de amigos, e uns poucos MB no pior caso */
+const ACCOUNTS_MAX = 10_000;
 
 export interface MediaGate extends SessionRevoker {
   readonly state: MediaState;
@@ -33,6 +36,8 @@ export interface MediaGate extends SessionRevoker {
   markDown(): void;
   /** chamada a cada passagem para up (e quando o Go reiniciou), antes de o estado virar up, depois do reenvio das revogações */
   onReconnect(fn: () => Promise<void>): void;
+  /** a conta da sessão (teto por conta do repasse): uma consulta na primeira vez, depois da memória; null se o banco não a conhece */
+  accountOf(sessionId: string): Promise<number | null>;
   start(): void;
   stop(): void;
 }
@@ -48,6 +53,8 @@ export function createMediaGate(o: { config: MediaConfig | null; db: Db; mediaDi
   const revoked = new Map<string, number>();
   /** revogações devidas ao Go (sessão → prazo): entram antes da ida e só saem com a confirmação dele */
   const pending = new Map<string, number>();
+  /** sessão → conta, para o teto por conta do repasse; a que o banco não conhece não fica, a encerrada sai */
+  const accounts = new Map<string, Promise<number | null>>();
   /**
    * Prazo da revogação de uma sessão encerrada em `at`: a maior validade de link emitida até ali mais uma unidade de
    * arredondamento, porque o pedido que já passou pela conferência da sessão e assina um instante depois cai na unidade seguinte.
@@ -163,11 +170,27 @@ export function createMediaGate(o: { config: MediaConfig | null; db: Db; mediaDi
     onReconnect(fn) {
       reconnects.push(fn);
     },
+    accountOf(sessionId) {
+      const known = accounts.get(sessionId);
+      if (known) return known;
+      if (!SESSION_ID.test(sessionId)) return Promise.resolve(null);
+      // shortcut: cheio, sai a mais antiga por ordem de entrada (não a menos usada); a que sai só volta a custar uma consulta
+      if (accounts.size >= ACCOUNTS_MAX) accounts.delete(accounts.keys().next().value!);
+      const found = o.db.session.findUnique({ where: { id: Number(sessionId) }, select: { accountId: true } }).then((s) => s?.accountId ?? null);
+      accounts.set(sessionId, found);
+      // os pedidos que chegam durante a consulta esperam a mesma; desconhecida ou falha do banco não fica guardada
+      const drop = () => void (accounts.get(sessionId) === found && accounts.delete(sessionId));
+      found.then((a) => a === null && drop(), drop);
+      return found;
+    },
     async revoke(sessionIds) {
       const until = revokeUntil(nowS());
       const ids = sessionIds.map(String);
       // a API recusa já, mesmo que o Go não receba
-      for (const id of ids) revoked.set(id, until);
+      for (const id of ids) {
+        revoked.set(id, until);
+        accounts.delete(id);
+      }
       if (!control) return;
       for (const id of ids) pending.set(id, until);
       try {

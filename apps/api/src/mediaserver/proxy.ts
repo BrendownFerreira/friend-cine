@@ -23,10 +23,22 @@ export const PROXY_LIMITS = {
   responseMs: 10_000,
   /** repasses ao mesmo tempo por sessão: o hls.js pede vídeo, áudio, legenda e miniaturas juntos (uns 4 a 6), e duas abas cabem com folga */
   perSession: 16,
+  /**
+   * repasses ao mesmo tempo por conta, somadas as sessões dela: uma pessoa em dois aparelhos, cada um no teto da sessão. Sem
+   * ele, uma conta só abre sessões até encher o total. Limite conhecido: 7 contas em conluio (7 × 32 = 224) ainda enchem os 200
+   */
+  perAccount: 32,
   /** repasses ao mesmo tempo no total: abaixo até do limite de fábrica do Go, para a API recusar antes de ele encher */
   inFlight: 200,
-  /** sem byte andando para o cliente por este tempo, o repasse cai dos dois lados (um download lento mas vivo continua) */
-  idleMs: 30_000,
+  /**
+   * Vazão mínima: o repasse que, numa janela, passa menos que o piso sem ter terminado cai dos dois lados e libera a vaga (a
+   * primeira janela é a carência). 16 KiB em 30 s são uns 4,4 kbit/s por pedido: um 3G ruim (uns 100 kbit/s) dividido pelos 6
+   * pedidos de um player dá uns 16 kbit/s, e até um GPRS (uns 40 kbit/s) dá uns 6,7; vídeo pausado não deixa pedido aberto
+   * (o hls.js para de pedir) e lista ou legenda termina antes da janela. Cobre o Go parado, o cliente que não lê (pela
+   * contrapressão) e quem puxa um byte de vez em quando para segurar a vaga.
+   */
+  windowMs: 30_000,
+  minBytes: 16 * 1024,
 };
 /** só quem nem conectou diz "fora do ar" (além da saúde); o Go cheio aceita e fecha a conexão, e isso não derruba todos */
 const CONNECT_FAILED = new Set(['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'EAI_AGAIN']);
@@ -40,10 +52,16 @@ const agents = { 'http:': new http.Agent({ keepAlive: true }), 'https:': new htt
 const MEDIA_PATH = /^\/s(?:\/[A-Za-z0-9_-][A-Za-z0-9_.-]*){2,}$/;
 
 const unavailable = () => new AppError('MEDIA_UNAVAILABLE', 'O servidor de vídeo está fora do ar', 503);
+const bump = <K>(m: Map<K, number>, k: K, by: number) => {
+  const n = (m.get(k) ?? 0) + by;
+  if (n > 0) m.set(k, n);
+  else m.delete(k);
+};
 
 export function mediaProxyRoutes(app: FastifyInstance): void {
-  /** repasses em voo: por sessão (a do token) e no total */
+  /** repasses em voo: por sessão (a do token), por conta (a da sessão) e no total */
   const bySession = new Map<string, number>();
+  const byAccount = new Map<number, number>();
   let inFlight = 0;
 
   app.get('/s/*', { config: { public: true } }, async (req, reply) => {
@@ -53,12 +71,14 @@ export function mediaProxyRoutes(app: FastifyInstance): void {
     if (!gate.config) throw unavailable();
     // a API confere também (o Go confere de novo, com as revogações): token ruim nem chega ao Go nem ao controle; a resposta imita a dele
     const [, , token = '', ...rel] = pathOnly.split('/');
+    const forbidden = () => reply.status(403).type('text/plain; charset=utf-8').header('access-control-allow-origin', '*').send('proibido\n');
     const checked = gate.links.verify(token, rel.join('/'));
-    if (checked.reason !== 'ok')
-      return reply.status(403).type('text/plain; charset=utf-8').header('access-control-allow-origin', '*').send('proibido\n');
-
+    if (checked.reason !== 'ok') return forbidden();
     const session = checked.session;
-    if ((bySession.get(session) ?? 0) >= PROXY_LIMITS.perSession) {
+    const account = await gate.accountOf(session);
+    if (account === null) return forbidden();
+
+    if ((bySession.get(session) ?? 0) >= PROXY_LIMITS.perSession || (byAccount.get(account) ?? 0) >= PROXY_LIMITS.perAccount) {
       reply.header('retry-after', '1');
       throw new AppError('TOO_MANY_REQUESTS', 'Pedidos de vídeo demais ao mesmo tempo. Tente de novo em 1 s.', 429);
     }
@@ -67,16 +87,16 @@ export function mediaProxyRoutes(app: FastifyInstance): void {
       throw new AppError('MEDIA_UNAVAILABLE', 'O servidor de vídeo está ocupado', 503);
     }
     // conta antes de qualquer espera e desconta uma vez, quando a resposta fecha por qualquer motivo (fim, erro, desistência, corte)
-    bySession.set(session, (bySession.get(session) ?? 0) + 1);
+    bump(bySession, session, 1);
+    bump(byAccount, account, 1);
     inFlight++;
     let freed = false;
     const free = () => {
       if (freed) return;
       freed = true;
       inFlight--;
-      const n = bySession.get(session)! - 1;
-      if (n > 0) bySession.set(session, n);
-      else bySession.delete(session);
+      bump(bySession, session, -1);
+      bump(byAccount, account, -1);
     };
     reply.raw.once('close', free);
     if (reply.raw.destroyed) free(); // fechou antes de o handler rodar: o 'close' já passou
@@ -118,12 +138,16 @@ export function mediaProxyRoutes(app: FastifyInstance): void {
       throw unavailable();
     }
     for (const h of BACK) if (res.headers[h] !== undefined) reply.header(h, res.headers[h]);
-    // corte por inatividade: cada pedaço que passa adia o prazo; cliente que não lê para de puxar (contrapressão) e o prazo vence
-    const idle = setTimeout(() => reply.raw.destroy(), PROXY_LIMITS.idleMs);
-    reply.raw.once('close', () => clearTimeout(idle));
+    // vazão mínima por janela; cliente que não lê para de puxar (contrapressão) e a janela fecha abaixo do piso
+    let moved = 0;
+    const floor = setInterval(() => {
+      if (moved < PROXY_LIMITS.minBytes) reply.raw.destroy();
+      moved = 0;
+    }, PROXY_LIMITS.windowMs);
+    reply.raw.once('close', () => clearInterval(floor));
     const body = new Transform({
-      transform(chunk, _enc, done) {
-        idle.refresh();
+      transform(chunk: Buffer, _enc, done) {
+        moved += chunk.length;
         done(null, chunk);
       },
     });
