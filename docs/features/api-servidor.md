@@ -1,6 +1,6 @@
 # API do servidor
 
-As rotas de sistema (`health` e `metrics`) são só de leitura, sobre a própria máquina e o processo da API, sem banco do catálogo. Contratos em `packages/shared` (`routes.health`, `routes.metrics`);
+As rotas de sistema (`health` e `metrics`) são só de leitura, sobre a própria máquina e o processo da API, sem banco do catálogo. `health` é aberta; `metrics` e `disk` pedem sessão com a permissão `server.read` (ver [área administrativa](admin-e-login.md)). Contratos em `packages/shared` (`routes.health`, `routes.metrics`);
 código em `apps/api/src/routes/` (`health.ts`, `metrics.ts`), registrado direto no `buildApp`. A seção "Salas" abaixo cobre `POST /api/v1/rooms`, que usa o registro de salas em memória e o banco para ler o vídeo e gravar a criação na Atividade.
 
 ## Política de conteúdo

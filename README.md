@@ -111,7 +111,9 @@ The installer creates `.env` from `.env.example`:
 | `TRANSMISSION_PASSWORD` | empty        | Transmission RPC password, if it asks for a login (never logged, never in a response) |
 | `HW_ENCODER`     | `auto`              | `auto`, `nvenc`, `qsv`, `amf`, `videotoolbox`, `vaapi` or `cpu`                |
 | `LOG_LEVEL`      | `info`              | Log verbosity                                                                  |
-| `TRUST_CF_CONNECTING_IP` | `false`     | `true` only behind a Cloudflare tunnel: count wrong room passwords per visitor |
+| `TRUST_CF_CONNECTING_IP` | `false`     | `true` only behind a Cloudflare tunnel: count wrong room passwords and login attempts per visitor |
+| `ADMIN_USERNAME` | `admin`             | User of the administrator account created on the first start (lowercase letters, digits, `.`, `-`, `_`) |
+| `ADMIN_PASSWORD` | `admin`             | Its first password; it must be changed on the first login (never logged, never in a response) |
 
 ### Using MariaDB or MySQL
 
