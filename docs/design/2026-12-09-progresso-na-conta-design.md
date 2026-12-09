@@ -1,6 +1,6 @@
 # Progresso de quem assiste, na conta
 
-Segunda frente do ramo `dev/plataforma`. Estado: aguardando a aprovação do dono.
+Segunda frente do ramo `dev/plataforma`. Estado: aprovado pelo dono em 2026-12-09.
 Vem de `docs/backlog.md` ("Progresso de quem assiste no servidor") e se apoia nas contas da frente anterior
 (`docs/design/2026-12-09-contas-convite-e-login-obrigatorio-design.md`).
 
