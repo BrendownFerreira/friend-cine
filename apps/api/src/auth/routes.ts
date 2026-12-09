@@ -44,13 +44,19 @@ export function authRoutes(app: FastifyInstance): void {
       // Usuário: espera de no máximo USER_MAX_WAIT_MS, que segura o palpite vindo de muitos endereços sem deixar um visitante
       // trancar o dono fora errando a senha dele de propósito; o acerto zera.
       const key = `ip:${address}`;
-      const userKey = `user:${username}`;
+      // fora deste formato nenhuma conta existe; sem isto, variantes que a collation do banco iguala ("ádmin") teriam cada uma a sua chave
+      const known = /^[a-z0-9._-]+$/.test(username);
+      const userKey = `user:${known ? username : '?'}`;
       const wait = limiter.waitMs(key, userKey);
       if (wait > 0) tooMany(reply, wait);
       if (!limiter.reserve(key)) tooMany(reply, 1000);
+      if (!limiter.reserve(userKey)) {
+        limiter.release(key);
+        tooMany(reply, 1000);
+      }
       let conta: { id: number; passwordHash: string; disabledAt: Date | null } | null;
       try {
-        conta = await app.db.account.findUnique({ where: { username }, select: { id: true, passwordHash: true, disabledAt: true } });
+        conta = known ? await app.db.account.findUnique({ where: { username }, select: { id: true, passwordHash: true, disabledAt: true } }) : null;
         const ok = await verifyPassword(req.body.password, conta?.passwordHash ?? (await (dummy ??= hashPassword('-'))));
         if (!conta || !ok || conta.disabledAt) {
           limiter.fail(key);
@@ -60,6 +66,7 @@ export function authRoutes(app: FastifyInstance): void {
         limiter.success(userKey);
       } finally {
         limiter.release(key);
+        limiter.release(userKey);
       }
       const header = req.headers['user-agent'];
       const { token, expiresAt } = await createSession(app.db, conta.id, { ip: address, userAgent: header ?? null });

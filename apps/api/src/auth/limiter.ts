@@ -2,8 +2,6 @@
 const FREE = 5;
 const BASE_MS = 1000;
 const MAX_MS = 15 * 60_000;
-/** Sem erro por este tempo, a conta de erros da chave recomeça. */
-const QUIET_MS = 30 * 60_000;
 /** Chave sem erro há este tempo é esquecida. */
 const FORGET_MS = 24 * 60 * 60_000;
 
@@ -25,12 +23,12 @@ export function createLimiter(now: () => number = Date.now) {
       const t = now();
       return Math.max(0, ...ks.map((k) => (keys.get(k)?.until ?? 0) - t));
     },
-    /** Conta um erro; `maxMs` é o teto da espera desta chave. Erros com mais de QUIET_MS de silêncio antes deles recomeçam a conta. */
+    /** Conta um erro; `maxMs` é o teto da espera desta chave. Só FORGET_MS de silêncio recomeça a conta. */
     fail(k: string, maxMs: number = MAX_MS): void {
       const t = now();
       prune(t);
       const prev = keys.get(k);
-      const fails = (prev && t - prev.last <= QUIET_MS ? prev.fails : 0) + 1;
+      const fails = (prev && t - prev.last <= FORGET_MS ? prev.fails : 0) + 1;
       const until = fails > FREE ? t + Math.min(BASE_MS * 2 ** (fails - FREE - 1), maxMs) : 0;
       keys.set(k, { fails, until, last: t });
     },

@@ -181,7 +181,7 @@ describe('limite de login: o que um acerto zera', () => {
     expect(l.waitMs('user:ana')).toBe(0);
     for (let i = 0; i < 6; i++) l.fail('ip:1');
     expect(l.waitMs('ip:1')).toBe(1000);
-    t += 31 * 60_000;
+    t += 25 * 60 * 60_000;
     l.fail('ip:1');
     expect(l.waitMs('ip:1')).toBe(0); // primeiro erro de uma conta nova
   });
