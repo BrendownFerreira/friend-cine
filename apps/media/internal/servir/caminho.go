@@ -52,7 +52,7 @@ type tipo struct {
 
 var (
 	semCache = []string{"no-cache"}
-	umDia    = []string{"public, max-age=86400"}
+	umDia    = []string{"private, max-age=86400"}
 	tipos    = map[string]*tipo{
 		".m3u8": {[]string{"application/vnd.apple.mpegurl"}, semCache, true},
 		".vtt":  {[]string{"text/vtt; charset=utf-8"}, semCache, true},
