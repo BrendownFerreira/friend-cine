@@ -20,6 +20,8 @@ async function record(db: Db, who: { id: number; displayName: string }, entity: 
   });
 }
 
+const USER_MAX_WAIT_MS = 5000;
+
 function tooMany(reply: FastifyReply, waitMs: number): never {
   const s = Math.ceil(waitMs / 1000);
   reply.header('retry-after', String(s));
@@ -38,9 +40,12 @@ export function authRoutes(app: FastifyInstance): void {
     async (req, reply) => {
       const username = req.body.username.toLowerCase();
       const address = requestAddress(req);
-      // só por endereço: uma chave por usuário deixaria qualquer visitante trancar o dono fora errando a senha dele de propósito
+      // duas chaves. Endereço: espera até 15 min, e um acerto NÃO a zera (acertar a própria conta não perdoa os palpites nas outras).
+      // Usuário: espera de no máximo USER_MAX_WAIT_MS, que segura o palpite vindo de muitos endereços sem deixar um visitante
+      // trancar o dono fora errando a senha dele de propósito; o acerto zera.
       const key = `ip:${address}`;
-      const wait = limiter.waitMs(key);
+      const userKey = `user:${username}`;
+      const wait = limiter.waitMs(key, userKey);
       if (wait > 0) tooMany(reply, wait);
       if (!limiter.reserve(key)) tooMany(reply, 1000);
       let conta: { id: number; passwordHash: string; disabledAt: Date | null } | null;
@@ -49,9 +54,10 @@ export function authRoutes(app: FastifyInstance): void {
         const ok = await verifyPassword(req.body.password, conta?.passwordHash ?? (await (dummy ??= hashPassword('-'))));
         if (!conta || !ok || conta.disabledAt) {
           limiter.fail(key);
+          limiter.fail(userKey, USER_MAX_WAIT_MS);
           throw new AppError('UNAUTHORIZED', WRONG, 401);
         }
-        limiter.success(key);
+        limiter.success(userKey);
       } finally {
         limiter.release(key);
       }

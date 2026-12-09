@@ -2,12 +2,14 @@
 const FREE = 5;
 const BASE_MS = 1000;
 const MAX_MS = 15 * 60_000;
+/** Sem erro por este tempo, a conta de erros da chave recomeça. */
+const QUIET_MS = 30 * 60_000;
 /** Chave sem erro há este tempo é esquecida. */
 const FORGET_MS = 24 * 60 * 60_000;
 
 /**
- * Limite de tentativas por chave (o endereço de quem tenta): depois de FREE erros seguidos, cada erro dobra a espera (1 s, 2 s, 4 s…
- * até 15 min). Sem trava fixa: passada a espera, uma tentativa certa zera a chave. Só em memória: reiniciar o servidor zera.
+ * Limite de tentativas por chave: depois de FREE erros, cada erro dobra a espera (1 s, 2 s, 4 s… até o teto da chave). Sem trava
+ * fixa. Quem decide o que um acerto zera é quem chama (`success`). Só em memória: reiniciar o servidor zera.
  */
 export function createLimiter(now: () => number = Date.now) {
   const keys = new Map<string, { fails: number; until: number; last: number }>();
@@ -23,14 +25,14 @@ export function createLimiter(now: () => number = Date.now) {
       const t = now();
       return Math.max(0, ...ks.map((k) => (keys.get(k)?.until ?? 0) - t));
     },
-    fail(...ks: string[]): void {
+    /** Conta um erro; `maxMs` é o teto da espera desta chave. Erros com mais de QUIET_MS de silêncio antes deles recomeçam a conta. */
+    fail(k: string, maxMs: number = MAX_MS): void {
       const t = now();
       prune(t);
-      for (const k of ks) {
-        const fails = (keys.get(k)?.fails ?? 0) + 1;
-        const until = fails > FREE ? t + Math.min(BASE_MS * 2 ** (fails - FREE - 1), MAX_MS) : 0;
-        keys.set(k, { fails, until, last: t });
-      }
+      const prev = keys.get(k);
+      const fails = (prev && t - prev.last <= QUIET_MS ? prev.fails : 0) + 1;
+      const until = fails > FREE ? t + Math.min(BASE_MS * 2 ** (fails - FREE - 1), maxMs) : 0;
+      keys.set(k, { fails, until, last: t });
     },
     /** Reserva a tentativa antes do trabalho assíncrono; falso se a chave já tem FREE tentativas em andamento. Quem reservou chama `release`. */
     reserve(k: string): boolean {

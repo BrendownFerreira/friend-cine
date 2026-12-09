@@ -65,9 +65,12 @@ describe('POST /auth/login', () => {
     expect(certo.statusCode).toBe(429);
     expect(certo.json().error.code).toBe('TOO_MANY_REQUESTS');
     expect(Number(certo.headers['retry-after'])).toBeGreaterThan(0);
-    expect((await login('ana', TEST_PASSWORD, { remoteAddress: '10.9.9.9' })).statusCode).toBe(200); // outro endereço: errar a senha de alguém não o tranca fora
     expect((await login('bia', TEST_PASSWORD)).statusCode).toBe(429); // mesmo endereço, outro usuário
     expect((await login('bia', TEST_PASSWORD, { remoteAddress: '10.9.9.9' })).statusCode).toBe(200);
+    // a conta atacada espera pouco (no máximo 5 s), de qualquer endereço: segura o palpite sem trancar o dono fora
+    const dona = await login('ana', TEST_PASSWORD, { remoteAddress: '10.9.9.9' });
+    expect(dona.statusCode).toBe(429);
+    expect(Number(dona.headers['retry-after'])).toBeLessThanOrEqual(5);
   });
 
   it('a espera cresce a cada erro, sem trava fixa, e um acerto zera', () => {
@@ -165,5 +168,21 @@ describe('limite de login: tentativas simultâneas', () => {
     expect(l.reserve('ip:2')).toBe(true);
     l.release('ip:1');
     expect(l.reserve('ip:1')).toBe(true);
+  });
+});
+
+describe('limite de login: o que um acerto zera', () => {
+  it('erros com teto de espera; a conta recomeça depois do silêncio', () => {
+    let t = 0;
+    const l = createLimiter(() => t);
+    for (let i = 0; i < 12; i++) l.fail('user:ana', 5000);
+    expect(l.waitMs('user:ana')).toBe(5000);
+    l.success('user:ana');
+    expect(l.waitMs('user:ana')).toBe(0);
+    for (let i = 0; i < 6; i++) l.fail('ip:1');
+    expect(l.waitMs('ip:1')).toBe(1000);
+    t += 31 * 60_000;
+    l.fail('ip:1');
+    expect(l.waitMs('ip:1')).toBe(0); // primeiro erro de uma conta nova
   });
 });
