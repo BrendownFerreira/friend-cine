@@ -6,6 +6,7 @@ import {
 import { ActivityEntity, AgeRating, CollectionKind, CollectionRole, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
 import { MAGNET_MAX, TORRENT_FILE_MAX_BYTES, TorrentSchema } from '../domain/torrent.js';
 import { CreatedRoomSchema, RoomPassword, RoomSchema } from '../domain/room.js';
+import { ProgressBatchSchema, ProgressStateSchema } from '../domain/progress.js';
 import {
   AccountSchema, CreatedInviteSchema, DisplayNameSchema, EmailSchema, InviteSchema, MySessionSchema, NewPasswordSchema, OpenSessionSchema, PermissionSchema, ResetLinkSchema,
   RoleNameSchema, RoleSchema, SessionAccountSchema, SettingSchema, UsernameSchema,
@@ -20,7 +21,7 @@ export const paginated = <T extends z.ZodType>(item: T) =>
   z.object({ items: z.array(item), total: z.number().int().nonnegative() });
 
 export interface RouteDef {
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   path: string;
   params?: z.ZodType;
   query?: z.ZodType;
@@ -578,6 +579,15 @@ export const routes = {
   updateSetting: {
     method: 'PATCH', path: `${V1}/settings/:key`, params: z.object({ key: z.string().min(1).max(64) }), body: z.object({ value: z.unknown() }), response: SettingSchema,
   },
+  // progresso de quem assiste: sempre da conta da sessão (nenhuma rota recebe id de conta), sem permissão própria
+  /** o que está na conta: um registro por vídeo e os títulos tirados da lista, em ordem crescente de vídeo e de título */
+  getProgress: { method: 'GET', path: `${V1}/progress`, response: ProgressStateSchema },
+  /**
+   * grava em lote (até PROGRESS_BATCH_MAX de cada lista) e devolve o estado final dos vídeos e títulos mandados que existem. Por registro, vale
+   * o `changedAt` mais recente (igual ou mais velho que o do servidor é ignorado); data no futuro vira a hora do servidor; vídeo ou título
+   * inexistente é ignorado sem erro e não volta na resposta; o título de cada vídeo vem do servidor
+   */
+  syncProgress: { method: 'PUT', path: `${V1}/progress`, body: ProgressBatchSchema, response: ProgressStateSchema },
 } as const satisfies Record<string, RouteDef>;
 
 /**

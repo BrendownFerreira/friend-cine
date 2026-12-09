@@ -13,6 +13,7 @@ import { sessionRoutes } from './admin/sessions.js';
 import { settingRoutes } from './admin/settings.js';
 import { installGuard, isBackendPath } from './auth/guard.js';
 import { meRoutes } from './auth/me.js';
+import { progressRoutes } from './progress/routes.js';
 import { authRoutes } from './auth/routes.js';
 import { errorHandler } from './errors.js';
 import { createMailer, type Mailer } from './mail/index.js';
@@ -98,6 +99,7 @@ export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs, mail
 
   authRoutes(app);
   meRoutes(app);
+  progressRoutes(app);
   accountRoutes(app);
   inviteRoutes(app);
   sessionRoutes(app);

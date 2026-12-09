@@ -63,6 +63,21 @@ describe('trazerParaSqlite', () => {
     expect((await b.setting.findFirstOrThrow()).value).toEqual({ v: 1 });
   });
 
+  it('trazer leva o progresso e os tirados da lista', async () => {
+    const [a, b] = [await novo(), await novo()];
+    const role = await a.role.create({ data: { slug: 'user', name: 'Usuário', system: true, ...agora() } });
+    const conta = await a.account.create({ data: { username: 'ana', displayName: 'Ana', passwordHash: 'x', roleId: role.id, ...agora() } });
+    const titulo = await a.title.create({ data: { kind: 'movie', name: 'Um', nameFold: 'um', ...agora() } });
+    const video = await a.playable.create({ data: { titleId: titulo.id, ...agora() } });
+    const quando = new Date('2026-12-09T10:00:00.000Z');
+    await a.watchProgress.create({ data: { accountId: conta.id, playableId: video.id, titleId: titulo.id, position: 600, duration: 7200, finished: false, watchedAt: quando, changedAt: quando } });
+    await a.watchHidden.create({ data: { accountId: conta.id, titleId: titulo.id, hiddenAt: quando, changedAt: quando } });
+    const c = await trazerParaSqlite(a, b);
+    expect([c.watch_progress, c.watch_hidden]).toEqual([1, 1]);
+    expect(await b.watchProgress.findFirstOrThrow()).toMatchObject({ position: 600, finished: false, watchedAt: quando, changedAt: quando });
+    expect(await b.watchHidden.findFirstOrThrow()).toMatchObject({ hiddenAt: quando });
+  });
+
   it('trazer recusa versões diferentes', async () => {
     const [a, b] = [await novo(), await novo()];
     await a.$executeRawUnsafe("INSERT INTO _prisma_migrations (id, checksum, migration_name, started_at, applied_steps_count) VALUES ('x', 'x', '9999_extra', CURRENT_TIMESTAMP, 1)");

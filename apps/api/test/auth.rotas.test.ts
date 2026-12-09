@@ -78,7 +78,7 @@ describe('mundo fechado das rotas', () => {
     let n = 0;
     for (const [k, r] of rotas()) {
       if (r.public) continue;
-      const method = (r.method === 'ALL' ? 'POST' : r.method) as 'GET' | 'HEAD' | 'POST' | 'PATCH' | 'DELETE';
+      const method = (r.method === 'ALL' ? 'POST' : r.method) as 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
       const res = await app.inject({ method, url: concreto(r.url) });
       n++;
       // HEAD volta sem corpo: só o status
@@ -169,7 +169,7 @@ describe('mundo fechado das rotas', () => {
     const falhas: string[] = [];
     for (const [k, r] of rotas()) {
       if (!r.permission || r.method === 'HEAD') continue;
-      const method = r.method as 'GET' | 'POST' | 'PATCH' | 'DELETE';
+      const method = r.method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
       const url = concreto(r.url);
       const sem = await app.inject({ method, url });
       if (sem.statusCode !== 401 || sem.json().error.code !== 'UNAUTHORIZED') falhas.push(`${k} sem sessão: ${sem.statusCode}`);
@@ -181,7 +181,7 @@ describe('mundo fechado das rotas', () => {
 
   it('com a sessão de uma conta sem permissão nenhuma, as leituras do catálogo e das salas respondem 200', async () => {
     const s = await accountSession(app, db, { permissions: [] });
-    for (const url of ['/api/v1/titles', '/api/v1/categories', '/api/v1/genres', '/api/v1/tags', '/api/v1/collections', '/api/v1/rooms'])
+    for (const url of ['/api/v1/titles', '/api/v1/categories', '/api/v1/genres', '/api/v1/tags', '/api/v1/collections', '/api/v1/rooms', '/api/v1/progress'])
       expect((await app.inject({ url, headers: s.headers })).statusCode, url).toBe(200);
   });
 

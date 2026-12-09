@@ -56,6 +56,8 @@ model Title {
   categories       TitleCategory[]
   credits          TitleCredit[]
   companies        TitleCompany[]
+  watchProgress    WatchProgress[]
+  watchHidden      WatchHidden[]
 
   @@index([nameFold])
   @@index([originalNameFold])
@@ -251,6 +253,7 @@ model Playable {
   sources   Source[]
   versions  Version[]
   jobs      Job[]
+  watchProgress WatchProgress[]
 
   @@unique([titleId, episodeId])
   @@map("playables")
@@ -600,6 +603,8 @@ model Account {
   activities         Activity[]
   tokens             AccountToken[] @relation("AccountTokenAccount")
   createdTokens      AccountToken[] @relation("AccountTokenCreatedBy")
+  watchProgress      WatchProgress[]
+  watchHidden        WatchHidden[]
 
   @@index([roleId], map: "accounts_role_id")
   @@map("accounts")
@@ -673,6 +678,44 @@ model AccountToken {
   @@index([roleId], map: "account_tokens_role_id")
   @@index([createdBy], map: "account_tokens_created_by")
   @@map("account_tokens")
+}
+
+// progresso de quem assiste, um por conta e vídeo; só a própria conta lê e grava. O título vem do vídeo (nunca do pedido).
+// changedAt decide quem vence (o mais recente), watchedAt é quando a pessoa assistiu; ambos cortados na hora do servidor
+model WatchProgress {
+  id         Int      @id @default(autoincrement())
+  accountId  Int      @map("account_id")
+  playableId Int      @map("playable_id")
+  titleId    Int      @map("title_id")
+  // CHECK na 0012: posição >= 0, duração nula ou > 0
+  position   Float
+  duration   Float?
+  finished   Boolean
+  watchedAt  DateTime @map("watched_at")
+  changedAt  DateTime @map("changed_at")
+  account    Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  playable   Playable @relation(fields: [playableId], references: [id], onDelete: Cascade)
+  title      Title    @relation(fields: [titleId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, playableId])
+  @@index([playableId], map: "watch_progress_playable_id")
+  @@index([titleId], map: "watch_progress_title_id")
+  @@map("watch_progress")
+}
+
+// títulos que a conta tirou da lista de continuar assistindo; hiddenAt nulo: devolvido à lista
+model WatchHidden {
+  id        Int       @id @default(autoincrement())
+  accountId Int       @map("account_id")
+  titleId   Int       @map("title_id")
+  hiddenAt  DateTime? @map("hidden_at")
+  changedAt DateTime  @map("changed_at")
+  account   Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  title     Title     @relation(fields: [titleId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, titleId])
+  @@index([titleId], map: "watch_hidden_title_id")
+  @@map("watch_hidden")
 }
 
 // chaves e valores válidos são uma lista do código compartilhado; nasce vazia

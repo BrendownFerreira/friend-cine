@@ -292,6 +292,15 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     log(c, 'setting', null, 'update', `Configuração "${s.key}" alterada`, null, s.value);
     return s;
   },
+  // mínimo da Task 1 do progresso: a Task 3 troca por um "servidor" por conta, com a regra do mais recente
+  getProgress: () => ({ items: [], hidden: [] }),
+  syncProgress: ({ body }) => ({
+    items: body.items.flatMap((i: { playableId: number }) => {
+      const p = fixtures.playables.find((v) => v.playable.id === i.playableId);
+      return p ? [{ ...i, titleId: p.title.id }] : [];
+    }),
+    hidden: body.hidden,
+  }),
   inviteCheck: ({ body }) => ({ email: must(mockAuth.inviteEmail(body.token) ?? undefined, INVITE_INVALID) }),
   authRegister: ({ body }) => ({ account: must(mockAuth.register(body.token, body.password) ?? undefined, INVITE_INVALID) }),
   resetCheck: ({ body }) => ({ account: must(mockAuth.resetLabel(body.token) ?? undefined, RESET_INVALID) }),
@@ -836,7 +845,7 @@ const logoHandler = http.get(`${IMAGES_PREFIX}/logo-:id.svg`, ({ params }) => {
 
 const routeHandlers = (Object.keys(routes) as (keyof typeof routes)[]).map((name) => {
   const route: RouteDef = routes[name];
-  const method = route.method.toLowerCase() as 'get' | 'post' | 'patch' | 'delete';
+  const method = route.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
   return http[method](route.path, async ({ request, params }) => {
     await delay(120);
     const check = (schema: RouteDef['params'], value: unknown) => {

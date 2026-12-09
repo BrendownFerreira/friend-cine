@@ -14,5 +14,6 @@ export * from './socket/events.js';
 export * from './domain/room.js';
 export * from './domain/auth.js';
 export * from './domain/torrent.js';
+export * from './domain/progress.js';
 export * from './api/upload.js';
 export * from './api/prefixes.js';

@@ -50,7 +50,7 @@ describe('banco', () => {
     await migrar(config);
     const db = await createDb(config);
     const nomes = await tabelas(db);
-    for (const t of ['titles', 'title_genres', 'seasons', 'episodes', 'playables', 'sources', 'versions', 'audio_tracks', 'subtitle_tracks', 'jobs', 'activity', 'incoming_files', 'torrents', 'torrent_files', 'loose_subtitles', 'accounts', 'roles', 'role_permissions', 'sessions', 'settings', '_prisma_migrations'])
+    for (const t of ['titles', 'title_genres', 'seasons', 'episodes', 'playables', 'sources', 'versions', 'audio_tracks', 'subtitle_tracks', 'jobs', 'activity', 'incoming_files', 'torrents', 'torrent_files', 'loose_subtitles', 'accounts', 'roles', 'role_permissions', 'sessions', 'settings', 'watch_progress', 'watch_hidden', '_prisma_migrations'])
       expect(nomes).toContain(t);
     const [linha] = await db.$queryRaw<{ c: bigint | number }[]>`select count(*) as c from _prisma_migrations where finished_at is not null`;
     expect(Number(linha?.c)).toBe(MIGRACOES.length);
