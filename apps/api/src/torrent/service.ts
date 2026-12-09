@@ -12,7 +12,7 @@ import { AppError } from '../errors.js';
 import type { Prisma } from '../generated/mysql/client.js';
 import { UNAVAILABLE as TMDB_OFF, type ImdbMatch, type TmdbClient } from '../tmdb/client.js';
 import { parseTorrentFile } from './bencode.js';
-import { EngineError, type EngineStatus, type FileChoice, type TorrentEngine } from './engine.js';
+import { EngineError, type Added, type EngineStatus, type FileChoice, type TorrentEngine } from './engine.js';
 import { MAX_FILES, classifyFile, safeTorrentPath, uniquePath } from './files.js';
 import { settleLeftovers } from './leftovers.js';
 import { parseMagnet, sanitizeMagnet } from './magnet.js';
@@ -54,6 +54,7 @@ const WATCHED = ['metadata', 'queued', 'downloading', 'paused'];
 const COMMITTED = ['queued', 'downloading', 'paused'];
 const LOST = 'O Transmission perdeu este torrent; adicione de novo';
 const NO_FILE = 'O arquivo .torrent deste torrent sumiu; adicione de novo';
+const STUCK = 'O Transmission ainda guarda este torrent de um card antigo e não o soltou; tente de novo';
 // 9 colunas × 1000 linhas = 9000 variáveis, abaixo do limite do SQLite (32766) e do MariaDB (65535)
 const BATCH = 1000;
 // a transação que grava a lista de arquivos: 20000 linhas num disco lento passam do prazo padrão de 15 s
@@ -103,6 +104,26 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
   };
   const needEngine = () => {
     if (!engine.available) throw unavailable('O torrent não está disponível neste servidor');
+  };
+
+  /** Quantas OUTRAS linhas ativas têm este info hash. */
+  const twinsOf = (id: number, infoHash: string) => db.torrent.count({ where: { infoHash, id: { not: id }, state: { in: ACTIVE } } });
+
+  /**
+   * Adiciona ao motor e devolve o hash em minúsculas. Um hash que o motor ainda guarda (card velho com erro, start que estourou o prazo,
+   * parada que falhou) volta como duplicado, com a pasta e a escolha do card velho: sem outra linha ativa dele, o torrent velho sai do
+   * motor (sem os dados, que são do card velho) e entra de novo, na pasta e com a escolha deste card.
+   */
+  const addFresh = async (id: number, add: () => Promise<Added>): Promise<string> => {
+    const first = await viaEngine(add);
+    if (!first.duplicate) return first.hash.toLowerCase();
+    if ((await twinsOf(id, first.hash.toLowerCase())) > 0) throw new AppError('CONFLICT', 'Este torrent já está baixando em outro card', 409);
+    await engine.remove(first.hash, false).catch(() => {
+      throw unavailable(STUCK);
+    });
+    const again = await viaEngine(add);
+    if (again.duplicate) throw unavailable(STUCK);
+    return again.hash.toLowerCase();
   };
 
   const toTorrent = (r: Row): Torrent => {
@@ -168,7 +189,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
           data: { infoHash, name, origin: 'magnet', state: 'metadata', addedBy: actor, createdAt: now, updatedAt: now },
         }));
         try {
-          const hash = (await viaEngine(() => engine.fetchMetadata(sanitizeMagnet(uri), dirOf(id)))).toLowerCase();
+          const hash = await addFresh(id, () => engine.fetchMetadata(sanitizeMagnet(uri), dirOf(id)));
           if (hash !== infoHash) {
             inFlight.add(hash); // a linha passa a ter o hash do motor: ele também fica protegido até o fim
             held.push(hash);
@@ -281,7 +302,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
       try {
         if (metainfo) {
           const mi = metainfo;
-          const hash = (await viaEngine(() => engine.addAndStart(mi, dirOf(id), choice))).toLowerCase();
+          const hash = await addFresh(id, () => engine.addAndStart(mi, dirOf(id), choice));
           if (hash !== row.infoHash) {
             inFlight.add(hash);
             held.push(hash);
@@ -304,22 +325,34 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
    * (o torrent foi adicionado de novo depois de falhar): o motor guarda um torrent por hash e o `remove` apagaria o novo.
    */
   const removeFromEngine = async (id: number, infoHash: string) => {
-    const twins = await db.torrent.count({ where: { infoHash, id: { not: id }, state: { in: ACTIVE } } });
-    if (twins === 0) await engine.remove(infoHash, true).catch(() => log.warn('Falha ao remover o torrent do motor'));
+    if ((await twinsOf(id, infoHash)) > 0) return;
+    // o motor só apaga os dados se nenhuma outra linha, mesmo encerrada, tem este hash: a pasta dela pode ser a que o motor guarda
+    const others = await db.torrent.count({ where: { infoHash, id: { not: id } } });
+    await engine.remove(infoHash, others === 0).catch(() => log.warn('Falha ao remover o torrent do motor'));
   };
 
   /** O torrent que o add deixou no motor sai sem os dados (salvo se outra linha ativa tem o hash); a pasta da linha nova sai à mão. */
   const removeOrphan = async (id: number, infoHash: string) => {
-    const twins = await db.torrent.count({ where: { infoHash, id: { not: id }, state: { in: ACTIVE } } });
-    if (twins === 0) await engine.remove(infoHash, false).catch(() => log.warn('Falha ao remover o torrent do motor'));
+    if ((await twinsOf(id, infoHash)) === 0) await engine.remove(infoHash, false).catch(() => log.warn('Falha ao remover o torrent do motor'));
     await rm(dirOf(id), { recursive: true, force: true });
   };
 
-  /** O que um torrent encerrado deixa: o motor (se `fromEngine`), a pasta `torrents/<id>` e o `.torrent`. Qualquer falha do motor é só aviso; as pastas saem sempre. */
+  /**
+   * A pasta deste card é onde o motor grava o torrent de outra linha ativa do mesmo hash? Acontece com linha readicionada antes de o
+   * duplicado ser tratado no add. Sem resposta do motor, na dúvida é.
+   */
+  const dirInUse = async (id: number, infoHash: string): Promise<boolean> => {
+    if ((await twinsOf(id, infoHash)) === 0) return false;
+    const st = await engine.status([infoHash]).catch(() => null);
+    return !st || st.some((s) => s.downloadDir === null || path.resolve(s.downloadDir) === dirOf(id));
+  };
+
+  /** O que um torrent encerrado deixa: o motor (se `fromEngine`), a pasta `torrents/<id>` (salvo se outro card ativo grava nela) e o `.torrent`. Qualquer falha do motor é só aviso. */
   const cleanup = async (id: number, infoHash: string, fromEngine: boolean) => {
     live.delete(id);
     if (fromEngine) await removeFromEngine(id, infoHash);
-    await rm(dirOf(id), { recursive: true, force: true });
+    if (await dirInUse(id, infoHash)) log.warn({ torrentId: id }, 'A pasta do torrent fica: outro card do mesmo hash grava nela');
+    else await rm(dirOf(id), { recursive: true, force: true });
     await rm(fileOf(id), { force: true });
   };
 
