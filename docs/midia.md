@@ -70,7 +70,7 @@ Desenho: `docs/design/2026-12-07-faixas-idioma-legendas-design.md`.
 
 Tudo sob `DATA_DIR/media/<playable>/<source>/`, só com ids inteiros e slots do enum (idioma e título de faixa nunca viram caminho). O banco guarda caminhos relativos; a API só expõe links assinados `/s/<token>/<playable>/...` (ver [A mídia sai pelo servidor em Go](#a-mídia-sai-pelo-servidor-em-go)) e os masters `/api/v1/playables/:id/master.m3u8?t=<token>` e `/api/v1/playables/:id/sources/:sourceId/master.m3u8?t=<token>`.
 
-Os arquivos saem pelo servidor de mídia, que responde com CORS `*` (para o Chromecast); o master, montado pela API, também. As regras de cache de cada tipo de arquivo são as do servidor de mídia (`apps/media`), não mais as da API.
+Os arquivos saem pelo servidor de mídia, que responde com CORS `*` (para o Chromecast); o master, montado pela API, também. As regras de cache de cada tipo de arquivo são as do servidor de mídia (`apps/media`), não mais as da API: pedaços, áudio, imagens e prévia saem `private, max-age=86400` (a resposta vem de um link assinado por sessão, então cache compartilhado, como o da Cloudflare, não a guarda; o do navegador sim), e as listas `.m3u8` e as legendas `.vtt` saem `no-cache`.
 
 ## A mídia sai pelo servidor em Go
 
@@ -86,21 +86,25 @@ O vídeo pronto não sai mais da API. Os arquivos de `DATA_DIR/media/` são lido
 ### O link
 
 - Formato: `/s/<token>/<playable>/<caminho>`, contrato v1 de `apps/media/contrato/token.md` (a API assina em `apps/api/src/mediaserver/token.ts`, conferido contra os vetores do Go). O token cobre o vídeo inteiro (prefixo `<playable>/`), é só de leitura e leva o id da linha da sessão que o pediu, nunca o token do cookie. Não prende endereço IP: a TV pede de outro endereço que o navegador.
-- Validade: no mínimo `MEDIA_LINK_TTL_S` (padrão 21600 s, 6 h) a partir do pedido, arredondada para cima até a hora cheia, então vale de 6 a 7 horas. Na mesma hora a pessoa recebe o mesmo link, o que deixa o cache do navegador trabalhar. Exemplo: às 12h00 o link vence às 18h00; às 12h00min01, às 19h00.
+- Validade: no mínimo `MEDIA_LINK_TTL_S` (padrão 21600 s, 6 h; aceita de 60 s até 2 584 500 s, que é 30 dias menos 2 h 5 min, e a API não sobe com valor fora disso) a partir do pedido, arredondada para cima até a hora cheia, então com o padrão vale de 6 a 7 horas. Na mesma hora a pessoa recebe o mesmo link, o que deixa o cache do navegador trabalhar. Exemplo: às 12h00 o link vence às 18h00; às 12h00min01, às 19h00.
 - Origem: com `MEDIA_PUBLIC_URL` vazio, o link é relativo (`/s/...`) e a API repassa; preenchido, vira absoluto nesse endereço e o navegador fala direto com o Go. É a base do endereço próprio do Go, que ainda pede a segurança listada no desenho.
 - Sem as variáveis `MEDIA_*` a API sobe e o site funciona, mas todo `/s/*` e todo master com token que a própria API assinou respondem 503 `MEDIA_UNAVAILABLE` (os links saem com uma chave descartável, só na memória), e a saúde diz `unconfigured`.
 - Renovação: pausa maior que a validade, ou link vencido por qualquer motivo, dá 403 no pedido seguinte. O player relê o detalhe do vídeo, troca os links e retoma na mesma posição, uma vez; o segundo 403 seguido vira o erro de hoje. No Safari com HLS nativo o player não vê o status do pedido: não há renovação automática nem a frase do servidor fora do ar, só o erro genérico (recarregar a página resolve).
 
 ### Master e Chromecast
 
-Os dois `master.m3u8` continuam montados pela API, a cada pedido, a partir do banco. Sem cookie, o pedido leva `?t=<token>`: a API confere o token com o prefixo do vídeo pedido e responde 403 `FORBIDDEN` ("Link de vídeo inválido ou vencido") sem token ou com token que não confere, e isso antes de olhar o servidor de mídia (token ruim é 403 mesmo com o Go fora); com token bom e o Go fora, 503 `MEDIA_UNAVAILABLE`. A resposta nunca traz o token. O token também tem de ser de uma sessão que não foi revogada (a API consulta o banco).
+Os dois `master.m3u8` continuam montados pela API, a cada pedido, a partir do banco. Sem cookie, o pedido leva `?t=<token>`: a API confere o token com o prefixo do vídeo pedido e responde 403 `FORBIDDEN` ("Link de vídeo inválido ou vencido") sem token ou com token que não confere, e isso antes de olhar o servidor de mídia (token ruim é 403 mesmo com o Go fora); com token bom e o Go fora, 503 `MEDIA_UNAVAILABLE`. A resposta nunca traz o token. O token também tem de ser de uma sessão viva: o master consulta o banco e recusa sessão encerrada, vencida, apagada ou de conta desligada, e token sem sessão (como o da sonda) não abre nada pela API.
 
 O Chromecast recebe o master em endereço absoluto, na origem da aba, com o `?t=`; as linhas relativas do master herdam essa origem, e o Go manda CORS `*`. A TV não renova o link: passada a validade, é transmitir de novo. A conferência num aparelho de verdade está no [roteiro do Chromecast](instalacao.md#conferência-com-o-chromecast).
 
 ### O repasse de `/s/*`
 
 - Só `GET` (e o `HEAD` que o Fastify expõe), público: a conferência é o token, não o cookie. O caminho é validado como chegou, sem decodificar: `/s/<token>/<segmentos>` com letras, dígitos, `-`, `_` e `.` (segmento não começa por ponto); com `%`, barra invertida, `:` ou fora desse formato, 404 sem chamar o Go. Token que não confere: 403 em texto (`proibido`), sem chamar o Go. Vão ao Go o método, o caminho e os cabeçalhos `Range`, `If-Range`, `If-None-Match`, `If-Modified-Since` e `Accept-Encoding` (cookie e `Authorization` nunca vão). Voltam só `Content-Type`, `Content-Length`, `Content-Range`, `Content-Encoding`, `Accept-Ranges`, `ETag`, `Last-Modified`, `Cache-Control`, `Vary` e os dois de CORS (`Access-Control-Allow-Origin`, `Access-Control-Expose-Headers`).
-- O corpo passa em fluxo, sem guardar o arquivo; se o navegador fecha antes do fim, o pedido ao Go fecha junto. Usa `node:http` com conexões reaproveitadas, sem dependência nova. O Go tem 10 s para começar a responder; passado o prazo, ou se a conexão falha, a resposta é 503 e o portão passa a `down`.
+- O corpo passa em fluxo, sem guardar o arquivo; se o navegador fecha antes do fim, o pedido ao Go fecha junto. Usa `node:http` com conexões reaproveitadas, sem dependência nova.
+- **Limites** (`PROXY_LIMITS` em `apps/api/src/mediaserver/proxy.ts`), porque todo repasse chega ao Go de `127.0.0.1` e uma sessão que abre conexões e não lê encheria o Go para todos: 16 repasses ao mesmo tempo por sessão (o 17º recebe 429 com `Retry-After: 1`; o hls.js pede uns 4 a 6 por vez, e duas abas cabem); 200 no total (acima disso, 503 `MEDIA_UNAVAILABLE` "O servidor de vídeo está ocupado" com `Retry-After: 5`); corte do repasse, dos dois lados, depois de 30 s sem um byte andar para o navegador (download lento mas vivo continua); e 10 s para o Go começar a responder. O token é conferido antes de qualquer um destes limites e de qualquer consulta ao Go.
+- Só quem nem chegou a conectar ao Go (conexão recusada, endereço inalcançável) marca o portão como `down`. Prazo estourado, corte, ou o Go cheio que aceita e fecha a conexão respondem 503 sem derrubar o portão para todos.
+- No player, o 429 cai no caminho dos erros de rede comuns: tenta de novo até 3 vezes seguidas, com espera de 1, 2 e 3 s (o contador zera quando um pedaço chega), e depois mostra o erro. Só o 403 renova o link e só o 503 espera os 15 s do servidor fora do ar.
+- O teto `MEDIA_MAX_CONN_POR_IP` da peça tem de ficar acima de 200: o limite total da API recusa antes de o Go encher.
 - Os bytes passam pelo Node enquanto `MEDIA_PUBLIC_URL` estiver vazio. O custo está no [roteiro de medida](#roteiro-de-medida-o-go-direto-e-pela-api).
 
 ### Se o servidor de mídia cai
@@ -120,25 +124,26 @@ A API acompanha o Go pelo canal de controle (o "portão"): confere na subida, a 
 
 ### Revogação
 
-Quem sai, tem o aparelho encerrado, a conta desligada ou a senha reposta ou redefinida perde o vídeo na hora, não só em até 7 horas: nesses pontos a API marca a sessão no Go (`POST /controle/revogar`) até o fim da maior validade possível (agora + `MEDIA_LINK_TTL_S` + 1 h), e o próximo pedido com um link dela recebe 403. O que o player já tem no buffer (até 60 s) ainda toca; a TV da pessoa para do mesmo jeito.
+Quem perde a sessão perde o vídeo, não só ao fim de 7 horas. Todo fim de sessão revoga: sair, encerrar o aparelho (pela conta ou pelo admin), desligar a conta, trocar a senha, e repor ou redefinir a senha. Nesses pontos a API passa a recusar o token da sessão (no repasse e no master) e a marca no Go (`POST /controle/revogar`), e o próximo pedido com um link dela recebe 403. O prazo da revogação é a maior validade que um link da sessão pode ter, o fim do link do instante do encerramento (a hora cheia depois de agora + `MEDIA_LINK_TTL_S`) mais 1 h de folga, porque um pedido que já passou pela conferência da sessão pode assinar um instante depois, na hora seguinte. O que o player já tem no buffer (até 60 s) ainda toca; a TV da pessoa para do mesmo jeito. Sessão que só vence por tempo não revoga nada: o link dela vale até vencer, e só o master a recusa.
 
-O Go guarda as revogações só na memória e esquece num reinício. A fila é o banco: toda vez que o portão passa a `up` (inclusive na subida da API), a API reenvia as sessões com `revokedAt` nas últimas `MEDIA_LINK_TTL_S` + 1 h, lidas do banco. Revogar com o Go fora do ar não perde nada: o reenvio cobre quando ele volta.
+O Go guarda as revogações só na memória e esquece num reinício. A fila é o banco: a cada conferência do portão (10 s) a API lê as sessões encerradas cujo link ainda pode valer (`revokedAt` dentro de `MEDIA_LINK_TTL_S` + 2 h) e atualiza a lista de recusa dela; encerrada por outro processo (como `npm run admin:repor`), a sessão vale como revogada na API em até 10 s e o Go é avisado nessa conferência. O reinício do Go é detectado pelo campo `arranque` da saúde dele: a API trata como nova passagem para `up` e reenvia todas as revogações antes de repassar qualquer pedido (quem pede vídeo nesse meio tempo espera a conferência). Revogação devida que não chegou ao Go (ele fora do ar ou a chamada falhou) fica guardada, tira o portão de `up` e vai primeiro na conferência seguinte: nada é repassado antes de o Go saber de todas.
 
 ### Log
 
-O log de pedidos da API registra o endereço de cada pedido, e o token iria junto: a API troca o segmento depois de `/s/` e o valor de `t=` por `***` antes de gravar (`/s/***/12/...`). Token e segredos não aparecem em resposta de erro nem na Atividade (a Atividade guarda a legenda e o pôster sem link).
+O log de pedidos da API registra o endereço de cada pedido, e o token iria junto: a API troca o segmento depois de `/s/` e o valor de `t=` por `***` antes de gravar (`/s/***/12/...`). A troca vale em qualquer grafia do endereço: o token que aparece em outro lugar do caminho (`//s/`, `/./s/`, `/s//`, `/%73/`), reconhecido pela forma, e o parâmetro `t` escrito como `;t=`, `t[]=` ou `t%5B%5D=` também saem como `***` (`redactMediaToken`, `apps/api/src/mediaserver/links.ts`). Token e segredos não aparecem em resposta de erro nem na Atividade (a Atividade guarda a legenda e o pôster sem link).
 
 ### Limites que continuam
 
 - **O instalador do Windows fica fora desta frente.** `scripts/windows/iniciar.ps1` sobe só a API, então uma instalação pelo Windows fica sem vídeo até o servidor de mídia entrar nesses scripts. No desenvolvimento, `npm run dev:media`.
 - **A API ainda grava na pasta de mídia.** A conversão com FFmpeg, a medida das playlists e o apagar acontecem na API, em `DATA_DIR/media`; o Go só lê. As duas peças ficam na mesma máquina até a frente do trabalhador em Go (ver [backlog](backlog.md)).
-- **Limite por IP atrás do repasse.** Todos chegam ao Go de `127.0.0.1`: o teto `MEDIA_MAX_CONN_POR_IP` (256 de fábrica) vira um teto geral e tem de subir bem acima disso no `.env` da peça (o modelo traz 4096); as métricas de bytes ficam por sessão, não por endereço.
-- **Os bytes passam pelo Node** enquanto `MEDIA_PUBLIC_URL` estiver vazio.
-- **O token vai no endereço.** Quem recebe um link copiado o usa até vencer ou até a sessão de quem o pediu ser revogada.
-- **O Go esquece as revogações ao reiniciar.** Até a próxima conferência da API (até 10 s), uma sessão revogada nas últimas 7 horas volta a tocar.
-- **`npm run admin:repor` roda fora do serviço.** O Go só fica sabendo no reinício da API ou em até 7 horas; o master já recusa a sessão, porque lê o banco.
+- **Sem restrição por conta.** Qualquer sessão viva recebe link de qualquer vídeo: o token cobre o vídeo, e quem pode ver o quê (além de ter conta) não é conferido aqui.
+- **O link vale por si.** Quem recebe um link copiado o usa até vencer ou até a sessão de quem o pediu ser revogada; o token vai no endereço e não prende IP. É o que faz o Chromecast tocar, sem cookie e de outro endereço.
+- **Uma sessão encerrada por outro processo leva até 10 s para valer** (`npm run admin:repor` roda fora do serviço): é o intervalo da conferência que lê o banco. Encerrada pela própria API, vale na hora, na API, e vai ao Go na mesma chamada.
+- **O Go esquece as revogações ao reiniciar**, mas a API o detecta e reenvia tudo antes de repassar (ver [Revogação](#revogação)); a janela é a da conferência, sem vídeo passando.
 - **O buffer do player** (até 60 s) toca depois da revogação.
-- **A TV não renova o link:** mais de 6 horas de pausa pede transmitir de novo.
+- **A TV não renova o link:** passada a validade (6 a 7 horas com o padrão), é transmitir de novo.
+- **Safari com HLS nativo não renova o link** nem mostra a frase do servidor fora do ar (ver [Renovação](#o-link)).
+- **Limites do repasse e teto do Go.** 16 por sessão e 200 no total (ver [O repasse](#o-repasse-de-s)). Todos chegam ao Go de `127.0.0.1`, então o `MEDIA_MAX_CONN_POR_IP` dele (256 de fábrica, 4096 no modelo) é um teto geral e tem de ficar acima de 200; as métricas de bytes ficam por sessão, não por endereço.
 - **Trocar o segredo de assinatura derruba os links abertos.** A troca sem queda, o aquecimento automático quando a sala começa e o endereço próprio do Go estão no [backlog](backlog.md).
 
 ### Roteiro de medida: o Go direto e pela API

@@ -120,7 +120,7 @@ diz qual variável falta (nunca mostra o valor).
 | `MEDIA_CACHE_BYTES` | `67108864` | teto do cache de arquivos pequenos |
 | `MEDIA_TOKEN_CACHE` | `65536` | tokens já conferidos que ficam guardados |
 | `MEDIA_META_TTL` | `2s` | até quando o disco é revalidado (playlist reescrita aparece em até isso) |
-| `MEDIA_MAX_CONN_POR_IP` | `256` | conexões simultâneas por IP |
+| `MEDIA_MAX_CONN_POR_IP` | `256` | conexões simultâneas por IP; atrás da API todas chegam de `127.0.0.1`, então tem de ficar acima dos 200 repasses simultâneos que a API admite |
 | `MEDIA_READAHEAD` | `0` | leitura antecipada do próximo pedaço, só Linux (`0`/`1`) |
 | `MEDIA_HEADER_TIMEOUT` | `10s` | prazo para o cabeçalho do pedido |
 | `MEDIA_IDLE_TIMEOUT` | `120s` | conexão ociosa |

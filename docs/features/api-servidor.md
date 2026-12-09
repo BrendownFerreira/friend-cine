@@ -76,14 +76,14 @@ Variáveis do `.env` da API (todas pelo nome; os valores nunca vão para log, re
 | `MEDIA_CONTROL_TOKEN` | obrigatória* | Bearer do controle, mínimo de 32 bytes |
 | `MEDIA_SIGNING_KEY` | obrigatória* | segredo dos links, mínimo de 32 bytes |
 | `MEDIA_SIGNING_KEY_ID` | `1` | id da chave (`[A-Za-z0-9_-]{1,32}`) |
-| `MEDIA_LINK_TTL_S` | `21600` | duração mínima do link, em segundos (a validade sai arredondada para a hora cheia); inteiro de 60 até 30 dias menos 1 h |
+| `MEDIA_LINK_TTL_S` | `21600` | duração mínima do link, em segundos (a validade sai arredondada para a hora cheia); inteiro de 60 até 2 584 500 (30 dias menos 2 h 5 min; a API recusa subir fora disso) |
 | `MEDIA_PUBLIC_URL` | vazio | com valor, os links saem absolutos nesse endereço; vazio, relativos (a API repassa) |
 
 \* Nenhuma das quatro obrigatórias preenchida: a API sobe sem vídeo (`mediaServer: "unconfigured"`). Só algumas, ou um valor inválido: ela recusa subir e a mensagem nomeia a variável, nunca o valor.
 
 Portão: confere o Go na subida e a cada 10 s (`MEDIA_HEALTH_INTERVAL_MS`), com prazo de 2 s (`MEDIA_CONTROL_TIMEOUT_MS`), e na hora de um pedido com o estado diferente de `up`; os estados estão em [mídia](../midia.md#se-o-servidor-de-mídia-cai).
 
-Repasse de `GET /s/*`: é `public` (a guarda não pede cookie; a conferência é o token). Vão ao Go `Range`, `If-Range`, `If-None-Match`, `If-Modified-Since` e `Accept-Encoding`; voltam só os cabeçalhos de conteúdo, cache e CORS de uma lista fixa (ver [mídia](../midia.md#o-repasse-de-s)); caminho com `%` ou fora do formato é 404 sem chamar o Go, token que não confere é 403 em texto; o corpo passa em fluxo e o cancelamento do navegador fecha o pedido ao Go. Erro de conexão responde 503 `MEDIA_UNAVAILABLE` e marca o Go como `down`.
+Repasse de `GET /s/*`: é `public` (a guarda não pede cookie; a conferência é o token). Vão ao Go `Range`, `If-Range`, `If-None-Match`, `If-Modified-Since` e `Accept-Encoding`; voltam só os cabeçalhos de conteúdo, cache e CORS de uma lista fixa (ver [mídia](../midia.md#o-repasse-de-s)); caminho com `%` ou fora do formato é 404 sem chamar o Go, token que não confere é 403 em texto; o corpo passa em fluxo e o cancelamento do navegador fecha o pedido ao Go. O token é conferido antes de qualquer consulta ao Go. Limites (`PROXY_LIMITS`): 16 repasses ao mesmo tempo por sessão (acima, 429 com `Retry-After: 1`), 200 no total (acima, 503 `MEDIA_UNAVAILABLE` "ocupado" com `Retry-After: 5`), corte depois de 30 s sem um byte andar e 10 s para o Go começar a responder (`MEDIA_MAX_CONN_POR_IP` da peça fica acima de 200). Só a conexão que não se estabelece (recusada ou inalcançável) responde 503 `MEDIA_UNAVAILABLE` e marca o Go como `down`; prazo, corte e o Go cheio respondem 503 sem derrubar o portão. Todo fim de sessão revoga o vídeo ([mídia](../midia.md#revogação)).
 
 Testes: `apps/api/test/mediaserver.token.test.ts` (o assinador contra os vetores do Go), `mediaserver.config.test.ts`, `mediaserver.control.test.ts` e `mediaserver.e2e.test.ts` (sobe o binário de verdade em portas efêmeras; sem `go` no PATH, pula com aviso). Os de links, repasse, portão, master e revogação usam um "Go de mentira" (`mediaserver.go-de-mentira.ts`) no lugar do binário.
 

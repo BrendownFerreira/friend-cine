@@ -101,7 +101,7 @@ Mesmo nome e mesmo valor nos dois `.env`, exceto onde a tabela diz o contrário.
 | `MEDIA_LINK_TTL_S` (opcional, padrão 6 h) | — |
 | `MEDIA_PUBLIC_URL` (vazio: links relativos, pela API) | — |
 | — (a API grava em `DATA_DIR/media` e não lê `MEDIA_DIR`) | `MEDIA_DIR`: o caminho absoluto desse `DATA_DIR/media` |
-| — | `MEDIA_MAX_CONN_POR_IP`: bem acima de 256 (todos chegam de `127.0.0.1`); o modelo traz 4096 |
+| — | `MEDIA_MAX_CONN_POR_IP`: acima de 200, o teto de repasses simultâneos da API (todos chegam de `127.0.0.1`; o de fábrica, 256, cobre com pouca folga); o modelo traz 4096 |
 
 Os segredos têm no mínimo 32 bytes. Com os dois `.env` diferentes, a saúde da API (`GET /api/v1/health`) diz `key_mismatch` (o id da chave não bate) e o vídeo não toca. O `configurar.sh` da peça não lista `MEDIA_DIR` entre as linhas para a API, porque ela não a lê. O que garante que as duas peças enxergam a mesma pasta é a saúde: com o Go em `127.0.0.1`, a API grava um arquivo de sonda em `DATA_DIR/media/sonda/` e o pede pelo Go; se não voltar, `mediaServer` fica `dir_mismatch` ([mídia](midia.md#se-o-servidor-de-mídia-cai)).
 
@@ -132,9 +132,9 @@ Conferir depois:
 - `rc-service friend-cine-media status` no ar, e `GET /api/v1/health` com `mediaServer: "up"`.
 - Tocar um filme pela LAN e pelo túnel, e o Chromecast pelos dois ([roteiro](#conferência-com-o-chromecast)).
 - `/s/x/1/a.m3u8` (token inventado) responde 403 `proibido`, e o master sem `?t=` responde 403. `/media/*` não serve mais vídeo (devolve a página do site, nunca um arquivo).
-- Sair da conta noutro navegador: o vídeo dele para no próximo pedaço (o que já está no buffer, até 60 s, ainda toca).
-- `rc-service friend-cine-media restart` e, em até 10 s, a sessão que saiu continua recusada.
-- O log da API (`/var/log/friend-cine.log`) mostra `/s/***/` nas linhas de pedido. Copie um pedaço do endereço de um pedaço de vídeo (aba Rede do navegador) e procure no log: não pode aparecer.
+- Sair da conta noutro navegador (ou encerrar o aparelho em `/admin/sessoes`): o vídeo dele para no próximo pedaço (o que já está no buffer, até 60 s, ainda toca).
+- `rc-service friend-cine-media restart` e, em até 10 s (a API detecta o reinício e reenvia as revogações antes de repassar), a sessão que saiu continua recusada.
+- O log da API (`/var/log/friend-cine.log`) mostra `/s/***/` nas linhas de pedido. Copie um pedaço do endereço de um pedaço de vídeo (aba Rede do navegador) e procure no log: não pode aparecer, nem do `/s/` nem do `?t=` do master.
 
 ### Voltar atrás
 
