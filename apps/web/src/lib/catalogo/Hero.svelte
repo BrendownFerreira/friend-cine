@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { Title } from '@friend-cine/shared';
+  import { changes } from '../assistir/changes';
+  import { readProgress } from '../assistir/progress';
   import { NO_READY_VERSION } from '../titulo/playable-state';
   import TitleName from '../titulo/TitleName.svelte';
   import Button from '../ui/Button.svelte';
@@ -8,6 +10,12 @@
   let { title, ready }: Props = $props();
 
   const kinds = { movie: 'Filme', series: 'Série', other: 'Outros' } as const;
+  // título parado no meio: o destaque diz "Continuar", como o botão da página dele
+  const started = $derived.by(() => {
+    void $changes;
+    const p = readProgress(title.id);
+    return !!p && !p.finished;
+  });
   let loaded = $state(false);
   let broken = $state(false);
 </script>
@@ -26,9 +34,9 @@
     {#if title.overview}<p class="overview">{title.overview}</p>{/if}
     <div class="actions">
       {#if ready}
-        <Button variant="primary" icon="play" href={`/titulo/${title.id}`}>Assistir</Button>
+        <Button variant="primary" icon="play" href={`/titulo/${title.id}`}>{started ? 'Continuar' : 'Assistir'}</Button>
       {:else}
-        <Button variant="primary" icon="play" class="off" aria-disabled="true" aria-describedby="hero-why" onclick={(e) => e.preventDefault()}>Assistir</Button>
+        <Button variant="primary" icon="play" class="off" aria-disabled="true" aria-describedby="hero-why" onclick={(e) => e.preventDefault()}>{started ? 'Continuar' : 'Assistir'}</Button>
       {/if}
       <Button href={`/titulo/${title.id}`}>Detalhes</Button>
     </div>

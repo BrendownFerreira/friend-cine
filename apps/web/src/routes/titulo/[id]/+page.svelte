@@ -4,8 +4,10 @@
   import { canEditTitles, canOpenIncoming } from '../../../lib/admin/access';
   import { ApiClientError, apiCall } from '../../../lib/api';
   import { DEFAULT_FILTERS, toQuery } from '../../../lib/catalogo/filters';
+  import { changes } from '../../../lib/assistir/changes';
+  import { markSeen, markUnseen } from '../../../lib/assistir/continue';
   import { mainAction, usableProgress } from '../../../lib/assistir/main-action';
-  import { type Progress, readProgress } from '../../../lib/assistir/progress';
+  import { type Progress, readProgress, readVideoProgress } from '../../../lib/assistir/progress';
   import { roleNote } from '../../../lib/catalogo/roles';
   import TitleRail from '../../../lib/catalogo/TitleRail.svelte';
   import CastRail from '../../../lib/titulo/CastRail.svelte';
@@ -22,6 +24,8 @@
   import Icon from '../../../lib/ui/Icon.svelte';
   import ErrorState from '../../../lib/ui/ErrorState.svelte';
   import { formatDuration } from '../../../lib/ui/format';
+  import Notice from '../../../lib/ui/Notice.svelte';
+  import { showNotice } from '../../../lib/ui/notice';
   import Skeleton from '../../../lib/ui/Skeleton.svelte';
 
   let { data } = $props();
@@ -74,6 +78,35 @@
     );
     if (mine === seq) colRails = rails.filter((c) => c.titles.length >= 2);
   }
+  /** O registro deste navegador e o que o botão principal precisa dele: o código do episódio (série no meio) ou o episódio seguinte (série vista). */
+  async function resolveProgress(t: TitleDetail, movie: boolean) {
+    const saved = readProgress(t.id);
+    const usable = usableProgress(saved, t.playables); // vídeo que sumiu ou episódio que não está pronto: ignora, sem apagar
+    // série vista até o fim: o registro vale mesmo que o episódio visto não esteja mais pronto (o que segue vem da API)
+    const done = !movie && t.kind === 'series' && saved?.finished && t.playables.some((x) => x.id === saved.playableId) ? saved : null;
+    const [code, following] = await Promise.all([
+      // série com registro não visto: o episódio dele dá o "T1:E3" do botão; sem isso o botão cai para o primeiro episódio
+      usable && !usable.finished && !movie && t.kind === 'series'
+        ? apiCall('getPlayable', { params: { id: usable.playableId } }).then((r) => (r.episode ? episodeLabel(r.episode.seasonNumber, r.episode.number) : null), () => null)
+        : null,
+      done ? apiCall('getNextEpisode', { params: { id: done.playableId } }).then((r) => r.next, () => undefined) : undefined, // falhou: o botão cai no primeiro episódio
+    ]);
+    return { progress: done ?? usable, next: following, progressCode: code };
+  }
+  // marcar visto, não visto ou desfazer mexe no registro: relê só o que o botão principal usa, sem refazer a página
+  let refreshSeq = 0;
+  async function refreshProgress() {
+    const t = title;
+    if (!t) return;
+    const mine = seq;
+    const run = ++refreshSeq;
+    const r = await resolveProgress(t, !!moviePlayable);
+    if (mine === seq && run === refreshSeq) ({ progress, next, progressCode } = r);
+  }
+  $effect(() => {
+    void $changes;
+    untrack(() => void refreshProgress());
+  });
   async function load(id: number | null) {
     const mine = ++seq;
     title = versions = sources = progress = progressCode = null;
@@ -85,24 +118,14 @@
     try {
       const t = await apiCall('getTitle', { params: { id } });
       const movie = t.playables.find((p) => p.episodeId === null);
-      const saved = readProgress(t.id);
-      const usable = usableProgress(saved, t.playables); // vídeo que sumiu ou episódio que não está pronto: ignora, sem apagar
-      // série vista até o fim: o registro vale mesmo que o episódio visto não esteja mais pronto (o que segue vem da API)
-      const done = !movie && t.kind === 'series' && saved?.finished && t.playables.some((x) => x.id === saved.playableId) ? saved : null;
-      const [p, s, code, following] = await Promise.all([
+      const [p, s, saved] = await Promise.all([
         movie ? apiCall('getPlayable', { params: { id: movie.id } }).catch(() => null) : null, // sem o detalhe, o estado do original basta
         !movie && t.kind === 'series' ? apiCall('listSeasons', { params: { id }, query: { pageSize: 100 } }).then((r) => r.items) : [],
-        // série com registro não visto: o episódio dele dá o "T1:E3" do botão; sem isso o botão cai para o primeiro episódio
-        usable && !usable.finished && !movie && t.kind === 'series'
-          ? apiCall('getPlayable', { params: { id: usable.playableId } }).then((r) => (r.episode ? episodeLabel(r.episode.seasonNumber, r.episode.number) : null), () => null)
-          : null,
-        done ? apiCall('getNextEpisode', { params: { id: done.playableId } }).then((r) => r.next, () => undefined) : undefined, // falhou: o botão cai no primeiro episódio
+        resolveProgress(t, !!movie),
       ]);
       if (mine !== seq) return;
       title = t;
-      progress = done ?? usable;
-      next = following;
-      progressCode = code;
+      ({ progress, next, progressCode } = saved);
       versions = p?.versions ?? null;
       sources = p?.sources ?? null;
       seasons = [...s].sort((a, b) => a.number - b.number);
@@ -168,6 +191,28 @@
   const watchTogether = (opener: HTMLElement) =>
     go?.playableId != null && (target = { playableId: go.playableId, label: go.code ? `${title?.name}, ${go.code}` : (title?.name ?? ''), opener });
 
+  // "visto" do filme e da temporada aberta, sempre pelo que está gravado agora
+  const movieSeen = $derived(!!moviePlayable && progress?.playableId === moviePlayable.id && progress.finished);
+  const seasonReady = $derived(episodes.flatMap((e) => (e.playableId !== null && watchState({ originalState: e.state }).canWatch ? [e.playableId] : [])));
+  const seasonSeen = $derived.by(() => {
+    void $changes;
+    return !!title && seasonReady.length > 0 && seasonReady.every((id) => readVideoProgress(id, title!.id)?.finished);
+  });
+
+  function toggleMovie(button: HTMLElement) {
+    if (!title || !moviePlayable) return;
+    const was = movieSeen;
+    const undo = was ? markUnseen(title.id, [moviePlayable.id]) : markSeen(title.id, [moviePlayable.id]);
+    showNotice(`${title.name} marcado como ${was ? 'não visto' : 'visto'}`, undo, () => button.focus({ preventScroll: true }));
+  }
+  function toggleSeason(button: HTMLElement) {
+    if (!title) return;
+    const was = seasonSeen;
+    const undo = was ? markUnseen(title.id, seasonReady) : markSeen(title.id, seasonReady);
+    const name = season?.name ?? `Temporada ${season?.number ?? ''}`.trim();
+    showNotice(`${name} marcada como ${was ? 'não vista' : 'vista'}`, undo, () => button.focus({ preventScroll: true }));
+  }
+
   let backdropOk = $state(false);
   let backdropBroken = $state(false);
   let posterBroken = $state(false);
@@ -224,6 +269,9 @@
             {#if go}
               <Button variant="primary" icon="play" href={`/assistir/${go.playableId}`}>{go.label}</Button>
               <Button onclick={(e) => watchTogether(e.currentTarget as HTMLElement)}>Assistir junto</Button>
+              {#if moviePlayable}
+                <Button variant="ghost" icon={movieSeen ? 'close' : 'check'} onclick={(e) => toggleMovie(e.currentTarget as HTMLElement)}>{movieSeen ? 'Marcar como não visto' : 'Marcar como visto'}</Button>
+              {/if}
             {:else}
               <Button variant="primary" class="off" icon="play" aria-disabled="true" aria-describedby={whyNot ? 'play-why' : undefined} onclick={(e) => e.preventDefault()}>{action?.label ?? 'Assistir'}</Button>
               {#if whyNot}<p class="why" id="play-why" role="status"><Icon name="alert" size={18} />{whyNot}</p>{/if}
@@ -232,6 +280,7 @@
             <Trailer name={title.name} trailerKey={title.trailerKey} />
             {#if $canEditTitles}<Button variant="ghost" href={`/admin/titulos/${title.id}`}>Editar</Button>{/if}
           </div>
+          {#if !isEpisodic}<Notice />{/if}
           {#if !isEpisodic && versionChips.length}
             <ul class="versions" aria-label="Versões">
               {#each versionChips as chip (chip)}<li>{chip}</li>{/each}
@@ -272,7 +321,12 @@
 
   {#if isEpisodic}
     <section class="episodes page-x" aria-labelledby="eps">
-      <h2 id="eps">Episódios</h2>
+      <div class="eps-head">
+        <h2 id="eps">Episódios</h2>
+        {#if seasonReady.length}
+          <Button variant="ghost" icon={seasonSeen ? 'close' : 'check'} onclick={(e) => toggleSeason(e.currentTarget as HTMLElement)}>{seasonSeen ? 'Marcar temporada como não vista' : 'Marcar temporada como vista'}</Button>
+        {/if}
+      </div>
       <SeasonPicker {seasons} selected={seasonId} onselect={(id) => (seasonId = id)} />
       <div class="list" aria-busy={epStatus === 'loading'}>
         {#if epStatus === 'error'}
@@ -285,6 +339,7 @@
           <EpisodeList {episodes} runtime={title.runtime} titleId={title.id} />
         {/if}
       </div>
+      <Notice />
     </section>
   {:else if title.kind !== 'movie' && title.kind !== 'other' && !moviePlayable}
     <div class="page-x"><EmptyState title="Nenhum episódio ainda" text={$canOpenIncoming ? 'Envie arquivos na Entrada da administração.' : 'Quando houver episódios, eles aparecem aqui.'} icon="play" /></div>
@@ -503,9 +558,11 @@
     display: grid;
     justify-items: start;
     gap: 16px;
-    max-width: 64ch;
+    max-width: 82ch;
   }
+  /* as ações ganharam o "Marcar como visto": a coluna cabe a linha inteira, e o texto continua com a medida de leitura */
   .overview {
+    max-width: 64ch;
     font-size: 1.0625rem;
     line-height: 1.5;
     text-shadow: 0 1px 12px rgb(0 0 0 / 0.6);
@@ -575,6 +632,18 @@
   }
   .list {
     min-height: 120px;
+  }
+  .eps-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 16px;
+  }
+  /* o ícone alinha com a borda do título, não com o respiro do botão */
+  .eps-head > :global(.btn.ghost) {
+    margin-inline: -12px;
+    padding-inline: 12px;
   }
   /* o esqueleto segue o desenho do celular: faixa do fundo, título e ações em largura total */
   .sk-head {

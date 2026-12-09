@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Category, Collection, Room, Title, TitleKind, TitleListItem } from '@friend-cine/shared';
   import { canOpenIncoming } from '../lib/admin/access';
+  import ContinueRail from '../lib/assistir/ContinueRail.svelte';
   import { apiCall, ApiClientError } from '../lib/api';
   import { categoryShelves } from '../lib/catalogo/shelves';
   import { toQuery, DEFAULT_FILTERS } from '../lib/catalogo/filters';
@@ -107,6 +108,7 @@
 {/if}
 
 <div class="body" class:page-top={hero === null}>
+  <ContinueRail {titles} />
   <RoomsRow {rooms} status={roomsStatus} onretry={loadRooms} />
 
   {#if titles === null}

@@ -19,9 +19,10 @@ const ProgressSchema = z.object({
   finished: z.boolean(),
 });
 
-const key = (titleId: number) => `friend-cine:progresso:${titleId}`;
+export const TITLE_KEY_PREFIX = 'friend-cine:progresso:';
+export const key = (titleId: number) => `${TITLE_KEY_PREFIX}${titleId}`;
 // cópia por vídeo: o registro do título guarda só o último episódio, e a lista de episódios mostra cada um
-const videoKey = (playableId: number) => `friend-cine:progresso-video:${playableId}`;
+export const videoKey = (playableId: number) => `friend-cine:progresso-video:${playableId}`;
 
 /** Visto: a partir de 95% da duração; sem duração (nula ou 0), nunca pela posição. */
 export function isFinished(position: number, duration: number | null): boolean {

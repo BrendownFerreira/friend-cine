@@ -1,11 +1,18 @@
-<script lang="ts">
+<script lang="ts" module>
   import type { TitleListItem } from '@friend-cine/shared';
+
+  export type Item = Pick<TitleListItem, 'id' | 'name' | 'posterUrl'> & Partial<Pick<TitleListItem, 'previewUrl' | 'ageRating' | 'ageRatingSource' | 'quality'>> & { note?: string | null; current?: boolean; href?: string };
+</script>
+
+<script lang="ts" generics="T extends Item">
+  import type { Snippet } from 'svelte';
   import Icon from '../ui/Icon.svelte';
   import PosterCard from './PosterCard.svelte';
 
-  // `base` troca o destino dos cartazes (a CollectionRail usa `/colecao`); `href` no item vale sobre ele (trilho com títulos e coleções)
-  type Props = { id: string; title: string; items: (Pick<TitleListItem, 'id' | 'name' | 'posterUrl'> & Partial<Pick<TitleListItem, 'previewUrl' | 'ageRating' | 'ageRatingSource' | 'quality'>> & { note?: string | null; current?: boolean; href?: string })[]; more?: string; base?: string };
-  let { id, title, items, more, base = '/titulo' }: Props = $props();
+  // `base` troca o destino dos cartazes (a CollectionRail usa `/colecao`); `href` no item vale sobre ele (trilho com títulos e coleções).
+  // `card` desenha cada item no lugar do cartaz, e `wide` abre colunas para cartões horizontais (a faixa "Continue assistindo")
+  type Props = { id: string; title: string; items: T[]; more?: string; base?: string; card?: Snippet<[T]>; wide?: boolean };
+  let { id, title, items, more, base = '/titulo', card, wide = false }: Props = $props();
 
   let track: HTMLUListElement | undefined = $state();
   let atStart = $state(true);
@@ -30,9 +37,11 @@
     {#if more}<a class="more" href={more}>Ver tudo<span class="visually-hidden"> em {title}</span></a>{/if}
   </header>
   <div class="frame">
-    <ul class="track page-x" bind:this={track} onscroll={update}>
+    <ul class="track page-x" class:wide bind:this={track} onscroll={update}>
       {#each items as t (t.href ?? t.id)}
-        <li><PosterCard href={t.href ?? `${base}/${t.id}`} name={t.name} posterUrl={t.posterUrl} previewUrl={t.previewUrl} note={t.note} current={t.current} ageRating={t.ageRating} ageRatingSource={t.ageRatingSource} quality={t.quality} /></li>
+        <li>
+          {#if card}{@render card(t)}{:else}<PosterCard href={t.href ?? `${base}/${t.id}`} name={t.name} posterUrl={t.posterUrl} previewUrl={t.previewUrl} note={t.note} current={t.current} ageRating={t.ageRating} ageRatingSource={t.ageRatingSource} quality={t.quality} />{/if}
+        </li>
       {/each}
     </ul>
     <!-- setas só para mouse: teclado e controle remoto andam pelos cartões -->
@@ -128,15 +137,24 @@
       pointer-events: none;
     }
   }
+  .track.wide {
+    grid-auto-columns: clamp(250px, 76vw, 320px);
+  }
   @media (min-width: 720px) {
     .track {
       grid-auto-columns: clamp(150px, 12.5vw, 210px);
       gap: 14px;
     }
+    .track.wide {
+      grid-auto-columns: clamp(300px, 24vw, 400px);
+    }
   }
   :global(:root[data-tv]) .track {
     grid-auto-columns: 15vw;
     gap: 1.2vw;
+  }
+  :global(:root[data-tv]) .track.wide {
+    grid-auto-columns: 28vw;
   }
   :global(:root[data-tv]) h2 {
     font-size: var(--text-xl);
