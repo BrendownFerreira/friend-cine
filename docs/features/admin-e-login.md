@@ -9,8 +9,9 @@ o que muda o acervo ou o servidor) pede, além dela, a permissão. Este arquivo 
 - **Só entra quem foi convidado.** Não há cadastro aberto: a conta nasce de um convite (um link de uso único, preso a um e-mail) ou da
   conta `admin` da primeira subida.
 - **Conta obrigatória.** Catálogo, salas e os dois sockets pedem sessão; sem ela, toda tela do site leva ao login.
-- **Mídia aberta por enquanto.** Os `master.m3u8` dos playables e `/media/*` seguem abertos até a frente da mídia, porque o Chromecast
-  os busca sem o cookie. `/images/*` pede sessão.
+- **Vídeo por link assinado.** O vídeo deixou de ser aberto: quem tem sessão recebe da API um link assinado por pessoa e por vídeo, e o
+  servidor de mídia só entrega com ele. Sem cookie, para a TV continuar tocando: o Chromecast leva o token no endereço. Ver
+  [mídia](../midia.md#a-mídia-sai-pelo-servidor-em-go). `/images/*` pede sessão.
 - **Sem e-mail.** A porta de envio existe e está desligada. O dono copia o link do convite (ou da redefinição) na tela de
   administração e o manda à pessoa por onde quiser.
 - **Recarregar `/convite` perde o token** (a tela apaga o fragmento do endereço): a pessoa abre o link de novo.
@@ -83,7 +84,8 @@ As públicas são uma lista fechada, conferida por teste contra a tabela inteira
 - as de `PUBLIC_ROUTES` (`packages/shared`): `GET /api/v1/health`, `GET /api/v1/auth/me`, o login, a saída, a troca de senha (as duas
   conferem a sessão por dentro e valem com a troca pendente) e as quatro rotas de token (conferir e usar o convite, conferir e usar a
   redefinição);
-- os dois `master.m3u8` dos playables e `/media/*`: o Chromecast os busca sem o cookie, então seguem abertos até a frente da mídia.
+- `GET /s/*` e os dois `master.m3u8` dos playables, **públicos com token**: a guarda os deixa passar sem cookie, e quem confere é o servidor
+  de mídia (`/s/*`) ou a própria rota (o master, com `?t=`), porque o Chromecast não manda o cookie. `/media/*` não existe mais.
 
 Os arquivos do site (a SPA, e a resposta dela para caminho desconhecido) abrem sem sessão: sem eles não há tela de login. Um caminho do
 backend que não existe responde 401 sem sessão e 404 com ela. A guarda exige sessão quando o endereço **ou** a rota que casou é do
@@ -193,14 +195,14 @@ Publicar fecha o site para quem não tem conta. Depois de publicar:
 3. Em `/admin/convites`, gere um convite, copie o link e abra numa janela anônima.
 4. Crie a conta: ela deve ir ao Início, sem o link "Administração".
 5. Numa janela anônima sem sessão, abra qualquer tela do site (por exemplo `/salas`): deve levar ao login e voltar à tela depois de entrar.
-6. Confira que o Chromecast ainda toca (o `master.m3u8` e `/media/*` seguem abertos).
+6. Confira que o Chromecast ainda toca (o roteiro está em [instalação](../instalacao.md#conferência-com-o-chromecast)): o vídeo agora pede link assinado.
 7. Mande os convites. Se perder o acesso, no servidor: `npm run admin:repor`.
 
 A migração `0011` não tem volta: a cópia do banco feita antes de publicar (`db:copiar` ou `db:ensaio`) é o caminho de retorno.
 
 ## O que ainda não existe
 
-- `/media` e os `master.m3u8` abertos sem sessão (ver "A guarda").
+- Um link de vídeo copiado vale para quem o receber até vencer ou até a sessão de quem o pediu ser revogada (ver [mídia](../midia.md#limites-que-continuam)).
 - Envio de e-mail (ver acima).
 - Sessão encerrada pelo administrador derruba os sockets (salas e fila ao vivo) em até um minuto, não na hora.
 - Atrás de um proxy que não seja o túnel da Cloudflare com `TRUST_CF_CONNECTING_IP=true`, todos os visitantes contam como um endereço

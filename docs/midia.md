@@ -1,6 +1,6 @@
 # Mídia: decisões e ajustes
 
-Código em `apps/api/src/media/` e `apps/api/src/jobs/`. Desenho: `docs/design/2026-12-05-friend-cine-3-design.md` §7.
+Código em `apps/api/src/media/` e `apps/api/src/jobs/`. Desenho: `docs/design/2026-12-05-friend-cine-3-design.md` §7. O vídeo pronto é entregue pelo servidor de mídia (`apps/media`); a API só o assina e repassa (`apps/api/src/mediaserver/`): ver [A mídia sai pelo servidor em Go](#a-mídia-sai-pelo-servidor-em-go).
 
 Princípio: **no máximo uma geração, sempre a partir do original; copiar quando der.**
 
@@ -19,7 +19,7 @@ sequenceDiagram
   M->>Q: video (io se cópia, senão gpu/cpu) · audio × N (cpu) · subtitle × N (cpu) · thumbnails (cpu) · preview
   Q->>F: um processo por job, -progress pipe:1
   F-->>Q: fps, ETA → jobs:progress / jobs:changed (namespace /jobs)
-  Note over M: master.m3u8 montado por requisição com versões ready e faixas enabled
+  Note over M: master.m3u8 montado por requisição com versões ready e faixas enabled, com o token do link nas linhas
 ```
 
 ## Decisão de vídeo (`plan.ts`)
@@ -68,9 +68,151 @@ Desenho: `docs/design/2026-12-07-faixas-idioma-legendas-design.md`.
 
 ## Pastas
 
-Tudo sob `DATA_DIR/media/<playable>/<source>/`, só com ids inteiros e slots do enum (idioma e título de faixa nunca viram caminho). O banco guarda caminhos relativos; a API só expõe URLs `/media/...` e os masters `/api/v1/playables/:id/master.m3u8` e `/api/v1/playables/:id/sources/:sourceId/master.m3u8`.
+Tudo sob `DATA_DIR/media/<playable>/<source>/`, só com ids inteiros e slots do enum (idioma e título de faixa nunca viram caminho). O banco guarda caminhos relativos; a API só expõe links assinados `/s/<token>/<playable>/...` (ver [A mídia sai pelo servidor em Go](#a-mídia-sai-pelo-servidor-em-go)) e os masters `/api/v1/playables/:id/master.m3u8?t=<token>` e `/api/v1/playables/:id/sources/:sourceId/master.m3u8?t=<token>`.
 
-Cache do estático: `.m3u8`/`.vtt` `no-cache`; segmentos, init, imagens e prévia `max-age=86400`. CORS aberto (`*`) só em master e `/media` (leitura), para o Chromecast.
+Os arquivos saem pelo servidor de mídia, que responde com CORS `*` (para o Chromecast); o master, montado pela API, também. As regras de cache de cada tipo de arquivo são as do servidor de mídia (`apps/media`), não mais as da API.
+
+## A mídia sai pelo servidor em Go
+
+O vídeo pronto não sai mais da API. Os arquivos de `DATA_DIR/media/` são lidos e entregues pelo servidor de mídia (`apps/media`, serviço `friend-cine-media`), que só responde a quem apresenta um link assinado. A API continua dona do que muda: converte e grava na pasta, monta os dois `master.m3u8`, assina os links, repassa o pedido ao servidor de mídia e o avisa quando uma sessão acaba. Desenho: `docs/design/2026-12-09-midia-pelo-servidor-go-design.md`. Instalação das duas peças: [instalação](instalacao.md#servidor-de-mídia-a-segunda-peça).
+
+### Como o vídeo chega
+
+1. A pessoa abre o vídeo com a sessão dela. A API devolve o detalhe do vídeo com os endereços já assinados: `masterUrl` (o master, com `?t=<token>`), `thumbsUrl`, a prévia, o pôster de quadro e as legendas, todos no formato `/s/<token>/<playable>/...`.
+2. O player (hls.js) lê o master, e as linhas dele apontam `/s/<o mesmo token>/...`: pedaços, áudio, legenda e sprites das miniaturas saem desses endereços, que o navegador resolve na mesma origem do site.
+3. Cada pedido `/s/*` chega à API, que o repassa ao endereço interno do servidor de mídia (`MEDIA_URL`) e devolve a resposta como veio, em fluxo. Quem confere o token e lê o disco é o Go.
+4. Sem sessão ninguém recebe um link, e sem link válido nada sai. O pedido de `/s/*` não leva cookie, de propósito: é o que mantém o Chromecast tocando.
+
+### O link
+
+- Formato: `/s/<token>/<playable>/<caminho>`, contrato v1 de `apps/media/contrato/token.md` (a API assina em `apps/api/src/mediaserver/token.ts`, conferido contra os vetores do Go). O token cobre o vídeo inteiro (prefixo `<playable>/`), é só de leitura e leva o id da linha da sessão que o pediu, nunca o token do cookie. Não prende endereço IP: a TV pede de outro endereço que o navegador.
+- Validade: no mínimo `MEDIA_LINK_TTL_S` (padrão 21600 s, 6 h) a partir do pedido, arredondada para cima até a hora cheia, então vale de 6 a 7 horas. Na mesma hora a pessoa recebe o mesmo link, o que deixa o cache do navegador trabalhar. Exemplo: às 12h00 o link vence às 18h00; às 12h00min01, às 19h00.
+- Origem: com `MEDIA_PUBLIC_URL` vazio, o link é relativo (`/s/...`) e a API repassa; preenchido, vira absoluto nesse endereço e o navegador fala direto com o Go. É a base do endereço próprio do Go, que ainda pede a segurança listada no desenho.
+- Sem as variáveis `MEDIA_*` a API sobe e o site funciona, mas todo `/s/*` e todo master respondem 503 `MEDIA_UNAVAILABLE`, e a saúde diz `unconfigured`.
+- Renovação: pausa maior que a validade, ou link vencido por qualquer motivo, dá 403 no pedido seguinte. O player relê o detalhe do vídeo, troca os links e retoma na mesma posição, uma vez; o segundo 403 seguido vira o erro de hoje.
+
+### Master e Chromecast
+
+Os dois `master.m3u8` continuam montados pela API, a cada pedido, a partir do banco. Sem cookie, o pedido leva `?t=<token>`: a API confere o token com o prefixo do vídeo pedido e responde 403 `FORBIDDEN` ("Link de vídeo inválido ou vencido") sem token ou com token que não confere; a resposta nunca traz o token. O token também tem de ser de uma sessão que não foi revogada (a API consulta o banco).
+
+O Chromecast recebe o master em endereço absoluto, na origem da aba, com o `?t=`; as linhas relativas do master herdam essa origem, e o Go manda CORS `*`. A TV não renova o link: passada a validade, é transmitir de novo. A conferência num aparelho de verdade está no [roteiro do Chromecast](instalacao.md#conferência-com-o-chromecast).
+
+### O repasse de `/s/*`
+
+- Só `GET` (e o `HEAD` que o Fastify expõe), público: a conferência é o token, não o cookie. Vão ao Go o método, o caminho como chegou e os cabeçalhos `Range`, `If-Range`, `If-None-Match`, `If-Modified-Since` e `Accept-Encoding`. Voltam todos os cabeçalhos da resposta, menos os de salto (`Connection`, `Keep-Alive`, `Transfer-Encoding`, `Upgrade`, `Proxy-Authenticate`, `Proxy-Authorization`, `TE`, `Trailer`).
+- O corpo passa em fluxo, sem guardar o arquivo; se o navegador fecha antes do fim, o pedido ao Go fecha junto. Usa `node:http` com conexões reaproveitadas, sem dependência nova.
+- Os bytes passam pelo Node enquanto `MEDIA_PUBLIC_URL` estiver vazio. O custo está no [roteiro de medida](#roteiro-de-medida-o-go-direto-e-pela-api).
+
+### Se o servidor de mídia cai
+
+Sem reserva: a API não serve vídeo por conta própria. Com o Go fora do ar, `/s/*` e os masters respondem 503 `MEDIA_UNAVAILABLE` ("O servidor de vídeo está fora do ar"); o player mostra essa frase no lugar do erro genérico e tenta de novo a cada 15 s, retomando na mesma posição.
+
+A API acompanha o Go pelo canal de controle (o "portão"): confere na subida, a cada 10 s (com prazo de 2 s) e na hora em que chega um pedido com o estado diferente de `up`. O estado sai em `GET /api/v1/health`, no campo `mediaServer`:
+
+| Estado | Quer dizer |
+|---|---|
+| `up` | o Go respondeu e lista o id da chave que a API usa |
+| `down` | o Go não respondeu, ou o repasse perdeu a conexão |
+| `unknown` | ainda não houve a primeira conferência |
+| `unconfigured` | as variáveis `MEDIA_*` não foram preenchidas |
+| `key_mismatch` | o Go não lista o `MEDIA_SIGNING_KEY_ID` da API: os dois `.env` não combinam |
+| `dir_mismatch` | só com o Go na mesma máquina: o arquivo de sonda que a API grava em `DATA_DIR/media/sonda/` não volta pelo Go (as duas peças enxergam pastas diferentes) |
+
+### Revogação
+
+Quem sai, tem o aparelho encerrado, a conta desligada ou a senha reposta ou redefinida perde o vídeo na hora, não só em até 7 horas: nesses pontos a API marca a sessão no Go (`POST /controle/revogar`) até o fim da maior validade possível (agora + `MEDIA_LINK_TTL_S` + 1 h), e o próximo pedido com um link dela recebe 403. O que o player já tem no buffer (até 60 s) ainda toca; a TV da pessoa para do mesmo jeito.
+
+O Go guarda as revogações só na memória e esquece num reinício. A fila é o banco: toda vez que o portão passa a `up` (inclusive na subida da API), a API reenvia as sessões com `revokedAt` nas últimas `MEDIA_LINK_TTL_S` + 1 h, lidas do banco. Revogar com o Go fora do ar não perde nada: o reenvio cobre quando ele volta.
+
+### Log
+
+O log de pedidos da API registra o endereço de cada pedido, e o token iria junto: a API troca o segmento depois de `/s/` e o valor de `t=` por `***` antes de gravar (`/s/***/12/...`). Token e segredos não aparecem em resposta de erro nem na Atividade (a Atividade guarda a legenda e o pôster sem link).
+
+### Limites que continuam
+
+- **O instalador do Windows fica fora desta frente.** `scripts/windows/iniciar.ps1` sobe só a API, então uma instalação pelo Windows fica sem vídeo até o servidor de mídia entrar nesses scripts. No desenvolvimento, `npm run dev:media`.
+- **A API ainda grava na pasta de mídia.** A conversão com FFmpeg, a medida das playlists e o apagar acontecem na API, em `DATA_DIR/media`; o Go só lê. As duas peças ficam na mesma máquina até a frente do trabalhador em Go (ver [backlog](backlog.md)).
+- **Limite por IP atrás do repasse.** Todos chegam ao Go de `127.0.0.1`: o teto `MEDIA_MAX_CONN_POR_IP` (256 de fábrica) vira um teto geral e tem de subir bem acima disso no `.env` da peça (o modelo traz 4096); as métricas de bytes ficam por sessão, não por endereço.
+- **Os bytes passam pelo Node** enquanto `MEDIA_PUBLIC_URL` estiver vazio.
+- **O token vai no endereço.** Quem recebe um link copiado o usa até vencer ou até a sessão de quem o pediu ser revogada.
+- **O Go esquece as revogações ao reiniciar.** Até a próxima conferência da API (até 10 s), uma sessão revogada nas últimas 7 horas volta a tocar.
+- **`npm run admin:repor` roda fora do serviço.** O Go só fica sabendo no reinício da API ou em até 7 horas; o master já recusa a sessão, porque lê o banco.
+- **O buffer do player** (até 60 s) toca depois da revogação.
+- **A TV não renova o link:** mais de 6 horas de pausa pede transmitir de novo.
+- **Trocar o segredo de assinatura derruba os links abertos.** A troca sem queda, o aquecimento automático quando a sala começa e o endereço próprio do Go estão no [backlog](backlog.md).
+
+### Roteiro de medida: o Go direto e pela API
+
+Responde quanto custa passar os bytes pelo Node. Nada daqui roda sozinho nem toca na produção. Usa a ferramenta `friend-cine-carga` de `apps/media` e os quatro cenários (A, B, C e D) da linha de base de `apps/media/docs/medidas.md`, contra o servidor de mídia direto e contra a API que o repassa, na mesma máquina e na mesma passada (cada cenário nos dois alvos, um logo depois do outro, para dividirem o estado da máquina). Feche antes o que for pesado; a ferramenta avisa `ClienteSaturado` quando o próprio cliente atrasa.
+
+A API sobe numa pasta temporária, com banco SQLite descartável, e **nunca com o `.env` da raiz**: ele aponta para o banco de produção e a API migra ao iniciar. Por isso as variáveis vão no ambiente de um terminal novo e a API roda com `node` direto (o `npm start` carrega o `.env` da raiz). Confira antes que o terminal não herda `DB_*` (`Get-ChildItem Env:DB_*` vazio).
+
+```powershell
+# 0. ferramenta e mídia de mentira, numa pasta fora do repositório (a API serve DATA_DIR\media)
+$base = "$env:TEMP\carga-api"
+New-Item -ItemType Directory -Force "$base\data\media" | Out-Null
+Push-Location apps\media; go build -o "$base\fcc.exe" ./cmd/friend-cine-carga; Pop-Location
+& "$base\fcc.exe" gerar -pasta "$base\data\media" -semente 1 -pedacos 1528
+
+# 1. segredos só desta medida, gerados agora e jogados fora no fim (a mesma chave vai no -chave da ferramenta)
+$k = -join ((1..32) | ForEach-Object { '{0:x2}' -f (Get-Random -Maximum 256) })
+$t = -join ((1..32) | ForEach-Object { '{0:x2}' -f (Get-Random -Maximum 256) })
+
+# 2. terminal 1: o servidor de mídia, a partir de apps\media
+$env:MEDIA_DIR = "$base\data\media"; $env:MEDIA_LISTEN = "127.0.0.1:4100"; $env:MEDIA_CONTROL_LISTEN = "127.0.0.1:4101"
+$env:MEDIA_SIGNING_KEY = $k; $env:MEDIA_CONTROL_TOKEN = $t; $env:MEDIA_MAX_CONN_POR_IP = "4096"
+go run ./cmd/friend-cine-media
+
+# 3. terminal 2: a API, a partir da raiz, depois de npm run build (mesmos $k e $t, definidos neste terminal também)
+$env:PORT = "4300"; $env:DATA_DIR = "$base\data"; $env:DB_FILE = "$base\data\medida.db"
+$env:MEDIA_URL = "http://127.0.0.1:4100"; $env:MEDIA_CONTROL_URL = "http://127.0.0.1:4101"
+$env:MEDIA_SIGNING_KEY = $k; $env:MEDIA_CONTROL_TOKEN = $t
+node apps/api/dist/index.js
+Invoke-RestMethod http://127.0.0.1:4300/api/v1/health    # mediaServer deve ser "up"
+```
+
+```powershell
+# 4. terminal 3: medir ($base, $k e $t do passo 0 e 1, definidos neste terminal também)
+$f = "$base\fcc.exe"
+function Medir($nome, $argumentos) {
+  foreach ($alvo in @('direto=http://127.0.0.1:4100', 'api=http://127.0.0.1:4300')) {
+    $rotulo, $url = $alvo -split '=', 2
+    & $f rodar -json -base $url -chave $k @argumentos | Out-File -Encoding utf8 "$base\$nome-$rotulo.json"
+  }
+}
+Medir 'A' @('-pessoas','10','-pedacos','150')
+Medir 'B' @('-pessoas','100','-pedacos','60')
+Medir 'C' @('-salas','5','-pessoas','40','-pedacos','60','-salto','10','-lentos','20','-entrada','5s')   # cerca de 20 min por alvo
+Medir 'D' @('-pessoas','50','-pedacos','10','-tempo-real')
+
+# D de novo com o aquecimento do cache do Go (vale para os dois alvos: o cache é dele)
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:4101/controle/aquecer -Headers @{ Authorization = "Bearer $t" } -ContentType 'application/json' -Body '{"prefixo":"1/"}'
+Start-Sleep 10
+Medir 'D-aquecido' @('-pessoas','50','-pedacos','10','-tempo-real')
+```
+
+A ferramenta monta `<base>/s/<token>/1/1/video/index.m3u8` (a playlist padrão), então pela API o pedido é `/s/<token>/...` repassado ao Go, sem cookie. Como ler:
+
+- Antes de cada cenário, uma rodada curta (`-pessoas 1 -pedacos 1`) tem de dar zero erros nos dois alvos. Erro `403`: a chave do `-chave` não é a `MEDIA_SIGNING_KEY` do Go; `503`: o portão da API não está em `up` (veja `mediaServer` na saúde).
+- Compare, por cenário, o Go direto com a API (pedidos/s, vazão e TTFB mediana, p95 e p99), e os dois com a linha de base de `apps/media/docs/medidas.md`. Durante B, anote o uso de CPU e de memória do processo `node` (`Get-Process node`).
+- Anote as métricas do Go no fim (`GET /controle/metricas` com o `Authorization: Bearer $t`): recusas devem ser zero.
+- Registre a diferença como custo do repasse. O desenho só pede que na LAN não fique mais lento que antes; esta medida dá o número, e quem decide se basta é o dono.
+- Ao fim: pare os três terminais com Ctrl+C e apague `$base`. Os dois segredos só existiam nestes terminais.
+
+Resultados (a preencher por quem rodar; anote a data, a máquina e a versão, de `git rev-parse --short HEAD`):
+
+| Cenário | Alvo | Pedidos/s | Vazão | TTFB mediana / p95 / p99 | Erros | Cliente saturado |
+|---|---|---|---|---|---|---|
+| A | Go direto | — | — | — | — | — |
+| A | pela API | — | — | — | — | — |
+| B | Go direto | — | — | — | — | — |
+| B | pela API | — | — | — | — | — |
+| C | Go direto | — | — | — | — | — |
+| C | pela API | — | — | — | — | — |
+| D | Go direto | — | — | — | — | — |
+| D | pela API | — | — | — | — | — |
+| D aquecido | Go direto | — | — | — | — | — |
+| D aquecido | pela API | — | — | — | — | — |
 
 ## Fila (`jobs/queue.ts`)
 

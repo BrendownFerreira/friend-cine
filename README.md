@@ -35,6 +35,7 @@ No accounts, no cloud, no subscription. Your files never leave your machine. The
 - **GPU transcoding when available.** NVIDIA NVENC, Intel Quick Sync (QSV), AMD AMF, Apple VideoToolbox and Linux VAAPI, with the CPU as a fallback.
 - **Resumable uploads.** Drag many files at once (tus protocol), or just copy them into a watched folder.
 - **Torrent into the inbox.** Drop a `.torrent` file or paste a magnet link: the server shows what the torrent holds, you pick the files (video and subtitles only), and Transmission downloads them straight into the inbox, with matching subtitles attached when you classify. Optional: it needs Transmission (`scripts/friend-cine.sh torrent` sets it up on Alpine). The server also keeps a free-space reserve (`DISK_RESERVE_GB`) that uploads, torrents and conversions respect.
+- **Video behind the login.** A small Go media server (`apps/media`) delivers the video only with a signed link: the API signs one per person and per video (valid for 6 to 7 hours) and relays `/s/*` to it, and signing out cuts the video off. Chromecast keeps working, with the token in the address.
 - **Activity log.** Every catalog change is recorded with the account that made it.
 - **Every screen.** PC, Android, iPhone and iPad, Smart TVs through the browser (a TV layout driven by the remote's arrow keys) and Chromecast.
 - **Your choice of database.** SQLite by default (a single file, nothing to install) or MariaDB/MySQL for a dedicated server, with versioned migrations.
@@ -55,7 +56,7 @@ Only invited people get in: every person has an account (email and password), an
 
 You need **Node.js 24+** and **FFmpeg**. The installer asks before installing anything that is missing.
 
-**Windows:** double-click `scripts\windows\instalar.bat`, then `scripts\windows\iniciar.bat`. (Running it as a Windows service is on the backlog.)
+**Windows:** double-click `scripts\windows\instalar.bat`, then `scripts\windows\iniciar.bat`. (Running it as a Windows service is on the backlog. The Windows scripts do not start the media server yet, so a Windows install has no video for now; for development, `npm run dev:media`.)
 
 **Linux and macOS:** one entry point, `scripts/friend-cine.sh`, plain POSIX `sh` (no bash needed):
 
@@ -65,6 +66,8 @@ scripts/friend-cine.sh executar             # or run in the terminal instead (Ct
 ```
 
 Once installed as a service: `scripts/friend-cine.sh start | stop | restart | status`, and `scripts/friend-cine.sh update` pulls the new version from GitHub, rebuilds and restarts it. Every command accepts `--dry-run`. `scripts/friend-cine.sh torrent` (Alpine only) installs and configures Transmission for the torrent feature and writes the `TRANSMISSION_*` keys to `.env`.
+
+Video needs a second piece, the media server, installed as its own service: from the repository root, `apps/media/scripts/configurar.sh` (once), `apps/media/scripts/implantar.sh`, and then `scripts/implantar.sh tudo` for the API. The two `.env` files share the `MEDIA_*` names; see [docs/instalacao.md](docs/instalacao.md#servidor-de-mídia-a-segunda-peça). Without it the site opens but no video plays.
 
 Before reinstalling, `update` backs up the database to `DATA_DIR/backups/fcine-YYYYMMDD-HHMMSS.sql` (MariaDB/MySQL, with `mariadb-dump --single-transaction`, or `mysqldump` when `mariadb-dump` is missing; the password goes through the `MYSQL_PWD` environment variable, never on the command line or in the log) or `.db` (SQLite, a consistent copy of the open file). If the backup fails, the update stops before `npm ci`, the build and the restart; fix the cause and run `update` again. With MariaDB the machine needs the client tools (Alpine: `apk add mariadb-client`). Old backups are not deleted.
 
@@ -112,6 +115,14 @@ The installer creates `.env` from `.env.example`:
 | `HW_ENCODER`     | `auto`              | `auto`, `nvenc`, `qsv`, `amf`, `videotoolbox`, `vaapi` or `cpu`                |
 | `LOG_LEVEL`      | `info`              | Log verbosity                                                                  |
 | `TRUST_CF_CONNECTING_IP` | `false`     | `true` only behind a Cloudflare tunnel: count wrong room passwords and login attempts per visitor |
+| `PUBLIC_URL`     | empty               | Address people outside your network use to open the site (`https://cine.example.com`); invite, password-reset and room-share links use it instead of the address of the tab |
+| `MEDIA_URL`      | empty               | Internal address of the media server's data port (e.g. `http://127.0.0.1:4100`); with the next three, required for video |
+| `MEDIA_CONTROL_URL` | empty            | Address of the media server's control port (e.g. `http://127.0.0.1:4101`) |
+| `MEDIA_CONTROL_TOKEN` | empty          | Secret for the control port, 32 bytes or more; the same value as in the media server's `.env` (never logged) |
+| `MEDIA_SIGNING_KEY` | empty            | Secret that signs the video links, 32 bytes or more; the same value as in the media server's `.env` (never logged) |
+| `MEDIA_SIGNING_KEY_ID` | `1`           | Id of that key; the same as in the media server's `.env` |
+| `MEDIA_LINK_TTL_S` | `21600`           | Minimum life of a video link, in seconds (the expiry is rounded up to the hour) |
+| `MEDIA_PUBLIC_URL` | empty             | With a value, video links are absolute at that address instead of going through the API |
 | `ADMIN_USERNAME` | `admin`             | User of the administrator account created on the first start (lowercase letters, digits, `.`, `-`, `_`) |
 | `ADMIN_PASSWORD` | `admin`             | Its first password; it must be changed on the first login (never logged, never in a response) |
 | `MAIL_DRIVER`    | empty               | Email sending for invites and password resets. Empty: no email is sent; no driver exists yet, so any other value refuses to start |
@@ -146,11 +157,12 @@ GRANT ALL ON fcine_test.* TO 'fcine_test'@'%';
 ```
 apps/web     SvelteKit SPA, hls.js player, room sync client
 apps/api     Fastify 5 + Prisma (SQLite or MariaDB/MySQL), FFmpeg job queue, Socket.io, tus uploads
+apps/media   Go media server: serves the HLS files only with a signed link, controlled by the API
 packages/shared   Zod contracts for routes and events, shared rules (file names, quality slots, sync)
 scripts      Installers and launchers for Windows, Linux and macOS
 ```
 
-In production it is a single process on a single port: the API serves the web app, the HLS media and the real-time events. The API documentation is available at `/api/docs` while the server is running.
+In production people reach a single port: the API serves the web app and the real-time events and relays the video (`/s/*`) to the media server, a separate service listening only on `127.0.0.1`. The API documentation is available at `/api/docs` while the server is running.
 
 ## Development
 
@@ -180,7 +192,8 @@ More documentation (in Portuguese):
 - [Database with Prisma](docs/design/2026-12-06-banco-prisma-design.md)
 - [Catalog API](docs/features/api-catalogo.md)
 - [Server API (health and metrics)](docs/features/api-servidor.md)
-- [Media pipeline and job queue](docs/midia.md)
+- [Media pipeline, signed links and job queue](docs/midia.md)
+- [Installation, services and the media server](docs/instalacao.md)
 - [Screens and player](docs/features/web-telas.md)
 - [Backlog](docs/backlog.md)
 - [Contributing](CONTRIBUTING.md)
