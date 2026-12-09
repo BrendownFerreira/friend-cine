@@ -1,4 +1,4 @@
-import { EngineError, type EngineState, type EngineStatus, type FileChoice, type TorrentEngine } from './engine.js';
+import { EngineError, type Added, type EngineState, type EngineStatus, type FileChoice, type TorrentEngine } from './engine.js';
 
 export interface TransmissionOptions {
   url: string;
@@ -15,7 +15,7 @@ const DOWN = 'Transmission indisponível';
 const MAX_BODY = 16 * 1024 * 1024;
 const FIELDS = [
   'hashString', 'name', 'status', 'error', 'errorString', 'leftUntilDone', 'sizeWhenDone', 'metadataPercentComplete',
-  'rateDownload', 'peersConnected', 'eta', 'files', 'fileStats',
+  'rateDownload', 'peersConnected', 'eta', 'files', 'fileStats', 'downloadDir',
 ];
 
 type RawFile = { name: string; length: number; bytesCompleted: number };
@@ -23,7 +23,7 @@ type RawTorrent = {
   hashString: string; name?: string; status: number; error: number; errorString?: string; leftUntilDone: number;
   /** bytes dos arquivos marcados; 0 quando nada está marcado */
   sizeWhenDone?: number; metadataPercentComplete: number; rateDownload?: number; peersConnected?: number; eta?: number;
-  files?: RawFile[]; fileStats?: { wanted: boolean }[];
+  files?: RawFile[]; fileStats?: { wanted: boolean }[]; downloadDir?: string;
 };
 type Args = { 'torrent-added'?: { hashString?: string }; 'torrent-duplicate'?: { hashString?: string }; torrents?: RawTorrent[] };
 type Rpc = { result?: unknown; arguments?: Args };
@@ -118,10 +118,10 @@ export function createTransmissionEngine(opts: TransmissionOptions): TorrentEngi
     throw new EngineError(DOWN);
   }
 
-  const hashOf = (r: Args): string => {
+  const addedOf = (r: Args): Added => {
     const h = (r['torrent-added'] ?? r['torrent-duplicate'])?.hashString;
     if (typeof h !== 'string' || !h) throw new EngineError(DOWN);
-    return h.toLowerCase();
+    return { hash: h.toLowerCase(), duplicate: !r['torrent-added'] };
   };
 
   const mapState = (t: RawTorrent): EngineState => {
@@ -154,27 +154,29 @@ export function createTransmissionEngine(opts: TransmissionOptions): TorrentEngi
       peers: count(t.peersConnected),
       etaSeconds: typeof t.eta === 'number' && t.eta >= 0 ? t.eta : null,
       error: state === 'error' ? localError(t.errorString) : null,
+      downloadDir: typeof t.downloadDir === 'string' ? t.downloadDir : null,
     };
   };
 
   return {
     available: true,
     async fetchMetadata(magnet, downloadDir) {
-      const added = await rpc('torrent-add', { filename: magnet, 'download-dir': downloadDir, paused: false });
-      const hash = hashOf(added);
+      const added = addedOf(await rpc('torrent-add', { filename: magnet, 'download-dir': downloadDir, paused: false }));
+      // o duplicado é o torrent que já estava no motor: fica como está, e quem chamou decide
+      if (added.duplicate) return added;
       try {
         // 1 KB/s até a escolha dos arquivos
-        await rpc('torrent-set', { ids: [hash], downloadLimited: true, downloadLimit: 1 });
+        await rpc('torrent-set', { ids: [added.hash], downloadLimited: true, downloadLimit: 1 });
       } catch (e) {
-        // sem o limite o torrent baixaria tudo sem ninguém vigiar; só o que acabamos de adicionar (nunca um duplicado) é removido
-        // se o próprio torrent-add estourar o prazo depois de o Transmission já ter adicionado, o cliente não limpa: a API remove pelo btih no catch do addMagnet (service.ts, removeFromEngine)
-        if (added['torrent-added']) await rpc('torrent-remove', { ids: [hash], 'delete-local-data': true }).catch(() => undefined);
+        // sem o limite o torrent baixaria tudo sem ninguém vigiar: o que acabamos de adicionar sai
+        // se o próprio torrent-add estourar o prazo depois de o Transmission já ter adicionado, o cliente não limpa: a API remove pelo btih no catch do addMagnet (service.ts, removeOrphan)
+        await rpc('torrent-remove', { ids: [added.hash], 'delete-local-data': true }).catch(() => undefined);
         throw e;
       }
-      return hash;
+      return added;
     },
     async addAndStart(metainfo, downloadDir, choice: FileChoice) {
-      return hashOf(
+      return addedOf(
         await rpc('torrent-add', {
           metainfo: metainfo.toString('base64'),
           'download-dir': downloadDir,

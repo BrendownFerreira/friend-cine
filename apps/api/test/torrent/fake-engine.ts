@@ -1,7 +1,8 @@
 import { parseTorrentFile } from '../../src/torrent/bencode.js';
-import { EngineError, type EngineStatus, type FileChoice, type TorrentEngine } from '../../src/torrent/engine.js';
+import { EngineError, type Added, type EngineStatus, type FileChoice, type TorrentEngine } from '../../src/torrent/engine.js';
 
 type Entry = {
+  dir: string;
   name: string | null;
   state: EngineStatus['state'];
   files: EngineStatus['files'];
@@ -34,21 +35,22 @@ export class FakeEngine implements TorrentEngine {
     if (!t) throw new EngineError('Torrent desconhecido do motor');
     return t;
   }
-  private add(hash: string, e: Partial<Entry>) {
+  // como o Transmission: um hash que o motor já tem fica como está (pasta, escolha e estado de antes) e a resposta é torrent-duplicate
+  private add(hash: string, e: Partial<Entry> & { dir: string }): Added {
+    if (this.torrents.has(hash)) return { hash, duplicate: true };
     this.torrents.set(hash, { name: null, state: 'metadata', files: null, downloaded: 0, rate: 0, peers: 0, error: null, choice: null, ...e });
+    return { hash, duplicate: false };
   }
 
-  async fetchMetadata(magnet: string, downloadDir: string): Promise<string> {
+  async fetchMetadata(magnet: string, downloadDir: string): Promise<Added> {
     await this.enter('fetchMetadata', [magnet, downloadDir]);
     const hash = /xt=urn:btih:([0-9a-f]{40})/i.exec(magnet)![1]!.toLowerCase();
-    this.add(hash, {});
-    return hash;
+    return this.add(hash, { dir: downloadDir });
   }
-  async addAndStart(metainfo: Buffer, downloadDir: string, choice: FileChoice): Promise<string> {
+  async addAndStart(metainfo: Buffer, downloadDir: string, choice: FileChoice): Promise<Added> {
     await this.enter('addAndStart', [metainfo, downloadDir, choice]);
     const p = parseTorrentFile(metainfo);
-    this.add(p.infoHash, { name: p.name, files: p.files, state: 'queued', choice });
-    return p.infoHash;
+    return this.add(p.infoHash, { dir: downloadDir, name: p.name, files: p.files, state: 'queued', choice });
   }
   async startWanted(hash: string, choice: FileChoice): Promise<void> {
     await this.enter('startWanted', [hash, choice]);
@@ -72,7 +74,7 @@ export class FakeEngine implements TorrentEngine {
     // a leitura é tirada antes de esperar: um `holdNext('status')` devolve o retrato de quando a chamada começou
     const out = hashes.flatMap((hash) => {
       const t = this.torrents.get(hash);
-      return t ? [{ hash, name: t.name, state: t.state, files: t.files, downloaded: t.downloaded, rate: t.rate, peers: t.peers, etaSeconds: null, error: t.error }] : [];
+      return t ? [{ hash, name: t.name, state: t.state, files: t.files, downloaded: t.downloaded, rate: t.rate, peers: t.peers, etaSeconds: null, error: t.error, downloadDir: t.dir }] : [];
     });
     await this.enter('status', [hashes]);
     return out;
@@ -99,6 +101,14 @@ export class FakeEngine implements TorrentEngine {
     const t = this.must(hash);
     t.state = 'error';
     t.error = message;
+  }
+  /** A pasta onde o motor grava este torrent. */
+  downloadDir(hash: string): string {
+    return this.must(hash).dir;
+  }
+  /** A escolha de arquivos que o motor aplica a este torrent. */
+  choiceOf(hash: string): FileChoice | null {
+    return this.must(hash).choice;
   }
   /** O motor "perde" o torrent. */
   drop(hash: string) {

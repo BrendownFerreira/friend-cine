@@ -113,3 +113,9 @@ Espaço da preparação automática: 3,57 GB (vídeo copiado + áudios + legenda
 - **Chromecast e legenda padrão**: `cast.ts` manda só a URL do master, sem `activeTrackIds`. Nunca foi visto num aparelho se o Default Media Receiver liga sozinho a legenda `DEFAULT=YES`; se não ligar, mandar `activeTrackIds`.
 - **Fora do escopo, por decisão do dono: gravar nome e idioma dentro do arquivo de vídeo.** Hoje só o banco guarda. Opções medidas se voltar: `mkvpropedit` (no lugar, só MKV, altera o arquivo real do dono via hard link; MKVToolNix não está instalado) ou `ffmpeg -c copy` (reescreve, quebra o hard link e duplica o espaço).
 - Ajuste de sincronia da legenda enviada; legenda `.ass`/`.ssa`.
+
+## Quando dá para assistir
+
+Uma fonte só ganha `masterUrl` (e o master responde) quando tem uma versão `ready` com HLS gravado e o áudio dela está resolvido: alguma faixa de áudio ligada e pronta, ou nenhuma faixa ligada ainda na fila ou convertendo. Filme sem áudio, com todas as faixas desligadas ou com todas as ligadas falhas toca sem som, como antes. O que não acontece mais é liberar a versão copiada em segundos enquanto o áudio recodifica (E-AC-3, AC-3 e DTS levam minutos): o player lê o master uma vez só, e quem entrasse ficaria mudo até recarregar. A condição mora em `WATCHABLE_VERSION` (`apps/api/src/media/service.ts`); a sala (`rooms/video.ts`) e as listas do catálogo (`originalState`, em `catalog/titles.ts`, que mostra a versão como em preparo) usam a mesma regra, e a página do título mostra "Áudio em preparo".
+
+Falha ou cancelamento de vídeo, áudio ou legenda apaga a saída parcial do job (`video/<slot>`, `audio/<id>`, `subs/<id>.vtt` e `.m3u8`), salvo quando a linha do banco ainda aponta para aquela pasta (versão refeita por cima da que esteve pronta): aí a pasta fica até o próximo "tentar de novo" ou até apagar o título.

@@ -39,8 +39,24 @@ export function imageRel(input: string | null, size: 'w185' | 'w500' | 'w1280'):
 // só a fonte e a versão `original`: o que a lista e o detalhe mostram de cada vídeo
 const ORIGINAL = {
   sources: { where: { role: 'original' }, select: { id: true, posterPath: true, previewPath: true }, take: 1 },
-  versions: { where: { slot: 'original' }, select: { state: true }, take: 1 },
+  versions: {
+    where: { slot: 'original' },
+    select: { state: true, source: { select: { audioTracks: { where: { enabled: 1 }, select: { state: true, renditionDir: true } } } } },
+    take: 1,
+  },
 } satisfies Prisma.PlayableSelect;
+
+type OriginalRow = { state: string; source: { audioTracks: { state: string; renditionDir: string | null }[] } | null };
+/**
+ * Estado da original para as listas: pronta com o áudio ligado ainda a caminho aparece como em preparo, porque o master só sai
+ * com o áudio resolvido (a regra é a do `WATCHABLE_VERSION`, em media/service.ts).
+ */
+export function originalState(v: OriginalRow | undefined): string | null {
+  if (!v) return null;
+  const audio = v.source?.audioTracks ?? [];
+  const waiting = !audio.some((a) => a.state === 'ready' && a.renditionDir !== null) && audio.some((a) => a.state === 'queued' || a.state === 'processing');
+  return v.state === 'ready' && waiting ? 'processing' : v.state;
+}
 const BY_EPISODE = [{ episode: { season: { number: 'asc' } } }, { episode: { number: 'asc' } }, { id: 'asc' }] satisfies Prisma.PlayableOrderByWithRelationInput[];
 
 /** 404 de categoria ou gênero por id: chame antes de criar tag ou gênero pelo nome, para o pedido que falha não deixar nada criado. */
@@ -239,7 +255,7 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
       ...links,
       playables: playables.map((p) => ({
         id: p.id, episodeId: p.episodeId, originalSourceId: p.sources[0]?.id ?? null,
-        originalState: (p.versions[0]?.state ?? null) as never, ...playableMediaUrls(p.sources[0]),
+        originalState: originalState(p.versions[0]) as never, ...playableMediaUrls(p.sources[0]),
       })),
       collectionPaths: await collectionPaths(db, row.id),
     };
@@ -369,7 +385,7 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
       items: rows.map(({ playables, ...e }): EpisodeListItem => {
         const p = playables[0];
         return {
-          ...toEpisode(e), playableId: p?.id ?? null, state: (p?.versions[0]?.state ?? null) as EpisodeListItem['state'],
+          ...toEpisode(e), playableId: p?.id ?? null, state: originalState(p?.versions[0]) as EpisodeListItem['state'],
           ...playableMediaUrls(p?.sources[0]),
         };
       }),

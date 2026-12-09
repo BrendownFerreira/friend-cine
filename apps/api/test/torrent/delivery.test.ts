@@ -339,3 +339,133 @@ describe('guardas da entrega', () => {
     await untouched(t, id, 'failed');
   });
 });
+
+describe('readicionar um hash que o motor ainda guarda', () => {
+  type T = Awaited<ReturnType<typeof setup>>;
+  const STUCK = 'O Transmission ainda guarda este torrent de um card antigo e não o soltou; tente de novo';
+  const VIDEO = ['Filme', 'Filme.2021.1080p.mkv'];
+  const HASH = 'c'.repeat(40);
+  const magnet = `magnet:?xt=urn:btih:${HASH}&dn=Filme`;
+  const tor = makeTorrent(film());
+  const freeIds = (x: { files: { id: number; chosen: boolean; lockedReason: string | null }[] }) => x.files.filter((f) => f.chosen && !f.lockedReason).map((f) => f.id);
+  const removes = (t: T) => t.engine.calls.filter((c) => c.method === 'remove');
+  /** O motor grava o arquivo na pasta que ELE usa para o hash. */
+  const engineWrites = (t: T, hash: string, rel: string[], text = 'x'.repeat(1000)) => {
+    const abs = path.join(t.engine.downloadDir(hash), ...rel);
+    mkdirSync(path.dirname(abs), { recursive: true });
+    writeFileSync(abs, text);
+  };
+  const stateOf = async (t: T, id: number) => t.db.torrent.findUniqueOrThrow({ where: { id } });
+
+  /** .torrent que começou, gravou um parcial e falhou por erro local: o card fica em failed e o torrent continua no motor. */
+  async function failedFile(t: T) {
+    const old = await t.svc.addFile('x.torrent', tor.buf.toString('base64'), ME);
+    await t.svc.start(old.id, freeIds(old), ME);
+    engineWrites(t, tor.infoHash, [...VIDEO.slice(0, -1), 'velho.part']);
+    t.engine.fail(tor.infoHash, 'No space left on device');
+    await t.svc.tick();
+    expect((await stateOf(t, old.id)).state).toBe('failed');
+    t.engine.calls.length = 0;
+    return old.id;
+  }
+
+  /** O mesmo com um magnet: metadados, escolha, início e erro local. */
+  async function failedMagnet(t: T) {
+    const old = await t.svc.addMagnet(magnet, ME);
+    t.engine.setMetadata(HASH, 'Filme', [{ index: 0, path: VIDEO.join('/'), size: 1000 }]);
+    await t.svc.tick();
+    const choosing = (await t.svc.list()).find((x) => x.id === old.id)!;
+    await t.svc.start(old.id, freeIds(choosing), ME);
+    engineWrites(t, HASH, [...VIDEO.slice(0, -1), 'velho.part']);
+    t.engine.fail(HASH, 'No space left on device');
+    await t.svc.tick();
+    expect((await stateOf(t, old.id)).state).toBe('failed');
+    t.engine.calls.length = 0;
+    return old.id;
+  }
+
+  it('.torrent: o card novo baixa na pasta dele, com a escolha dele, e entrega; a sobra do velho fica com o velho', async () => {
+    const t = await setup();
+    const old = await failedFile(t);
+    const novo = await t.svc.addFile('x.torrent', tor.buf.toString('base64'), ME);
+    expect(novo.id).not.toBe(old);
+    expect((await t.svc.start(novo.id, freeIds(novo), ME)).state).toBe('queued');
+    expect(removes(t)).toEqual([{ method: 'remove', args: [tor.infoHash, false] }]);
+    expect(t.engine.downloadDir(tor.infoHash)).toBe(t.dirOf(novo.id));
+    expect(t.engine.choiceOf(tor.infoHash)).toEqual({ wanted: [0], unwanted: [1] });
+    engineWrites(t, tor.infoHash, VIDEO);
+    t.engine.complete(tor.infoHash);
+    await t.svc.tick();
+    expect(await t.settled(novo.id)).toMatchObject({ state: 'done', error: null });
+    expect((await t.incoming()).map((r) => r.path)).toEqual([`torrents/${novo.id}/${VIDEO.join('/')}`]);
+    expect(existsSync(path.join(t.dirOf(old), 'Filme', 'velho.part'))).toBe(true);
+  });
+
+  it('magnet: o card novo busca os metadados na pasta dele e entrega', async () => {
+    const t = await setup();
+    const old = await failedMagnet(t);
+    const novo = await t.svc.addMagnet(magnet, ME);
+    expect(novo).toMatchObject({ state: 'metadata' });
+    expect(novo.id).not.toBe(old);
+    expect(removes(t)).toEqual([{ method: 'remove', args: [HASH, false] }]);
+    expect(t.engine.downloadDir(HASH)).toBe(t.dirOf(novo.id));
+    t.engine.setMetadata(HASH, 'Filme', [{ index: 0, path: VIDEO.join('/'), size: 1000 }]);
+    await t.svc.tick();
+    const choosing = (await t.svc.list()).find((x) => x.id === novo.id)!;
+    expect(choosing.state).toBe('choosing');
+    await t.svc.start(novo.id, freeIds(choosing), ME);
+    engineWrites(t, HASH, VIDEO);
+    t.engine.complete(HASH);
+    await t.svc.tick();
+    expect(await t.settled(novo.id)).toMatchObject({ state: 'done', error: null });
+    expect((await t.incoming()).map((r) => r.path)).toEqual([`torrents/${novo.id}/${VIDEO.join('/')}`]);
+  });
+
+  it.each(['dismiss', 'cancel'] as const)('%s do card velho com o novo baixando não apaga a pasta do novo nem o tira do motor', async (action) => {
+    const t = await setup();
+    const old = await failedFile(t);
+    const novo = await t.svc.addFile('x.torrent', tor.buf.toString('base64'), ME);
+    await t.svc.start(novo.id, freeIds(novo), ME);
+    engineWrites(t, tor.infoHash, [...VIDEO.slice(0, -1), 'novo.part']);
+    t.engine.calls.length = 0;
+    await t.svc.control(old, action, ME);
+    expect(removes(t)).toEqual([]);
+    expect(t.engine.downloadDir(tor.infoHash)).toBe(t.dirOf(novo.id));
+    expect(existsSync(path.join(t.dirOf(novo.id), 'Filme', 'novo.part'))).toBe(true);
+    expect(existsSync(t.dirOf(old))).toBe(false);
+  });
+
+  it('.torrent: o motor não solta o torrent velho, ou recusa a segunda adição: o card novo falha com a mensagem e nada fica pela metade', async () => {
+    const t = await setup();
+    const old = await failedFile(t);
+    const novo = await t.svc.addFile('x.torrent', tor.buf.toString('base64'), ME);
+    t.engine.failNext('remove');
+    await expect(t.svc.start(novo.id, freeIds(novo), ME)).rejects.toMatchObject({ status: 503, code: 'TORRENT_UNAVAILABLE', message: STUCK });
+    expect(await stateOf(t, novo.id)).toMatchObject({ state: 'failed', error: STUCK });
+    expect(t.engine.calls.filter((c) => c.method === 'addAndStart')).toHaveLength(1); // não tentou de novo
+    expect(t.engine.downloadDir(tor.infoHash)).toBe(t.dirOf(old)); // o torrent velho segue no motor como estava
+    expect(existsSync(path.join(t.dirOf(old), 'Filme', 'velho.part'))).toBe(true);
+
+    // a remoção passa e a segunda adição falha: o card falha e o motor fica sem o torrent (nada a vigiar)
+    const terceiro = await t.svc.addFile('x.torrent', tor.buf.toString('base64'), ME);
+    const remove = t.engine.remove.bind(t.engine);
+    t.engine.remove = async (hash, deleteData) => {
+      await remove(hash, deleteData);
+      t.engine.failNext('addAndStart');
+    };
+    await expect(t.svc.start(terceiro.id, freeIds(terceiro), ME)).rejects.toMatchObject({ status: 503, message: 'Falha simulada do motor' });
+    expect(await stateOf(t, terceiro.id)).toMatchObject({ state: 'failed', error: 'Falha simulada do motor' });
+    expect(await t.engine.status([tor.infoHash])).toEqual([]);
+    expect(existsSync(path.join(t.dirOf(old), 'Filme', 'velho.part'))).toBe(true);
+  });
+
+  it('magnet: o motor não solta o torrent velho: nenhum card novo fica e a sobra do velho fica', async () => {
+    const t = await setup();
+    const old = await failedMagnet(t);
+    t.engine.failNext('remove');
+    await expect(t.svc.addMagnet(magnet, ME)).rejects.toMatchObject({ status: 503, message: STUCK });
+    expect((await t.db.torrent.findMany()).map((r) => r.id)).toEqual([old]);
+    expect(t.engine.calls.filter((c) => c.method === 'fetchMetadata')).toHaveLength(1);
+    expect(existsSync(path.join(t.dirOf(old), 'Filme', 'velho.part'))).toBe(true);
+  });
+});

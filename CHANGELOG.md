@@ -52,6 +52,10 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ### Corrigido
 
+- Filme não fica mais assistível enquanto o áudio ainda converte (tocava mudo até recarregar): aparece como em preparo até o áudio ficar pronto. Conversão que falha ou é cancelada apaga a saída parcial do disco. Ver [mídia](docs/midia.md).
+- Torrent readicionado depois de um erro nasce na pasta dele e entrega; dispensar o card antigo não apaga o que o novo baixa. Ver [torrent](docs/features/torrent.md).
+- Na Entrada, um arquivo não cai mais num título do acervo só por ter o mesmo nome: o ano, o formato e o id do TMDB também contam.
+
 - Sala com conexões diferentes: quem trava muito deixa de segurar a sala (depois de estourar a espera de 15 s, ou de 3 pausas em 2 minutos, segue sozinho por 3 minutos e alcança depois), e entrar, recarregar ou reconectar não pausa mais todo mundo. O player parte da qualidade que a última banda medida aguenta, desce quando a partida demora mais de 8 s e não volta a subir sem banda logo depois de travar. Assistir numa sala agora conta para o "Continuar" e para as barras de progresso. Ver [telas](docs/features/web-telas.md).
 
 - Legenda forçada não aparece mais com o mesmo nome da completa: sai como "Português (Brasil), forçada". A legenda do torrent e a enviada com "forced" no nome mantêm a marca, e a tecla C liga a completa.

@@ -17,6 +17,16 @@ describe('watchState', () => {
   it('versão pronta em qualquer posição vale, mesmo com o original em preparo', () => {
     expect(watchState({ originalState: 'processing', versions: [{ state: 'ready' }] })).toEqual({ canWatch: true, reason: null });
   });
+  it('com as fontes do detalhe, versão pronta sem master é áudio em preparo (a API só dá o master com o áudio resolvido)', () => {
+    const ready = { originalState: 'ready' as const, versions: [{ state: 'ready' as const }] };
+    expect(watchState({ ...ready, sources: [{ masterUrl: null }] })).toEqual({ canWatch: false, reason: 'Áudio em preparo' });
+    expect(watchState({ ...ready, sources: [{ masterUrl: null }, { masterUrl: '/c.m3u8' }] })).toEqual({ canWatch: true, reason: null });
+    expect(watchState({ ...ready, sources: [{ masterUrl: '/o.m3u8' }] })).toEqual({ canWatch: true, reason: null });
+    // sem as fontes (detalhe não carregou) segue a regra da versão
+    expect(watchState(ready)).toEqual({ canWatch: true, reason: null });
+    // sem versão pronta as fontes não mudam o motivo
+    expect(watchState({ originalState: 'processing', sources: [{ masterUrl: null }] })).toEqual({ canWatch: false, reason: 'Versões em preparo' });
+  });
 });
 
 describe('episódio sem arquivo', () => {

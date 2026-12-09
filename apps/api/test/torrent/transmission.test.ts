@@ -186,7 +186,7 @@ describe('corpos das chamadas', () => {
     const f = await start();
     f.respond('torrent-add', { 'torrent-added': { hashString: HASH } });
     const h = await createTransmissionEngine({ url: f.url }).fetchMetadata('magnet:?xt=urn:btih:x', '/dados/t');
-    expect(h).toBe(hash);
+    expect(h).toEqual({ hash, duplicate: false });
     expect(f.calls.map((c) => ({ method: c.method, arguments: c.arguments }))).toEqual([
       { method: 'torrent-add', arguments: { filename: 'magnet:?xt=urn:btih:x', 'download-dir': '/dados/t', paused: false } },
       { method: 'torrent-set', arguments: { ids: [hash], downloadLimited: true, downloadLimit: 1 } },
@@ -203,12 +203,11 @@ describe('corpos das chamadas', () => {
     expect(at(f.calls, 2).arguments).toEqual({ ids: [hash], 'delete-local-data': true });
   });
 
-  it('torrent-set falha com torrent-duplicate: nenhum torrent-remove', async () => {
+  it('fetchMetadata com torrent-duplicate: avisa o duplicado e não mexe no torrent que já estava lá (nem limite, nem remove)', async () => {
     const f = await start();
     f.respond('torrent-add', { 'torrent-duplicate': { hashString: HASH } });
-    f.respondResult('torrent-set', 'invalid argument');
-    await failure(createTransmissionEngine({ url: f.url }).fetchMetadata('magnet:?x', '/d'));
-    expect(f.calls.map((c) => c.method)).toEqual(['torrent-add', 'torrent-set']);
+    expect(await createTransmissionEngine({ url: f.url }).fetchMetadata('magnet:?x', '/d')).toEqual({ hash, duplicate: true });
+    expect(f.calls.map((c) => c.method)).toEqual(['torrent-add']);
   });
 
   it('a limpeza que falha também não troca o erro original', async () => {
@@ -220,17 +219,23 @@ describe('corpos das chamadas', () => {
     expect(err.message).toBe('O Transmission recusou o pedido: invalid argument');
   });
 
-  it('torrent-duplicate também devolve o hash', async () => {
+  it('addAndStart com torrent-duplicate: devolve o hash e avisa o duplicado', async () => {
     const f = await start();
     f.respond('torrent-add', { 'torrent-duplicate': { hashString: HASH } });
-    expect(await createTransmissionEngine({ url: f.url }).fetchMetadata('magnet:?x', '/d')).toBe(hash);
+    expect(await createTransmissionEngine({ url: f.url }).addAndStart(Buffer.from('x'), '/d', choice)).toEqual({ hash, duplicate: true });
+  });
+
+  it('torrent-add sem torrent-added nem torrent-duplicate: indisponível', async () => {
+    const f = await start();
+    f.respond('torrent-add', {});
+    expect((await failure(createTransmissionEngine({ url: f.url }).addAndStart(Buffer.from('x'), '/d', choice))).message).toBe(DOWN);
   });
 
   it('addAndStart: metainfo em base64 com a escolha de arquivos', async () => {
     const f = await start();
     f.respond('torrent-add', { 'torrent-added': { hashString: HASH } });
     const h = await createTransmissionEngine({ url: f.url }).addAndStart(Buffer.from('conteudo'), '/dados/t', choice);
-    expect(h).toBe(hash);
+    expect(h).toEqual({ hash, duplicate: false });
     expect(at(f.calls, 0).arguments).toEqual({
       metainfo: Buffer.from('conteudo').toString('base64'),
       'download-dir': '/dados/t',
@@ -274,7 +279,7 @@ describe('status', () => {
   const stats = [{ wanted: true }, { wanted: false }, { wanted: true }];
   const base = {
     hashString: HASH, name: 'Filme', status: 4, error: 0, errorString: '', leftUntilDone: 5, sizeWhenDone: 1000, metadataPercentComplete: 1,
-    rateDownload: 123, peersConnected: 7, eta: 30, files, fileStats: stats,
+    rateDownload: 123, peersConnected: 7, eta: 30, files, fileStats: stats, downloadDir: '/dados/torrents/3',
   };
 
   async function get(t: Record<string, unknown>) {
@@ -285,7 +290,7 @@ describe('status', () => {
       method: 'torrent-get',
       arguments: {
         ids: [hash],
-        fields: ['hashString', 'name', 'status', 'error', 'errorString', 'leftUntilDone', 'sizeWhenDone', 'metadataPercentComplete', 'rateDownload', 'peersConnected', 'eta', 'files', 'fileStats'],
+        fields: ['hashString', 'name', 'status', 'error', 'errorString', 'leftUntilDone', 'sizeWhenDone', 'metadataPercentComplete', 'rateDownload', 'peersConnected', 'eta', 'files', 'fileStats', 'downloadDir'],
       },
     });
     return out[0]!;
@@ -299,8 +304,9 @@ describe('status', () => {
         { index: 1, path: 'a/dois.srt', size: 10 },
         { index: 2, path: 'a/tres.mkv', size: 200 },
       ],
-      downloaded: 100, rate: 123, peers: 7, etaSeconds: 30, error: null,
+      downloaded: 100, rate: 123, peers: 7, etaSeconds: 30, error: null, downloadDir: '/dados/torrents/3',
     });
+    expect((await get({ downloadDir: 7 })).downloadDir).toBeNull();
   });
 
   it('resposta torta do daemon é normalizada em vez de lançar: nome que não é texto, tamanho inválido, bytesCompleted ausente', async () => {

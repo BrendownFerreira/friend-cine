@@ -237,6 +237,34 @@ describe('matchExisting', () => {
     const outro = { titleId: 99, name: 'Sumiu', kind: 'series' as const, episodeHasFile: false };
     expect(matchExisting({ ...toRow(base), title: 'Outro', existing: outro }, titles).mode).toBe('new');
   });
+
+  describe('casamento por nome só com o mesmo filme ou série', () => {
+    const dune84 = { id: 20, name: 'Dune', kind: 'movie' as const, year: 1984, tmdbId: 841, categories: [], genres: [] };
+    const filme = (over: Partial<Row> = {}): Row => ({ ...toRow(base), title: 'Dune', kind: 'movie', year: '2021', tmdb: null, existing: null, ...over });
+    it('mesmo nome e ano diferente (filme) não casa', () => {
+      expect(matchExisting(filme(), [{ ...dune84, tmdbId: undefined }]).mode).toBe('new');
+    });
+    it('mesmo nome, mesmo ano e título sem tmdbId casa', () => {
+      expect(matchExisting(filme(), [{ ...dune84, year: 2021, tmdbId: null }])).toMatchObject({ mode: 'existing', titleId: 20 });
+    });
+    it('mesmo nome com tmdbId diferente não casa; o mesmo tmdbId casa', () => {
+      const tmdb = { tmdbId: 438631, tmdbKind: 'movie' as const, name: 'Dune', year: 2021, posterPath: null };
+      const t = { ...dune84, year: 2021, tmdbId: 841 };
+      expect(matchExisting(filme({ tmdb }), [t]).mode).toBe('new');
+      expect(matchExisting(filme({ tmdb }), [{ ...t, tmdbId: 438631 }]).mode).toBe('existing');
+    });
+    it('filme e série de mesmo nome não casam', () => {
+      expect(matchExisting(filme({ year: '' }), [{ ...dune84, kind: 'series' as const, year: null, tmdbId: null }]).mode).toBe('new');
+    });
+    it('série de mesmo nome casa mesmo com ano diferente', () => {
+      const serie = { id: 21, name: 'Dune', kind: 'series' as const, year: 2000, tmdbId: null, categories: [], genres: [] };
+      expect(matchExisting(filme({ kind: 'series', year: '2003' }), [serie])).toMatchObject({ mode: 'existing', titleId: 21 });
+    });
+    it('o casamento por existing.titleId continua valendo, sem olhar ano nem formato', () => {
+      const existing = { titleId: 20, name: 'Dune', kind: 'movie' as const, episodeHasFile: false };
+      expect(matchExisting(filme({ existing, kind: 'series' }), [dune84])).toMatchObject({ mode: 'existing', titleId: 20 });
+    });
+  });
 });
 
 describe('rowState e destinationOf (resumo da triagem)', () => {

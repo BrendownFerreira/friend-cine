@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { seed, setupMedia } from './fixtures.js';
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -25,6 +25,38 @@ it('só com uma versão custom pronta: a original não tem masterUrl (o master d
   expect(byId[custom]).toBe(`/api/v1/playables/${playableId}/sources/${custom}/master.m3u8`);
   // e o master da original de fato não existe
   expect((await t.app.inject(`/api/v1/playables/${playableId}/master.m3u8`)).statusCode).toBe(404);
+});
+
+describe('assistível só com o áudio resolvido: versão pronta não basta enquanto há áudio ligado por vir', () => {
+  type Faixa = { state: string; enabled?: boolean };
+  it.each<[string, Faixa[], boolean]>([
+    ['áudio ligado ainda na fila', [{ state: 'queued' }], false],
+    ['áudio ligado convertendo, outro ligado falhou', [{ state: 'processing' }, { state: 'failed' }], false],
+    ['só o áudio desligado está pronto, o ligado converte', [{ state: 'ready', enabled: false }, { state: 'processing' }], false],
+    ['um áudio ligado pronto, outro ainda na fila', [{ state: 'ready' }, { state: 'queued' }], true],
+    ['sem faixa de áudio (filme mudo)', [], true],
+    ['todos os áudios ligados falharam (toca sem som)', [{ state: 'failed' }, { state: 'failed' }, { state: 'queued', enabled: false }], true],
+  ])('%s', async (_caso, faixas, assistivel) => {
+    const t = await setupMedia();
+    cleanup.push(t.close);
+    const { playableId, sourceId } = await seed(t.db, 'originals/1/1.mkv');
+    const now = new Date();
+    await t.db.version.updateMany({
+      where: { playableId, slot: 'original' },
+      data: { state: 'ready', origin: 'passthrough', sourceId, hlsDir: `${playableId}/${sourceId}/video/original`, width: 854, height: 480, codec: 'avc1.64001f', bitrate: 1000, peakBitrate: 1000 },
+    });
+    for (const [i, f] of faixas.entries()) {
+      await t.db.audioTrack.create({
+        data: {
+          sourceId, streamIndex: i + 1, language: 'por', enabled: f.enabled === false ? 0 : 1, state: f.state,
+          renditionDir: f.state === 'ready' ? `${playableId}/${sourceId}/audio/${i + 1}` : null, createdAt: now, updatedAt: now,
+        },
+      });
+    }
+    const d = (await t.app.inject(`/api/v1/playables/${playableId}`)).json() as { sources: { masterUrl: string | null }[] };
+    expect(d.sources[0]!.masterUrl).toBe(assistivel ? `/api/v1/playables/${playableId}/master.m3u8` : null);
+    expect((await t.app.inject(`/api/v1/playables/${playableId}/master.m3u8`)).statusCode).toBe(assistivel ? 200 : 404);
+  });
 });
 
 it('getPlayable de episódio traz temporada, número e nome; o de filme traz episode nulo', async () => {

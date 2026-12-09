@@ -417,15 +417,31 @@ describe('control', () => {
     expect((await s.svc.control(a.id, 'cancel', ME)).state).toBe('canceled');
   });
 
-  it('cancel de um failed cujo hash foi readicionado não tira o torrent novo do motor, mas apaga as pastas do cancelado', async () => {
+  it('cancel de um failed cujo hash foi readicionado não tira o torrent novo do motor nem apaga a pasta dele, mas apaga as pastas do cancelado', async () => {
     const { s, id, hash, file } = await leftover('failed');
-    await addActiveTwin(s, hash);
+    const novo = await readd(s);
     expect((await s.svc.control(id, 'cancel', ME)).state).toBe('canceled');
     expect(s.calls('remove')).toEqual([]);
+    expect(s.engine.downloadDir(hash)).toBe(s.dirOf(novo));
     expect(existsSync(s.dirOf(id))).toBe(false);
     expect(existsSync(file)).toBe(false);
+    expect(existsSync(path.join(s.dirOf(novo), 'Filme', 'Filme.mkv.part'))).toBe(true);
   });
 });
+
+/**
+ * O mesmo .torrent adicionado e iniciado de novo depois que o card velho falhou com o torrent ainda no motor; o card novo já gravou um
+ * parcial na pasta onde o motor o baixa. Devolve o id do card novo, com o motor já sem chamadas anotadas.
+ */
+async function readd(s: Awaited<ReturnType<typeof setup>>) {
+  const b = await s.svc.addFile('b.torrent', b64(fileTorrent().buf), ME);
+  await s.svc.start(b.id, videoAndSub(b), ME);
+  const dir = s.engine.downloadDir(fileTorrent().infoHash);
+  mkdirSync(path.join(dir, 'Filme'), { recursive: true });
+  writeFileSync(path.join(dir, 'Filme', 'Filme.mkv.part'), 'novo');
+  s.engine.calls.length = 0;
+  return b.id;
+}
 
 /** Um torrent com o que sobra no disco (pasta com um arquivo parcial e o .torrent) no estado dado, o motor já sem chamadas anotadas. */
 async function leftover(state: 'failed' | 'canceled' | 'done' | 'downloading' | 'delivering') {
@@ -488,13 +504,32 @@ describe('dismiss limpa o que sobrou', () => {
     expect(existsSync(path.join(s.dirOf(id), 'Filme', 'Filme.mkv.part'))).toBe(true);
   });
 
-  it('failed com outra linha ativa do mesmo hash: o torrent novo fica no motor e só as pastas do dispensado saem', async () => {
+  it('failed cujo hash foi readicionado: o torrent novo fica no motor, a pasta dele fica e só as pastas do dispensado saem', async () => {
     const { s, id, hash, file } = await leftover('failed');
-    await addActiveTwin(s, hash);
+    const novo = await readd(s);
     expect((await s.svc.control(id, 'dismiss', ME)).state).toBe('failed');
     expect(s.calls('remove')).toEqual([]);
+    expect(s.engine.downloadDir(hash)).toBe(s.dirOf(novo));
     expect(existsSync(s.dirOf(id))).toBe(false);
     expect(existsSync(file)).toBe(false);
+    expect(existsSync(path.join(s.dirOf(novo), 'Filme', 'Filme.mkv.part'))).toBe(true);
+  });
+
+  it('failed com uma linha ativa gravada antes do conserto, que o motor ainda baixa na pasta do dispensado: a pasta fica', async () => {
+    const { s, id, hash, file } = await leftover('failed');
+    await addActiveTwin(s, hash); // linha antiga: o motor seguiu com a pasta do card velho
+    expect((await s.svc.control(id, 'dismiss', ME)).state).toBe('failed');
+    expect(s.calls('remove')).toEqual([]);
+    expect(existsSync(path.join(s.dirOf(id), 'Filme', 'Filme.mkv.part'))).toBe(true);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('failed com o hash readicionado e o motor sem responder: na dúvida a pasta do dispensado fica', async () => {
+    const { s, id } = await leftover('failed');
+    await readd(s);
+    s.engine.failNext('status');
+    expect((await s.svc.control(id, 'dismiss', ME)).state).toBe('failed');
+    expect(existsSync(path.join(s.dirOf(id), 'Filme', 'Filme.mkv.part'))).toBe(true);
   });
 
   it('estado que não é dispensável continua dando 409 e não apaga nada', async () => {

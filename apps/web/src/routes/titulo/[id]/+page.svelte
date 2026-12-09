@@ -32,6 +32,7 @@
   let errorText = $state('');
   let title = $state<TitleDetail | null>(null);
   let versions = $state<Version[] | null>(null); // só filme: versões em detalhe
+  let sources = $state<{ masterUrl: string | null }[] | null>(null); // só filme: sem master com versão pronta, o áudio ainda converte
   let seasons = $state<SeasonListItem[]>([]);
   let seasonId = $state(0);
   let progress = $state<Progress | null>(null); // lido uma vez por título aberto; só vale se o vídeo ainda está no título
@@ -74,7 +75,7 @@
   }
   async function load(id: number | null) {
     const mine = ++seq;
-    title = versions = progress = progressCode = null;
+    title = versions = sources = progress = progressCode = null;
     next = undefined;
     seasons = [];
     seasonId = 0;
@@ -102,6 +103,7 @@
       next = following;
       progressCode = code;
       versions = p?.versions ?? null;
+      sources = p?.sources ?? null;
       seasons = [...s].sort((a, b) => a.number - b.number);
       seasonId = openingSeasonId(seasons); // a primeira com arquivo: o sync cria todas as temporadas do TMDB, e a T1 pode estar vazia
       status = 'ready';
@@ -140,7 +142,7 @@
     }
   }
 
-  const movieWatch = $derived(watchState({ originalState: moviePlayable?.originalState ?? null, versions: versions ?? undefined }));
+  const movieWatch = $derived(watchState({ originalState: moviePlayable?.originalState ?? null, versions: versions ?? undefined, sources: sources ?? undefined }));
   const versionChips = $derived((versions ?? []).flatMap((v) => versionLabel(v.slot, v.state, v) ?? []).concat(versions ? [] : moviePlayable?.originalState ? (versionLabel('original', moviePlayable.originalState) ?? []) : []));
   const season = $derived(seasons.find((s) => s.id === seasonId));
 

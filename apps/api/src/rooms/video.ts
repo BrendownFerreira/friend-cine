@@ -1,3 +1,4 @@
+import { WATCHABLE_VERSION } from '../media/service.js';
 import { IMAGES_PREFIX, type NextEpisode, type Room } from '@friend-cine/shared';
 import type { Db } from '../db/index.js';
 
@@ -5,8 +6,8 @@ export type RoomVideo = Pick<Room, 'playableId' | 'titleName' | 'episodeLabel' |
 
 export const episodeLabel = (season: number, episode: number): string => `T${season}:E${episode}`;
 
-// a condição do master (media/service.ts): versão pronta com HLS gravado
-const readyVersions = { where: { state: 'ready', hlsDir: { not: null } }, select: { id: true }, take: 1 } as const;
+// a condição do master (media/service.ts): versão pronta com HLS gravado e o áudio resolvido
+const readyVersions = { where: WATCHABLE_VERSION, select: { id: true }, take: 1 } as const;
 
 export async function loadRoomVideo(db: Db, playableId: number): Promise<RoomVideo | null> {
   const p = await db.playable.findUnique({

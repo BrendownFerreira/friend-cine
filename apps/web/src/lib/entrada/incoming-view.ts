@@ -124,11 +124,18 @@ const norm = (v: string) => v.replace(/\([^)]*\)/g, '').normalize('NFD').replace
  * classificação que `existing` não tem), depois o de mesmo nome (sem acento, caixa nem observação entre parênteses, como o ano).
  */
 export function matchExisting(row: Row, titles: ExistingTitle[]): Row {
-  const hit = titles.find((t) => t.id === row.existing?.titleId) ?? titles.find((t) => norm(t.name) === norm(row.title));
+  const year = number(row.year);
+  // por nome só serve o mesmo formato, sem TMDB diferente e (filme) do mesmo ano; na dúvida a linha fica "Título novo"
+  const sameWork = (t: ExistingTitle) =>
+    norm(t.name) === norm(row.title) &&
+    t.kind === row.kind &&
+    !(row.tmdb && t.tmdbId != null && t.tmdbId !== row.tmdb.tmdbId) &&
+    (t.kind === 'series' || year === null || Number.isNaN(year) || t.year == null || t.year === year);
+  const hit = titles.find((t) => t.id === row.existing?.titleId) ?? titles.find(sameWork);
   return hit ? { ...row, mode: 'existing', ...existingOf(hit), title: hit.name } : row;
 }
 
-export type ExistingTitle = { id: number; name: string; kind: TitleKind; categories: { id: number }[]; genres: { id: number }[] };
+export type ExistingTitle = { id: number; name: string; kind: TitleKind; year?: number | null; tmdbId?: number | null; categories: { id: number }[]; genres: { id: number }[] };
 /** Os campos da linha que descrevem o título existente escolhido. */
 export const existingOf = (t: ExistingTitle) => ({
   titleId: t.id,
