@@ -12,6 +12,7 @@
   ],
   "scripts": {
     "dev": "concurrently -n api,web -c blue,green \"tsx watch --conditions=development apps/api/src/index.ts\" \"npm -w @friend-cine/web run dev\"",
+    "dev:media": "node apps/media/scripts/dev.mjs",
     "build": "npm -w @friend-cine/shared run build && npm -w @friend-cine/web run build && npm -w @friend-cine/api run build",
     "build:quieto": "npm -w @friend-cine/shared run build && npm -w @friend-cine/web run build -- --logLevel warn && npm -w @friend-cine/api run build",
     "start": "node --env-file-if-exists=.env apps/api/dist/index.js",

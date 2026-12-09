@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+# Modelo do OpenRC do servidor de mídia. Os @...@ são trocados por apps/media/scripts/implantar.sh.
+# Os endereços (127.0.0.1:4100 e 4101) vêm do .env da peça, não daqui.
+name="Friend Cine Media"
+description="Servidor de mídia do Friend Cine (links assinados em 4100, controle em 4101, só em 127.0.0.1)"
+supervisor=supervise-daemon
+command="@DIR@/apps/media/dist/friend-cine-media"
+command_args="--env @DIR@/apps/media/.env"
+command_user="@USUARIO@"
+directory="@DIR@/apps/media"
+respawn_delay=3
+respawn_max=10
+respawn_period=60
+output_log="/var/log/${RC_SVCNAME}.log"
+error_log="/var/log/${RC_SVCNAME}.log"
+
+depend() {
+	need net
+}
