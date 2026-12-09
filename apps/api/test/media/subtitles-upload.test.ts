@@ -4,7 +4,7 @@ import path from 'node:path';
 import { SUBTITLE_MAX_BYTES } from '@friend-cine/shared';
 import { afterEach, expect, it } from 'vitest';
 import { parseProbe } from '../../src/media/probe.js';
-import { drain, makeH264, seed, setupMedia, tempDir } from './fixtures.js';
+import { drain, makeH264, masterOf, seed, setupMedia, tempDir } from './fixtures.js';
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -15,14 +15,17 @@ const SRT = '1\n00:00:01,000 --> 00:00:03,000\nOlá\n\n2\n00:00:05,000 --> 00:00
 const post = (t: Awaited<ReturnType<typeof setupMedia>>, sourceId: number, payload: object) =>
   t.app.inject({ method: 'POST', url: `/api/v1/sources/${sourceId}/subtitles`, headers: t.actor, payload });
 
-async function ready() {
-  const t = await setupMedia();
+async function ready(o: { go?: boolean } = {}) {
+  const t = await setupMedia(o);
   cleanup.push(t.close);
   const ids = await seed(t.db, 'originals/1/1.mkv');
   await t.db.source.update({ where: { id: ids.sourceId }, data: { width: 854, height: 480, duration: 14 } });
   return { t, ...ids };
 }
 const file = (t: Awaited<ReturnType<typeof setupMedia>>, rel: string) => path.join(t.media.mediaRoot, ...rel.split('/'));
+/** caminho do .vtt lido do banco: a resposta de escrita não traz link (vttUrl nulo) */
+const vttRel = async (t: Awaited<ReturnType<typeof setupMedia>>, id: number) =>
+  (await t.db.subtitleTrack.findUniqueOrThrow({ where: { id }, select: { vttPath: true } })).vttPath!;
 
 it('envio .srt: linha sem streamIndex, WebVTT e playlist no disco, atividade gravada', async () => {
   const { t, playableId, sourceId } = await ready();
@@ -30,8 +33,9 @@ it('envio .srt: linha sem streamIndex, WebVTT e playlist no disco, atividade gra
   expect(res.statusCode).toBe(200);
   const s = res.json();
   expect(s).toMatchObject({ sourceId, streamIndex: null, language: 'pt-BR', label: 'Português', format: 'webvtt', state: 'ready', supported: true });
-  expect(s.vttUrl).toMatch(new RegExp(`^/media/${playableId}/legendas/[0-9a-f-]+\\.vtt$`));
-  const vtt = file(t, s.vttUrl.slice('/media/'.length));
+  expect(s.vttUrl).toBeNull();
+  expect(await vttRel(t, s.id)).toMatch(new RegExp(`^${playableId}/legendas/[0-9a-f-]+\\.vtt$`));
+  const vtt = file(t, await vttRel(t, s.id));
   expect(existsSync(vtt)).toBe(true);
   expect(existsSync(vtt.replace(/\.vtt$/, '.m3u8'))).toBe(true);
   const act = await t.db.activity.findFirst({ where: { entity: 'subtitle_track', action: 'upload' } });
@@ -49,7 +53,7 @@ it('rótulo vazio: o resumo usa o idioma', async () => {
 it('apagar uma linha que sumiu (outro id com o mesmo vttPath): 404 e os arquivos da viva ficam', async () => {
   const { t, sourceId } = await ready();
   const old = (await post(t, sourceId, { filename: 'a.srt', language: 'por', label: null, content: SRT })).json();
-  const vtt = file(t, old.vttUrl.slice('/media/'.length));
+  const vtt = file(t, await vttRel(t, old.id));
   const row = await t.db.subtitleTrack.findUniqueOrThrow({ where: { id: old.id } });
   await t.db.subtitleTrack.delete({ where: { id: old.id } });
   const at = new Date();
@@ -79,8 +83,9 @@ it('addSubtitleText aceita .srt: faixa pronta sem streamIndex, arquivos no disco
   const { t, playableId, sourceId } = await ready();
   const s = await t.media.addSubtitleText(sourceId, { name: 'Filme.pt-BR.srt', ext: 'srt', language: 'pt-BR', label: null, content: SRT }, { name: 'Bruno', accountId: null });
   expect(s).toMatchObject({ sourceId, streamIndex: null, language: 'pt-BR', label: null, state: 'ready' });
-  expect(s.vttUrl).toMatch(new RegExp(`^/media/${playableId}/legendas/[0-9a-f-]+\\.vtt$`));
-  expect(existsSync(file(t, s.vttUrl!.slice('/media/'.length)))).toBe(true);
+  expect(s.vttUrl).toBeNull();
+  expect(await vttRel(t, s.id)).toMatch(new RegExp(`^${playableId}/legendas/[0-9a-f-]+\\.vtt$`));
+  expect(existsSync(file(t, await vttRel(t, s.id)))).toBe(true);
   const act = await t.db.activity.findFirst({ where: { entity: 'subtitle_track', action: 'upload' } });
   expect(act?.summary).toBe('Enviou a legenda pt-BR (Filme.pt-BR.srt)');
 });
@@ -94,7 +99,7 @@ it.skipIf(!hasFfmpeg)('addSubtitleText aceita .ass (FFmpeg real) e grava o rótu
   expect(a.label).toBe('(sem estilo)');
   const b = await t.media.addSubtitleText(sourceId, { name: 'b.ssa', ext: 'ssa', language: 'por', label: 'Português', content: ass }, { name: 'Bruno', accountId: null });
   expect(b.label).toBe('Português (sem estilo)');
-  const vtt = readFileSync(file(t, a.vttUrl!.slice('/media/'.length)), 'utf8');
+  const vtt = readFileSync(file(t, await vttRel(t, a.id)), 'utf8');
   expect(vtt).toMatch(/^WEBVTT\n\n00:00:01\.000 --> 00:00:03\.000\nOlá\n$/);
 });
 
@@ -112,13 +117,13 @@ it('corpo acima do bodyLimit: 413; fonte inexistente: 404', async () => {
 });
 
 it('master lista a enviada depois das extraídas', async () => {
-  const { t, playableId, sourceId } = await ready();
+  const { t, playableId, sourceId } = await ready({ go: true });
   const at = new Date();
   await t.db.version.updateMany({ where: { playableId, slot: 'original' }, data: { state: 'ready', sourceId, hlsDir: `${playableId}/${sourceId}/video/original`, width: 854, height: 480, codec: 'avc1.64001f', bitrate: 1000, peakBitrate: 1000 } });
   await t.db.subtitleTrack.create({ data: { sourceId, streamIndex: 2, language: 'eng', format: 'subrip', supported: 1, state: 'ready', vttPath: `${playableId}/${sourceId}/subs/9.vtt`, createdAt: at, updatedAt: at } });
   const up = (await post(t, sourceId, { filename: 'a.vtt', language: 'por', label: null, content: `WEBVTT\n\n${SRT.split('\n\n')[0]!.replace(',', '.').replace(',', '.').split('\n').slice(1).join('\n')}\n` })).json();
   expect(up.streamIndex).toBeNull();
-  const m = (await t.app.inject(`/api/v1/playables/${playableId}/master.m3u8`)).body;
+  const m = (await t.app.inject(masterOf(t.app, playableId))).body;
   const langs = [...m.matchAll(/TYPE=SUBTITLES.*LANGUAGE="([^"]+)"/g)].map((x) => x[1]);
   expect(langs).toEqual(['eng', 'por']);
   const d = (await t.app.inject({ url: `/api/v1/playables/${playableId}`, headers: t.actor })).json();
@@ -128,7 +133,7 @@ it('master lista a enviada depois das extraídas', async () => {
 it('apagar enviada: linha e arquivos somem; extraída dá 409', async () => {
   const { t, sourceId } = await ready();
   const s = (await post(t, sourceId, { filename: 'a.srt', language: 'por', label: null, content: SRT })).json();
-  const vtt = file(t, s.vttUrl.slice('/media/'.length));
+  const vtt = file(t, await vttRel(t, s.id));
   const del = await t.app.inject({ method: 'DELETE', url: `/api/v1/subtitle-tracks/${s.id}`, headers: t.actor });
   expect(del.statusCode).toBe(200);
   expect(del.json()).toEqual({ ok: true });
@@ -157,7 +162,7 @@ it('probe de novo mantém a enviada', async () => {
   const rows = await t.db.subtitleTrack.findMany({ where: { sourceId } });
   expect(rows.some((r) => r.id === s.id && r.streamIndex === null && r.state === 'ready')).toBe(true);
   expect(rows.filter((r) => r.streamIndex !== null)).toHaveLength(1);
-  expect(existsSync(path.join(t.media.mediaRoot, ...s.vttUrl.slice('/media/'.length).split('/')))).toBe(true);
+  expect(existsSync(file(t, await vttRel(t, s.id)))).toBe(true);
 }, 120_000);
 
 it('probe: legenda com disposition.default nasce isDefault false', () => {

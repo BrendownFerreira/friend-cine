@@ -210,21 +210,22 @@ describe('progresso, miniaturas, prévia e master', () => {
         { language: 'eng', label: null, is_default: 0, is_original: 0, rendition_dir: '1/2/audio/8' },
       ],
       [{ language: 'por', label: 'Forçada', forced: 1, is_default: 0, vtt_path: '1/2/subs/9.vtt' }],
+      (rel) => `/s/K/${rel}`,
     );
     const lines = m.trim().split('\n');
     expect(lines[0]).toBe('#EXTM3U');
     expect(lines.filter((l) => l.startsWith('#EXT-X-ENDLIST'))).toHaveLength(0);
     expect(m).toContain('NAME="PT x#EXT-X-ENDLIST",LANGUAGE="por",DEFAULT=YES');
     expect(m).toContain('NAME="eng",LANGUAGE="eng",DEFAULT=NO');
-    expect(m).toContain('URI="/media/1/2/audio/7/index.m3u8"');
-    expect(m).toContain('TYPE=SUBTITLES,GROUP-ID="subs",NAME="Forçada",LANGUAGE="por",DEFAULT=YES,AUTOSELECT=YES,FORCED=YES,URI="/media/1/2/subs/9.m3u8"');
+    expect(m).toContain('URI="/s/K/1/2/audio/7/index.m3u8"');
+    expect(m).toContain('TYPE=SUBTITLES,GROUP-ID="subs",NAME="Forçada",LANGUAGE="por",DEFAULT=YES,AUTOSELECT=YES,FORCED=YES,URI="/s/K/1/2/subs/9.m3u8"');
     const inf = lines.filter((l) => l.startsWith('#EXT-X-STREAM-INF'));
     expect(inf[0]).toContain('RESOLUTION=1920x800');
     expect(inf[0]).toContain('BANDWIDTH=9400000');
     expect(inf[0]).toContain('CODECS="avc1.640028,mp4a.40.2"');
     expect(inf[0]).toContain('AUDIO="aud",SUBTITLES="subs"');
-    expect(lines[lines.indexOf(inf[0]!) + 1]).toBe('/media/1/2/video/original/index.m3u8');
-    expect(buildMaster([{ width: 2, height: 2, codec: null, bitrate: null, peak_bitrate: null, hls_dir: 'a' }], [], []))
+    expect(lines[lines.indexOf(inf[0]!) + 1]).toBe('/s/K/1/2/video/original/index.m3u8');
+    expect(buildMaster([{ width: 2, height: 2, codec: null, bitrate: null, peak_bitrate: null, hls_dir: 'a' }], [], [], (rel) => `/s/K/${rel}`))
       .not.toContain('AUDIO=');
   });
 });
@@ -236,12 +237,12 @@ describe('master: legenda de reserva em português', () => {
   const vid = [{ width: 2, height: 2, codec: null, bitrate: null, peak_bitrate: null, hls_dir: 'a' }];
   /** Nomes (label) das legendas com DEFAULT=YES. */
   const defaults = (audio: string, subs: ReturnType<typeof sub>[]) =>
-    buildMaster(vid, aud(audio), subs).split('\n')
+    buildMaster(vid, aud(audio), subs, (rel) => `/s/K/${rel}`).split('\n')
       .filter((l) => l.startsWith('#EXT-X-MEDIA:TYPE=SUBTITLES') && l.includes('DEFAULT=YES'))
       .map((l) => /NAME="([^"]*)"/.exec(l)![1]!.replace(/, forçada$/, ''));
 
   it('nenhuma Padrão, áudio eng: DEFAULT=YES na pt-BR completa, mesmo com a forçada pt antes na lista', () => {
-    const m = buildMaster(vid, aud('eng'), [sub('pt', 1, 0, 'F'), sub('pt-BR', 0, 0, 'C')]);
+    const m = buildMaster(vid, aud('eng'), [sub('pt', 1, 0, 'F'), sub('pt-BR', 0, 0, 'C')], (rel) => `/s/K/${rel}`);
     expect(m).toContain('NAME="C",LANGUAGE="pt-BR",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO');
     expect(m).toContain('NAME="F, forçada",LANGUAGE="pt",DEFAULT=NO,AUTOSELECT=NO,FORCED=YES');
   });

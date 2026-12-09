@@ -346,7 +346,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     log(c, 'account', c.params.id, 'update', `Link de redefinição gerado para a conta "${label}"`);
     return out;
   },
-  health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite' }),
+  health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite', mediaServer: 'up' }),
   getDisk: () => mockDisk(),
   getTorrents: () => listTorrents(),
   addTorrentMagnet: (c) => addMagnet(c.body.magnet, c.actor),

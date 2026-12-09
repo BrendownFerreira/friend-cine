@@ -11,6 +11,7 @@ import { mediaPlugin } from '../../src/media/plugin.js';
 import { createMedia, type MediaService } from '../../src/media/service.js';
 import { accountSession } from '../auth.helpers.js';
 import { novoBancoTeste } from '../db.helpers.js';
+import { CHAVE, KEY_ID, mediaConfigFor, SEGREDO_CONTROLE, startFakeGo } from '../mediaserver.go-de-mentira.js';
 
 export const tempDir = () => mkdtempSync(path.join(tmpdir(), 'friend-cine-midia-'));
 
@@ -87,25 +88,36 @@ export async function mediaDb(dataDir: string): Promise<{ db: Db; config: Config
   return { db, config: { ...config, DB_DRIVER, DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, DB_FILE } };
 }
 
-/** App com o plugin de mídia (codificador CPU) num banco de teste novo; fechar o app fecha o banco. `actor`: cookie de admin ("Bruno"). */
-export async function openMedia(dataDir: string): Promise<{ db: Db; media: MediaService; app: FastifyInstance; actor: Record<string, string> }> {
+/**
+ * App com o plugin de mídia (codificador CPU) num banco de teste novo; fechar o app fecha o banco. `actor`: cookie de admin ("Bruno").
+ * `go`: o Go de mentira servindo a pasta de mídia (o master responde; sem ele, todo vídeo dá 503).
+ */
+export async function openMedia(dataDir: string, o: { go?: boolean } = {}): Promise<{ db: Db; media: MediaService; app: FastifyInstance; actor: Record<string, string> }> {
   const { db, config } = await mediaDb(dataDir);
   const media = createMedia({ db, config, encoder: 'cpu' });
-  const app = await buildApp({ config, db });
-  app.addHook('onClose', async () => db.$disconnect());
+  const go = o.go ? await startFakeGo({ keyId: KEY_ID, key: CHAVE, dir: path.join(dataDir, 'media'), controlSecret: SEGREDO_CONTROLE }) : null;
+  const app = await buildApp({ config, db, media: go ? mediaConfigFor(go) : null });
+  app.addHook('onClose', async () => {
+    await db.$disconnect();
+    await go?.stop();
+  });
   await app.register(mediaPlugin, { media });
   await app.ready();
   const { headers: actor } = await accountSession(app, db, { username: 'bruno', displayName: 'Bruno' });
   return { db, media, app, actor };
 }
 
-/** Banco de teste, mídia (codificador CPU) e app com o plugin; `close()` apaga a pasta temporária. */
-export async function setupMedia(): Promise<{ dir: string; db: Db; media: MediaService; app: FastifyInstance; actor: Record<string, string>; close(): Promise<void> }> {
+/** Banco de teste, mídia (codificador CPU) e app com o plugin; `close()` apaga a pasta temporária. `go`: como em `openMedia`. */
+export async function setupMedia(o: { go?: boolean } = {}): Promise<{ dir: string; db: Db; media: MediaService; app: FastifyInstance; actor: Record<string, string>; close(): Promise<void> }> {
   const dir = tempDir();
-  const { db, media, app, actor } = await openMedia(path.join(dir, 'data'));
+  const { db, media, app, actor } = await openMedia(path.join(dir, 'data'), o);
   const close = async () => {
     await app.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   };
   return { dir, db, media, app, actor, close };
 }
+
+/** Endereço do master com um token desta API, como o detalhe do vídeo entrega (sem `sourceId`: a fonte original). */
+export const masterOf = (app: FastifyInstance, playableId: number, sourceId?: number): string =>
+  app.mediaGate.links.forSession(1).master({ id: sourceId ?? 0, playableId, role: sourceId === undefined ? 'original' : 'custom' });

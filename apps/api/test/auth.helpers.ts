@@ -13,10 +13,10 @@ import { novoBancoTeste } from './db.helpers.js';
 
 /**
  * App base (sem catálogo, mídia nem salas) num banco novo, ainda sem `ready` (cabem rotas de teste); feche com `app.close()`.
- * `options`: o resto do buildApp (envio de e-mail, saída do log).
+ * `options`: o resto do buildApp (envio de e-mail, saída do log, servidor de mídia).
  */
 export async function makeAuthApp(
-  env: Record<string, string> = {}, options: Pick<BuildAppOptions, 'mailer' | 'logStream'> = {},
+  env: Record<string, string> = {}, options: Pick<BuildAppOptions, 'mailer' | 'logStream' | 'media'> = {},
 ): Promise<{ app: FastifyInstance; db: Db }> {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'fc-auth-'));
   const { db, config: dbConfig } = await novoBancoTeste();

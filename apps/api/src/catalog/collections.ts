@@ -4,6 +4,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { recordActivity } from '../activity.js';
 import { actorOf } from '../auth/guard.js';
 import { AppError } from '../errors.js';
+import { sessionLink } from '../mediaserver/gate.js';
 import { TITLE_NAME_MAX } from '@friend-cine/shared';
 import type { Prisma } from '../generated/mysql/client.js';
 import { isUniqueViolation, orConflict } from './conflict.js';
@@ -391,7 +392,7 @@ export function collectionRoutes(app: FastifyInstance, opts: { tmdb: TmdbClient;
       db.collectionItem.findMany({ where: { childCollectionId: row.id }, orderBy: { collectionId: 'asc' }, select: { collection: { select: { id: true, names: NAMES } } } }),
     ]);
     const counts = await deepTitleCounts(db, [row.id, ...items.flatMap((i) => (i.childCollection ? [i.childCollection.id] : []))]);
-    const titles = new Map((await toListItems(db, items.flatMap((i) => (i.title ? [i.title] : [])))).map((t) => [t.id, t]));
+    const titles = new Map((await toListItems(db, items.flatMap((i) => (i.title ? [i.title] : [])), sessionLink(req))).map((t) => [t.id, t]));
     const detail: CollectionDetail = {
       ...toCollection(row, counts.get(row.id)!),
       parents: parents.map(({ collection: c }) => ({ id: c.id, name: pickName(c.names) })),

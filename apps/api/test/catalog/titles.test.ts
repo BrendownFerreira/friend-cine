@@ -37,6 +37,9 @@ const mediaDone = (db: Db, s: { playableId: number | null; sourceId: number | nu
       previewPath: files.preview ? `${s.playableId}/${s.sourceId}/preview.mp4` : null,
     },
   });
+/** link assinado de mídia (/s/<token>/<playable>/<source>/<arquivo>), como as leituras do catálogo entregam */
+const signed = (playableId: number | null, sourceId: number | null, name: 'poster.jpg' | 'preview.mp4') =>
+  expect.stringMatching(new RegExp(`^/s/[^/]+/${playableId}/${sourceId}/${name.replace('.', '\\.')}$`));
 const activityOf = (db: Db) =>
   db.activity.findMany({ orderBy: { id: 'asc' }, select: { entity: true, action: true, actor: true, summary: true } });
 
@@ -264,7 +267,7 @@ describe('listTitles', () => {
     await mediaDone(db, { playableId, sourceId }, { poster: true, preview: true });
     items = (await app.inject({ url: T, headers: actorHeaders })).json().items;
     expect(items.find((i) => i.id === titleId)).toMatchObject({
-      posterUrl: `/media/${playableId}/${sourceId}/poster.jpg`, previewUrl: `/media/${playableId}/${sourceId}/preview.mp4`,
+      posterUrl: signed(playableId, sourceId, 'poster.jpg'), previewUrl: signed(playableId, sourceId, 'preview.mp4'),
     });
     expect(items.find((i) => i.id === other)!.posterUrl).toBe('/images/tmdb/w500/p.jpg');
   });
@@ -275,7 +278,7 @@ describe('listTitles', () => {
     await mediaDone(db, e1, { preview: true });
     await mediaDone(db, e2, { preview: true });
     const item = (await app.inject({ url: T, headers: actorHeaders })).json().items[0];
-    expect(item.previewUrl).toBe(`/media/${e1.playableId}/${e1.sourceId}/preview.mp4`);
+    expect(item.previewUrl).toEqual(signed(e1.playableId, e1.sourceId, 'preview.mp4'));
   });
 });
 
@@ -292,7 +295,7 @@ describe('getTitle', () => {
     expect(playables.map((p: { id: number }) => p.id)).toEqual([e1.playableId, e2.playableId, s2.playableId]);
     expect(playables[1]).toEqual({
       id: e2.playableId, episodeId: e2.episodeId, originalSourceId: e2.sourceId, originalState: 'ready',
-      posterUrl: `/media/${e2.playableId}/${e2.sourceId}/poster.jpg`, previewUrl: null,
+      posterUrl: signed(e2.playableId, e2.sourceId, 'poster.jpg'), previewUrl: null,
     });
     expect(playables[0]).toMatchObject({ originalState: 'queued', posterUrl: null });
   });
@@ -322,7 +325,7 @@ describe('listSeasons / listEpisodes', () => {
 
     const eps = (await app.inject({ url: `/api/v1/seasons/${e1.seasonId}/episodes`, headers: actorHeaders })).json();
     expect(eps.total).toBe(2);
-    expect(eps.items[0]).toMatchObject({ id: e1.episodeId, playableId: e1.playableId, state: 'ready', previewUrl: `/media/${e1.playableId}/${e1.sourceId}/preview.mp4`, posterUrl: null });
+    expect(eps.items[0]).toMatchObject({ id: e1.episodeId, playableId: e1.playableId, state: 'ready', previewUrl: signed(e1.playableId, e1.sourceId, 'preview.mp4'), posterUrl: null });
     expect(eps.items[1]).toMatchObject({ id: e2.episodeId, playableId: null, state: null, previewUrl: null });
     expect((await app.inject({ url: '/api/v1/seasons/999/episodes', headers: actorHeaders })).statusCode).toBe(404);
     expect((await app.inject({ url: `/api/v1/seasons/${e1.seasonId}/episodes?pageSize=0`, headers: actorHeaders })).statusCode).toBe(400);

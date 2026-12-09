@@ -5,6 +5,8 @@ import type { z } from 'zod';
 import type { Prisma } from '../generated/mysql/client.js';
 import { recordActivity } from '../activity.js';
 import { actorOf } from '../auth/guard.js';
+import { sessionLink } from '../mediaserver/gate.js';
+import type { MediaLink } from '../mediaserver/links.js';
 import { AppError } from '../errors.js';
 import { isForeignKeyViolation, isUniqueViolation, isWriteConflict, orConflict } from './conflict.js';
 import {
@@ -137,19 +139,19 @@ export async function insertTitle(tx: Tx, b: z.infer<typeof routes.createTitle.b
 }
 
 // primeiro playable do título (filme, ou episódio de menor temporada/número) que tem fonte original
-const mediaOfTitle = async (tx: Tx, titleId: number) => {
+const mediaOfTitle = async (tx: Tx, titleId: number, link: MediaLink | null) => {
   const first = await tx.playable.findFirst({
     where: { titleId, sources: { some: { role: 'original' } } }, orderBy: BY_EPISODE, select: ORIGINAL,
   });
-  return playableMediaUrls(first?.sources[0]);
+  return playableMediaUrls(first?.sources[0], link);
 };
 
-/** O título com o pôster de reserva do vídeo (activity e resposta das rotas de escrita). */
-export const titleOut = async (tx: Tx, row: TitleRow) => toTitle(row, (await mediaOfTitle(tx, row.id)).posterUrl);
+/** O título da atividade e das respostas de escrita: sem link assinado (o token iria para o histórico), o pôster de reserva sai nulo. */
+export const titleOut = async (tx: Tx, row: TitleRow) => toTitle(row, (await mediaOfTitle(tx, row.id, null)).posterUrl);
 
 /** Itens de lista (pôster de reserva, prévia do vídeo e melhor qualidade): o mesmo na lista do catálogo e na coleção. A qualidade sai de uma consulta só para todos. */
-export const toListItems = async (tx: Tx, rows: TitleRow[]) => {
-  const [quality, media] = await Promise.all([qualityByTitle(tx, rows.map((r) => r.id)), Promise.all(rows.map((r) => mediaOfTitle(tx, r.id)))]);
+export const toListItems = async (tx: Tx, rows: TitleRow[], link: MediaLink | null) => {
+  const [quality, media] = await Promise.all([qualityByTitle(tx, rows.map((r) => r.id)), Promise.all(rows.map((r) => mediaOfTitle(tx, r.id, link)))]);
   return rows.map((row, i) => ({ ...toTitle(row, media[i]!.posterUrl), previewUrl: media[i]!.previewUrl, quality: quality.get(row.id) ?? null }));
 };
 
@@ -207,7 +209,7 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
       db.title.findMany({ where, orderBy: orderBy[sort], take: pageSize, skip: (page - 1) * pageSize, include: TITLE_INCLUDE }),
     ]);
     return {
-      items: await toListItems(db, rows),
+      items: await toListItems(db, rows, sessionLink(req)),
       total,
     };
   });
@@ -235,7 +237,7 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
     const picked = hits.length > 0 ? hits
       : scored.filter((s) => s.r.kind === src.kind)
         .sort((a, b) => b.r.createdAt.getTime() - a.r.createdAt.getTime() || b.r.id - a.r.id);
-    return { items: await toListItems(db, picked.slice(0, 12).map((s) => s.r)) };
+    return { items: await toListItems(db, picked.slice(0, 12).map((s) => s.r), sessionLink(req)) };
   });
 
   typed.get(routes.getTitle.path, {
@@ -247,7 +249,8 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
     });
     // o primeiro com fonte original dá o pôster de reserva do título (mesma ordem de mediaOfTitle)
     const first = playables.find((p) => p.sources.length > 0);
-    const title = toTitle(row, playableMediaUrls(first?.sources[0]).posterUrl);
+    const link = sessionLink(req);
+    const title = toTitle(row, playableMediaUrls(first?.sources[0], link).posterUrl);
     const [quality, audio, links] = await Promise.all([qualityByTitle(db, [row.id]), audioOfTitle(db, row.id, row.originalLanguage), linksOfTitle(db, row.id)]);
     return {
       ...title,
@@ -256,7 +259,7 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
       ...links,
       playables: playables.map((p) => ({
         id: p.id, episodeId: p.episodeId, originalSourceId: p.sources[0]?.id ?? null,
-        originalState: originalState(p.versions[0]) as never, ...playableMediaUrls(p.sources[0]),
+        originalState: originalState(p.versions[0]) as never, ...playableMediaUrls(p.sources[0], link),
       })),
       collectionPaths: await collectionPaths(db, row.id),
     };
@@ -384,12 +387,13 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
         include: { playables: { select: { id: true, ...ORIGINAL }, take: 1 } },
       }),
     ]);
+    const link = sessionLink(req);
     return {
       items: rows.map(({ playables, ...e }): EpisodeListItem => {
         const p = playables[0];
         return {
           ...toEpisode(e), playableId: p?.id ?? null, state: originalState(p?.versions[0]) as EpisodeListItem['state'],
-          ...playableMediaUrls(p?.sources[0]),
+          ...playableMediaUrls(p?.sources[0], link),
         };
       }),
       total,

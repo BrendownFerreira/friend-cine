@@ -12,7 +12,7 @@ const sub = (language: string, forced: number, label: string | null, is_default 
 const vid = [{ width: 2, height: 2, codec: null, bitrate: null, peak_bitrate: null, hls_dir: 'a' }];
 const aud = (language: string) => [{ language, label: null, is_default: 1, is_original: 0, rendition_dir: '1/2/audio/7' }];
 const subLines = (audio: string, subs: MasterSubtitle[]) =>
-  buildMaster(vid, aud(audio), subs).split('\n').filter((l) => l.startsWith('#EXT-X-MEDIA:TYPE=SUBTITLES'));
+  buildMaster(vid, aud(audio), subs, (rel) => `/s/K/${rel}`).split('\n').filter((l) => l.startsWith('#EXT-X-MEDIA:TYPE=SUBTITLES'));
 const names = (audio: string, subs: MasterSubtitle[]) => subLines(audio, subs).map((l) => /NAME="([^"]*)"/.exec(l)![1]);
 
 describe('NAME da legenda forçada no master', () => {

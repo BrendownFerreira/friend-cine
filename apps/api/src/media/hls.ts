@@ -1,6 +1,5 @@
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { MEDIA_PREFIX } from '@friend-cine/shared';
 import { isForcedName } from './subtitle-file.js';
 
 /** Média e pico (bit/s) medidos nos segmentos da playlist de mídia gerada. */
@@ -37,9 +36,6 @@ export function avc1(profile: string | null | undefined, level: number | null | 
 /** Valor de atributo entre aspas no m3u8: rótulo vem do arquivo ou do dono, nunca pode quebrar a linha nem fechar aspas. */
 // eslint-disable-next-line no-control-regex
 const attr = (s: string) => s.replace(/["\u0000-\u001f\u007f]/g, '').trim() || '—';
-
-/** Caminho relativo a DATA_DIR/media (sempre com "/") → URL pública. */
-export const mediaUrl = (rel: string) => `${MEDIA_PREFIX}/${rel.split(path.sep).join('/')}`;
 
 export interface MasterVersion {
   width: number | null;
@@ -101,18 +97,21 @@ function pickDefaultSub(subs: MasterSubtitle[], audioLang: string | undefined): 
   return full ?? forced;
 }
 
-/** Master por requisição: versões `ready` e faixas `enabled` prontas, grupo único de áudio e de legenda (§7.5); DEFAULT da legenda: Padrão marcada ou reserva pt (pickDefaultSub). */
-export function buildMaster(versions: MasterVersion[], audio: MasterAudio[], subs: MasterSubtitle[]): string {
+/**
+ * Master por requisição: versões `ready` e faixas `enabled` prontas, grupo único de áudio e de legenda (§7.5); DEFAULT da legenda: Padrão marcada ou
+ * reserva pt (pickDefaultSub). `url`: caminho relativo a DATA_DIR/media → endereço da linha (o link assinado com o token do master).
+ */
+export function buildMaster(versions: MasterVersion[], audio: MasterAudio[], subs: MasterSubtitle[], url: (rel: string) => string): string {
   const out = ['#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-INDEPENDENT-SEGMENTS'];
   const defaultAudio = audio.find((a) => a.is_default) ?? audio.find((a) => a.is_original) ?? audio[0];
   const defaultSub = pickDefaultSub(subs, defaultAudio?.language);
   for (const a of audio)
     out.push(`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="${attr(a.label ?? a.language)}",LANGUAGE="${attr(a.language)}",` +
-      `DEFAULT=${a === defaultAudio ? 'YES' : 'NO'},AUTOSELECT=YES,URI="${mediaUrl(a.rendition_dir)}/index.m3u8"`);
+      `DEFAULT=${a === defaultAudio ? 'YES' : 'NO'},AUTOSELECT=YES,URI="${url(`${a.rendition_dir}/index.m3u8`)}"`);
   for (const s of subs)
     out.push(`#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="${attr(subtitleName(s))}",LANGUAGE="${attr(s.language)}",` +
       `DEFAULT=${s === defaultSub ? 'YES' : 'NO'},AUTOSELECT=${s === defaultSub ? 'YES' : 'NO'},FORCED=${s.forced ? 'YES' : 'NO'},` +
-      `URI="${mediaUrl(s.vtt_path.replace(/\.vtt$/, '.m3u8'))}"`);
+      `URI="${url(s.vtt_path.replace(/\.vtt$/, '.m3u8'))}"`);
   const sorted = [...versions].sort((a, b) => (b.height ?? 0) - (a.height ?? 0));
   for (const v of sorted) {
     const bw = (v.peak_bitrate ?? v.bitrate ?? 0) + (audio.length ? AUDIO_BANDWIDTH : 0);
@@ -123,7 +122,7 @@ export function buildMaster(versions: MasterVersion[], audio: MasterAudio[], sub
     parts.push(`CODECS="${codecs}"`);
     if (audio.length) parts.push('AUDIO="aud"');
     if (subs.length) parts.push('SUBTITLES="subs"');
-    out.push(`#EXT-X-STREAM-INF:${parts.join(',')}`, `${mediaUrl(v.hls_dir)}/index.m3u8`);
+    out.push(`#EXT-X-STREAM-INF:${parts.join(',')}`, url(`${v.hls_dir}/index.m3u8`));
   }
   return out.join('\n') + '\n';
 }

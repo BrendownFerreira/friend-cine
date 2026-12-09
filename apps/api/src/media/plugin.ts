@@ -1,10 +1,10 @@
 import { mkdirSync } from 'node:fs';
-import fastifyStatic from '@fastify/static';
-import { MEDIA_PREFIX, routes } from '@friend-cine/shared';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import { routes } from '@friend-cine/shared';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { actorOf } from '../auth/guard.js';
+import { sessionLink } from '../mediaserver/gate.js';
 import { AppError } from '../errors.js';
 import type { MediaService } from './service.js';
 
@@ -18,7 +18,7 @@ const id = z.coerce.number().int().positive();
 const cors = (reply: FastifyReply) => reply.header('Access-Control-Allow-Origin', '*');
 
 /**
- * Rotas de mídia (posições, faixas, jobs, master dinâmico) e o estático de `MEDIA_PREFIX`.
+ * Rotas de mídia (posições, faixas, jobs, master dinâmico com o token do link). Os arquivos saem pelo servidor de mídia (/s/*).
  * Sobe a fila no `onReady` e mata os processos no `onClose`.
  */
 export async function mediaPlugin(app: FastifyInstance, { media }: MediaPluginOptions): Promise<void> {
@@ -28,41 +28,30 @@ export async function mediaPlugin(app: FastifyInstance, { media }: MediaPluginOp
   // preClose: antes de fechar o servidor, para nenhum job terminar como falha no meio do encerramento
   app.addHook('preClose', async () => media.close());
 
+  // a conversão grava ali
   mkdirSync(media.mediaRoot, { recursive: true });
-  // o Chromecast busca /media sem o cookie: público até a frente da mídia. Num plugin filho, para o onRoute marcar só o estático
-  await app.register(async (files) => {
-    files.addHook('onRoute', (route) => {
-      route.config = { ...route.config, public: true };
-    });
-    // o @fastify/static resolve dentro de root (recusa .. e caminhos fora) e responde Range/Accept-Ranges
-    await files.register(fastifyStatic, {
-      root: media.mediaRoot,
-      prefix: `${MEDIA_PREFIX}/`,
-      decorateReply: false,
-      cacheControl: false,
-      dotfiles: 'deny',
-      index: false,
-      setHeaders(reply, file) {
-        reply.header('Access-Control-Allow-Origin', '*');
-        // playlists e legendas mudam ao refazer; segmentos/imagens de uma pasta de fonte não mudam enquanto ela existe
-        reply.header('Cache-Control', /\.(m3u8|vtt)$/.test(file) ? 'no-cache' : 'public, max-age=86400');
-      },
-    });
-  });
 
-  const sendMaster = (reply: FastifyReply, body: string | null) => {
+  // o token vem na consulta e é conferido à mão (sem schema): nenhum detalhe de validação ecoa o valor
+  const sendMaster = async (req: FastifyRequest, reply: FastifyReply, playableId: number, sourceId?: number) => {
+    const { t } = req.query as { t?: unknown };
+    const gate = app.mediaGate;
+    if (typeof t !== 'string' || gate.links.verify(t, `${playableId}/master.m3u8`).reason !== 'ok')
+      throw new AppError('FORBIDDEN', 'Link de vídeo inválido ou vencido', 403);
+    // ponto de encaixe da Task 3d: aqui o master confere no banco a sessão do token (revogada → 403)
+    if (!(await gate.ensureUp())) throw new AppError('MEDIA_UNAVAILABLE', 'O servidor de vídeo está fora do ar', 503);
+    const body = await media.master(playableId, sourceId, gate.links.lines(t));
     if (body === null) throw new AppError('NOT_FOUND', 'Nenhuma versão pronta para tocar', 404);
     return cors(reply).header('Cache-Control', 'no-cache').type('application/vnd.apple.mpegurl').send(body);
   };
-  // públicos como /media, pelo mesmo motivo (o Chromecast)
+  // públicos: o Chromecast busca sem o cookie; o que abre é o token do link (?t=)
   r.get('/api/v1/playables/:id/master.m3u8', { config: { public: true }, schema: { params: z.object({ id }) } },
-    async (req, reply) => sendMaster(reply, await media.master(req.params.id)));
+    async (req, reply) => sendMaster(req, reply, req.params.id));
   r.get('/api/v1/playables/:id/sources/:sourceId/master.m3u8', { config: { public: true }, schema: { params: z.object({ id, sourceId: id }) } },
-    async (req, reply) => sendMaster(reply, await media.master(req.params.id, req.params.sourceId)));
+    async (req, reply) => sendMaster(req, reply, req.params.id, req.params.sourceId));
 
   const d = routes;
   r.get(d.getPlayable.path, { schema: { params: d.getPlayable.params, response: { 200: d.getPlayable.response } } },
-    async (req) => media.getPlayable(req.params.id));
+    async (req) => media.getPlayable(req.params.id, sessionLink(req)));
   r.post(d.activateVersion.path, { config: { permission: 'media.manage' }, schema: { params: d.activateVersion.params, response: { 200: d.activateVersion.response } } },
     async (req) => media.activateVersion(req.params.id, req.params.slot, actorOf(req)));
   r.post(d.refreshThumbnails.path, { config: { permission: 'media.manage' }, schema: { params: d.refreshThumbnails.params, response: { 200: d.refreshThumbnails.response } } },

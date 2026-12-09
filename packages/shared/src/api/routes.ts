@@ -196,6 +196,7 @@ export const routes = {
     response: z.object({
       status: z.literal('ok'), uptime: z.number(), version: z.string(),
       tmdbAvailable: z.boolean(), hwEncoder: z.string().nullable(), dbDriver: z.enum(['mysql', 'sqlite']),
+      mediaServer: z.enum(['up', 'down', 'unknown', 'unconfigured', 'key_mismatch', 'dir_mismatch']),
     }),
   },
   getDisk: { method: 'GET', path: `${V1}/disk`, response: DiskSchema },

@@ -20,6 +20,7 @@ export function healthRoutes(app: FastifyInstance, config: Config, hwEncoder: ()
       tmdbAvailable: Boolean(tmdbCredential(config)),
       hwEncoder: hwEncoder(),
       dbDriver: config.DB_DRIVER,
+      mediaServer: app.mediaGate.state,
     }),
   );
 }

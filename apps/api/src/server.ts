@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { buildApp } from './app.js';
+import { buildApp, type BuildAppOptions } from './app.js';
 import { catalogPlugin, type CatalogOptions } from './catalog/plugin.js';
 import { tmdbCredential, type Config } from './config.js';
 import type { Db } from './db/index.js';
@@ -11,6 +11,7 @@ import { unavailableEngine, type TorrentEngine } from './torrent/engine.js';
 import { torrentPlugin } from './torrent/plugin.js';
 import { createTransmissionEngine } from './torrent/transmission.js';
 import { createTmdbClient } from './tmdb/client.js';
+import type { MediaConfig } from './mediaserver/config.js';
 import type { Slot } from '@friend-cine/shared';
 
 export interface ServerOptions {
@@ -25,6 +26,10 @@ export interface ServerOptions {
   torrentEngine?: TorrentEngine;
   /** intervalo da leitura do motor (padrão 2 s) */
   torrentPollMs?: number;
+  /** servidor de mídia (loadMediaConfig); omitido = null */
+  media?: MediaConfig | null;
+  /** só para testes: para onde vão as linhas do log */
+  logStream?: BuildAppOptions['logStream'];
 }
 
 export interface Server {
@@ -43,6 +48,8 @@ export async function createServer(opts: ServerOptions): Promise<Server> {
     config: opts.config,
     db: opts.db,
     webDir: opts.webDir,
+    media: opts.media ?? null,
+    logStream: opts.logStream,
     hwEncoder: () => {
       const e = ref.media?.encoder;
       return e && e !== 'cpu' ? e : null;

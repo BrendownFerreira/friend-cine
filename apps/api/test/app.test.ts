@@ -49,8 +49,8 @@ describe('app', () => {
     const nf = await app.inject({ url: '/api/v1/nao-existe', headers });
     expect(nf.statusCode).toBe(404);
     expect(nf.json()).toEqual({ error: { code: 'NOT_FOUND', message: expect.any(String) } });
-    // sem o plugin da mídia não há rota pública em /media, e ali o cookie nem é lido: o curinga do site pede a sessão
-    expect((await app.inject({ url: '/media/x.m4s', headers })).statusCode).toBe(401);
+    // /s/* existe e é pública (o link assinado abre, não o cookie, que ali nem é lido); sem servidor de mídia configurado, 503
+    expect((await app.inject({ url: '/s/x/1/a.m4s', headers })).statusCode).toBe(503);
     const spa = await app.inject('/titulo/42');
     expect(spa.statusCode).toBe(200);
     expect(spa.headers['content-type']).toContain('text/html');
@@ -73,7 +73,7 @@ describe('app', () => {
     const app = await buildApp({ config, db });
     try {
       const res = await app.inject('/api/v1/health');
-      expect(res.json()).toMatchObject({ status: 'ok', dbDriver: 'sqlite' });
+      expect(res.json()).toMatchObject({ status: 'ok', dbDriver: 'sqlite', mediaServer: 'unconfigured' });
       for (const v of ['host-secreto', 'usuario-secreto', 'senha-secreta', 'banco-secreto', config.DB_FILE]) expect(res.body).not.toContain(v);
     } finally {
       await app.close();
@@ -134,7 +134,7 @@ describe('app', () => {
       expect(r.statusCode, url).toBe(404);
       expect(r.json(), url).toEqual({ error: { code: 'NOT_FOUND', message: expect.any(String) } });
     }
-    for (const url of ['/apiario', '/mediateca', '/imagens', '/uploadsx', '/socket.iox']) {
+    for (const url of ['/apiario', '/mediateca', '/imagens', '/uploadsx', '/socket.iox', '/sala/1', '/salas']) {
       const r = await app.inject(url);
       expect(r.statusCode, url).toBe(200);
       expect(r.headers['content-type'], url).toContain('text/html');

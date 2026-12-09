@@ -122,8 +122,12 @@ describe('contratos', () => {
     expect(routes.activateVersion.params.safeParse({ id: '1', slot: '4k' }).success).toBe(false);
     expect(routes.activateVersion.params.parse({ id: '1', slot: '720p' })).toEqual({ id: 1, slot: '720p' });
   });
-  it('health informa tmdb e codificador', () => {
-    expect(routes.health.response.safeParse({ status: 'ok', uptime: 1, version: '3', tmdbAvailable: false, hwEncoder: null, dbDriver: 'sqlite' }).success).toBe(true);
+  it('health informa tmdb, codificador e o servidor de mídia', () => {
+    const h = { status: 'ok', uptime: 1, version: '3', tmdbAvailable: false, hwEncoder: null, dbDriver: 'sqlite' };
+    for (const mediaServer of ['up', 'down', 'unknown', 'unconfigured', 'key_mismatch', 'dir_mismatch'])
+      expect(routes.health.response.safeParse({ ...h, mediaServer }).success, mediaServer).toBe(true);
+    expect(routes.health.response.safeParse(h).success).toBe(false);
+    expect(routes.health.response.safeParse({ ...h, mediaServer: 'outro' }).success).toBe(false);
   });
   it('upload: metadados chegam como texto', () => {
     expect(UPLOAD_PATH).toBe('/uploads');
@@ -201,12 +205,12 @@ describe('contratos', () => {
       expect(RoomServerEvents['room:error'].safeParse({ code, message: 'x' }).success).toBe(true);
   });
   it('prefixos de mídia e imagens', () => {
-    expect(MEDIA_PREFIX).toBe('/media');
+    expect(MEDIA_PREFIX).toBe('/s');
     expect(IMAGES_PREFIX).toBe('/images');
-    expect(BACKEND_PREFIXES).toEqual(['/api', '/media', '/images', '/uploads', '/socket.io']);
+    expect(BACKEND_PREFIXES).toEqual(['/api', '/s', '/images', '/uploads', '/socket.io']);
   });
   it('códigos de erro incluem FORBIDDEN e PAYLOAD_TOO_LARGE', () => {
-    expect(ErrorCode.options).toEqual(expect.arrayContaining(['FORBIDDEN', 'PAYLOAD_TOO_LARGE', 'UNSUPPORTED_MEDIA']));
+    expect(ErrorCode.options).toEqual(expect.arrayContaining(['FORBIDDEN', 'PAYLOAD_TOO_LARGE', 'UNSUPPORTED_MEDIA', 'MEDIA_UNAVAILABLE']));
   });
   it('listTitles responde com previewUrl', () => {
     const t = { id: 1, kind: 'movie', name: 'X', originalName: null, year: null, overview: null, posterUrl: null, backdropUrl: null,

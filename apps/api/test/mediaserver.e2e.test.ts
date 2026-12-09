@@ -8,8 +8,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { AddressInfo } from 'node:net';
 import { createMediaControl } from '../src/mediaserver/control.js';
 import { linkExpiry, signToken, type SigningKey } from '../src/mediaserver/token.js';
+import { makeAuthApp } from './auth.helpers.js';
 
 const temGo = !spawnSync('go', ['version']).error;
 if (!temGo) console.warn('mediaserver.e2e: `go` não está no PATH; o teste de ponta a ponta com o servidor de mídia foi pulado');
@@ -73,7 +75,8 @@ describe.skipIf(!temGo)('servidor de mídia de verdade: token.ts e control.ts co
     });
     if (build.status !== 0) throw new Error(`go build falhou: ${build.stderr}`);
 
-    const midia = path.join(tmp, 'midia');
+    // tmp/media: a mesma pasta que a API (DATA_DIR = tmp) usa, para a sonda do portão passar
+    const midia = path.join(tmp, 'media');
     mkdirSync(path.join(midia, '12', 'hls'), { recursive: true });
     writeFileSync(path.join(midia, '12', 'hls', 'seg-00001.m4s'), pedaco);
 
@@ -139,5 +142,30 @@ describe.skipIf(!temGo)('servidor de mídia de verdade: token.ts e control.ts co
     await ctl.revoke('sessao-revogada', agora() + 7 * 3600);
     expect(await status(revogada)).toBe(403);
     expect(await status(outra)).toBe(200);
+  });
+
+  it('pela API: o portão fica up (com a sonda da mesma pasta) e o repasse entrega o arquivo e o Range do Go', async () => {
+    const { app } = await makeAuthApp({ DATA_DIR: tmp }, {
+      media: { url: `http://${publico}`, controlUrl: `http://${controle}`, controlToken: tokenControle, signingKey: chave, linkTtlS: 21600, publicUrl: null },
+    });
+    try {
+      await app.listen({ port: 0, host: '127.0.0.1' });
+      expect(app.mediaGate.state).toBe('up');
+      const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+      const url = `${base}${app.mediaGate.links.forSession(5).url('12/hls/seg-00001.m4s')}`;
+      const inteiro = await fetch(url);
+      expect(inteiro.status).toBe(200);
+      expect(Buffer.from(await inteiro.arrayBuffer()).equals(pedaco)).toBe(true);
+      const parte = await fetch(url, { headers: { range: 'bytes=100-199' } });
+      expect(parte.status).toBe(206);
+      expect([parte.headers.get('content-range'), parte.headers.get('accept-ranges')]).toEqual([`bytes 100-199/${pedaco.length}`, 'bytes']);
+      expect(Buffer.from(await parte.arrayBuffer()).equals(pedaco.subarray(100, 200))).toBe(true);
+      const outro = await fetch(`${base}${app.mediaGate.links.forSession(5).url('13/hls/seg-00001.m4s')}`.replace('/13/', '/12/'));
+      expect([outro.status, await outro.text()]).toEqual([403, 'proibido\n']);
+    } finally {
+      const closing = app.close();
+      app.server.closeAllConnections();
+      await closing;
+    }
   });
 });

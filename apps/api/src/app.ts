@@ -1,6 +1,7 @@
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import fastifyStatic from '@fastify/static';
+import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { GB } from '@friend-cine/shared';
 import { jsonSchemaTransform, serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
@@ -21,6 +22,10 @@ import { createDiskGate, type DiskGate } from './disk/gate.js';
 import { diskRoutes } from './routes/disk.js';
 import { healthRoutes } from './routes/health.js';
 import { metricsRoutes } from './routes/metrics.js';
+import type { MediaConfig } from './mediaserver/config.js';
+import { createMediaGate, type MediaGate } from './mediaserver/gate.js';
+import { redactMediaToken } from './mediaserver/links.js';
+import { mediaProxyRoutes } from './mediaserver/proxy.js';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -31,6 +36,8 @@ declare module 'fastify' {
     disk: DiskGate;
     /** envio de e-mail; nulo sem MAIL_DRIVER */
     mailer: Mailer | null;
+    /** saúde do servidor de mídia e os links assinados */
+    mediaGate: MediaGate;
   }
 }
 
@@ -47,12 +54,23 @@ export interface BuildAppOptions {
   mailer?: Mailer | null;
   /** só para testes: para onde vão as linhas do log */
   logStream?: { write(msg: string): void };
+  /** servidor de mídia (loadMediaConfig); omitido ou nulo: os links saem, mas todo vídeo responde 503 */
+  media?: MediaConfig | null;
 }
 
-export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs, mailer, logStream }: BuildAppOptions): Promise<FastifyInstance> {
+export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs, mailer, logStream, media }: BuildAppOptions): Promise<FastifyInstance> {
   // antes do Fastify: MAIL_DRIVER desconhecido recusa a subida
   const mail = mailer === undefined ? createMailer(config) : mailer;
-  const app = Fastify({ logger: { level: config.LOG_LEVEL, ...(logStream ? { stream: logStream } : {}) } });
+  const app = Fastify({
+    logger: {
+      level: config.LOG_LEVEL,
+      // o serializador padrão do Fastify, com o token do link de vídeo trocado por *** na URL
+      serializers: {
+        req: (req) => ({ method: req.method, url: redactMediaToken(req.url), host: req.host, remoteAddress: req.ip, remotePort: req.socket?.remotePort }),
+      },
+      ...(logStream ? { stream: logStream } : {}),
+    },
+  });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.setErrorHandler(errorHandler);
@@ -61,6 +79,14 @@ export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs, mail
   app.decorate('io', null);
   app.decorate('mailer', mail);
   app.decorate('disk', createDiskGate({ dataDir: config.DATA_DIR, reserveBytes: config.DISK_RESERVE_GB * GB, statfs: diskStatfs }));
+  const gate = createMediaGate({ config: media ?? null, db, mediaDir: path.join(config.DATA_DIR, 'media'), log: app.log });
+  app.decorate('mediaGate', gate);
+  // a primeira conferência segura a subida (no máximo o prazo do controle): a saúde já sai certa
+  app.addHook('onReady', async () => {
+    gate.start();
+    await gate.check();
+  });
+  app.addHook('onClose', async () => gate.stop());
   // preClose: o server.close() do Fastify espera os websockets abertos, então o Socket.io cai antes dele.
   // io.close() também fecha o servidor HTTP; o Fastify o fecha em seguida sem problema
   app.addHook('preClose', async () => {
@@ -107,5 +133,6 @@ export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs, mail
   healthRoutes(app, config, hwEncoder);
   metricsRoutes(app, config, hwEncoder);
   diskRoutes(app);
+  mediaProxyRoutes(app);
   return app;
 }

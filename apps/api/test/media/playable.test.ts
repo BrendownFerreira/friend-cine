@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { seed, setupMedia } from './fixtures.js';
+import { masterOf, seed, setupMedia } from './fixtures.js';
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -7,7 +7,7 @@ afterEach(async () => {
 });
 
 it('só com uma versão custom pronta: a original não tem masterUrl (o master dela dá 404), a custom tem', async () => {
-  const t = await setupMedia();
+  const t = await setupMedia({ go: true });
   cleanup.push(t.close);
   const { playableId, sourceId } = await seed(t.db, 'originals/1/1.mkv'); // a original segue na fila
   const now = new Date();
@@ -22,9 +22,9 @@ it('só com uma versão custom pronta: a original não tem masterUrl (o master d
   expect(res.statusCode).toBe(200);
   const byId = Object.fromEntries((res.json().sources as { id: number; masterUrl: string | null }[]).map((s) => [s.id, s.masterUrl]));
   expect(byId[sourceId]).toBeNull();
-  expect(byId[custom]).toBe(`/api/v1/playables/${playableId}/sources/${custom}/master.m3u8`);
-  // e o master da original de fato não existe
-  expect((await t.app.inject(`/api/v1/playables/${playableId}/master.m3u8`)).statusCode).toBe(404);
+  expect(byId[custom]).toMatch(new RegExp(`^/api/v1/playables/${playableId}/sources/${custom}/master\\.m3u8\\?t=`));
+  // e o master da original de fato não existe (com um token bom)
+  expect((await t.app.inject(masterOf(t.app, playableId))).statusCode).toBe(404);
 });
 
 describe('assistível só com o áudio resolvido: versão pronta não basta enquanto há áudio ligado por vir', () => {
@@ -37,7 +37,7 @@ describe('assistível só com o áudio resolvido: versão pronta não basta enqu
     ['sem faixa de áudio (filme mudo)', [], true],
     ['todos os áudios ligados falharam (toca sem som)', [{ state: 'failed' }, { state: 'failed' }, { state: 'queued', enabled: false }], true],
   ])('%s', async (_caso, faixas, assistivel) => {
-    const t = await setupMedia();
+    const t = await setupMedia({ go: true });
     cleanup.push(t.close);
     const { playableId, sourceId } = await seed(t.db, 'originals/1/1.mkv');
     const now = new Date();
@@ -54,8 +54,9 @@ describe('assistível só com o áudio resolvido: versão pronta não basta enqu
       });
     }
     const d = (await t.app.inject({ url: `/api/v1/playables/${playableId}`, headers: t.actor })).json() as { sources: { masterUrl: string | null }[] };
-    expect(d.sources[0]!.masterUrl).toBe(assistivel ? `/api/v1/playables/${playableId}/master.m3u8` : null);
-    expect((await t.app.inject(`/api/v1/playables/${playableId}/master.m3u8`)).statusCode).toBe(assistivel ? 200 : 404);
+    if (assistivel) expect(d.sources[0]!.masterUrl).toMatch(new RegExp(`^/api/v1/playables/${playableId}/master\\.m3u8\\?t=`));
+    else expect(d.sources[0]!.masterUrl).toBeNull();
+    expect((await t.app.inject(masterOf(t.app, playableId))).statusCode).toBe(assistivel ? 200 : 404);
   });
 });
 
