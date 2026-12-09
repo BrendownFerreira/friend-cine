@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- cargas de evento nos testes */
-import { ACTOR_HEADER, encodeActor, roomPosition, type RoomState } from '@friend-cine/shared';
+import { roomPosition, type RoomState } from '@friend-cine/shared';
 import type { AddressInfo } from 'node:net';
 import { io as connect, type Socket } from 'socket.io-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +7,7 @@ import { attachSocket } from '../src/socket.js';
 import { bindRoomSocket } from '../src/rooms/index.js';
 import { PASSWORD_LOCK_MS, SOLO_MS, STALL_LIMIT, UPNEXT_MS, WAIT_TIMEOUT_MS } from '../src/rooms/registry.js';
 import { loadRoomVideo } from '../src/rooms/video.js';
+import { accountSession } from './auth.helpers.js';
 import { addEpisode, makeRoomsApp, seedVideo } from './rooms.helpers.js';
 
 interface Client {
@@ -37,8 +38,10 @@ afterEach(async () => {
   await ctx.app.close();
 });
 
-async function client(extraHeaders?: Record<string, string>): Promise<Client> {
-  const socket = connect(`http://127.0.0.1:${port}/rooms`, { transports: ['websocket'], reconnection: false, extraHeaders });
+/** Conecta com a sessão de uma conta nova: `name` é o nome mostrado, o que a sala mostra do membro. */
+async function client(name = 'Membro', extraHeaders: Record<string, string> = {}): Promise<Client> {
+  const { cookie } = await accountSession(ctx.app, ctx.db, { displayName: name });
+  const socket = connect(`http://127.0.0.1:${port}/rooms`, { transports: ['websocket'], reconnection: false, extraHeaders: { ...extraHeaders, cookie } });
   const log: [string, any][] = [];
   const waiters: (() => void)[] = [];
   socket.onAny((e, p) => {
@@ -76,7 +79,7 @@ async function client(extraHeaders?: Record<string, string>): Promise<Client> {
 
 const makeRoom = async () =>
   (await ctx.app.inject({
-    method: 'POST', url: '/api/v1/rooms', headers: { [ACTOR_HEADER]: encodeActor('Ana') },
+    method: 'POST', url: '/api/v1/rooms', headers: ctx.headers,
     payload: { playableId: ctx.moviePlayable, name: 'Sessão' },
   })).json().id as string;
 
@@ -84,8 +87,8 @@ async function joined(n: number) {
   const roomId = await makeRoom();
   const list: Client[] = [];
   for (let i = 0; i < n; i++) {
-    const c = await client();
-    c.socket.emit('room:join', { roomId, nickname: `U${i}` });
+    const c = await client(`U${i}`);
+    c.socket.emit('room:join', { roomId });
     await c.take('room:welcome');
     list.push(c);
   }
@@ -105,9 +108,9 @@ describe('socket da sala', () => {
 
   it('join em sala inexistente, payload inválido e evento antes do join', async () => {
     const c = await client();
-    c.socket.emit('room:join', { roomId: 'nada', nickname: 'Ana' });
+    c.socket.emit('room:join', { roomId: 'nada' });
     expect((await c.take('room:error')).code).toBe('ROOM_NOT_FOUND');
-    for (const bad of [{ roomId: '', nickname: 'x' }, { roomId: 'a', nickname: '   ' }, undefined, 'lixo']) {
+    for (const bad of [{ roomId: '' }, { roomId: 'a', ownerKey: 'x'.repeat(129) }, undefined, 'lixo']) {
       c.socket.emit('room:join', bad);
       expect((await c.take('room:error')).code).toBe('INVALID');
     }
@@ -121,18 +124,25 @@ describe('socket da sala', () => {
 
   it('welcome com sala, membros, histórico e estado; os outros recebem room:members', async () => {
     const roomId = await makeRoom();
-    const a = await client();
-    a.socket.emit('room:join', { roomId, nickname: ' Ana ' });
+    const a = await client('Ana');
+    a.socket.emit('room:join', { roomId });
     const w = await a.take('room:welcome');
     expect(w.room).toMatchObject({ id: roomId, memberCount: 1 });
     expect(w.members).toEqual([{ id: a.socket.id, nickname: 'Ana', buffering: false, owner: false }]);
     expect(w.history).toEqual([]);
     expect(w.state).toEqual({ playing: false, position: 0, at: ctx.clock.now(), rate: 1, waitingFor: [], controlsOpen: true, finished: false, upNext: null });
-    const b = await client();
-    b.socket.emit('room:join', { roomId, nickname: 'Beto' });
+    const b = await client('Beto');
+    b.socket.emit('room:join', { roomId });
     await b.take('room:welcome');
     const { members } = await a.take('room:members');
     expect(members.map((m: { id: string }) => m.id)).toEqual([a.socket.id, b.socket.id]);
+  });
+
+  it('o nome do membro vem da conta, não do pedido', async () => {
+    const roomId = await makeRoom();
+    const a = await client('Ana');
+    a.socket.emit('room:join', { roomId, nickname: 'Outro Nome' });
+    expect((await a.take('room:welcome')).members.map((m: any) => m.nickname)).toEqual(['Ana']);
   });
 
   it('play, seek e pause chegam a todos com a hora do servidor', async () => {
@@ -153,7 +163,7 @@ describe('socket da sala', () => {
   it('join numa sala inexistente mantém o socket na sala anterior', async () => {
     const { list } = await joined(2);
     const [a, b] = list as [Client, Client];
-    a.socket.emit('room:join', { roomId: 'nao-existe', nickname: 'U0' });
+    a.socket.emit('room:join', { roomId: 'nao-existe' });
     expect((await a.take('room:error')).code).toBe('ROOM_NOT_FOUND');
     b.socket.emit('room:play');
     expect((await a.take<RoomState>('room:state')).playing).toBe(true);
@@ -163,7 +173,7 @@ describe('socket da sala', () => {
     const { roomId, list } = await joined(1);
     const [a] = list as [Client];
     for (let i = 0; i < 5; i++) a.socket.emit('room:chat', { text: `m${i}` });
-    a.socket.emit('room:join', { roomId, nickname: 'U0' });
+    a.socket.emit('room:join', { roomId });
     await a.take('room:welcome');
     a.socket.emit('room:chat', { text: 'seis' });
     expect((await a.take('room:error')).code).toBe('RATE_LIMIT');
@@ -204,8 +214,8 @@ describe('socket da sala', () => {
       a.socket.emit('room:chat', { text: `m${i}` });
     }
     await a.sync();
-    const late = await client();
-    late.socket.emit('room:join', { roomId, nickname: 'Tarde' });
+    const late = await client('Tarde');
+    late.socket.emit('room:join', { roomId });
     const { history } = await late.take('room:welcome');
     expect(history.map((m: { text: string }) => m.text)).toEqual(Array.from({ length: 20 }, (_, i) => `m${i + 5}`));
   });
@@ -330,7 +340,7 @@ describe('socket da sala', () => {
     const { list } = await joined(2);
     const [a, b] = list as [Client, Client];
     const other = await makeRoom();
-    b.socket.emit('room:join', { roomId: other, nickname: 'U1' });
+    b.socket.emit('room:join', { roomId: other });
     await b.take('room:welcome');
     expect((await a.take('room:members')).members).toHaveLength(1);
     a.socket.emit('room:play');
@@ -345,8 +355,8 @@ describe('socket da sala', () => {
     await vi_waitFor(() => ctx.app.rooms.get(roomId)?.memberCount === 0);
     ctx.clock.advance(59_999);
     expect(ctx.app.rooms.get(roomId)).toBeDefined();
-    const back = await client();
-    back.socket.emit('room:join', { roomId, nickname: 'Volta' });
+    const back = await client('Volta');
+    back.socket.emit('room:join', { roomId });
     await back.take('room:welcome');
     ctx.clock.advance(120_000);
     expect(ctx.app.rooms.get(roomId)).toBeDefined();
@@ -365,7 +375,7 @@ describe('socket da sala', () => {
 
   it('closeRoom manda room:closed "closed" e desconecta', async () => {
     const { roomId, list } = await joined(2);
-    const r = await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${roomId}`, headers: { [ACTOR_HEADER]: encodeActor('Ana') } });
+    const r = await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${roomId}`, headers: ctx.headers });
     expect(r.json()).toEqual({ ok: true });
     for (const c of list) {
       expect(await c.take('room:closed')).toEqual({ reason: 'closed' });
@@ -377,7 +387,7 @@ describe('socket da sala', () => {
   it('closeByPlayable manda room:closed "video_deleted" só das salas do vídeo', async () => {
     const { list } = await joined(1);
     const otherRoom = (await ctx.app.inject({
-      method: 'POST', url: '/api/v1/rooms', headers: { [ACTOR_HEADER]: encodeActor('Ana') },
+      method: 'POST', url: '/api/v1/rooms', headers: ctx.headers,
       payload: { playableId: ctx.episodePlayable, name: 'Outra' },
     })).json().id as string;
     expect(ctx.app.rooms.closeByPlayable(ctx.moviePlayable)).toBe(1);
@@ -397,13 +407,13 @@ async function vi_waitFor(cond: () => boolean) {
 describe('dono da sala', () => {
   const create = async () =>
     (await ctx.app.inject({
-      method: 'POST', url: '/api/v1/rooms', headers: { [ACTOR_HEADER]: encodeActor('Ana') },
+      method: 'POST', url: '/api/v1/rooms', headers: ctx.headers,
       payload: { playableId: ctx.moviePlayable, name: 'Sessão' },
     })).json() as { id: string; ownerKey: string };
 
-  async function enter(roomId: string, nickname: string, ownerKey?: string) {
-    const c = await client();
-    c.socket.emit('room:join', { roomId, nickname, ...(ownerKey && { ownerKey }) });
+  async function enter(roomId: string, name: string, ownerKey?: string) {
+    const c = await client(name);
+    c.socket.emit('room:join', { roomId, ...(ownerKey && { ownerKey }) });
     const w = await c.take('room:welcome');
     return { c, w };
   }
@@ -422,10 +432,11 @@ describe('dono da sala', () => {
   it('a chave não aparece na listagem, no detalhe nem na Atividade', async () => {
     const { id, ownerKey } = await create();
     const bodies = [
-      (await ctx.app.inject({ url: '/api/v1/rooms' })).body,
-      (await ctx.app.inject({ url: `/api/v1/rooms/${id}` })).body,
+      (await ctx.app.inject({ url: '/api/v1/rooms', headers: ctx.headers })).body,
+      (await ctx.app.inject({ url: `/api/v1/rooms/${id}`, headers: ctx.headers })).body,
       JSON.stringify(await ctx.db.activity.findMany()),
     ];
+    expect(bodies[0]).toContain(id); // a leitura respondeu de fato
     for (const b of bodies) expect(b).not.toContain(ownerKey);
   });
 
@@ -472,7 +483,7 @@ describe('dono da sala', () => {
   });
 
   it('encerrar: com o dono na sala, só com a chave; sem o dono, qualquer um', async () => {
-    const headers = { [ACTOR_HEADER]: encodeActor('Beto') };
+    const { headers } = await accountSession(ctx.app, ctx.db, { displayName: 'Beto' });
     const { id, ownerKey } = await create();
     const { c: dono } = await enter(id, 'Ana', ownerKey);
     const negado = await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${id}`, headers });
@@ -491,7 +502,7 @@ describe('dono da sala', () => {
 describe('sala com senha', () => {
   const create = async (password = '000007') =>
     (await ctx.app.inject({
-      method: 'POST', url: '/api/v1/rooms', headers: { [ACTOR_HEADER]: encodeActor('Ana') },
+      method: 'POST', url: '/api/v1/rooms', headers: ctx.headers,
       payload: { playableId: ctx.moviePlayable, name: 'Fechada', password },
     })).json() as { id: string; ownerKey: string };
   const ip = (n: number) => ({ 'cf-connecting-ip': `203.0.113.${n}` });
@@ -500,15 +511,15 @@ describe('sala com senha', () => {
 
   /** Tenta entrar e devolve o que veio: o welcome ou o erro. */
   async function attempt(c: Client, roomId: string, password?: string): Promise<{ welcome?: any; error?: any }> {
-    c.socket.emit('room:join', { roomId, nickname: 'Visita', ...(password !== undefined && { password }) });
+    c.socket.emit('room:join', { roomId, ...(password !== undefined && { password }) });
     await c.sync();
     return c.seen('room:welcome') ? { welcome: await c.take('room:welcome') } : { error: await c.take('room:error') };
   }
   /** Com o dono dentro, a sala não fecha por estar vazia quando o relógio anda. */
   async function withOwner(password = '000007') {
     const room = await create(password);
-    const dono = await client();
-    dono.socket.emit('room:join', { roomId: room.id, nickname: 'Ana', ownerKey: room.ownerKey });
+    const dono = await client('Ana');
+    dono.socket.emit('room:join', { roomId: room.id, ownerKey: room.ownerKey });
     await dono.take('room:welcome');
     return room;
   }
@@ -526,8 +537,8 @@ describe('sala com senha', () => {
 
   it('dono entra sem senha', async () => {
     const { id, ownerKey } = await create();
-    const c = await client();
-    c.socket.emit('room:join', { roomId: id, nickname: 'Ana', ownerKey });
+    const c = await client('Ana');
+    c.socket.emit('room:join', { roomId: id, ownerKey });
     expect((await c.take('room:welcome')).members[0].owner).toBe(true);
   });
 
@@ -548,7 +559,7 @@ describe('sala com senha', () => {
   });
 
   it('sala com senha, dono fora: DELETE sem chave → 403 FORBIDDEN e a sala continua; com a chave → 200', async () => {
-    const headers = { [ACTOR_HEADER]: encodeActor('Beto') };
+    const { headers } = await accountSession(ctx.app, ctx.db, { displayName: 'Beto' });
     const { id, ownerKey } = await create();
     expect((await attempt(await client(), id, '000007')).welcome).toBeDefined();
     const negado = await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${id}`, headers });
@@ -561,7 +572,7 @@ describe('sala com senha', () => {
 
   it('limite: 5 erros barram por 5 minutos, até com a senha certa', async () => {
     const { id } = await withOwner();
-    const c = await client(ip(1));
+    const c = await client(undefined, ip(1));
     for (let i = 0; i < 4; i++) expect(await attempt(c, id, '111111')).toEqual(wrong);
     expect(await attempt(c, id, '111111')).toEqual(locked(5));
     expect(await attempt(c, id, '000007')).toEqual(locked(5));
@@ -575,12 +586,12 @@ describe('sala com senha', () => {
 
   it('limite é por endereço: outro CF-Connecting-IP entra durante a espera', async () => {
     const { id } = await withOwner();
-    const a = await client(ip(1));
+    const a = await client(undefined, ip(1));
     for (let i = 0; i < 5; i++) await attempt(a, id, '111111');
     expect(await attempt(a, id, '000007')).toEqual(locked(5));
-    const b = await client(ip(2));
+    const b = await client(undefined, ip(2));
     expect((await attempt(b, id, '000007')).welcome).toBeDefined();
-    const a2 = await client(ip(1));
+    const a2 = await client(undefined, ip(1));
     expect(await attempt(a2, id, '000007')).toEqual(locked(5));
   });
 
@@ -588,29 +599,29 @@ describe('sala com senha', () => {
     await ctx.app.close();
     await start();
     const { id } = await create();
-    const a = await client(ip(1));
+    const a = await client(undefined, ip(1));
     for (let i = 0; i < 4; i++) expect(await attempt(a, id, '111111')).toEqual(wrong);
-    const b = await client(ip(2));
+    const b = await client(undefined, ip(2));
     expect(await attempt(b, id, '111111')).toEqual(locked(5));
     expect(await attempt(b, id, '000007')).toEqual(locked(5));
   });
 
   it('o dono não mexe na conta de erros', async () => {
     const { id, ownerKey } = await create();
-    const a = await client(ip(1));
+    const a = await client(undefined, ip(1));
     for (let i = 0; i < 5; i++) await attempt(a, id, '111111');
     expect(await attempt(a, id, '000007')).toEqual(locked(5));
-    const dono = await client(ip(1));
-    dono.socket.emit('room:join', { roomId: id, nickname: 'Ana', ownerKey });
+    const dono = await client('Ana', ip(1));
+    dono.socket.emit('room:join', { roomId: id, ownerKey });
     expect((await dono.take('room:welcome')).members[0].owner).toBe(true);
-    const convidado = await client(ip(1));
+    const convidado = await client(undefined, ip(1));
     expect(await attempt(convidado, id, '000007')).toEqual(locked(5));
   });
 
   it('limite é por sala: erros numa sala não contam na outra', async () => {
     const x = await create();
     const y = await create();
-    const c = await client(ip(1));
+    const c = await client(undefined, ip(1));
     for (let i = 0; i < 5; i++) await attempt(c, x.id, '111111');
     expect(await attempt(c, x.id, '000007')).toEqual(locked(5));
     expect((await attempt(c, y.id, '000007')).welcome).toBeDefined();
@@ -618,18 +629,18 @@ describe('sala com senha', () => {
 
   it('senha ausente não conta como erro', async () => {
     const { id } = await create();
-    const c = await client(ip(1));
+    const c = await client(undefined, ip(1));
     for (let i = 0; i < 10; i++) expect((await attempt(c, id)).error.code).toBe('PASSWORD_REQUIRED');
     expect((await attempt(c, id, '000007')).welcome).toBeDefined();
   });
 
   it('acerto zera a conta do endereço', async () => {
     const { id } = await withOwner();
-    const c1 = await client(ip(1));
+    const c1 = await client(undefined, ip(1));
     for (let i = 0; i < 4; i++) expect(await attempt(c1, id, '111111')).toEqual(wrong);
     expect((await attempt(c1, id, '000007')).welcome).toBeDefined();
     c1.socket.disconnect();
-    const c2 = await client(ip(1));
+    const c2 = await client(undefined, ip(1));
     for (let i = 0; i < 4; i++) expect(await attempt(c2, id, '111111')).toEqual(wrong);
   });
 });
@@ -645,13 +656,13 @@ describe('sala que continua: trocar e sugerir', () => {
 
   const create = async (playableId = ctx.moviePlayable, password?: string) =>
     (await ctx.app.inject({
-      method: 'POST', url: '/api/v1/rooms', headers: { [ACTOR_HEADER]: encodeActor('Ana') },
+      method: 'POST', url: '/api/v1/rooms', headers: ctx.headers,
       payload: { playableId, name: 'Sessão', ...(password && { password }) },
     })).json() as { id: string; ownerKey: string };
 
-  async function enter(roomId: string, nickname: string, extra: Record<string, string> = {}) {
-    const c = await client();
-    c.socket.emit('room:join', { roomId, nickname, ...extra });
+  async function enter(roomId: string, name: string, extra: Record<string, string> = {}) {
+    const c = await client(name);
+    c.socket.emit('room:join', { roomId, ...extra });
     const w = await c.take('room:welcome');
     await c.sync();
     return { c, w };
@@ -852,13 +863,13 @@ describe('sala que continua: fim e contagem', () => {
 
   const create = async (playableId = ctx.episodePlayable) =>
     (await ctx.app.inject({
-      method: 'POST', url: '/api/v1/rooms', headers: { [ACTOR_HEADER]: encodeActor('Ana') },
+      method: 'POST', url: '/api/v1/rooms', headers: ctx.headers,
       payload: { playableId, name: 'Sessão' },
     })).json() as { id: string; ownerKey: string };
 
-  async function enter(roomId: string, nickname: string, extra: Record<string, string> = {}) {
-    const c = await client();
-    c.socket.emit('room:join', { roomId, nickname, ...extra });
+  async function enter(roomId: string, name: string, extra: Record<string, string> = {}) {
+    const c = await client(name);
+    c.socket.emit('room:join', { roomId, ...extra });
     const w = await c.take('room:welcome');
     await c.sync();
     return { c, w };
@@ -1046,7 +1057,7 @@ describe('sala que continua: fim e contagem', () => {
       return sala;
     };
     const encerrada = await armar();
-    await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${encerrada.id}`, headers: { [ACTOR_HEADER]: encodeActor('Ana') }, payload: { ownerKey: encerrada.ownerKey } });
+    await ctx.app.inject({ method: 'DELETE', url: `/api/v1/rooms/${encerrada.id}`, headers: ctx.headers, payload: { ownerKey: encerrada.ownerKey } });
     expect(ctx.app.rooms.get(encerrada.id)).toBeUndefined();
     expect(ctx.clock.pendingCount()).toBe(0);
     await armar();

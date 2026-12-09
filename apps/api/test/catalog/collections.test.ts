@@ -11,7 +11,7 @@ type Ctx = Awaited<ReturnType<typeof makeApp>>;
 type Ref = { id: number; role?: string } | { tmdbId: number; name: string; posterPath: string | null; backdropPath: string | null };
 const patchCols = (c: Ctx, id: number, collections: Ref[]) =>
   c.app.inject({ method: 'PATCH', url: `${T}/${id}`, headers: c.actorHeaders, payload: { collections } });
-const get = async (c: Ctx, url: string) => (await c.app.inject({ method: 'GET', url })).json();
+const get = async (c: Ctx, url: string) => (await c.app.inject({ method: 'GET', headers: c.actorHeaders, url })).json();
 /** Cria a coleção com `name` como o nome pt-BR (o resto do corpo vai como veio). */
 const post = (c: Ctx, { name, ...rest }: { name: string } & Record<string, unknown>) =>
   c.app.inject({ method: 'POST', url: C, headers: c.actorHeaders, payload: { names: { 'pt-BR': name }, ...rest } });

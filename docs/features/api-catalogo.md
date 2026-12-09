@@ -37,7 +37,7 @@ await app.register(catalogPlugin, {
 | `GET /api/v1/titles/:id/seasons`, `GET /api/v1/seasons/:id/episodes`, `PATCH /api/v1/episodes/:id` | número de episódio repetido → 409. Cada temporada da lista traz `episodesWithFile`, calculado (não é coluna) numa consulta agrupada: quantos dos episódios dela têm playable com fonte `original`, a mesma regra do `episodeHasFile` da Entrada e do 409 do classify; a página da série e o editor abrem a primeira com arquivo |
 | `GET /api/v1/people/:id` | pessoa do catálogo (`id`, `tmdbId`, `name`, `photoUrl`), para o cabeçalho do catálogo filtrado por ela. Sem pessoa → 404 |
 | `POST /api/v1/titles/:id/tmdb-refresh` | relê o título no TMDB, sem cache, e grava só faixa automática, nota, frase, situação, estreia, países e idioma original, mais elenco, direção, criação e empresas; devolve o título. Exige o apelido. Sem título → 404; sem `tmdbId`/`tmdbKind` → 409; TMDB fora ou sem chave → 503 |
-| `POST /api/v1/titles/:id/tmdb-sync` | traz do TMDB todas as temporadas e episódios da série (ver "Temporadas e episódios pelo TMDB"); exige o apelido (`x-actor`). Resposta `{ seasonsCreated, seasonsUpdated, episodesCreated, episodesUpdated }`. Título que não existe → 404; filme, outro formato ou série sem `tmdbId`/`tmdbKind = tv` → 409 "Este título não tem série do TMDB"; TMDB fora ou sem chave → 503; série que o TMDB não conhece mais → 404 "Não encontrado no TMDB" |
+| `POST /api/v1/titles/:id/tmdb-sync` | traz do TMDB todas as temporadas e episódios da série (ver "Temporadas e episódios pelo TMDB"); pede sessão com `catalog.write`. Resposta `{ seasonsCreated, seasonsUpdated, episodesCreated, episodesUpdated }`. Título que não existe → 404; filme, outro formato ou série sem `tmdbId`/`tmdbKind = tv` → 409 "Este título não tem série do TMDB"; TMDB fora ou sem chave → 503; série que o TMDB não conhece mais → 404 "Não encontrado no TMDB" |
 | `DELETE /api/v1/playables/:id`, `DELETE /api/v1/sources/:id` | ver "Apagar" |
 | `GET /api/v1/playables/:id/next` | próximo episódio do mesmo título (temporada 0 só dentro dela, nunca pula; `ready` como o master), `{ next: null }` para filme ou último episódio; 404 `NOT_FOUND` ("Vídeo não encontrado") se o vídeo não existe |
 | `GET /api/v1/tmdb/search`, `GET /api/v1/tmdb/:kind/:id`, `GET /api/v1/tmdb/find/:imdbId` | sem `TMDB_API_TOKEN` nem `TMDB_API_KEY` → 503 `TMDB_UNAVAILABLE` (modo manual). O detalhe traz `collection`, `suggested` (`categoryIds` e `genreIds` já traduzidos para o catálogo) e `keywords` (`tmdbId`, `name`, e `tagId`/`tagName` quando já ligada a uma tag). `find` aceita o id `tt…` ou o endereço da página do IMDb e devolve `{ imdbId, tmdb, season, episode, episodeName }`: o filme, a série ou, para um id de episódio, a série com temporada, número e nome do episódio; id que o TMDB não conhece dá 404 "O TMDB não conhece esse id" |
@@ -46,7 +46,7 @@ await app.register(catalogPlugin, {
 | `GET /api/v1/disk` | `{ free, total, reserve, committed }` em bytes; ver a regra de disco em [torrent](torrent.md#regra-de-disco) |
 | `GET /api/v1/torrents`, `POST /api/v1/torrents/magnet`, `POST /api/v1/torrents/file`, `POST /api/v1/torrents/:id/start`, `POST /api/v1/torrents/:id/:action` | torrent na Entrada (`action`: `pause`, `resume`, `cancel`, `dismiss`); sem `TRANSMISSION_URL` o `GET` responde `available: false`, `magnet`, `file` e `start` dão 503 `TORRENT_UNAVAILABLE`, `pause` e `resume` conferem antes o torrent e o estado (404, 409) e só então dão 503, e `cancel` e `dismiss` respondem 200 (tirar o torrent do motor é melhor esforço); `dismiss` de um torrent `failed` (ou `canceled` com pasta) também apaga `torrents/<id>/` e `torrents/<id>.torrent`; sem espaço, 507 `INSUFFICIENT_STORAGE`. Detalhes, estados e erros em [torrent](torrent.md) |
 | `GET /api/v1/loose-subtitles`, `DELETE /api/v1/loose-subtitles/:id`, `POST /api/v1/sources/:id/loose-subtitle` | legendas de torrent sem vídeo: listar, apagar e ligar a uma fonte (`{ looseId, language, label }`); a solta continua na lista depois de ligada |
-| `/uploads` (tus 1.0) | cabeçalho `x-actor` em **toda** requisição tus (configure `headers` no cliente tus); limite 200 GiB; envio parado expira em 24 h; o cliente web manda `PATCH` de 50 MB (`chunkSize`), porque atrás de túnel ou proxy um pedido com o arquivo inteiro passa do limite de corpo (Cloudflare: 100 MB no plano grátis) e nunca chega ao servidor |
+| `/uploads` (tus 1.0) | sessão (o cookie) em **toda** requisição tus, com a permissão conferida pelos metadados (ver [área administrativa](admin-e-login.md)); limite 200 GiB; envio parado expira em 24 h; o cliente web manda `PATCH` de 50 MB (`chunkSize`), porque atrás de túnel ou proxy um pedido com o arquivo inteiro passa do limite de corpo (Cloudflare: 100 MB no plano grátis) e nunca chega ao servidor |
 | `GET /api/v1/activity` | filtros `entity`, `entityId`, `actor` |
 
 ### Categorias, gêneros, tags e coleções
@@ -75,7 +75,7 @@ Ao criar ou salvar um título, os campos de classificação aceitam:
 
 Tirar a última tag de um título não a apaga: ela fica, com os nomes e as palavras-chave, e continua em `GET /tags` com `count: 0`; só some das sugestões das telas (filtro do catálogo e editor oferecem as tags com título). Quem apaga tag é o dono, por `DELETE /api/v1/tags/:id`.
 
-Toda rota que muda estado exige `x-actor` e grava `activity` na mesma transação.
+Toda rota pede sessão (as que mudam estado, também a permissão delas); a que muda estado grava `activity` na mesma transação, com a conta de quem fez.
 
 ## Catálogo organizado
 
@@ -121,7 +121,7 @@ sequenceDiagram
   participant S as syncSeasons
   participant T as TMDB
   participant B as banco
-  E->>S: título, apelido
+  E->>S: título, conta
   S->>B: título é série com tmdbId? (404 / 409)
   S->>T: tvSeasons, depois season por temporada (en-US só para o vazio)
   S->>B: transação: temporadas, episódios (createMany + update), atividade

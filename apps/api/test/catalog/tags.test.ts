@@ -9,7 +9,7 @@ const T = '/api/v1/titles';
 type Ctx = Awaited<ReturnType<typeof makeApp>>;
 const patchTags = (c: Ctx, id: number, tags: { name: string; tmdbKeywordId?: number }[]) =>
   c.app.inject({ method: 'PATCH', url: `${T}/${id}`, headers: c.actorHeaders, payload: { tags } });
-const get = async (c: Ctx, url: string) => (await c.app.inject({ method: 'GET', url })).json();
+const get = async (c: Ctx, url: string) => (await c.app.inject({ method: 'GET', headers: c.actorHeaders, url })).json();
 /** Nomes de tags/gêneros como a tela mostra (o título traz `{ id, name }`). */
 const names = (list: { name: string }[]) => list.map((x) => x.name);
 /** Tag solta, com os nomes e as palavras-chave dados. */

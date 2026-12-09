@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  routes, paginated, ApiErrorSchema, ACTOR_HEADER, ActorSchema, TitleSchema, UPLOAD_PATH, UploadMetadataSchema,
+  routes, PUBLIC_ROUTES, paginated, ApiErrorSchema, ACTOR_HEADER, ActorSchema, TitleSchema, UPLOAD_PATH, UploadMetadataSchema,
   masterPath, PlayableDetailSchema, TitleListItemSchema, ErrorCode, MEDIA_PREFIX, IMAGES_PREFIX, BACKEND_PREFIXES,
   RoomClientEvents, RoomServerEvents, JobServerEvents, ChatMessageSchema, RoomStateSchema, IncomingFileSchema, IncomingSubtitleSchema, LooseSubtitleSchema, IMDB_INVALID,
 } from '../src/index.js';
@@ -35,6 +35,11 @@ describe('contratos', () => {
     expect(routes.deleteSource.path).toBe('/api/v1/sources/:id');
     expect(routes.discardIncoming.path).toBe('/api/v1/incoming/:id');
     expect(routes.updateEpisode.method).toBe('PATCH');
+  });
+  it('PUBLIC_ROUTES: lista fechada só com nomes de routes, sem repetição', () => {
+    expect(PUBLIC_ROUTES.filter((n) => !(n in routes))).toEqual([]);
+    expect(new Set(PUBLIC_ROUTES).size).toBe(PUBLIC_ROUTES.length);
+    expect([...PUBLIC_ROUTES].sort()).toEqual(['authLogin', 'authLogout', 'authMe', 'authPassword', 'authRegister', 'authReset', 'health', 'inviteCheck', 'resetCheck']);
   });
   it('id do IMDb: recusa texto sem id com a mensagem do desenho e aceita o endereço inteiro', () => {
     const r = routes.identifyIncoming.body.safeParse({ imdbId: 'abc' });
@@ -135,14 +140,16 @@ describe('contratos', () => {
     expect(RoomClientEvents['room:chat'].safeParse({ text: '' }).success).toBe(false);
     expect(RoomClientEvents['room:chat'].safeParse({ text: 'oi' }).success).toBe(true);
     expect(RoomClientEvents['room:chat'].safeParse({ text: 'x'.repeat(501) }).success).toBe(false);
-    expect(RoomClientEvents['room:join'].safeParse({ roomId: '', nickname: 'a' }).success).toBe(false);
+    expect(RoomClientEvents['room:join'].safeParse({ roomId: '' }).success).toBe(false);
     expect(RoomClientEvents['time:ping'].safeParse({ sentAt: 1 }).success).toBe(true);
     const state = { playing: true, position: 1, at: 2, rate: 1, waitingFor: ['m1'], controlsOpen: true, finished: false, upNext: null };
     expect(RoomServerEvents['room:state'].safeParse(state).success).toBe(true);
     expect(RoomServerEvents['room:state'].safeParse({ ...state, controlsOpen: undefined }).success).toBe(false);
     expect(RoomClientEvents['room:controls'].safeParse({ open: false }).success).toBe(true);
     expect(RoomClientEvents['room:controls'].safeParse({}).success).toBe(false);
-    expect(RoomClientEvents['room:join'].safeParse({ roomId: 'r1', nickname: 'a', ownerKey: 'k' }).success).toBe(true);
+    expect(RoomClientEvents['room:join'].safeParse({ roomId: 'r1', ownerKey: 'k' }).success).toBe(true);
+    // o nome vem da conta: um nickname mandado não chega ao servidor
+    expect(RoomClientEvents['room:join'].parse({ roomId: 'r1', nickname: 'Outro', ownerKey: 'k' })).toEqual({ roomId: 'r1', ownerKey: 'k' });
     const room = { id: 'r1', name: 'Sala', playableId: 1, titleName: 'X', episodeLabel: 'T1:E3', posterUrl: null,
       memberCount: 1, createdAt: '2026-12-05T00:00:00.000Z', hasPassword: false };
     const member = { id: 'm1', nickname: 'Ana', buffering: false, owner: true };

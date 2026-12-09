@@ -11,36 +11,40 @@ import { hashPassword } from './password.js';
 import { createSession, loadAccount, revokeAccountSessions } from './sessions.js';
 import { consumeToken, findUsableToken, usable } from './tokens.js';
 
-/**
- * Convite que ainda vale para virar conta: o token vale, o e-mail não virou conta, o cargo existe, e quem convidou existe, está
- * ligado e tem todas as permissões do cargo do convite (o cargo pode ter ganho permissão depois do convite).
- */
+/** Quem criou o token ainda existe, está ligado e tem todas as permissões do cargo (que pode ter mudado depois do token). */
+async function creatorCovers(tx: Tx, createdBy: number | null, roleId: number): Promise<boolean> {
+  if (createdBy === null) return false;
+  const perms = (id: number) => tx.rolePermission.findMany({ where: { roleId: id }, select: { permission: true } });
+  const creator = await tx.account.findUnique({ where: { id: createdBy }, select: { disabledAt: true, roleId: true } });
+  if (!creator || creator.disabledAt) return false;
+  const has = new Set((await perms(creator.roleId)).map((p) => p.permission));
+  // só as da lista do código: a que saiu dela é ignorada, como em toda conferência de permissão
+  const needed = (await perms(roleId)).map((p) => p.permission).filter((p) => (PERMISSIONS as readonly string[]).includes(p));
+  return needed.every((p) => has.has(p));
+}
+
+/** Convite que ainda vale para virar conta: o token vale, o e-mail não virou conta, o cargo existe e quem convidou ainda o cobre. */
 async function usableInvite(tx: Tx, token: string): Promise<{ id: number; email: string; roleId: number } | null> {
   const t = await findUsableToken(tx, 'invite', token);
-  if (!t?.email || t.roleId === null || t.createdBy === null) return null;
+  if (!t?.email || t.roleId === null) return null;
   if (await tx.account.findUnique({ where: { email: t.email }, select: { id: true } })) return null;
-  const perms = (roleId: number) => tx.rolePermission.findMany({ where: { roleId }, select: { permission: true } });
-  const inviter = await tx.account.findUnique({ where: { id: t.createdBy }, select: { disabledAt: true, roleId: true } });
-  if (!inviter || inviter.disabledAt) return null;
-  const has = new Set((await perms(inviter.roleId)).map((p) => p.permission));
-  // só as da lista do código: a que saiu dela é ignorada, como em toda conferência de permissão
-  const needed = (await perms(t.roleId)).map((p) => p.permission).filter((p) => (PERMISSIONS as readonly string[]).includes(p));
-  if (needed.some((p) => !has.has(p))) return null;
+  if (!(await creatorCovers(tx, t.createdBy, t.roleId))) return null;
   return { id: t.id, email: t.email, roleId: t.roleId };
 }
 
-/** Link de redefinição que ainda vale, de conta que existe e está ligada. */
+/** Link de redefinição que ainda vale, de conta que existe e está ligada, e cujo cargo de agora quem gerou o link ainda cobre. */
 async function usableReset(tx: Tx, token: string) {
   const t = await findUsableToken(tx, 'reset', token);
   if (t?.accountId == null) return null;
-  const account = await tx.account.findUnique({ where: { id: t.accountId }, select: { id: true, username: true, email: true, displayName: true, disabledAt: true } });
-  return account && !account.disabledAt ? { tokenId: t.id, account } : null;
+  const account = await tx.account.findUnique({ where: { id: t.accountId }, select: { id: true, username: true, email: true, displayName: true, disabledAt: true, roleId: true } });
+  if (!account || account.disabledAt || !(await creatorCovers(tx, t.createdBy, account.roleId))) return null;
+  return { tokenId: t.id, account };
 }
 
 /** Rotas públicas do convite e da redefinição; `limiter` é o do login (chave `ip:<endereço>`). */
 export function registerRoutes(app: FastifyInstance, limiter: Limiter): void {
   const r = app.withTypeProvider<ZodTypeProvider>();
-  const config = { open: true } as const;
+  const config = { public: true } as const;
 
   /**
    * Limite por endereço, como o login: reserva antes do trabalho, e toda falha conta (o acerto não zera). `work` devolve nulo para

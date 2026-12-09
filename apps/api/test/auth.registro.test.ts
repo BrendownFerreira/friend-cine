@@ -236,6 +236,25 @@ describe('redefinição de senha por link', () => {
     expect(await conferir(valido)).toEqual(invalido);
   });
 
+  it('reconferência do link: conta promovida a cargo que quem gerou não cobre → inválido; quem gerou desligado → inválido', async () => {
+    await abrir();
+    const gestor = await accountSession(app, db, { permissions: ['accounts.manage'] });
+    const bia = await accountSession(app, db, { username: 'bia', permissions: [] });
+    const token = (await gerarLink(bia.accountId, gestor)).json().token;
+    expect((await conferirLink(token)).status).toBe(200);
+    const antes = (await db.account.findUniqueOrThrow({ where: { id: bia.accountId } })).roleId;
+    const forte = await novoCargo('forte', ['catalog.write']);
+    await db.account.update({ where: { id: bia.accountId }, data: { roleId: forte } });
+    expect(await conferirLink(token)).toEqual(linkInvalido);
+    expect(await redefinir(token, 'senha-nova-123')).toEqual(linkInvalido);
+    await db.account.update({ where: { id: bia.accountId }, data: { roleId: antes } });
+    await db.account.update({ where: { id: gestor.accountId }, data: { disabledAt: new Date() } });
+    expect(await redefinir(token, 'senha-nova-123')).toEqual(linkInvalido);
+    // religado, o link volta a valer (a recusa não o consumiu)
+    await db.account.update({ where: { id: gestor.accountId }, data: { disabledAt: null } });
+    expect((await redefinir(token, 'senha-nova-123')).status).toBe(200);
+  });
+
   it('conferir link válido devolve o rótulo da conta', async () => {
     await abrir();
     const bia = await accountSession(app, db, { username: 'bia', permissions: [] });

@@ -5,7 +5,8 @@ import { ChatMessageSchema, MemberSchema, OpenSuggestionSchema, ROOM_SUGGESTIONS
 const empty = z.object({});
 
 export const RoomClientEvents = {
-  'room:join': z.object({ roomId: z.string().min(1), nickname: z.string().trim().min(1).max(32), ownerKey: z.string().max(128).optional(), password: RoomPassword.optional() }),
+  /** o nome do membro vem da conta da sessão, nunca do pedido */
+  'room:join': z.object({ roomId: z.string().min(1), ownerKey: z.string().max(128).optional(), password: RoomPassword.optional() }),
   'room:play': empty,
   'room:pause': empty,
   'room:seek': z.object({ position: z.number().nonnegative() }),

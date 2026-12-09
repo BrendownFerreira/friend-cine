@@ -8,7 +8,7 @@ type Ctx = Awaited<ReturnType<typeof makeApp>>;
 const patch = (c: Ctx, id: number, payload: object) =>
   c.app.inject({ method: 'PATCH', url: `${T}/${id}`, headers: c.actorHeaders, payload });
 const similar = async (c: Ctx, id: number) => {
-  const res = await c.app.inject({ method: 'GET', url: `${T}/${id}/similar` });
+  const res = await c.app.inject({ method: 'GET', headers: c.actorHeaders, url: `${T}/${id}/similar` });
   return { status: res.statusCode, names: (res.json().items ?? []).map((i: { name: string }) => i.name) as string[] };
 };
 

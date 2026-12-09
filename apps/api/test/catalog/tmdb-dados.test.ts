@@ -187,7 +187,7 @@ describe('POST /titles/:id/tmdb-refresh', () => {
 
 // ---- qualidade e áudio ----
 
-const get = async (t: Awaited<ReturnType<typeof makeApp>>, id: number) => (await t.app.inject(`/api/v1/titles/${id}`)).json();
+const get = async (t: Awaited<ReturnType<typeof makeApp>>, id: number) => (await t.app.inject({ url: `/api/v1/titles/${id}`, headers: t.actorHeaders })).json();
 const dims = (t: Awaited<ReturnType<typeof makeApp>>, sourceId: number, width: number, height: number) => t.db.source.update({ where: { id: sourceId }, data: { width, height } });
 const ready = (t: Awaited<ReturnType<typeof makeApp>>, playableId: number, slot: string) =>
   t.db.version.update({ where: { playableId_slot: { playableId, slot } }, data: { state: 'ready' } });
@@ -235,7 +235,7 @@ describe('qualidade', () => {
     const e2 = await seedEpisode(t.db, { titleId: e1.titleId, episode: 2, state: 'ready' });
     await dims(t, e1.sourceId!, 1280, 720);
     await dims(t, e2.sourceId!, 3840, 2160);
-    const items = (await t.app.inject('/api/v1/titles?sort=name')).json().items as { id: number; quality: string | null }[];
+    const items = (await t.app.inject({ url: '/api/v1/titles?sort=name', headers: t.actorHeaders })).json().items as { id: number; quality: string | null }[];
     expect(Object.fromEntries(items.map((i) => [i.id, i.quality]))).toEqual({ [a.titleId]: '1080p', [b.titleId]: null, [e1.titleId]: '4K' });
   });
 });

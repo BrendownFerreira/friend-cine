@@ -45,7 +45,7 @@ export function authRoutes(app: FastifyInstance): void {
 
   r.post(
     routes.authLogin.path,
-    { config: { open: true }, schema: { body: routes.authLogin.body, response: { 200: routes.authLogin.response } } },
+    { config: { public: true }, schema: { body: routes.authLogin.body, response: { 200: routes.authLogin.response } } },
     async (req, reply) => {
       const { where, userKey } = loginTarget(req.body.username);
       const address = requestAddress(req);
@@ -84,7 +84,7 @@ export function authRoutes(app: FastifyInstance): void {
     },
   );
 
-  r.post(routes.authLogout.path, { config: { open: true } }, async (req, reply) => {
+  r.post(routes.authLogout.path, { config: { public: true } }, async (req, reply) => {
     const a = req.account;
     if (a) {
       await revokeSession(app.db, a.sessionId);
@@ -94,14 +94,14 @@ export function authRoutes(app: FastifyInstance): void {
     return reply.status(204).send();
   });
 
-  r.get(routes.authMe.path, { schema: { response: { 200: routes.authMe.response } } }, (req) => ({
+  r.get(routes.authMe.path, { config: { public: true }, schema: { response: { 200: routes.authMe.response } } }, (req) => ({
     account: req.account ? publicAccount(req.account) : null,
     mail: app.mailer !== null,
   }));
 
   r.post(
     routes.authPassword.path,
-    { config: { open: true }, schema: { body: routes.authPassword.body, response: { 200: routes.authPassword.response } } },
+    { config: { public: true }, schema: { body: routes.authPassword.body, response: { 200: routes.authPassword.response } } },
     async (req, reply) => {
       const a = req.account;
       if (!a) throw new AppError('UNAUTHORIZED', 'Entre com a sua conta', 401);

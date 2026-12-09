@@ -589,3 +589,9 @@ export const routes = {
     method: 'PATCH', path: `${V1}/settings/:key`, params: z.object({ key: z.string().min(1).max(64) }), body: z.object({ value: z.unknown() }), response: SettingSchema,
   },
 } as const satisfies Record<string, RouteDef>;
+
+/**
+ * As rotas que não pedem sessão (lista fechada; toda outra pede). Lida pela API (teste do mundo fechado), pela web (401 destas não é
+ * sessão perdida) e pelo simulado. Logout e troca de senha conferem a sessão por dentro e precisam valer com a troca pendente.
+ */
+export const PUBLIC_ROUTES = ['health', 'authMe', 'authLogin', 'authLogout', 'authPassword', 'inviteCheck', 'authRegister', 'resetCheck', 'authReset'] as const satisfies readonly (keyof typeof routes)[];

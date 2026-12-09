@@ -157,8 +157,10 @@ describe('upload tus: protocolo', () => {
     expect(res.status).toBe(409);
   });
   it('OPTIONS, HEAD e DELETE respondem pelo tus', async () => {
-    const { base, create, send } = await mk();
-    expect((await fetch(`${base}/uploads`, { method: 'OPTIONS', headers: { 'Tus-Resumable': '1.0.0' } })).status).toBe(204);
+    const { base, create, send, actorHeaders } = await mk();
+    // a guarda global pede a sessão em todo método do envio, OPTIONS inclusive
+    expect((await fetch(`${base}/uploads`, { method: 'OPTIONS', headers: { 'Tus-Resumable': '1.0.0' } })).status).toBe(401);
+    expect((await fetch(`${base}/uploads`, { method: 'OPTIONS', headers: { 'Tus-Resumable': '1.0.0', ...actorHeaders } })).status).toBe(204);
     const loc = (await create({ filename: 'a.mkv' }, 10)).headers.get('location')!;
     const head = await send(loc, 'HEAD');
     expect(head.status).toBe(200);

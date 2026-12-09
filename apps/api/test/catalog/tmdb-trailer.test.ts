@@ -76,7 +76,7 @@ describe('refresh grava trailer e logo', () => {
     return { t, id: m.titleId };
   }
   const refresh = (t: Awaited<ReturnType<typeof makeApp>>, id: number) => t.app.inject({ method: 'POST', url: `/api/v1/titles/${id}/tmdb-refresh`, headers: t.actorHeaders });
-  const detalhe = async (t: Awaited<ReturnType<typeof makeApp>>, id: number) => (await t.app.inject(`/api/v1/titles/${id}`)).json();
+  const detalhe = async (t: Awaited<ReturnType<typeof makeApp>>, id: number) => (await t.app.inject({ url: `/api/v1/titles/${id}`, headers: t.actorHeaders })).json();
 
   it('grava a chave e o logo (w500) e o detalhe os devolve; sem refresh, vêm nulos', async () => {
     const { t, id } = await montar(() => corpo());

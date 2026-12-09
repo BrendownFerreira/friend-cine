@@ -1,8 +1,8 @@
 import { RoomSchema, routes } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
-import { requireActor } from '../actor.js';
 import { recordActivity } from '../activity.js';
+import { actorOf } from '../auth/guard.js';
 import { AppError } from '../errors.js';
 import { RoomRegistry } from './registry.js';
 import { loadRoomVideo, nextEpisode } from './video.js';
@@ -30,9 +30,9 @@ export function roomsPlugin(app: FastifyInstance, registry = new RoomRegistry())
   api.get(routes.getRoom.path, { schema: { params: routes.getRoom.params, response: { 200: routes.getRoom.response } } },
     async (req) => registry.get(req.params.id) ?? Promise.reject(notFound()));
 
-  api.post(routes.createRoom.path, { config: { open: true }, schema: { body: routes.createRoom.body, response: { 200: routes.createRoom.response } } },
+  api.post(routes.createRoom.path, { schema: { body: routes.createRoom.body, response: { 200: routes.createRoom.response } } },
     async (req) => {
-      const actor = { name: requireActor(req), accountId: null }; // sala é de quem tem apelido, com ou sem conta
+      const actor = actorOf(req);
       const { playableId, name } = req.body;
       const video = await loadRoomVideo(app.db, playableId);
       if (!video) throw new AppError('NOT_FOUND', 'Vídeo não encontrado', 404);
@@ -53,9 +53,9 @@ export function roomsPlugin(app: FastifyInstance, registry = new RoomRegistry())
       return { next: await nextEpisode(app.db, req.params.id) };
     });
 
-  api.delete(routes.closeRoom.path, { config: { open: true }, schema: { params: routes.closeRoom.params, body: routes.closeRoom.body, response: { 200: routes.closeRoom.response } } },
+  api.delete(routes.closeRoom.path, { schema: { params: routes.closeRoom.params, body: routes.closeRoom.body, response: { 200: routes.closeRoom.response } } },
     async (req) => {
-      const actor = { name: requireActor(req), accountId: null }; // sala é de quem tem apelido, com ou sem conta
+      const actor = actorOf(req);
       const room = registry.get(req.params.id);
       if (!room) throw notFound();
       if (!registry.canClose(room.id, req.body?.ownerKey)) throw new AppError('FORBIDDEN', 'Só o dono da sala pode encerrar', 403);

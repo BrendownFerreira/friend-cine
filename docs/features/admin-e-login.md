@@ -1,7 +1,8 @@
 # Área administrativa e login
 
-O Friend Cine separa o **uso** (assistir, salas e chat, com apelido e sem conta) da **administração** (tudo o que muda o acervo ou o
-servidor, com conta e sessão). Este arquivo descreve a parte da API; as telas estão em [telas](web-telas.md).
+O Friend Cine fica atrás do login: o **uso** (catálogo, assistir, salas e chat) pede uma conta com sessão, e a **administração** (tudo
+o que muda o acervo ou o servidor) pede, além dela, a permissão. Este arquivo descreve a parte da API; as telas estão em
+[telas](web-telas.md).
 
 ## Contas, cargos e permissões
 
@@ -57,21 +58,32 @@ devolve o cargo `admin`, encerra as sessões dela e liga a troca obrigatória.
 
 ## A guarda
 
-Cada rota declara a permissão que exige, ou que é aberta. A conferência roda antes de ler o corpo do pedido:
+A guarda é fechada por padrão: **toda rota pede sessão**, a não ser que declare `config.public`; com `config.permission`, pede também a
+permissão. A conferência é feita em cada pedido (a documentação da API muda a configuração das rotas dela depois de registradas) e roda
+antes de ler o corpo:
 
-- sem sessão: 401 `UNAUTHORIZED`;
-- com troca de senha pendente, ou sem a permissão: 403 `FORBIDDEN`;
-- escrita vinda de outra origem (`Origin` diferente do host): 403.
+- sem sessão: 401 `UNAUTHORIZED` `Entre com a sua conta`;
+- com troca de senha pendente: 403 `FORBIDDEN` `Troque a senha antes de continuar`, em toda rota que não é pública;
+- sem a permissão: 403 `FORBIDDEN`;
+- escrita vinda de outra origem (`Origin` diferente do host): 403, pública ou não.
 
-Uma rota de escrita sem declaração impede o servidor de subir, e um teste confere a tabela inteira de rotas.
+As públicas são uma lista fechada, conferida por teste contra a tabela inteira de rotas:
 
-Continuam abertos, sem sessão: as leituras do catálogo, as imagens, os vídeos (`/media`), as salas (criar, entrar, fechar e o socket
-`/rooms`, com apelido) e `GET /api/v1/health`.
+- as de `PUBLIC_ROUTES` (`packages/shared`): `GET /api/v1/health`, `GET /api/v1/auth/me`, o login, a saída, a troca de senha (as duas
+  conferem a sessão por dentro e valem com a troca pendente) e as quatro rotas de token (conferir e usar o convite, conferir e usar a
+  redefinição);
+- os dois `master.m3u8` dos playables e `/media/*`: o Chromecast os busca sem o cookie, então seguem abertos até a frente da mídia.
 
-O envio de arquivos (`/uploads`) pede sessão em todos os métodos: `incoming.manage` para arquivo novo, `media.manage` para arquivo
-próprio ou troca da original. A fila ao vivo (socket `/jobs`) pede sessão com `queue.manage` na conexão e reconfere a cada minuto.
+Os arquivos do site (a SPA, e a resposta dela para caminho desconhecido) abrem sem sessão: sem eles não há tela de login. Um caminho do
+backend que não existe responde 401 sem sessão e 404 com ela. As imagens (`/images`) pedem sessão e saem com
+`Cache-Control: private`.
 
-Nas rotas guardadas, quem fez é a conta da sessão (a Atividade guarda a conta); o apelido só vale nas salas.
+O envio de arquivos (`/uploads`) pede sessão em todos os métodos (a guarda global) e, por dentro, `incoming.manage` para arquivo novo ou
+`media.manage` para arquivo próprio ou troca da original. Os dois sockets conferem a origem e a sessão no aperto de mão e a reconferem a
+cada minuto, derrubando a conexão que não vale mais: o das salas (`/rooms`) pede só a sessão, e o nome do membro vem da conta; o da fila
+ao vivo (`/jobs`), também `queue.manage`.
+
+Quem fez é sempre a conta da sessão (a Atividade guarda a conta). O cabeçalho `x-actor` não é mais lido.
 
 ## Cadastros
 
@@ -153,8 +165,8 @@ senha" com formulário chegam com o driver de SMTP.
 
 ## O que ainda não existe
 
-- Login obrigatório: o catálogo, as salas e a mídia ainda abrem sem sessão.
+- `/media` e os `master.m3u8` abertos sem sessão (ver "A guarda").
 - Envio de e-mail (ver acima).
-- Sessão encerrada pelo administrador derruba a fila ao vivo em até um minuto, não na hora.
+- Sessão encerrada pelo administrador derruba os sockets (salas e fila ao vivo) em até um minuto, não na hora.
 - Atrás de um proxy que não seja o túnel da Cloudflare com `TRUST_CF_CONNECTING_IP=true`, todos os visitantes contam como um endereço
   só no limite de tentativas.

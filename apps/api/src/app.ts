@@ -2,7 +2,7 @@ import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { BACKEND_PREFIXES, GB } from '@friend-cine/shared';
+import { GB } from '@friend-cine/shared';
 import { jsonSchemaTransform, serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import type { Config } from './config.js';
 import type { Server as SocketServer } from 'socket.io';
@@ -11,7 +11,7 @@ import { accountRoutes } from './admin/accounts.js';
 import { inviteRoutes } from './admin/invites.js';
 import { sessionRoutes } from './admin/sessions.js';
 import { settingRoutes } from './admin/settings.js';
-import { installGuard } from './auth/guard.js';
+import { installGuard, isBackendPath } from './auth/guard.js';
 import { authRoutes } from './auth/routes.js';
 import { errorHandler } from './errors.js';
 import { createMailer, type Mailer } from './mail/index.js';
@@ -19,12 +19,6 @@ import { createDiskGate, type DiskGate } from './disk/gate.js';
 import { diskRoutes } from './routes/disk.js';
 import { healthRoutes } from './routes/health.js';
 import { metricsRoutes } from './routes/metrics.js';
-
-// o prefixo inteiro ("/api", "/api/...", "/api?x"), nunca só o começo do texto ("/apiario" é rota do SPA)
-const isBackendPath = (url: string): boolean => {
-  const path = url.split('?')[0] ?? '';
-  return BACKEND_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`));
-};
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -72,7 +66,7 @@ export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs, mail
     await app.io?.close();
   });
 
-  // a guarda antes de qualquer rota: o onRoute dela recusa a rota de escrita sem declaração, e /api/docs também passa por ela
+  // a guarda antes de qualquer rota: /api/docs e os arquivos do site também passam por ela
   installGuard(app);
 
   // só o quadro do YouTube sem cookies; uma diretiva só não restringe script, estilo nem imagem; antes do swagger, que copia os hooks ao ser registrado

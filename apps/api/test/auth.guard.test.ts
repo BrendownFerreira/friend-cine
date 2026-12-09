@@ -1,7 +1,6 @@
-import { ACTOR_HEADER, encodeActor } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
-import { actorOf, requirePermission } from '../src/auth/guard.js';
+import { actorOf, requirePermission, requireSession } from '../src/auth/guard.js';
 import type { Db } from '../src/db/index.js';
 import { TEST_PASSWORD, accountSession, adminSession, makeAuthApp } from './auth.helpers.js';
 
@@ -9,14 +8,15 @@ let app: FastifyInstance;
 let db: Db;
 afterEach(() => app?.close());
 
-/** App com rotas de teste: uma de escrita guardada, uma leitura guardada, uma aberta, uma leitura sem declaração e uma que diz quem fez. */
+/** App com rotas de teste: uma de escrita guardada, uma leitura guardada, uma pública, uma leitura e uma escrita sem declaração e uma que diz quem fez. */
 async function abrir(env: Record<string, string> = {}) {
   ({ app, db } = await makeAuthApp(env));
   app.post('/api/v1/teste/guardada', { config: { permission: 'catalog.write' } }, () => ({ ok: true }));
   app.get('/api/v1/teste/leitura', { config: { permission: 'activity.read' } }, () => ({ ok: true }));
-  app.post('/api/v1/teste/aberta', { config: { open: true } }, () => ({ ok: true }));
+  app.post('/api/v1/teste/publica', { config: { public: true } }, () => ({ ok: true }));
   app.get('/api/v1/teste/livre', () => ({ ok: true }));
-  app.post('/api/v1/teste/autor', { config: { open: true } }, (req) => actorOf(req));
+  app.post('/api/v1/teste/solta', () => ({ ok: true }));
+  app.post('/api/v1/teste/autor', (req) => actorOf(req));
 }
 
 const post = (url: string, headers: Record<string, string> = {}) => app.inject({ method: 'POST', url, headers });
@@ -35,20 +35,20 @@ describe('guarda', () => {
     expect((await post('/api/v1/teste/guardada', admin.headers)).statusCode).toBe(200);
   });
 
-  it('leitura sem declaração e a rota aberta não pedem sessão', async () => {
+  it('rota sem declaração pede sessão, na leitura e na escrita', async () => {
     await abrir();
-    expect((await app.inject({ method: 'GET', url: '/api/v1/teste/livre', headers: { origin: 'https://outro.example' } })).statusCode).toBe(200);
-    expect((await post('/api/v1/teste/aberta')).statusCode).toBe(200);
+    for (const [method, url] of [['GET', '/api/v1/teste/livre'], ['HEAD', '/api/v1/teste/livre'], ['POST', '/api/v1/teste/solta']] as const)
+      expect((await app.inject({ method, url })).statusCode, `${method} ${url}`).toBe(401);
+    expect((await post('/api/v1/teste/solta')).json().error).toEqual({ code: 'UNAUTHORIZED', message: 'Entre com a sua conta' });
+    const s = await accountSession(app, db, { permissions: [] });
+    expect((await app.inject({ method: 'GET', url: '/api/v1/teste/livre', headers: s.headers })).statusCode).toBe(200);
+    expect((await post('/api/v1/teste/solta', s.headers)).statusCode).toBe(200);
   });
 
-  it('rota de escrita sem permission nem open não chega a ser registrada', async () => {
-    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'] as const) {
-      ({ app, db } = await makeAuthApp());
-      expect(() => app.route({ method, url: '/api/v1/teste/esquecida', handler: () => ({ ok: true }) })).toThrow(/sem config.permission nem config.open/);
-      await app.close();
-    }
-    ({ app, db } = await makeAuthApp());
-    expect(() => app.route({ method: ['GET', 'POST'], url: '/api/v1/teste/mista', handler: () => ({ ok: true }) })).toThrow(/sem config/);
+  it('rota pública não pede sessão; escrita pública com Origin de outro host é 403', async () => {
+    await abrir();
+    expect((await post('/api/v1/teste/publica')).statusCode).toBe(200);
+    expect((await post('/api/v1/teste/publica', { origin: 'https://outro.example' })).statusCode).toBe(403);
   });
 
   it('sem sessão é 401 antes de ler o corpo: corpo inválido ou grande demais não muda a resposta', async () => {
@@ -72,6 +72,8 @@ describe('guarda', () => {
     const guardada = await post('/api/v1/teste/guardada', s.headers);
     expect(guardada.statusCode).toBe(403);
     expect(guardada.json().error.code).toBe('FORBIDDEN');
+    const solta = await app.inject({ method: 'GET', url: '/api/v1/teste/livre', headers: s.headers });
+    expect(solta.json().error).toEqual({ code: 'FORBIDDEN', message: 'Troque a senha antes de continuar' });
     expect((await me(s.cookie)).json().account.mustChangePassword).toBe(true);
     const troca = await app.inject({ method: 'POST', url: '/api/v1/auth/password', headers: s.headers, payload: { current: TEST_PASSWORD, next: 'senha-nova-boa' } });
     expect(troca.statusCode).toBe(200);
@@ -84,7 +86,6 @@ describe('guarda', () => {
     const admin = await adminSession(app, db);
     for (const origin of ['https://outro.example', 'null', 'lixo'])
       expect((await post('/api/v1/teste/guardada', { ...admin.headers, origin })).statusCode).toBe(403);
-    expect((await post('/api/v1/teste/aberta', { origin: 'https://outro.example' })).statusCode).toBe(403);
     expect((await post('/api/v1/auth/logout', { ...admin.headers, origin: 'https://outro.example' })).statusCode).toBe(403);
     expect((await post('/api/v1/teste/guardada', { ...admin.headers, host: 'cine.exemplo:4000', origin: 'https://cine.exemplo:4000' })).statusCode).toBe(200);
     expect((await post('/api/v1/teste/guardada', admin.headers)).statusCode).toBe(200);
@@ -147,12 +148,13 @@ describe('cookie Secure pelo X-Forwarded-Proto', () => {
 });
 
 describe('actorOf e requirePermission', () => {
-  it('quem fez é a conta; sem sessão, o apelido do cabeçalho; sem nenhum, 400', async () => {
+  it('actorOf: quem fez é sempre a conta da sessão', async () => {
     await abrir();
-    const s = await accountSession(app, db, { username: 'ana' });
-    expect((await post('/api/v1/teste/autor', s.headers)).json()).toEqual({ name: 'ana', accountId: s.accountId });
-    expect((await post('/api/v1/teste/autor', { [ACTOR_HEADER]: encodeActor('Zé') })).json()).toEqual({ name: 'Zé', accountId: null });
-    expect((await post('/api/v1/teste/autor')).statusCode).toBe(400);
+    const s = await accountSession(app, db, { username: 'ana', displayName: 'Ana Maria' });
+    expect((await post('/api/v1/teste/autor', s.headers)).json()).toEqual({ name: 'Ana Maria', accountId: s.accountId });
+    // o cabeçalho do apelido não muda nada: com sessão vale a conta, sem ela é 401
+    expect((await post('/api/v1/teste/autor', { ...s.headers, 'x-actor': 'Z%C3%A9' })).json()).toEqual({ name: 'Ana Maria', accountId: s.accountId });
+    expect((await post('/api/v1/teste/autor', { 'x-actor': 'Z%C3%A9' })).statusCode).toBe(401);
   });
 
   it('requirePermission fora de rota: 401 sem conta, 403 com troca pendente ou sem a permissão', () => {
@@ -161,5 +163,8 @@ describe('actorOf e requirePermission', () => {
     expect(() => requirePermission({ account: { ...conta, permissions: ['queue.manage'], mustChangePassword: true } }, 'queue.manage')).toThrow(expect.objectContaining({ status: 403 }));
     expect(() => requirePermission({ account: { ...conta, permissions: [], mustChangePassword: false } }, 'queue.manage')).toThrow(expect.objectContaining({ status: 403 }));
     expect(requirePermission({ account: { ...conta, permissions: ['queue.manage'], mustChangePassword: false } }, 'queue.manage').id).toBe(1);
+    expect(() => requireSession({ account: null })).toThrow(expect.objectContaining({ status: 401, code: 'UNAUTHORIZED' }));
+    expect(() => requireSession({ account: { ...conta, permissions: [], mustChangePassword: true } })).toThrow(expect.objectContaining({ status: 403, code: 'FORBIDDEN' }));
+    expect(requireSession({ account: { ...conta, permissions: [], mustChangePassword: false } }).id).toBe(1);
   });
 });

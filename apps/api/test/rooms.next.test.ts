@@ -72,11 +72,11 @@ describe('loadRoomVideo', () => {
 describe('GET /api/v1/playables/:id/next', () => {
   it('responde o próximo, nada para filme e 404 para playable inexistente', async () => {
     const e4 = await addEpisode(ctx.db, ctx.seriesId, 1, 4);
-    const ok = await ctx.app.inject({ url: `/api/v1/playables/${ctx.episodePlayable}/next` });
+    const ok = await ctx.app.inject({ url: `/api/v1/playables/${ctx.episodePlayable}/next`, headers: ctx.headers });
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toEqual({ next: { episodeId: e4.episodeId, label: 'T1:E4', name: null, playableId: e4.playableId, ready: false } });
-    expect((await ctx.app.inject({ url: `/api/v1/playables/${ctx.moviePlayable}/next` })).json()).toEqual({ next: null });
-    const missing = await ctx.app.inject({ url: '/api/v1/playables/999999/next' });
+    expect((await ctx.app.inject({ url: `/api/v1/playables/${ctx.moviePlayable}/next`, headers: ctx.headers })).json()).toEqual({ next: null });
+    const missing = await ctx.app.inject({ url: '/api/v1/playables/999999/next', headers: ctx.headers });
     expect(missing.statusCode).toBe(404);
     expect(missing.json().error.message).toBe('Vídeo não encontrado');
   });

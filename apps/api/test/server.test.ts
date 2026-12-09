@@ -1,4 +1,3 @@
-import { ACTOR_HEADER, encodeActor } from '@friend-cine/shared';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -7,7 +6,7 @@ import { insertIncoming, suggestFromFilename } from '../src/catalog/incoming-sto
 import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db/index.js';
 import { createServer, type Server } from '../src/server.js';
-import { adminSession } from './auth.helpers.js';
+import { accountSession, adminSession } from './auth.helpers.js';
 import { seedMovie } from './catalog/helpers.js';
 import { testDb } from './db.helpers.js';
 
@@ -19,9 +18,6 @@ afterEach(async () => {
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
-
-// apelido: o que quem só assiste manda (salas)
-const headers = { [ACTOR_HEADER]: encodeActor('Ana') };
 
 async function start(encoder: 'cpu' | 'nvenc' = 'cpu') {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'fc-server-'));
@@ -60,11 +56,13 @@ describe('createServer: as partes ligadas', () => {
   it('apagar o título fecha a sala que usa o vídeo dele', async () => {
     const { app, db } = await start();
     const { titleId, playableId } = await seedMovie(db, { name: 'Duna', state: 'ready' });
+    // quem só assiste: uma conta sem permissão nenhuma
+    const { headers } = await accountSession(app, db, { permissions: [] });
     const room = await app.inject({ method: 'POST', url: '/api/v1/rooms', headers, payload: { playableId, name: 'Sessão' } });
     expect(room.statusCode).toBe(200);
     const roomId = room.json().id as string;
     const del = await app.inject({ method: 'DELETE', url: `/api/v1/titles/${titleId}`, headers: (await adminSession(app, db)).headers });
     expect(del.statusCode).toBe(200);
-    expect((await app.inject({ url: `/api/v1/rooms/${roomId}` })).statusCode).toBe(404);
+    expect((await app.inject({ url: `/api/v1/rooms/${roomId}`, headers })).statusCode).toBe(404);
   });
 });

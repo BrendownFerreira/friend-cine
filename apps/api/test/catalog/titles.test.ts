@@ -151,8 +151,8 @@ describe('updateTitle', () => {
     expect(res.json().categories).toEqual([{ id: anime.id, slug: 'anime', name: 'Anime' }]);
     expect((await patch([anime.id, 9999])).statusCode).toBe(404);
     expect(await db.titleCategory.count()).toBe(1);
-    expect((await app.inject(`${T}?category=anime`)).json().total).toBe(1);
-    expect((await app.inject(`${T}?category=documentario`)).json().total).toBe(0);
+    expect((await app.inject({ url: `${T}?category=anime`, headers: actorHeaders })).json().total).toBe(1);
+    expect((await app.inject({ url: `${T}?category=documentario`, headers: actorHeaders })).json().total).toBe(0);
   });
   it('gêneros: id da semente ou nome novo (criado em pt-BR); id inexistente → 404', async () => {
     const { app, db, actorHeaders } = await makeApp();
@@ -170,12 +170,12 @@ describe('updateTitle', () => {
 
 describe('listTitles', () => {
   it('filtra por kind, genre, q (com curingas escapados) e year; pagina', async () => {
-    const { app, db } = await makeApp();
+    const { app, db, actorHeaders } = await makeApp();
     await seedMovie(db, { name: 'Duna', year: 2021, genres: ['Ficção', 'Aventura'] });
     await seedMovie(db, { name: 'alien', year: 1979, genres: ['Terror'] });
     await seedMovie(db, { name: '100% Lobo', year: null, kind: 'other' });
     await seedMovie(db, { name: 'Lobo_x', year: 2020 });
-    const list = async (qs: string) => (await app.inject(`${T}?${qs}`)).json() as { items: { name: string }[]; total: number };
+    const list = async (qs: string) => (await app.inject({ url: `${T}?${qs}`, headers: actorHeaders })).json() as { items: { name: string }[]; total: number };
     expect((await list('kind=other')).items.map((i) => i.name)).toEqual(['100% Lobo']);
     expect((await list(`genre=${await genreId(db, 'Terror')}`)).items.map((i) => i.name)).toEqual(['alien']);
     expect((await list('q=100%25')).items.map((i) => i.name)).toEqual(['100% Lobo']);
@@ -190,11 +190,11 @@ describe('listTitles', () => {
     expect(p2.items).toHaveLength(1);
   });
   it('títulos: gênero que se repete em outro título filtra pelos dois', async () => {
-    const { app, db } = await makeApp();
+    const { app, db, actorHeaders } = await makeApp();
     await seedMovie(db, { name: 'Duna', genres: ['Ficção', 'Aventura'] });
     await seedMovie(db, { name: 'Matrix', genres: ['Ação', 'Ficção'] });
     await seedMovie(db, { name: 'Alien', genres: ['Terror'] });
-    const list = async (qs: string) => (await app.inject(`${T}?${qs}`)).json() as { items: { name: string }[]; total: number };
+    const list = async (qs: string) => (await app.inject({ url: `${T}?${qs}`, headers: actorHeaders })).json() as { items: { name: string }[]; total: number };
     const ficcao = await list(`genre=${await genreId(db, 'Ficção')}`);
     expect(ficcao.items.map((i) => i.name)).toEqual(['Duna', 'Matrix']);
     expect(ficcao.total).toBe(2);
@@ -205,36 +205,36 @@ describe('listTitles', () => {
     const { app, db, actorHeaders } = await makeApp();
     const created = (await app.inject({ method: 'POST', url: T, headers: actorHeaders, payload: { kind: 'movie', name: 'X', genres: [{ name: 'Zebra' }, { name: 'Ação' }, { name: 'Drama' }] } })).json();
     expect(names(created.genres)).toEqual(['Zebra', 'Ação', 'Drama']);
-    expect(names((await app.inject(`${T}/${created.id}`)).json().genres)).toEqual(['Zebra', 'Ação', 'Drama']);
-    expect(names((await app.inject(T)).json().items[0].genres)).toEqual(['Zebra', 'Ação', 'Drama']);
+    expect(names((await app.inject({ url: `${T}/${created.id}`, headers: actorHeaders })).json().genres)).toEqual(['Zebra', 'Ação', 'Drama']);
+    expect(names((await app.inject({ url: T, headers: actorHeaders })).json().items[0].genres)).toEqual(['Zebra', 'Ação', 'Drama']);
     const [drama, zebra] = [await genreId(db, 'Drama'), await genreId(db, 'Zebra')];
     const upd = (await app.inject({ method: 'PATCH', url: `${T}/${created.id}`, headers: actorHeaders, payload: { genres: [drama, zebra] } })).json();
     expect(names(upd.genres)).toEqual(['Drama', 'Zebra']);
     expect(await genreNamesOf(db, created.id)).toEqual(['Drama', 'Zebra']);
   });
   it('títulos: a ordem vem de position, não da ordem de inserção nem do id', async () => {
-    const { app, db } = await makeApp();
+    const { app, db, actorHeaders } = await makeApp();
     const { titleId } = await seedMovie(db, { name: 'Ordem' });
     // posição 1 entra antes da 0 (id menor para a posição maior)
     await db.titleGenre.create({ data: { titleId, position: 1, genreId: await genreId(db, 'Segundo') } });
     await db.titleGenre.create({ data: { titleId, position: 0, genreId: await genreId(db, 'Primeiro') } });
-    expect(names((await app.inject(`${T}/${titleId}`)).json().genres)).toEqual(['Primeiro', 'Segundo']);
-    expect(names((await app.inject(T)).json().items[0].genres)).toEqual(['Primeiro', 'Segundo']);
+    expect(names((await app.inject({ url: `${T}/${titleId}`, headers: actorHeaders })).json().genres)).toEqual(['Primeiro', 'Segundo']);
+    expect(names((await app.inject({ url: T, headers: actorHeaders })).json().items[0].genres)).toEqual(['Primeiro', 'Segundo']);
     // o índice único (title_id, position) já devolve nessa ordem por acaso; o contrato é o orderBy explícito
     expect(TITLE_INCLUDE.genres.orderBy).toEqual({ position: 'asc' });
   });
   it('títulos: o filtro de gênero é pelo id (o nome muda com o idioma); texto no lugar do id → 400', async () => {
-    const { app, db } = await makeApp();
+    const { app, db, actorHeaders } = await makeApp();
     await seedMovie(db, { name: 'Duna', genres: ['Ficção'] });
-    const res = async (genre: string) => app.inject(`${T}?genre=${encodeURIComponent(genre)}`);
+    const res = async (genre: string) => app.inject({ url: `${T}?genre=${encodeURIComponent(genre)}`, headers: actorHeaders });
     expect((await (await res(String(await genreId(db, 'Ficção')))).json()).total).toBe(1);
     expect((await res(String(await genreId(db, 'Drama')))).json().total).toBe(0);
     expect((await res('Ficção')).statusCode).toBe(400);
   });
   it('ordena e busca ignorando acento e caixa', async () => {
-    const { app, db } = await makeApp();
+    const { app, db, actorHeaders } = await makeApp();
     for (const name of ['Zorro', 'Étoile', 'Ação', 'avatar', 'Órfãos', 'banana']) await seedMovie(db, { name });
-    const names = async (qs: string) => (await app.inject(`${T}?${qs}`)).json().items.map((i: { name: string }) => i.name);
+    const names = async (qs: string) => (await app.inject({ url: `${T}?${qs}`, headers: actorHeaders })).json().items.map((i: { name: string }) => i.name);
     expect(await names('')).toEqual(['Ação', 'avatar', 'banana', 'Étoile', 'Órfãos', 'Zorro']);
     expect(await names('q=acao')).toEqual(['Ação']);
     expect(await names('q=%C3%81%C3%87%C3%83O')).toEqual(['Ação']);
@@ -246,47 +246,47 @@ describe('listTitles', () => {
     expect(res.statusCode).toBe(409);
   });
   it('400 com query inválida', async () => {
-    const { app } = await makeApp();
-    expect((await app.inject(`${T}?kind=zzz`)).statusCode).toBe(400);
-    expect((await app.inject(`${T}?pageSize=1000`)).statusCode).toBe(400);
+    const { app, actorHeaders } = await makeApp();
+    expect((await app.inject({ url: `${T}?kind=zzz`, headers: actorHeaders })).statusCode).toBe(400);
+    expect((await app.inject({ url: `${T}?pageSize=1000`, headers: actorHeaders })).statusCode).toBe(400);
   });
   it('pôster de reserva e prévia vêm do primeiro playable com original', async () => {
-    const { app, db, dataDir } = await makeApp();
+    const { app, db, dataDir, actorHeaders } = await makeApp();
     const { titleId, playableId, sourceId } = await seedMovie(db, { name: 'Sem pôster' });
     const { titleId: other } = await seedMovie(db, { name: 'Com pôster', posterPath: 'tmdb/w500/p.jpg' });
-    let items = (await app.inject(T)).json().items as { id: number; posterUrl: string | null; previewUrl: string | null }[];
+    let items = (await app.inject({ url: T, headers: actorHeaders })).json().items as { id: number; posterUrl: string | null; previewUrl: string | null }[];
     expect(items.find((i) => i.id === titleId)).toMatchObject({ posterUrl: null, previewUrl: null });
     // arquivo no disco sem o registro da mídia (truncado, ou o FFmpeg ainda escrevendo) não vira URL
     touch(dataDir, `media/${playableId}/${sourceId}/poster.jpg`);
     touch(dataDir, `media/${playableId}/${sourceId}/preview.mp4`);
-    items = (await app.inject(T)).json().items;
+    items = (await app.inject({ url: T, headers: actorHeaders })).json().items;
     expect(items.find((i) => i.id === titleId)).toMatchObject({ posterUrl: null, previewUrl: null });
     await mediaDone(db, { playableId, sourceId }, { poster: true, preview: true });
-    items = (await app.inject(T)).json().items;
+    items = (await app.inject({ url: T, headers: actorHeaders })).json().items;
     expect(items.find((i) => i.id === titleId)).toMatchObject({
       posterUrl: `/media/${playableId}/${sourceId}/poster.jpg`, previewUrl: `/media/${playableId}/${sourceId}/preview.mp4`,
     });
     expect(items.find((i) => i.id === other)!.posterUrl).toBe('/images/tmdb/w500/p.jpg');
   });
   it('série usa o episódio de menor temporada/número', async () => {
-    const { app, db } = await makeApp();
+    const { app, db, actorHeaders } = await makeApp();
     const e2 = await seedEpisode(db, { season: 1, episode: 2 });
     const e1 = await seedEpisode(db, { titleId: e2.titleId, season: 1, episode: 1 });
     await mediaDone(db, e1, { preview: true });
     await mediaDone(db, e2, { preview: true });
-    const item = (await app.inject(T)).json().items[0];
+    const item = (await app.inject({ url: T, headers: actorHeaders })).json().items[0];
     expect(item.previewUrl).toBe(`/media/${e1.playableId}/${e1.sourceId}/preview.mp4`);
   });
 });
 
 describe('getTitle', () => {
   it('devolve playables ordenados com fonte original, estado e reserva', async () => {
-    const { app, db } = await makeApp();
+    const { app, db, actorHeaders } = await makeApp();
     const e2 = await seedEpisode(db, { season: 1, episode: 2, state: 'ready' });
     const e1 = await seedEpisode(db, { titleId: e2.titleId, season: 1, episode: 1 });
     const s2 = await seedEpisode(db, { titleId: e2.titleId, season: 2, episode: 1 });
     await mediaDone(db, e2, { poster: true });
-    const res = await app.inject(`${T}/${e2.titleId}`);
+    const res = await app.inject({ url: `${T}/${e2.titleId}`, headers: actorHeaders });
     expect(res.statusCode).toBe(200);
     const { playables } = res.json();
     expect(playables.map((p: { id: number }) => p.id)).toEqual([e1.playableId, e2.playableId, s2.playableId]);
@@ -297,39 +297,39 @@ describe('getTitle', () => {
     expect(playables[0]).toMatchObject({ originalState: 'queued', posterUrl: null });
   });
   it('filme vem antes de episódios e 404 quando não existe', async () => {
-    const { app, db } = await makeApp();
+    const { app, db, actorHeaders } = await makeApp();
     const m = await seedMovie(db);
-    const res = await app.inject(`${T}/${m.titleId}`);
+    const res = await app.inject({ url: `${T}/${m.titleId}`, headers: actorHeaders });
     expect(res.json().playables).toHaveLength(1);
-    expect((await app.inject(`${T}/999`)).statusCode).toBe(404);
-    expect((await app.inject(`${T}/abc`)).statusCode).toBe(400);
+    expect((await app.inject({ url: `${T}/999`, headers: actorHeaders })).statusCode).toBe(404);
+    expect((await app.inject({ url: `${T}/abc`, headers: actorHeaders })).statusCode).toBe(400);
   });
 });
 
 describe('listSeasons / listEpisodes', () => {
   it('lista temporadas e episódios com estado e reserva; 404 e paginação', async () => {
-    const { app, db } = await makeApp();
+    const { app, db, actorHeaders } = await makeApp();
     const e1 = await seedEpisode(db, { episode: 1, state: 'ready' });
     const e2 = await seedEpisode(db, { titleId: e1.titleId, episode: 2, withPlayable: false });
     await seedEpisode(db, { titleId: e1.titleId, season: 2 });
     await mediaDone(db, e1, { preview: true });
 
-    const seasons = (await app.inject(`${T}/${e1.titleId}/seasons`)).json();
+    const seasons = (await app.inject({ url: `${T}/${e1.titleId}/seasons`, headers: actorHeaders })).json();
     expect(seasons.total).toBe(2);
     expect(seasons.items.map((s: { number: number }) => s.number)).toEqual([1, 2]);
-    expect((await app.inject(`${T}/${e1.titleId}/seasons?page=2&pageSize=1`)).json().items).toHaveLength(1);
-    expect((await app.inject(`${T}/999/seasons`)).statusCode).toBe(404);
+    expect((await app.inject({ url: `${T}/${e1.titleId}/seasons?page=2&pageSize=1`, headers: actorHeaders })).json().items).toHaveLength(1);
+    expect((await app.inject({ url: `${T}/999/seasons`, headers: actorHeaders })).statusCode).toBe(404);
 
-    const eps = (await app.inject(`/api/v1/seasons/${e1.seasonId}/episodes`)).json();
+    const eps = (await app.inject({ url: `/api/v1/seasons/${e1.seasonId}/episodes`, headers: actorHeaders })).json();
     expect(eps.total).toBe(2);
     expect(eps.items[0]).toMatchObject({ id: e1.episodeId, playableId: e1.playableId, state: 'ready', previewUrl: `/media/${e1.playableId}/${e1.sourceId}/preview.mp4`, posterUrl: null });
     expect(eps.items[1]).toMatchObject({ id: e2.episodeId, playableId: null, state: null, previewUrl: null });
-    expect((await app.inject('/api/v1/seasons/999/episodes')).statusCode).toBe(404);
-    expect((await app.inject(`/api/v1/seasons/${e1.seasonId}/episodes?pageSize=0`)).statusCode).toBe(400);
+    expect((await app.inject({ url: '/api/v1/seasons/999/episodes', headers: actorHeaders })).statusCode).toBe(404);
+    expect((await app.inject({ url: `/api/v1/seasons/${e1.seasonId}/episodes?pageSize=0`, headers: actorHeaders })).statusCode).toBe(400);
   });
 
   it('cada temporada traz quantos episódios têm arquivo: só a fonte original conta', async () => {
-    const { app, db } = await makeApp();
+    const { app, db, actorHeaders } = await makeApp();
     const t = new Date();
     // T1: um episódio sem playable e outro com playable que só tem fonte `custom` (não tem arquivo original)
     const e1 = await seedEpisode(db, { season: 1, episode: 1, withPlayable: false });
@@ -345,10 +345,10 @@ describe('listSeasons / listEpisodes', () => {
     // outro título: as contagens não vazam entre títulos
     await seedEpisode(db, { name: 'Outra', season: 1, episode: 1 });
 
-    const { items } = (await app.inject(`${T}/${e1.titleId}/seasons`)).json();
+    const { items } = (await app.inject({ url: `${T}/${e1.titleId}/seasons`, headers: actorHeaders })).json();
     expect(items.map((s: { number: number; episodesWithFile: number }) => [s.number, s.episodesWithFile])).toEqual([[1, 0], [2, 0], [3, 2]]);
     // a contagem vem na página pedida, não só na primeira
-    expect((await app.inject(`${T}/${e1.titleId}/seasons?page=3&pageSize=1`)).json().items[0]).toMatchObject({ number: 3, episodesWithFile: 2 });
+    expect((await app.inject({ url: `${T}/${e1.titleId}/seasons?page=3&pageSize=1`, headers: actorHeaders })).json().items[0]).toMatchObject({ number: 3, episodesWithFile: 2 });
   });
 });
 
