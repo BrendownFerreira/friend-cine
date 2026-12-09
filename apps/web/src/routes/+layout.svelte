@@ -2,14 +2,14 @@
   import '@fontsource-variable/onest';
   import '../lib/ui/tokens.css';
   import '../lib/ui/base.css';
-  import { afterNavigate } from '$app/navigation';
+  import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { onMount, tick, type Snippet } from 'svelte';
-  import { account, actorName } from '../lib/auth/actor';
-  import { loadSession, logout } from '../lib/auth/session';
-  import { nickname } from '../lib/nickname';
+  import { onMount, type Snippet } from 'svelte';
+  import { hasAdminArea } from '../lib/admin/nav';
+  import { account } from '../lib/auth/actor';
+  import { isBare, loadSession, loginRedirect, logout } from '../lib/auth/session';
   import Icon from '../lib/ui/Icon.svelte';
-  import NicknameGate from '../lib/ui/NicknameGate.svelte';
+  import Spinner from '../lib/ui/Spinner.svelte';
   import { spatialNav } from '../lib/ui/spatial-nav';
 
   let { children }: { children: Snippet } = $props();
@@ -17,7 +17,6 @@
   let shell: HTMLElement | undefined = $state();
   let scrolled = $state(false);
   let menuOpen = $state<'me' | null>(null);
-  let changing = $state(false);
   let menuButton: HTMLElement | undefined;
 
   const path = $derived(page.url.pathname);
@@ -26,13 +25,29 @@
   const onPlayer = $derived(path.startsWith('/sala/') || path.startsWith('/assistir/'));
   const onHome = $derived(path === '/');
   const onCatalog = $derived(path.startsWith('/catalogo'));
-  const initial = $derived(($actorName.trim()[0] ?? '?').toLocaleUpperCase('pt-BR'));
-  // /login e /admin têm moldura própria: sem o cabeçalho do site e sem o pedido de apelido
-  const bare = $derived(/^\/(login|admin)(\/|$)/.test(path));
+  const initial = $derived(($account?.displayName.trim()[0] ?? '?').toLocaleUpperCase('pt-BR'));
+  // as telas de entrada e o /admin têm moldura própria: sem o cabeçalho do site
+  const bare = $derived(isBare(path));
+  // o site só se desenha com a conta carregada e sem troca de senha pendente; nenhum pedido sai antes
+  const ready = $derived(!!$account && !$account.mustChangePassword);
 
-  onMount(() => void loadSession());
+  onMount(() => {
+    // o apelido por aparelho acabou: a conta dá o nome
+    try {
+      localStorage.removeItem('friend-cine:nickname');
+    } catch {
+      /* sem armazenamento: nada a limpar */
+    }
+    void loadSession();
+  });
+  // sem sessão, toda tela do site leva ao login e volta (o /admin cuida do próprio redirecionamento)
   $effect(() => {
-    if (shell && !bare) return spatialNav(shell);
+    if ($account === undefined || isBare(path)) return;
+    if ($account === null) void goto(loginRedirect(page.url), { replaceState: true });
+    else if ($account.mustChangePassword) void goto(`/login/senha?next=${encodeURIComponent(path + page.url.search)}${page.url.hash}`, { replaceState: true });
+  });
+  $effect(() => {
+    if (shell && !bare && ready) return spatialNav(shell);
   });
   $effect(() => {
     document.documentElement.toggleAttribute('data-rota-player', onPlayer);
@@ -62,16 +77,6 @@
     return { destroy: () => node.removeEventListener('nav:close', closeMenu) };
   }
 
-  // primeira vez: sem o apelido o gate era o único foco; ao salvar, o foco vai para o conteúdo
-  let firstNickname = !$nickname;
-  async function closeGate() {
-    changing = false;
-    if (!firstNickname || !$nickname) return;
-    firstNickname = false;
-    await tick();
-    // um campo com autofocus na página (ex.: o pedido de senha da sala) tem preferência
-    (document.querySelector<HTMLElement>('#conteudo [autofocus]:not(dialog *)') ?? document.getElementById('conteudo'))?.focus({ preventScroll: true });
-  }
   function closeMenu() {
     menuOpen = null;
     menuButton?.focus();
@@ -81,13 +86,10 @@
     menuOpen = menuOpen === which ? null : which;
     if (menuOpen) queueMicrotask(() => menuButton?.parentElement?.querySelector<HTMLElement>('.menu a, .menu button')?.focus());
   }
-  function changeNickname() {
-    menuOpen = null;
-    changing = true;
-  }
   async function signOut() {
     menuOpen = null;
     await logout().catch(() => {});
+    await goto('/login', { replaceState: true });
   }
 
   // Trocou de rota: o foco volta para o conteúdo em vez de ficar num elemento que sumiu
@@ -102,6 +104,10 @@
 <div class="shell" bind:this={shell}>
   {#if bare}
     {@render children()}
+  {:else if !ready}
+    <main id="conteudo" tabindex="-1" aria-busy="true">
+      <div class="boot" role="status"><Spinner size={28} /><p>Conferindo a sessão…</p></div>
+    </main>
   {:else}
     <a class="skip" href="#conteudo">Ir para o conteúdo</a>
     <header class:scrolled>
@@ -114,10 +120,12 @@
 
       <div class="tools">
         {#if $account}
-          <a class="tool" href="/admin" aria-label="Administração">
-            <Icon name="manage" />
-            <span class="wide">Administração</span>
-          </a>
+          {#if hasAdminArea($account)}
+            <a class="tool" href="/admin" aria-label="Administração">
+              <Icon name="manage" />
+              <span class="wide">Administração</span>
+            </a>
+          {/if}
           <div class="manage me" data-menu>
             <button class="tool profile" type="button" aria-expanded={menuOpen === 'me'} aria-controls="menu-eu" aria-label={`Menu de ${$account.displayName}`} onclick={(e) => toggleMenu('me', e)}>
               <span class="avatar" aria-hidden="true">{initial}</span>
@@ -125,20 +133,8 @@
             </button>
             {#if menuOpen === 'me'}
               <div class="menu" id="menu-eu" data-nav-layer use:navClose>
-                <a href="/login/senha"><Icon name="lock" />Trocar senha</a>
+                <a href="/conta"><Icon name="user" />Minha conta</a>
                 <button type="button" onclick={signOut}><Icon name="close" />Sair</button>
-              </div>
-            {/if}
-          </div>
-        {:else if $account === null && $nickname}
-          <div class="manage me" data-menu>
-            <button class="tool profile" type="button" aria-expanded={menuOpen === 'me'} aria-controls="menu-eu" aria-label={`Menu de ${$nickname}`} onclick={(e) => toggleMenu('me', e)}>
-              <span class="avatar" aria-hidden="true">{initial}</span>
-              <span class="nick wide">{$nickname}</span>
-            </button>
-            {#if menuOpen === 'me'}
-              <div class="menu" id="menu-eu" data-nav-layer use:navClose>
-                <button type="button" onclick={changeNickname}><Icon name="user" />Trocar apelido</button>
               </div>
             {/if}
           </div>
@@ -151,10 +147,6 @@
     </main>
   {/if}
 </div>
-
-{#if !bare}
-  <NicknameGate open={$account !== undefined && (!$actorName || changing)} required={!$actorName} onclose={closeGate} />
-{/if}
 
 <style>
   .shell {
@@ -315,6 +307,14 @@
   }
   main:focus-visible {
     outline: none;
+  }
+  .boot {
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 12px;
+    min-height: 100dvh;
+    color: var(--muted);
   }
 
   @media (min-width: 720px) {

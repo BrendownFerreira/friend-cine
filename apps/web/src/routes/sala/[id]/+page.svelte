@@ -4,7 +4,7 @@
   import { page } from '$app/state';
   import { tick, untrack } from 'svelte';
   import { ApiClientError, apiCall } from '../../../lib/api';
-  import { actorName } from '../../../lib/auth/actor';
+  import { account } from '../../../lib/auth/actor';
   import Player from '../../../lib/player/Player.svelte';
   import Chat from '../../../lib/sala/Chat.svelte';
   import MembersPanel from '../../../lib/sala/MembersPanel.svelte';
@@ -164,7 +164,6 @@
     syncState = null;
     suggestions = [];
     playerAdapter = undefined;
-    waitingNickname = false;
     syncError = null;
     askPassword = null;
     typed = '';
@@ -220,22 +219,12 @@
     });
   });
 
-  // quem chega pelo convite ainda não tem apelido: o player fica pronto atrás da janela do apelido, e o servidor recusaria
-  // o join sem ele ("Pedido inválido"); a entrada espera o apelido e acontece sozinha quando ele chega
-  let waitingNickname = $state(false);
-  $effect(() => {
-    if (!waitingNickname || !$actorName) return;
-    waitingNickname = false;
-    untrack(() => playerAdapter && onready(playerAdapter));
-  });
-
   function onready(adapter: PlayerAdapter) {
     if (!room) return;
     sync?.destroy();
     playerAdapter = adapter;
-    if (!$actorName) return void (waitingNickname = true);
     password = room.hasPassword ? passwordOf(room.id) : undefined;
-    sync = createRoomSync({ socket: connectSocket('/rooms'), roomId: room.id, nickname: $actorName, player: adapter, ownerKey: ownerKeyOf(room.id), password });
+    sync = createRoomSync({ socket: connectSocket('/rooms'), roomId: room.id, nickname: $account?.displayName ?? '', player: adapter, ownerKey: ownerKeyOf(room.id), password });
   }
   // cada store da sincronia vira estado local; ao sair da sala (ou trocar de sala) os ouvintes caem
   $effect(() => {

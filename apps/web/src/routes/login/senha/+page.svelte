@@ -7,10 +7,12 @@
   import AuthShell from '../../../lib/auth/AuthShell.svelte';
   import Field from '../../../lib/auth/Field.svelte';
   import { fieldOfPasswordError, validatePasswordChange, type PasswordErrors } from '../../../lib/auth/password-rules';
-  import { changePassword, loadSession, logout, messageOf, safeNext } from '../../../lib/auth/session';
+  import { changePassword, homeFor, loadSession, logout, messageOf, safeNext } from '../../../lib/auth/session';
   import Button from '../../../lib/ui/Button.svelte';
 
   const next = $derived(safeNext(page.url.searchParams.get('next')));
+  // o destino pedido leva de volta o fragmento (`#senha=` da sala); o destino padrão, não
+  const destination = () => (next ? next + location.hash : homeFor($account!));
   // `mustChangePassword` some da conta ao trocar; quem chegou obrigado continua vendo o texto de quem foi obrigado até sair da tela
   let forced = $state(false);
   let current = $state('');
@@ -23,7 +25,7 @@
 
   onMount(async () => {
     await loadSession();
-    if ($account === null) void goto(`/login?next=${encodeURIComponent(next)}`, { replaceState: true });
+    if ($account === null) void goto(`/login${next ? `?next=${encodeURIComponent(next)}` : ''}${location.hash}`, { replaceState: true });
     else forced = !!$account?.mustChangePassword;
   });
 
@@ -40,7 +42,7 @@
     busy = true;
     try {
       await changePassword(current, fresh);
-      await goto(next, { replaceState: true });
+      await goto(destination(), { replaceState: true });
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 400) {
         errors = { [fieldOfPasswordError(err.message)]: err.message };
@@ -59,7 +61,7 @@
 
 <svelte:head><title>{forced ? 'Nova senha' : 'Trocar senha'} | Friend Cine</title></svelte:head>
 
-<AuthShell title={forced ? 'Defina uma nova senha' : 'Trocar senha'} lead={forced ? 'Por segurança, troque a senha padrão antes de abrir a administração.' : undefined}>
+<AuthShell title={forced ? 'Defina uma nova senha' : 'Trocar senha'} lead={forced ? 'Por segurança, troque a senha provisória antes de continuar.' : undefined}>
   <form onsubmit={submit} novalidate>
     <Field id="atual" label="Senha atual" type="password" bind:value={current} bind:input={inputs.current} autocomplete="current-password" error={errors.current} />
     <Field id="nova" label="Senha nova" type="password" bind:value={fresh} bind:input={inputs.next} autocomplete="new-password" error={errors.next} hint="Pelo menos 8 caracteres, diferente de “admin” e da senha atual." />
@@ -72,7 +74,7 @@
     {#if forced}
       <button type="button" onclick={leave}>Sair</button>
     {:else}
-      <a href={next}>Voltar</a>
+      <a href={next ?? '/conta'}>Voltar</a>
     {/if}
   {/snippet}
 </AuthShell>

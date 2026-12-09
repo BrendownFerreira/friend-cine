@@ -3,7 +3,7 @@
   import { page } from '$app/state';
   import type { Snippet } from 'svelte';
   import AdminFrame from '../../lib/admin/AdminFrame.svelte';
-  import { canOpen } from '../../lib/admin/nav';
+  import { canOpen, hasAdminArea } from '../../lib/admin/nav';
   import { account } from '../../lib/auth/actor';
   import { logout } from '../../lib/auth/session';
   import Button from '../../lib/ui/Button.svelte';
@@ -13,12 +13,13 @@
   let { children }: { children: Snippet } = $props();
   let leaving = false;
 
-  // sem sessão vai para o login (e volta para cá depois); com troca de senha pendente, vai para a troca
+  // sem sessão vai para o login (e volta para cá depois); com troca de senha pendente, vai para a troca; conta sem área de gestão, para o Início
   $effect(() => {
     if (leaving || $account === undefined) return;
     const next = encodeURIComponent(page.url.pathname + page.url.search);
     if ($account === null) void goto(`/login?next=${next}`, { replaceState: true });
     else if ($account.mustChangePassword) void goto(`/login/senha?next=${next}`, { replaceState: true });
+    else if (!hasAdminArea($account)) void goto('/', { replaceState: true });
   });
 
   async function signOut() {
@@ -30,7 +31,7 @@
 
 <svelte:head><title>Administração | Friend Cine</title></svelte:head>
 
-{#if $account && !$account.mustChangePassword}
+{#if $account && !$account.mustChangePassword && hasAdminArea($account)}
   <AdminFrame account={$account} onsignout={signOut}>
     {#if canOpen($account, page.url.pathname)}
       {@render children()}

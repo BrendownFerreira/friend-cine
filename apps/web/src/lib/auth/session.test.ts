@@ -1,9 +1,8 @@
 import type { SessionAccount } from '@friend-cine/shared';
 import { get } from 'svelte/store';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { nickname } from '../nickname';
-import { account, actorName, hasPermission } from './actor';
-import { can, changePassword, loadSession, login, logout, safeNext } from './session';
+import { account, hasPermission } from './actor';
+import { can, changePassword, homeFor, isAuthPage, isBare, loadSession, login, loginRedirect, logout, safeNext } from './session';
 
 const conta = (over: Partial<SessionAccount> = {}): SessionAccount => ({
   id: 1, username: 'admin', email: null, displayName: 'Dono', role: { id: 1, slug: 'admin', name: 'Administrador' }, permissions: ['queue.manage'], mustChangePassword: false, ...over,
@@ -13,7 +12,6 @@ const answer = (body: unknown, status = 200) => vi.fn(async () => (status === 20
 afterEach(() => {
   vi.unstubAllGlobals();
   account.set(undefined);
-  nickname.set('');
 });
 
 describe('sessão', () => {
@@ -62,26 +60,39 @@ describe('sessão', () => {
     expect(get(can('catalog.write'))).toBe(false);
     expect(hasPermission(null, 'queue.manage')).toBe(false);
   });
-  it('o nome de quem age é o da conta; sem sessão, o apelido', () => {
-    nickname.set('Ana');
-    expect(get(actorName)).toBe('Ana');
-    account.set(conta());
-    expect(get(actorName)).toBe('Dono');
-    account.set(null);
-    expect(get(actorName)).toBe('Ana');
-  });
-  it('401 de rota de gestão encerra a sessão na tela; 401 do login não', async () => {
+  it('401 de rota que não é pública encerra a sessão na tela; 401 de rota pública não', async () => {
     account.set(conta());
     vi.stubGlobal('fetch', answer({ error: { code: 'UNAUTHORIZED', message: 'Entre com a sua conta' } }, 401));
     const { apiCall } = await import('../api');
     await expect(apiCall('authLogin', { body: { username: 'a', password: 'b' } })).rejects.toBeDefined();
+    await expect(apiCall('resetCheck', { body: { token: 'x' } })).rejects.toBeDefined();
     expect(get(account)).not.toBeNull();
-    await expect(apiCall('metrics', {})).rejects.toBeDefined();
+    // authProfile também começa com "auth", e mesmo assim pede sessão: o nome não decide, a lista PUBLIC_ROUTES decide
+    await expect(apiCall('authProfile', { body: { displayName: 'X' } })).rejects.toBeDefined();
     expect(get(account)).toBeNull();
   });
-  it('safeNext só aceita endereços do /admin', () => {
+  it('safeNext: só caminho do próprio site, fora das telas de entrada', () => {
+    expect(safeNext('/salas')).toBe('/salas');
+    expect(safeNext('/sala/abc?x=1')).toBe('/sala/abc?x=1');
     expect(safeNext('/admin/fila?x=1')).toBe('/admin/fila?x=1');
-    expect(safeNext('/admin')).toBe('/admin');
-    for (const ruim of ['https://outro.site', '//outro.site', '/catalogo', '/administracao', '', null, undefined]) expect(safeNext(ruim)).toBe('/admin');
+    for (const ruim of [null, undefined, '', 'salas', '//mal.site', '/\\mal.site', 'https://mal.site', '/login', '/login/senha?next=/x', '/convite', '/redefinir', '/convite#abc'])
+      expect(safeNext(ruim), String(ruim)).toBeNull();
+  });
+  it('homeFor: quem tem área do /admin vai para lá; quem só tem conta, para o Início', () => {
+    expect(homeFor(conta({ permissions: [] }))).toBe('/');
+    expect(homeFor(conta({ permissions: ['invites.manage'] }))).toBe('/admin');
+    expect(homeFor(conta({ permissions: ['server.read'] }))).toBe('/admin');
+  });
+  it('loginRedirect: o next leva caminho e query; o fragmento segue fragmento, fora da query', () => {
+    const r = loginRedirect(new URL('http://h/sala/abc?x=1#senha=s3gredo'));
+    expect(r).toBe('/login?next=%2Fsala%2Fabc%3Fx%3D1#senha=s3gredo');
+    expect(r.split('#')[0]).not.toContain('s3gredo');
+    expect(loginRedirect(new URL('http://h/salas'))).toBe('/login?next=%2Fsalas');
+  });
+  it('isAuthPage e isBare: login, convite e redefinir não têm a moldura do site; o /admin tem a própria', () => {
+    for (const p of ['/login', '/login/senha', '/convite', '/redefinir']) expect(isAuthPage(p), p).toBe(true);
+    for (const p of ['/', '/conta', '/convites', '/salas', '/admin', '/loginx']) expect(isAuthPage(p), p).toBe(false);
+    for (const p of ['/login', '/login/senha', '/convite', '/redefinir', '/admin', '/admin/contas']) expect(isBare(p), p).toBe(true);
+    for (const p of ['/', '/conta', '/convites', '/salas', '/administracao']) expect(isBare(p), p).toBe(false);
   });
 });

@@ -16,3 +16,13 @@ export function validatePasswordChange(current: string, next: string, confirm: s
 
 /** Erro da API na troca: "senha atual" fica no campo da atual, o resto no da nova. */
 export const fieldOfPasswordError = (message: string): 'current' | 'next' => (/atual incorreta/i.test(message) ? 'current' : 'next');
+
+/** Convite e redefinição: senha nova e a repetição, sem senha atual (o servidor confere a regra de novo). */
+export function validateNewPassword(password: string, confirm: string): { password?: string; confirm?: string } {
+  const errors: { password?: string; confirm?: string } = {};
+  const rule = NewPasswordSchema.safeParse(password);
+  if (!rule.success) errors.password = rule.error.issues[0]?.message ?? 'Senha inválida.';
+  if (!confirm) errors.confirm = 'Repita a senha.';
+  else if (confirm !== password) errors.confirm = 'As senhas não são iguais.';
+  return errors;
+}

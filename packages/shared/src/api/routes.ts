@@ -7,7 +7,7 @@ import { ActivityEntity, AgeRating, CollectionKind, CollectionRole, JobKind, Job
 import { MAGNET_MAX, TORRENT_FILE_MAX_BYTES, TorrentSchema } from '../domain/torrent.js';
 import { CreatedRoomSchema, RoomPassword, RoomSchema } from '../domain/room.js';
 import {
-  AccountSchema, CreatedInviteSchema, DisplayNameSchema, EmailSchema, InviteSchema, NewPasswordSchema, OpenSessionSchema, PermissionSchema, ResetLinkSchema,
+  AccountSchema, CreatedInviteSchema, DisplayNameSchema, EmailSchema, InviteSchema, MySessionSchema, NewPasswordSchema, OpenSessionSchema, PermissionSchema, ResetLinkSchema,
   RoleNameSchema, RoleSchema, SessionAccountSchema, SettingSchema, UsernameSchema,
 } from '../domain/auth.js';
 import { IMDB_INVALID, parseImdbId } from '../rules/imdb.js';
@@ -15,24 +15,6 @@ import { LanguageCodeSchema } from '../rules/language.js';
 
 /** Tamanho máximo de uma legenda enviada (.srt/.vtt). */
 export const SUBTITLE_MAX_BYTES = 2 * 1024 * 1024;
-
-/** Cabeçalho com o apelido de quem faz a mudança (rotas que alteram estado). */
-export const ACTOR_HEADER = 'x-actor';
-export const ActorSchema = z.string().trim().min(1).max(32);
-
-/** Cabeçalhos HTTP só aceitam Latin-1: o apelido viaja em encodeURIComponent. */
-export const encodeActor = (nickname: string): string => encodeURIComponent(nickname);
-
-/** Inverso de encodeActor; ausente, malformado ou inválido devolve null (nunca lança). */
-export function decodeActor(header: string | undefined): string | null {
-  if (header === undefined) return null;
-  try {
-    const parsed = ActorSchema.safeParse(decodeURIComponent(header));
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-}
 
 export const paginated = <T extends z.ZodType>(item: T) =>
   z.object({ items: z.array(item), total: z.number().int().nonnegative() });
@@ -520,6 +502,14 @@ export const routes = {
     body: z.object({ current: z.string().min(1).max(256), next: NewPasswordSchema }),
     response: z.object({ account: SessionAccountSchema }),
   },
+  /** troca o nome mostrado da própria conta (o que aparece nas salas e na atividade) */
+  authProfile: {
+    method: 'PATCH', path: `${V1}/auth/profile`, body: z.object({ displayName: DisplayNameSchema }), response: z.object({ account: SessionAccountSchema }),
+  },
+  /** as sessões abertas da própria conta, a mais recente primeiro; `current`: a de quem pede */
+  listMySessions: { method: 'GET', path: `${V1}/auth/sessions`, response: z.object({ items: z.array(MySessionSchema) }) },
+  /** encerra outra sessão da própria conta; a atual: 409 (use "Sair"); de outra conta, encerrada ou inexistente: 404 */
+  endMySession: { method: 'DELETE', path: `${V1}/auth/sessions/:id`, params: idParams, response: ok },
   // rotas de token (convite e redefinição): públicas, com o limite de tentativas por endereço do login; o token vai no corpo, nunca
   // na URL. Todo token que não vale dá 404 com INVITE_INVALID ou RESET_INVALID, sempre a mesma resposta
   /** confere o convite e devolve o e-mail dele */

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  routes, PUBLIC_ROUTES, paginated, ApiErrorSchema, ACTOR_HEADER, ActorSchema, TitleSchema, UPLOAD_PATH, UploadMetadataSchema,
+  routes, PUBLIC_ROUTES, paginated, ApiErrorSchema, TitleSchema, UPLOAD_PATH, UploadMetadataSchema,
   masterPath, PlayableDetailSchema, TitleListItemSchema, ErrorCode, MEDIA_PREFIX, IMAGES_PREFIX, BACKEND_PREFIXES,
   RoomClientEvents, RoomServerEvents, JobServerEvents, ChatMessageSchema, RoomStateSchema, IncomingFileSchema, IncomingSubtitleSchema, LooseSubtitleSchema, IMDB_INVALID,
 } from '../src/index.js';
@@ -27,7 +27,7 @@ describe('contratos', () => {
     expect(routes.getTitle.path).toBe('/api/v1/titles/:id');
     expect(routes.activateVersion.method).toBe('POST');
     expect(routes.activateVersion.path).toBe('/api/v1/playables/:id/versions/:slot/activate');
-    expect(Object.keys(routes)).toHaveLength(92);
+    expect(Object.keys(routes)).toHaveLength(95);
     expect(routes.getDisk.response.safeParse({ free: null, total: null, reserve: 1, committed: 0 }).success).toBe(true);
     expect(ErrorCode.options).toContain('INSUFFICIENT_STORAGE');
     expect(routes.getRoom.path).toBe('/api/v1/rooms/:id');
@@ -91,13 +91,18 @@ describe('contratos', () => {
     expect(routes.listJobs.query.parse({ playableId: '4', state: 'running' })).toMatchObject({ playableId: 4, state: 'running' });
     expect(routes.listActivity.query.parse({ entity: 'title', entityId: '3' })).toMatchObject({ entityId: 3 });
   });
-  it('erro e apelido', () => {
+  it('erro da API', () => {
     expect(ApiErrorSchema.safeParse({ error: { code: 'NOT_FOUND', message: 'Título não encontrado' } }).success).toBe(true);
     expect(ApiErrorSchema.safeParse({ error: { code: 'OUTRO', message: 'x' } }).success).toBe(false);
-    expect(ACTOR_HEADER).toBe('x-actor');
-    expect(ActorSchema.parse('  Ana ')).toBe('Ana');
-    expect(ActorSchema.safeParse('').success).toBe(false);
-    expect(ActorSchema.safeParse('x'.repeat(33)).success).toBe(false);
+  });
+  it('a conta: caminhos e métodos, e a sessão própria não traz a conta nem token', () => {
+    expect([routes.authProfile, routes.listMySessions, routes.endMySession].map((r) => `${r.method} ${r.path}`)).toEqual([
+      'PATCH /api/v1/auth/profile', 'GET /api/v1/auth/sessions', 'DELETE /api/v1/auth/sessions/:id',
+    ]);
+    expect(routes.authProfile.body.parse({ displayName: ' Ana ' })).toEqual({ displayName: 'Ana' });
+    expect(routes.authProfile.body.safeParse({ displayName: '' }).success).toBe(false);
+    expect(Object.keys(routes.listMySessions.response.shape.items.element.shape).sort()).toEqual(['createdAt', 'current', 'expiresAt', 'id', 'ip', 'lastSeenAt', 'userAgent']);
+    for (const n of ['authProfile', 'listMySessions', 'endMySession']) expect(PUBLIC_ROUTES as readonly string[]).not.toContain(n);
   });
   it('classifyIncoming exige titleId ou newTitle, um só', () => {
     const b = routes.classifyIncoming.body;

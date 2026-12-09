@@ -31,3 +31,7 @@ export const canOpen = (account: SessionAccount, path: string): boolean => {
   const item = ADMIN_NAV.find((i) => i.href !== '/admin' && isCurrent(path, i.href));
   return !item || allows(account, item);
 };
+
+/** Tem alguma tela no /admin além do painel, ou o próprio painel por `server.read` (o bloco de saúde)? Quem não tem fica fora da Administração. */
+export const hasAdminArea = (account: SessionAccount | null | undefined): boolean =>
+  !!account && (account.permissions.includes('server.read') || visibleNav(account).some((i) => i.href !== '/admin'));

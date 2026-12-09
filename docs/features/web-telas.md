@@ -2,7 +2,7 @@
 
 Plano de origem: [docs/planos/2026-12-05-web-telas.md](../planos/2026-12-05-web-telas.md). Sistema visual: [web-sistema-visual](../design/2026-12-05-web-sistema-visual.md). Contratos: `packages/shared/src` (rotas em `api/routes*`).
 
-Regras comuns: tudo por `apiCall`; imagens e mídia só pelas URLs que a API devolve; sockets por `connectSocket` (`jobsSocket` em `/jobs`); texto em pt-BR; tudo por teclado e setas; alvos de 44px ou mais; contraste AA; de 360px a 3840px. Estados de toda tela: carregando, vazio, erro (ver sistema visual). Sem apelido, o diálogo de apelido bloqueia a entrada no site (o `/login` e o `/admin` não pedem apelido). Tela de gestão mora no `/admin`; as telas de uso mostram um atalho de gestão só a quem tem a permissão dele, e quem não tem sessão não vê nenhum.
+Regras comuns: tudo por `apiCall`; imagens e mídia só pelas URLs que a API devolve; sockets por `connectSocket` (`jobsSocket` em `/jobs`); texto em pt-BR; tudo por teclado e setas; alvos de 44px ou mais; contraste AA; de 360px a 3840px. Estados de toda tela: carregando, vazio, erro (ver sistema visual). O site inteiro fica atrás do login: sem sessão, toda tela leva a `/login?next=<caminho e query>` (o fragmento, como o `#senha=` de uma sala, continua fragmento e volta junto; nunca vai ao servidor), e nenhum pedido sai antes de a conta estar carregada. Não há apelido: quem aparece na sala, no chat e na atividade é o nome da conta. Tela de gestão mora no `/admin`; as telas de uso mostram um atalho de gestão só a quem tem a permissão dele.
 
 ## Fluxo principal
 
@@ -46,7 +46,7 @@ sequenceDiagram
   Note over R,A: autoplay bloqueado (NotAllowedError) sobe até a sincronia e vira aviso visível
   U->>P: escreve no chat
   P->>R: sendChat(texto)
-  R->>K: mensagem com o apelido
+  R->>K: mensagem (o servidor assina com o nome da conta)
   K-->>R: mensagem de volta, aparece no chat
 ```
 
@@ -235,16 +235,35 @@ sequenceDiagram
 
 ## Entrar (`/login`)
 
-- Problema: a administração entra com conta; assistir, criar sala e conversar continuam só com apelido, sem conta.
-- Requisitos: tela própria, sem o cabeçalho do site e sem o pedido de apelido. "Entrar" com Usuário e Senha, um aviso de que por enquanto só a administração entra por aqui e "Voltar ao site". Usuário ou senha errados dão uma mensagem só, que não diz qual dos dois falhou; depois de muitas tentativas aparece "Muitas tentativas." com o aviso de esperar. Quem já tem sessão passa direto. Depois de entrar vai para o endereço do `/admin` que a pessoa queria (`?next=`, só endereços do `/admin`) ou para o painel.
-- Troca de senha (`/login/senha`): obrigatória no primeiro acesso, com a senha padrão, antes de abrir o `/admin` (a tela diz por quê e só deixa "Sair"); depois, "Trocar senha" no menu da conta. Pede a senha atual, a nova (pelo menos 8 caracteres, diferente de "admin" e da atual) e a confirmação, com o erro no campo certo. Trocar encerra as outras sessões da conta.
+- Problema: só entra quem foi convidado, e o site inteiro pede conta.
+- Requisitos: tela própria, sem o cabeçalho do site. "Entrar", com a frase "Entre para assistir com seus amigos.", o campo "E-mail ou usuário" (`autocomplete="username"`; o servidor decide pelo `@`; maiúsculas e espaços em volta do e-mail valem) e "Senha". Abaixo do formulário, um "Esqueci a senha" que abre "Peça a quem te convidou um link de redefinição de senha." (não há formulário de e-mail: o servidor ainda não envia e-mail). Login ou senha errados dão uma mensagem só, que não diz qual dos dois falhou; depois de muitas tentativas aparece "Muitas tentativas." com o aviso de esperar. Quem já tem sessão passa direto. Depois de entrar, vai para o endereço que a pessoa queria (`?next=`, só caminho do próprio site e nunca as telas de entrada; o fragmento do endereço de origem volta junto) ou, sem `next`, para o `/admin` se a conta tem área de gestão (`hasAdminArea`: algum item além do painel, ou `server.read`) e para o Início se não tem.
+- Troca de senha (`/login/senha`): obrigatória quando a conta nasce de reposição de senha ou com a senha padrão (a tela diz por quê e só deixa "Sair"); depois, "Trocar senha" em `/conta`. Pede a senha atual, a nova (pelo menos 8 caracteres, diferente de "admin" e da atual) e a confirmação, com o erro no campo certo. Trocar encerra as outras sessões da conta. Ao terminar vai para o `next` (com o fragmento) ou para o destino padrão da conta.
 - Estados: botão com carregando; erro em `role="alert"`; o foco vai ao campo com problema.
 - Rotas da API: `authMe`, `authLogin`, `authLogout`, `authPassword`.
+
+## Convite (`/convite`)
+
+- Problema: criar a conta de quem foi convidado, sem dar a ninguém o e-mail para trocar.
+- Requisitos: moldura de entrada (`AuthShell`, sem o cabeçalho do site). O endereço é `/convite#<token>`: a tela lê o token do fragmento, apaga o fragmento do endereço na hora (`goto` raso com `replace`; o token fica só em memória, nunca na query, no `next` nem no console) e confere com `inviteCheck`; colar outro link na mesma aba (`hashchange`) recomeça. Convite que não vale (desconhecido, vencido, usado, revogado, ou o endereço sem token, como depois de recarregar a página) mostra só a mensagem única `INVITE_INVALID` e "Ir para o login". Sem resposta do servidor: aviso e "Tentar de novo". Válido: "E-mail" travado (só leitura, com cadeado, tracejado; segue focável e copiável), "Senha" e "Repita a senha" (regra de `lib/auth/password-rules.ts`); senhas diferentes dão "As senhas não são iguais." na repetição, com o foco nela e sem chamar a API; "Criar conta" (`authRegister`) abre a sessão e vai ao destino da conta. Com outra conta aberta neste aparelho, a tela diz "Você está com a conta <rótulo> aberta neste aparelho." e só mostra o formulário depois de "Sair e continuar". Enter em qualquer campo envia o formulário.
+- Rotas da API: `inviteCheck`, `authRegister`.
+
+## Redefinição de senha (`/redefinir`)
+
+- Problema: trocar a senha de quem a perdeu, por um link que a administração gera.
+- Requisitos: mesma moldura e mesma leitura do token do fragmento do `/convite`. Válido: "Conta" travada com o rótulo da conta (`resetCheck`), "Senha nova" e "Repita a senha"; "Salvar senha" (`authReset`) mostra "Senha trocada. Entre com a senha nova." com "Entrar" (`/login`; com outra conta aberta, o botão sai dela antes). Link que não vale: só `RESET_INVALID`.
+- Rotas da API: `resetCheck`, `authReset`.
+
+## Minha conta (`/conta`)
+
+- Problema: a pessoa cuida do próprio nome e dos aparelhos em que está.
+- Requisitos: dentro da moldura do site, para qualquer conta. "Perfil": "Nome" editável (`authProfile`; é o nome da sala e do chat; Enter salva só o nome; "Nome salvo." em `role="status"`; nome vazio é recusado na tela), e e-mail (ou usuário, para conta sem e-mail) e cargo só para ler. "Senha": "Trocar senha" leva a `/login/senha?next=/conta`. "Aparelhos conectados" (`listMySessions`): navegador e sistema por `browserOf`, a data por `dateTime`, o endereço, o atual marcado "Este aparelho" (sem botão) e "Encerrar" nos outros (`endMySession`); encerrado, a linha sai, "Sessão encerrada: <navegador>." avisa em `role="status"` e o foco vai ao título da seção. "Sair de <rótulo>" encerra a sessão e vai ao `/login`.
+- Cabeçalho do site: o menu da conta (avatar e nome) abre "Minha conta" e "Sair"; "Administração" só aparece para quem tem área de gestão.
+- Rotas da API: `authProfile`, `listMySessions`, `endMySession`, `authLogout`.
 
 ## Administração (`/admin`)
 
 - Problema: o dono cuida do acervo e do servidor num lugar só, separado do site de quem assiste.
-- Moldura: lateral fixa no desktop e gaveta (botão "Menu") no celular, com o nome da conta e o cargo, "Voltar ao site", "Trocar senha" e "Sair". Sem sessão, qualquer endereço do `/admin` vai para o `/login` e volta depois; com a troca de senha pendente, vai para a troca. Não mostra o cabeçalho do site nem pede apelido. É mais densa que o site (itens de 38 px no desktop; 44 px no celular), com os mesmos tokens e componentes.
+- Moldura: lateral fixa no desktop e gaveta (botão "Menu") no celular, com o nome da conta e o cargo, "Voltar ao site", "Trocar senha" e "Sair". Sem sessão, qualquer endereço do `/admin` vai para o `/login` e volta depois; com a troca de senha pendente, vai para a troca. Não mostra o cabeçalho do site. Conta sem nenhuma área de gestão (nem item além do painel, nem `server.read`) volta ao Início. É mais densa que o site (itens de 38 px no desktop; 44 px no celular), com os mesmos tokens e componentes.
 - Itens da lateral (só os que a conta pode abrir): Painel, Entrada (`incoming.manage` ou `torrent.manage`), Fila (`queue.manage`), Títulos (`catalog.write` ou `media.manage`), Coleções (`collections.manage`), Classificação (`classification.manage`), Atividade (`activity.read`), Contas, Cargos e Sessões (`accounts.manage`) e Configuração (`settings.manage`). Tela aberta pelo endereço sem a permissão mostra "Sua conta não tem acesso a esta área", dentro da moldura, com "Voltar ao painel". Endereço que ainda não tem tela mostra "Esta tela ainda está em construção".
 - Painel (`/admin`): blocos, cada um só com a permissão dele: "Saúde do servidor" (`server.read`), "Fila" e "Falhas recentes" (`queue.manage`), "Entrada" (`incoming.manage`) e "Atividade recente" (`activity.read`), cada um com o atalho para a tela completa e os três estados (carregando, erro com tentar de novo, vazio). Conta sem nenhuma dessas permissões vê "Nada para mostrar aqui".
 - Saúde do servidor (`lib/fila/ServerMetrics.svelte`, no painel; antes ficava no fim da Fila): duas faixas de quatro células cada, separadas por fio, que viram duas colunas quando o painel tem menos de 900 px (consulta de contêiner). "Máquina" (no cabeçalho: sistema e "ligada há", com a data): processador, memória e carga média com gráfico de linha das leituras recentes e o pico ("pico de 47% no último minuto"), e disco da pasta de dados com barra. "API" (no cabeçalho: "ligado há"): memória do processo com rss e a barra do heap contra o limite do V8 (não contra o heap reservado no momento, que vive perto do usado), tarefas em andamento e esperando, banco e codificador, versão e Node. O valor e a linha ficam verdes até 75%, amarelos até 90% e vermelhos acima; barras e gráficos marcam as faixas de 75% e 90%. A leitura (`lib/fila/metrics-poll.svelte.ts`) consulta `metrics` a cada 5 s, só com a aba visível (ao voltar, lê na hora), e mostra "Atualizado às" com a hora da leitura; a página e o painel dividem a mesma leitura.
@@ -283,13 +302,6 @@ sequenceDiagram
 - Critérios: vídeo toca e `currentTime` avança; mensagem enviada aparece no chat.
 - Rotas da API: `getRoom`, `getPlayable`, `getNextEpisode`, `getTitle`, `getCollection`, `getSimilar`, `listTitles`, `listSeasons`, `listEpisodes`, `closeRoom`; socket `/rooms`.
 
-## Apelido
-
-- Problema: a sala precisa de um nome para cada pessoa, sem conta.
-- Requisitos: diálogo modal na primeira visita (1 a 32 caracteres, `ActorSchema`); "Trocar" reabre com Cancelar; guardado em `localStorage` (`friend-cine:nickname`), na memória se o armazenamento falhar.
-- Critérios: sem apelido não há `Assistir junto`; valor inválido guardado vale como ausente.
-- Rotas da API: nenhuma.
-
 ## Player
 
 - Problema: tocar HLS com controles bons em mouse, toque e controle remoto.
@@ -312,7 +324,7 @@ Permite desenvolver e demonstrar a interface sem a API.
 | Pessoas no simulado | `listTitles` filtra por `person` (elenco, direção ou criação, por `titlesWithPerson`); `getPerson` responde as 22 e dá 404 "Pessoa não encontrada" para as outras |
 | Handlers | `apps/web/src/mocks/handlers.ts` (MSW), `jobs-socket.ts` (socket falso da fila), `browser.ts` |
 | Servidor da mídia | `apps/web/vite.mock.ts`, plugin ativo só no modo `mock` |
-| Sessão | por padrão há uma conta de administração logada; `?sem-sessao` na URL de carga simula o visitante (guardado na aba) e `?com-sessao` volta à conta. Como visitante, só o que o visitante faz na API real funciona; o `/admin` vai para o `/login` |
+| Sessão | por padrão há uma conta de administração logada; `?sem-sessao` na URL de carga simula o visitante (guardado na aba) e `?com-sessao` volta à conta. Como visitante, toda tela do site leva ao `/login`. Tokens simulados: `convite-simulado` (válido, `convidado@exemplo.com`, cargo Usuário, sem permissão), `convite-usado` (dá a mensagem de inválido) e `redefinir-simulado` (conta `bia`); registrar pelo convite abre a conta convidada, que volta a entrar pelo e-mail. A conta de administração, no primeiro login com a senha padrão, troca a senha |
 | Fumaça | `python apps/web/scripts/fumaca.py` |
 
 Sem API, o `socket.io` da sala recebe 404; a sincronia local não depende dele.

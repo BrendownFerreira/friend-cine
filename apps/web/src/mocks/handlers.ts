@@ -1,5 +1,5 @@
 // Handlers do MSW: uma implementação por rota do contrato. As mutações alteram `fixtures` em memória.
-import { ACTOR_HEADER, IMAGES_PREFIX, IMDB_UNKNOWN, MEDIA_PREFIX, decodeActor, parseImdbId, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
+import { IMAGES_PREFIX, IMDB_UNKNOWN, INVITE_INVALID, MEDIA_PREFIX, PUBLIC_ROUTES, RESET_INVALID, parseImdbId, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
 import { delay, http, HttpResponse } from 'msw';
 import {
   autoRatings, buildPlayable, categoryRef, fixtures, genreRef, people, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, titlesWithPerson, type CollectionItemRow, type MockCollection,
@@ -34,7 +34,7 @@ class Fail extends Error {
     super(message);
   }
 }
-/** Rota que o simulado ainda não tem (convites e redefinição chegam numa tarefa seguinte). */
+/** Rota que o simulado ainda não tem (a administração dos convites chega numa tarefa seguinte). */
 const notSimulated = (): never => {
   throw new Fail('INTERNAL', 'Ainda não simulado', 501);
 };
@@ -221,10 +221,10 @@ const mockQueue = () => {
 // o que o visitante (sem sessão) ainda faz: salas e auth. Toda outra escrita e as leituras de gestão pedem sessão, como a API.
 const OPEN_WRITES = new Set<keyof typeof routes>(['createRoom', 'closeRoom']);
 const MANAGE_READS = new Set<keyof typeof routes>([
-  'listJobs', 'metrics', 'getDisk', 'listIncoming', 'listActivity', 'getTorrents', 'getLooseSubtitles', 'tmdbSearch', 'listAccounts', 'listRoles', 'listSessions', 'listSettings',
+  'listJobs', 'metrics', 'getDisk', 'listIncoming', 'listActivity', 'getTorrents', 'getLooseSubtitles', 'tmdbSearch', 'listAccounts', 'listRoles', 'listSessions', 'listSettings', 'listMySessions',
 ]);
 function guard(name: keyof typeof routes, method: string) {
-  if (name.startsWith('auth') || (method === 'GET' && !MANAGE_READS.has(name)) || OPEN_WRITES.has(name)) return;
+  if ((PUBLIC_ROUTES as readonly string[]).includes(name) || (method === 'GET' && !MANAGE_READS.has(name)) || OPEN_WRITES.has(name)) return;
   if (!mockAuth.logged()) throw new Fail('UNAUTHORIZED', 'Entre com a sua conta', 401);
   if (mockAuth.mustChange()) throw new Fail('FORBIDDEN', 'Troque a senha antes de continuar', 403);
 }
@@ -295,10 +295,21 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     log(c, 'setting', null, 'update', `Configuração "${s.key}" alterada`, null, s.value);
     return s;
   },
-  inviteCheck: notSimulated,
-  authRegister: notSimulated,
-  resetCheck: notSimulated,
-  authReset: notSimulated,
+  inviteCheck: ({ body }) => ({ email: must(mockAuth.inviteEmail(body.token) ?? undefined, INVITE_INVALID) }),
+  authRegister: ({ body }) => ({ account: must(mockAuth.register(body.token, body.password) ?? undefined, INVITE_INVALID) }),
+  resetCheck: ({ body }) => ({ account: must(mockAuth.resetLabel(body.token) ?? undefined, RESET_INVALID) }),
+  authReset: ({ body }) => {
+    if (!mockAuth.useResetLink(body.token)) throw new Fail('NOT_FOUND', RESET_INVALID, 404);
+    return ok;
+  },
+  authProfile: ({ body }) => ({ account: mockAuth.setDisplayName(body.displayName) }),
+  listMySessions: () => ({ items: mockAuth.mySessions() }),
+  endMySession: ({ params }) => {
+    const r = mockAuth.endMySession(params.id);
+    if (r === 'current') throw new Fail('CONFLICT', 'Para esta sessão, use "Sair"', 409);
+    if (r === 'missing') throw new Fail('NOT_FOUND', 'Sessão não encontrada', 404);
+    return ok;
+  },
   listInvites: notSimulated,
   createInvite: notSimulated,
   revokeInvite: notSimulated,
@@ -819,7 +830,7 @@ const routeHandlers = (Object.keys(routes) as (keyof typeof routes)[]).map((name
         params: check(route.params, params),
         query: check(route.query, Object.fromEntries(new URL(request.url).searchParams)),
         body: route.body ? check(route.body, body) : undefined,
-        actor: decodeActor(request.headers.get(ACTOR_HEADER) ?? undefined) ?? 'Anônimo',
+        actor: mockAuth.me().account?.displayName ?? 'Anônimo',
       };
       const result = impl[name](ctx);
       return name === 'authLogout' ? new HttpResponse(null, { status: 204 }) : HttpResponse.json(result as never);

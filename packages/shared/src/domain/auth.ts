@@ -88,6 +88,10 @@ export const OpenSessionSchema = z.object({
 });
 export type OpenSession = z.infer<typeof OpenSessionSchema>;
 
+/** Sessão da própria conta, para a página "Minha conta": a de OpenSession sem a conta (é sempre a de quem pede). */
+export const MySessionSchema = OpenSessionSchema.omit({ account: true });
+export type MySession = z.infer<typeof MySessionSchema>;
+
 export const InviteStateSchema = z.enum(['pending', 'used', 'expired', 'revoked']);
 export type InviteState = z.infer<typeof InviteStateSchema>;
 
