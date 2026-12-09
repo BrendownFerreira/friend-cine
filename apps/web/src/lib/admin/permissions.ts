@@ -13,13 +13,14 @@ export const PERMISSION_INFO: Record<Permission, { label: string; text: string }
   'server.read': { label: 'Servidor', text: 'Ver a saúde do servidor, o disco e a documentação da API.' },
   'accounts.manage': { label: 'Contas e cargos', text: 'Criar contas e cargos, desligar contas e encerrar sessões.' },
   'settings.manage': { label: 'Configuração', text: 'Alterar as configurações e rodar as ações de manutenção.' },
+  'invites.manage': { label: 'Convites', text: 'Convidar pessoas por e-mail para o cargo Usuário (outro cargo pede também Contas e cargos) e revogar convites.' },
 };
 
 /** Os grupos da tela de Cargos; juntos cobrem cada permissão uma vez. */
 export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
   { title: 'Catálogo', items: ['catalog.write', 'media.manage', 'collections.manage', 'classification.manage'] },
   { title: 'Entrada e fila', items: ['incoming.manage', 'torrent.manage', 'queue.manage'] },
-  { title: 'Servidor e contas', items: ['activity.read', 'server.read', 'accounts.manage', 'settings.manage'] },
+  { title: 'Servidor e contas', items: ['activity.read', 'server.read', 'accounts.manage', 'invites.manage', 'settings.manage'] },
 ];
 
 /** "Catálogo, Mídia e Fila"; todas viram "Todas as permissões" e nenhuma, "Nenhuma permissão". */

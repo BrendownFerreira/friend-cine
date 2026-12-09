@@ -8,11 +8,13 @@ import type { Config } from './config.js';
 import type { Server as SocketServer } from 'socket.io';
 import type { Db } from './db/index.js';
 import { accountRoutes } from './admin/accounts.js';
+import { inviteRoutes } from './admin/invites.js';
 import { sessionRoutes } from './admin/sessions.js';
 import { settingRoutes } from './admin/settings.js';
 import { installGuard } from './auth/guard.js';
 import { authRoutes } from './auth/routes.js';
 import { errorHandler } from './errors.js';
+import { createMailer, type Mailer } from './mail/index.js';
 import { createDiskGate, type DiskGate } from './disk/gate.js';
 import { diskRoutes } from './routes/disk.js';
 import { healthRoutes } from './routes/health.js';
@@ -31,6 +33,8 @@ declare module 'fastify' {
     /** preenchido por attachSocket */
     io: SocketServer | null;
     disk: DiskGate;
+    /** envio de e-mail; nulo sem MAIL_DRIVER */
+    mailer: Mailer | null;
   }
 }
 
@@ -43,16 +47,23 @@ export interface BuildAppOptions {
   hwEncoder?: () => string | null;
   /** para testes: troca a leitura do disco (statfs) */
   diskStatfs?: Parameters<typeof createDiskGate>[0]['statfs'];
+  /** envio de e-mail; omitido, o do MAIL_DRIVER (createMailer) */
+  mailer?: Mailer | null;
+  /** só para testes: para onde vão as linhas do log */
+  logStream?: { write(msg: string): void };
 }
 
-export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs }: BuildAppOptions): Promise<FastifyInstance> {
-  const app = Fastify({ logger: { level: config.LOG_LEVEL } });
+export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs, mailer, logStream }: BuildAppOptions): Promise<FastifyInstance> {
+  // antes do Fastify: MAIL_DRIVER desconhecido recusa a subida
+  const mail = mailer === undefined ? createMailer(config) : mailer;
+  const app = Fastify({ logger: { level: config.LOG_LEVEL, ...(logStream ? { stream: logStream } : {}) } });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.setErrorHandler(errorHandler);
   app.decorate('config', config);
   app.decorate('db', db);
   app.decorate('io', null);
+  app.decorate('mailer', mail);
   app.decorate('disk', createDiskGate({ dataDir: config.DATA_DIR, reserveBytes: config.DISK_RESERVE_GB * GB, statfs: diskStatfs }));
   // preClose: o server.close() do Fastify espera os websockets abertos, então o Socket.io cai antes dele.
   // io.close() também fecha o servidor HTTP; o Fastify o fecha em seguida sem problema
@@ -92,6 +103,7 @@ export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs }: Bu
 
   authRoutes(app);
   accountRoutes(app);
+  inviteRoutes(app);
   sessionRoutes(app);
   settingRoutes(app);
   healthRoutes(app, config, hwEncoder);

@@ -73,6 +73,39 @@ describe('POST /auth/login', () => {
     expect(Number(dona.headers['retry-after'])).toBeLessThanOrEqual(5);
   });
 
+  it('login por e-mail: maiúsculas e espaços valem; e-mail sem conta e senha errada dão a mesma resposta', async () => {
+    await abrir();
+    await accountSession(app, db, { username: null, email: 'ana@x.com' });
+    const certo = await login(' ANA@x.com ', TEST_PASSWORD);
+    expect(certo.statusCode).toBe(200);
+    expect(certo.json().account).toMatchObject({ username: null, email: 'ana@x.com' });
+    const errada = await login('ana@x.com', 'errada', { remoteAddress: '10.0.3.1' });
+    expect(errada.statusCode).toBe(401);
+    expect((await login('ninguem@x.com', 'errada', { remoteAddress: '10.0.3.2' })).json()).toEqual(errada.json());
+    // com @ e fora do formato de e-mail: nem procura, mesma resposta
+    expect((await login('ana@', TEST_PASSWORD, { remoteAddress: '10.0.3.3' })).json()).toEqual(errada.json());
+  });
+
+  it('limite por e-mail: seis erros em ana@x.com travam ana@x.com e ANA@X.COM, não bia@x.com', async () => {
+    await abrir();
+    await accountSession(app, db, { username: null, email: 'ana@x.com' });
+    await accountSession(app, db, { username: null, email: 'bia@x.com' });
+    // cada tentativa de um remoteAddress diferente (a chave do endereço não entra)
+    for (let i = 0; i < 6; i++) expect((await login('ana@x.com', 'errada', { remoteAddress: `10.0.4.${i}` })).statusCode).toBe(401);
+    expect((await login('ANA@X.COM', TEST_PASSWORD, { remoteAddress: '10.0.0.99' })).statusCode).toBe(429);
+    expect((await login('bia@x.com', 'errada', { remoteAddress: '10.0.0.98' })).statusCode).toBe(401);
+    expect((await login('bia@x.com', TEST_PASSWORD, { remoteAddress: '10.0.0.97' })).statusCode).toBe(200);
+  });
+
+  it('login por usuário segue valendo para a conta sem e-mail', async () => {
+    await abrir();
+    await accountSession(app, db, { username: 'caio' });
+    await accountSession(app, db, { username: null, email: 'caio@x.com' });
+    const res = await login('caio', TEST_PASSWORD);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().account).toMatchObject({ username: 'caio', email: null });
+  });
+
   it('a espera cresce a cada erro, sem trava fixa, e um acerto zera', () => {
     let agora = 0;
     const l = createLimiter(() => agora);
@@ -96,13 +129,14 @@ describe('POST /auth/login', () => {
 describe('GET /auth/me e POST /auth/logout', () => {
   it('me sem sessão é 200 com conta nula; com sessão traz a conta sem segredo', async () => {
     await abrir();
-    expect((await me()).json()).toEqual({ account: null });
-    expect((await me('fc_session=inventado')).json()).toEqual({ account: null });
+    expect((await me()).json()).toEqual({ account: null, mail: false });
+    expect((await me('fc_session=inventado')).json()).toEqual({ account: null, mail: false });
     const s = await accountSession(app, db, { username: 'ana', permissions: ['activity.read'] });
     const res = await me(s.cookie);
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
-      account: { id: s.accountId, username: 'ana', displayName: 'ana', role: { id: expect.any(Number), slug: expect.any(String), name: expect.any(String) }, permissions: ['activity.read'], mustChangePassword: false },
+      account: { id: s.accountId, username: 'ana', email: null, displayName: 'ana', role: { id: expect.any(Number), slug: expect.any(String), name: expect.any(String) }, permissions: ['activity.read'], mustChangePassword: false },
+      mail: false,
     });
     await semSegredo(res.body, s.cookie.split('=')[1]!);
   });
@@ -114,7 +148,7 @@ describe('GET /auth/me e POST /auth/logout', () => {
     expect(res.statusCode).toBe(204);
     expect(res.body).toBe('');
     expect(String(res.headers['set-cookie'])).toMatch(/^fc_session=; Max-Age=0;/);
-    expect((await me(s.cookie)).json()).toEqual({ account: null });
+    expect((await me(s.cookie)).json()).toEqual({ account: null, mail: false });
     expect(await db.activity.findMany({ where: { entity: 'session' }, select: { action: true, accountId: true } })).toEqual([{ action: 'logout', accountId: s.accountId }]);
     expect((await app.inject({ method: 'POST', url: '/api/v1/auth/logout' })).statusCode).toBe(204);
   });

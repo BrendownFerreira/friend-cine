@@ -3,7 +3,7 @@ import { z } from 'zod';
 /** Permissões por área. A lista é do código (não é tabela): quem cria permissão é o código, não o admin. */
 export const PERMISSIONS = [
   'catalog.write', 'incoming.manage', 'torrent.manage', 'media.manage', 'queue.manage', 'collections.manage',
-  'classification.manage', 'activity.read', 'server.read', 'accounts.manage', 'settings.manage',
+  'classification.manage', 'activity.read', 'server.read', 'accounts.manage', 'settings.manage', 'invites.manage',
 ] as const;
 export const PermissionSchema = z.enum(PERMISSIONS);
 export type Permission = z.infer<typeof PermissionSchema>;
@@ -21,6 +21,12 @@ export const UsernameSchema = z
   .trim()
   .toLowerCase()
   .regex(/^[a-z0-9._-]{1,32}$/, 'Use de 1 a 32 letras minúsculas, números, ponto, traço ou sublinhado');
+/** E-mail da conta e do convite: sem espaços nas pontas, minúsculo, até 254 e só ASCII (o `z.email()` recusa acento). */
+export const EmailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email());
+
+/** Como a conta aparece em listas e resumos: o usuário, senão o e-mail (toda conta tem ao menos um dos dois). */
+export const accountLabel = (a: { username: string | null; email: string | null }): string => a.username ?? a.email ?? '';
+
 /** Nome mostrado: até 32, porque vira o apelido nas salas. */
 export const DisplayNameSchema = z.string().trim().min(1).max(32);
 export const RoleNameSchema = z.string().trim().min(1).max(64);
@@ -31,7 +37,8 @@ const RoleRefSchema = z.object({ id, slug: z.string(), name: z.string() });
 /** Conta da sessão como a API devolve: nunca traz hash nem token. */
 export const SessionAccountSchema = z.object({
   id,
-  username: z.string(),
+  username: z.string().nullable(),
+  email: z.string().nullable(),
   /** vira o apelido nas salas */
   displayName: z.string(),
   role: RoleRefSchema,
@@ -43,7 +50,8 @@ export type SessionAccount = z.infer<typeof SessionAccountSchema>;
 /** Conta no cadastro da administração: nunca traz hash nem token. */
 export const AccountSchema = z.object({
   id,
-  username: z.string(),
+  username: z.string().nullable(),
+  email: z.string().nullable(),
   displayName: z.string(),
   role: RoleRefSchema,
   mustChangePassword: z.boolean(),
@@ -70,7 +78,7 @@ export type Role = z.infer<typeof RoleSchema>;
 /** Sessão aberta, para a administração: sem token nem hash. `current`: a de quem pediu. */
 export const OpenSessionSchema = z.object({
   id,
-  account: z.object({ id, username: z.string(), displayName: z.string() }),
+  account: z.object({ id, username: z.string().nullable(), email: z.string().nullable(), displayName: z.string() }),
   createdAt: z.string().datetime(),
   lastSeenAt: z.string().datetime(),
   expiresAt: z.string().datetime(),
@@ -79,6 +87,34 @@ export const OpenSessionSchema = z.object({
   current: z.boolean(),
 });
 export type OpenSession = z.infer<typeof OpenSessionSchema>;
+
+export const InviteStateSchema = z.enum(['pending', 'used', 'expired', 'revoked']);
+export type InviteState = z.infer<typeof InviteStateSchema>;
+
+/** Convite como a lista o devolve: nunca traz o token nem o hash dele. `invitedBy`: nome mostrado de quem convidou (nulo se a conta foi apagada). */
+export const InviteSchema = z.object({
+  id,
+  email: z.string(),
+  /** nulo se o cargo foi apagado */
+  role: RoleRefSchema.nullable(),
+  invitedBy: z.string().nullable(),
+  state: InviteStateSchema,
+  expiresAt: z.string().datetime(),
+  createdAt: z.string().datetime(),
+  usedAt: z.string().datetime().nullable(),
+  revokedAt: z.string().datetime().nullable(),
+});
+export type Invite = z.infer<typeof InviteSchema>;
+
+/** Convite recém-criado: o token sai só aqui, uma vez (a tela monta `<origem>/convite#<token>`). */
+export const CreatedInviteSchema = z.object({ invite: InviteSchema, token: z.string() });
+/** Link de redefinição recém-gerado: o token sai só aqui, uma vez (a tela monta `<origem>/redefinir#<token>`). */
+export const ResetLinkSchema = z.object({ token: z.string(), expiresAt: z.string().datetime() });
+
+/** Resposta única para todo convite que não vale (desconhecido, vencido, usado, revogado, e-mail que virou conta, cargo recusado). */
+export const INVITE_INVALID = 'Este convite não vale mais. Peça outro a quem te convidou.';
+/** Resposta única para todo link de redefinição que não vale (desconhecido, vencido, usado, revogado, conta desligada). */
+export const RESET_INVALID = 'Este link de redefinição não vale mais. Peça outro a quem administra o Friend Cine.';
 
 /** Configuração: chave do registro SETTINGS com o valor atual (o padrão, se nada foi gravado). */
 export const SettingSchema = z.object({

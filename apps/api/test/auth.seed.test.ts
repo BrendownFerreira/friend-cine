@@ -50,6 +50,10 @@ describe('ensureDefaults', () => {
     await ensureDefaults(db, padrao);
     expect(await db.account.count()).toBe(1);
     expect(await db.rolePermission.count({ where: { role: { slug: 'admin' } } })).toBe(PERMISSIONS.length);
+    // a permissão dos convites, a 12ª, chega ao admin de um banco de antes dela
+    await db.rolePermission.deleteMany({ where: { permission: 'invites.manage' } });
+    await ensureDefaults(db, padrao);
+    expect(await db.rolePermission.count({ where: { role: { slug: 'admin' }, permission: 'invites.manage' } })).toBe(1);
   });
 });
 

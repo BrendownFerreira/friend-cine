@@ -34,12 +34,12 @@ export async function createSession(db: Db, accountId: number, meta: SessionMeta
 }
 
 const accountSelect = {
-  id: true, username: true, displayName: true, mustChangePassword: true, disabledAt: true,
+  id: true, username: true, email: true, displayName: true, mustChangePassword: true, disabledAt: true,
   role: { select: { id: true, slug: true, name: true, permissions: { select: { permission: true } } } },
 } as const;
 
 type AccountRow = {
-  id: number; username: string; displayName: string; mustChangePassword: boolean;
+  id: number; username: string | null; email: string | null; displayName: string; mustChangePassword: boolean;
   role: { id: number; slug: string; name: string; permissions: { permission: string }[] };
 };
 
@@ -47,7 +47,7 @@ type AccountRow = {
 function toSessionAccount(a: AccountRow): SessionAccount {
   const has = new Set(a.role.permissions.map((p) => p.permission));
   return {
-    id: a.id, username: a.username, displayName: a.displayName, mustChangePassword: a.mustChangePassword,
+    id: a.id, username: a.username, email: a.email, displayName: a.displayName, mustChangePassword: a.mustChangePassword,
     role: { id: a.role.id, slug: a.role.slug, name: a.role.name }, permissions: PERMISSIONS.filter((p) => has.has(p)),
   };
 }

@@ -12,14 +12,14 @@ const DELEGATES = {
   audio_tracks: 'audioTrack', subtitle_tracks: 'subtitleTrack', versions: 'version', jobs: 'job', sources: 'source', playables: 'playable',
   episodes: 'episode', seasons: 'season', tags: 'tag', collections: 'collection', genres: 'genre', categories: 'category', titles: 'title',
   activity: 'activity', incoming_files: 'incomingFile',
-  sessions: 'session', settings: 'setting', accounts: 'account', role_permissions: 'rolePermission', roles: 'role',
+  account_tokens: 'accountToken', sessions: 'session', settings: 'setting', accounts: 'account', role_permissions: 'rolePermission', roles: 'role',
 } as const;
 
 /** Tabelas do Prisma, filhas antes das mães (a ordem de apagar; a de inserir é a inversa). */
 export const TABELAS_EM_ORDEM: readonly string[] = Object.keys(DELEGATES);
 
-/** Tabelas que vão sem linhas (só a estrutura): sessão da origem não vale no destino, e o token não sai do banco dela. */
-const SEM_LINHAS = new Set(['sessions']);
+/** Tabelas que vão sem linhas (só a estrutura): sessão, convite e link da origem não valem no destino, e o token não sai do banco dela. */
+const SEM_LINHAS = new Set(['account_tokens', 'sessions']);
 
 const q = (nome: string) => '`' + nome.replace(/`/g, '``') + '`';
 const LOTE = 500;

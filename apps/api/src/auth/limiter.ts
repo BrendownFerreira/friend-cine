@@ -1,3 +1,6 @@
+import type { FastifyReply } from 'fastify';
+import { AppError } from '../errors.js';
+
 /** Erros livres antes da primeira espera. */
 const FREE = 5;
 const BASE_MS = 1000;
@@ -52,3 +55,10 @@ export function createLimiter(now: () => number = Date.now) {
   };
 }
 export type Limiter = ReturnType<typeof createLimiter>;
+
+/** 429 com o Retry-After e o tempo de espera na mensagem. */
+export function tooMany(reply: FastifyReply, waitMs: number): never {
+  const s = Math.ceil(waitMs / 1000);
+  reply.header('retry-after', String(s));
+  throw new AppError('TOO_MANY_REQUESTS', `Muitas tentativas. Tente de novo em ${s < 60 ? `${s} s` : `${Math.ceil(s / 60)} min`}.`, 429);
+}

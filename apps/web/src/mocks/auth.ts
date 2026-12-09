@@ -42,12 +42,12 @@ if (search.has('sem-sessao')) write({ ...VISITOR });
 else if (search.has('com-sessao')) write({ ...DEFAULT });
 
 const account = (s: State): SessionAccount => ({
-  id: 1, username: 'admin', displayName: 'Administrador', role: { id: 1, slug: 'admin', name: 'Administrador' },
+  id: 1, username: 'admin', email: null, displayName: 'Administrador', role: { id: 1, slug: 'admin', name: 'Administrador' },
   permissions: [...PERMISSIONS], mustChangePassword: s.password === FIRST_PASSWORD,
 });
 
 export const mockAuth = {
-  me: () => ({ account: read().logged ? account(read()) : null }),
+  me: () => ({ account: read().logged ? account(read()) : null, mail: false }),
   /** volta ao visitante com a senha padrão (os testes partem daqui) */
   reset: () => write({ ...VISITOR }),
   logged: () => read().logged,

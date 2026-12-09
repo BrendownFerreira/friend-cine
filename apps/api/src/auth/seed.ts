@@ -50,5 +50,5 @@ export async function resetAdmin(db: Db, config: AdminConfig): Promise<{ usernam
     update: data,
     select: { id: true, username: true },
   });
-  return { username: conta.username, revokedSessions: await revokeAccountSessions(db, conta.id) };
+  return { username: conta.username ?? config.ADMIN_USERNAME, revokedSessions: await revokeAccountSessions(db, conta.id) };
 }

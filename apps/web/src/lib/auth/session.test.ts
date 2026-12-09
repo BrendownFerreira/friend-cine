@@ -6,7 +6,7 @@ import { account, actorName, hasPermission } from './actor';
 import { can, changePassword, loadSession, login, logout, safeNext } from './session';
 
 const conta = (over: Partial<SessionAccount> = {}): SessionAccount => ({
-  id: 1, username: 'admin', displayName: 'Dono', role: { id: 1, slug: 'admin', name: 'Administrador' }, permissions: ['queue.manage'], mustChangePassword: false, ...over,
+  id: 1, username: 'admin', email: null, displayName: 'Dono', role: { id: 1, slug: 'admin', name: 'Administrador' }, permissions: ['queue.manage'], mustChangePassword: false, ...over,
 });
 const answer = (body: unknown, status = 200) => vi.fn(async () => (status === 204 ? new Response(null, { status }) : Response.json(body, { status })));
 
@@ -18,10 +18,10 @@ afterEach(() => {
 
 describe('sessão', () => {
   it('loadSession guarda a conta, ou null sem sessão, ou null se a rede falha', async () => {
-    vi.stubGlobal('fetch', answer({ account: conta() }));
+    vi.stubGlobal('fetch', answer({ account: conta(), mail: false }));
     await loadSession();
     expect(get(account)?.displayName).toBe('Dono');
-    vi.stubGlobal('fetch', answer({ account: null }));
+    vi.stubGlobal('fetch', answer({ account: null, mail: false }));
     await loadSession();
     expect(get(account)).toBeNull();
     vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new Error('rede'))));

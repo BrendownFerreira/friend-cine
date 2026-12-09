@@ -1,11 +1,12 @@
-import { SessionAccountSchema, routes, type ActivityAction, type ActivityEntity, type SessionAccount } from '@friend-cine/shared';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import { EmailSchema, SessionAccountSchema, routes, type ActivityAction, type ActivityEntity, type SessionAccount } from '@friend-cine/shared';
+import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { Db } from '../db/index.js';
 import { AppError } from '../errors.js';
 import { clearSessionCookie, requestAddress, setSessionCookie } from './guard.js';
-import { createLimiter } from './limiter.js';
+import { createLimiter, tooMany } from './limiter.js';
 import { hashPassword, verifyPassword } from './password.js';
+import { registerRoutes } from './register.js';
 import { createSession, loadAccount, readSession, revokeAccountSessions, revokeSession, type ReadSession } from './sessions.js';
 
 const WRONG = 'Usuário ou senha incorretos';
@@ -22,10 +23,18 @@ async function record(db: Db, who: { id: number; displayName: string }, entity: 
 
 const USER_MAX_WAIT_MS = 5000;
 
-function tooMany(reply: FastifyReply, waitMs: number): never {
-  const s = Math.ceil(waitMs / 1000);
-  reply.header('retry-after', String(s));
-  throw new AppError('TOO_MANY_REQUESTS', `Muitas tentativas. Tente de novo em ${s < 60 ? `${s} s` : `${Math.ceil(s / 60)} min`}.`, 429);
+/**
+ * O campo do login é "e-mail ou usuário": com @, procura pelo e-mail; sem, pelo usuário. Fora do formato nenhuma conta existe: nem
+ * procura, e todas essas variantes dividem a chave `user:?` (sem isto, as que a collation do banco iguala, como "ádmin", teriam
+ * cada uma a sua chave). E-mail válido tem a chave dele: com a `user:?`, cinco erros com e-mails quaisquer travariam todo mundo.
+ */
+function loginTarget(text: string): { where: { username: string } | { email: string } | null; userKey: string } {
+  if (text.includes('@')) {
+    const e = EmailSchema.safeParse(text);
+    return e.success ? { where: { email: e.data }, userKey: `email:${e.data}` } : { where: null, userKey: 'user:?' };
+  }
+  const username = text.toLowerCase();
+  return /^[a-z0-9._-]+$/.test(username) ? { where: { username }, userKey: `user:${username}` } : { where: null, userKey: 'user:?' };
 }
 
 export function authRoutes(app: FastifyInstance): void {
@@ -38,15 +47,12 @@ export function authRoutes(app: FastifyInstance): void {
     routes.authLogin.path,
     { config: { open: true }, schema: { body: routes.authLogin.body, response: { 200: routes.authLogin.response } } },
     async (req, reply) => {
-      const username = req.body.username.toLowerCase();
+      const { where, userKey } = loginTarget(req.body.username);
       const address = requestAddress(req);
       // duas chaves. Endereço: espera até 60 s, e um acerto NÃO a zera (acertar a própria conta não perdoa os palpites nas outras).
       // Usuário: espera de no máximo USER_MAX_WAIT_MS, que segura o palpite vindo de muitos endereços sem deixar um visitante
       // trancar o dono fora errando a senha dele de propósito; o acerto zera.
       const key = `ip:${address}`;
-      // fora deste formato nenhuma conta existe; sem isto, variantes que a collation do banco iguala ("ádmin") teriam cada uma a sua chave
-      const known = /^[a-z0-9._-]+$/.test(username);
-      const userKey = `user:${known ? username : '?'}`;
       const wait = limiter.waitMs(key, userKey);
       if (wait > 0) tooMany(reply, wait);
       if (!limiter.reserve(key)) tooMany(reply, 1000);
@@ -56,7 +62,7 @@ export function authRoutes(app: FastifyInstance): void {
       }
       let conta: { id: number; passwordHash: string; disabledAt: Date | null } | null;
       try {
-        conta = known ? await app.db.account.findUnique({ where: { username }, select: { id: true, passwordHash: true, disabledAt: true } }) : null;
+        conta = where ? await app.db.account.findUnique({ where, select: { id: true, passwordHash: true, disabledAt: true } }) : null;
         const ok = await verifyPassword(req.body.password, conta?.passwordHash ?? (await (dummy ??= hashPassword('-'))));
         if (!conta || !ok || conta.disabledAt) {
           limiter.fail(key);
@@ -90,6 +96,7 @@ export function authRoutes(app: FastifyInstance): void {
 
   r.get(routes.authMe.path, { schema: { response: { 200: routes.authMe.response } } }, (req) => ({
     account: req.account ? publicAccount(req.account) : null,
+    mail: app.mailer !== null,
   }));
 
   r.post(
@@ -121,4 +128,7 @@ export function authRoutes(app: FastifyInstance): void {
       return { account: (await loadAccount(app.db, a.id))! };
     },
   );
+
+  // convite e redefinição: o mesmo limitador, para a chave do endereço valer entre o login e as rotas de token
+  registerRoutes(app, limiter);
 }

@@ -156,7 +156,7 @@ describe('actorOf e requirePermission', () => {
   });
 
   it('requirePermission fora de rota: 401 sem conta, 403 com troca pendente ou sem a permissão', () => {
-    const conta = { id: 1, username: 'a', displayName: 'a', role: { id: 1, slug: 'x', name: 'x' }, sessionId: 1, renewedUntil: null };
+    const conta = { id: 1, username: 'a', email: null, displayName: 'a', role: { id: 1, slug: 'x', name: 'x' }, sessionId: 1, renewedUntil: null };
     expect(() => requirePermission({ account: null }, 'queue.manage')).toThrow(expect.objectContaining({ status: 401 }));
     expect(() => requirePermission({ account: { ...conta, permissions: ['queue.manage'], mustChangePassword: true } }, 'queue.manage')).toThrow(expect.objectContaining({ status: 403 }));
     expect(() => requirePermission({ account: { ...conta, permissions: [], mustChangePassword: false } }, 'queue.manage')).toThrow(expect.objectContaining({ status: 403 }));

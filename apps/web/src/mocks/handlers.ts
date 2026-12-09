@@ -34,6 +34,10 @@ class Fail extends Error {
     super(message);
   }
 }
+/** Rota que o simulado ainda não tem (convites e redefinição chegam numa tarefa seguinte). */
+const notSimulated = (): never => {
+  throw new Fail('INTERNAL', 'Ainda não simulado', 501);
+};
 // a mensagem inteira vem de quem chama, com o gênero certo ("Sala não encontrada")
 const must = <T>(value: T | undefined, message: string): T => {
   if (value === undefined) throw new Fail('NOT_FOUND', message, 404);
@@ -291,6 +295,15 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     log(c, 'setting', null, 'update', `Configuração "${s.key}" alterada`, null, s.value);
     return s;
   },
+  inviteCheck: notSimulated,
+  authRegister: notSimulated,
+  resetCheck: notSimulated,
+  authReset: notSimulated,
+  listInvites: notSimulated,
+  createInvite: notSimulated,
+  revokeInvite: notSimulated,
+  renewInvite: notSimulated,
+  createResetLink: notSimulated,
   health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite' }),
   getDisk: () => mockDisk(),
   getTorrents: () => listTorrents(),

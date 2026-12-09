@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PERMISSIONS, type Permission } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
-import { buildApp } from '../src/app.js';
+import { buildApp, type BuildAppOptions } from '../src/app.js';
 import { SESSION_COOKIE } from '../src/auth/guard.js';
 import { hashPassword } from '../src/auth/password.js';
 import { createSession } from '../src/auth/sessions.js';
@@ -11,13 +11,18 @@ import { loadConfig } from '../src/config.js';
 import type { Db } from '../src/db/index.js';
 import { novoBancoTeste } from './db.helpers.js';
 
-/** App base (sem catálogo, mídia nem salas) num banco novo, ainda sem `ready` (cabem rotas de teste); feche com `app.close()`. */
-export async function makeAuthApp(env: Record<string, string> = {}): Promise<{ app: FastifyInstance; db: Db }> {
+/**
+ * App base (sem catálogo, mídia nem salas) num banco novo, ainda sem `ready` (cabem rotas de teste); feche com `app.close()`.
+ * `options`: o resto do buildApp (envio de e-mail, saída do log).
+ */
+export async function makeAuthApp(
+  env: Record<string, string> = {}, options: Pick<BuildAppOptions, 'mailer' | 'logStream'> = {},
+): Promise<{ app: FastifyInstance; db: Db }> {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'fc-auth-'));
   const { db, config: dbConfig } = await novoBancoTeste();
   const { DB_DRIVER, DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, DB_FILE } = dbConfig;
   const config = { ...loadConfig({ DATA_DIR: dataDir, LOG_LEVEL: 'silent', ...env }), DB_DRIVER, DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, DB_FILE };
-  const app = await buildApp({ config, db });
+  const app = await buildApp({ config, db, ...options });
   app.addHook('onClose', async () => {
     await db.$disconnect();
     rmSync(dataDir, { recursive: true, force: true });
@@ -35,8 +40,10 @@ let n = 0;
 export interface AccountSessionOptions {
   /** permissões do cargo da conta; padrão: todas (cargo `admin`) */
   permissions?: readonly Permission[];
-  username?: string;
-  /** nome mostrado (o autor nas atividades); padrão: o usuário */
+  /** padrão: um usuário único; null: conta só com e-mail */
+  username?: string | null;
+  email?: string;
+  /** nome mostrado (o autor nas atividades); padrão: o usuário, senão o e-mail */
   displayName?: string;
   mustChangePassword?: boolean;
 }
@@ -63,9 +70,9 @@ export async function accountSession(_app: FastifyInstance, db: Db, o: AccountSe
   const tem = new Set((await db.rolePermission.findMany({ where: { roleId: role.id }, select: { permission: true } })).map((p) => p.permission));
   const faltam = perms.filter((p) => !tem.has(p));
   if (faltam.length) await db.rolePermission.createMany({ data: faltam.map((permission) => ({ roleId: role.id, permission })) });
-  const username = o.username ?? `conta${id}-${Date.now()}`;
+  const username = o.username === undefined ? `conta${id}-${Date.now()}` : o.username;
   const conta = await db.account.create({
-    data: { username, displayName: o.displayName ?? username.slice(0, 32), passwordHash: await (testHash ??= hashPassword(TEST_PASSWORD)), roleId: role.id, mustChangePassword: o.mustChangePassword ?? false, ...ts },
+    data: { username, email: o.email ?? null, displayName: o.displayName ?? (username ?? o.email ?? '?').slice(0, 32), passwordHash: await (testHash ??= hashPassword(TEST_PASSWORD)), roleId: role.id, mustChangePassword: o.mustChangePassword ?? false, ...ts },
   });
   const { token } = await createSession(db, conta.id, { ip: '127.0.0.1', userAgent: 'teste' });
   const cookie = `${SESSION_COOKIE}=${token}`;

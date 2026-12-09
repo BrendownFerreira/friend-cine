@@ -49,15 +49,17 @@ describe('trazerParaSqlite', () => {
     expect((await b.title.findUniqueOrThrow({ where: { id: 2 } })).name).toBe('Dois');
   });
 
-  it('trazer leva contas, cargos e configurações, mas não as sessões', async () => {
+  it('trazer leva contas, cargos e configurações, mas não as sessões nem os convites e links de redefinição', async () => {
     const [a, b] = [await novo(), await novo()];
     const role = await a.role.create({ data: { slug: 'admin', name: 'Admin', system: true, ...agora(), permissions: { create: [{ permission: 'catalog.write' }] } } });
     const conta = await a.account.create({ data: { username: 'ana', displayName: 'Ana', passwordHash: 'x', roleId: role.id, ...agora() } });
     await a.session.create({ data: { accountId: conta.id, tokenHash: 'a'.repeat(64), createdAt: new Date(), lastSeenAt: new Date(), expiresAt: new Date() } });
     await a.setting.create({ data: { key: 'k', value: { v: 1 }, updatedBy: conta.id, updatedAt: new Date() } });
+    await a.accountToken.create({ data: { kind: 'reset', accountId: conta.id, tokenHash: 'b'.repeat(64), createdAt: new Date(), expiresAt: new Date() } });
     const c = await trazerParaSqlite(a, b);
-    expect([c.accounts, c.roles, c.role_permissions, c.settings, c.sessions]).toEqual([1, 1, 1, 1, 0]);
+    expect([c.accounts, c.roles, c.role_permissions, c.settings, c.sessions, c.account_tokens]).toEqual([1, 1, 1, 1, 0, 0]);
     expect(await b.session.count()).toBe(0);
+    expect(await b.accountToken.count()).toBe(0);
     expect((await b.setting.findFirstOrThrow()).value).toEqual({ v: 1 });
   });
 

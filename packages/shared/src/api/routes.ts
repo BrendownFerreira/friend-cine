@@ -7,7 +7,8 @@ import { ActivityEntity, AgeRating, CollectionKind, CollectionRole, JobKind, Job
 import { MAGNET_MAX, TORRENT_FILE_MAX_BYTES, TorrentSchema } from '../domain/torrent.js';
 import { CreatedRoomSchema, RoomPassword, RoomSchema } from '../domain/room.js';
 import {
-  AccountSchema, DisplayNameSchema, NewPasswordSchema, OpenSessionSchema, PermissionSchema, RoleNameSchema, RoleSchema, SessionAccountSchema, SettingSchema, UsernameSchema,
+  AccountSchema, CreatedInviteSchema, DisplayNameSchema, EmailSchema, InviteSchema, NewPasswordSchema, OpenSessionSchema, PermissionSchema, ResetLinkSchema,
+  RoleNameSchema, RoleSchema, SessionAccountSchema, SettingSchema, UsernameSchema,
 } from '../domain/auth.js';
 import { IMDB_INVALID, parseImdbId } from '../rules/imdb.js';
 import { LanguageCodeSchema } from '../rules/language.js';
@@ -53,6 +54,8 @@ const paginationQuery = z.object(pagination);
 const idParams = z.object({ id: z.coerce.number().int().positive() });
 const slotParams = z.object({ id: z.coerce.number().int().positive(), slot: Slot });
 const ok = z.object({ ok: z.literal(true) });
+/** token de convite ou de redefinição, no corpo */
+const tokenBody = z.string().min(1).max(256);
 const bool = z.enum(['true', 'false']).transform((v) => v === 'true');
 /**
  * Apagar título/playable (e, na fonte, a mesma regra): a mídia derivada (HLS, faixas, miniaturas, prévia) sempre é apagada.
@@ -501,22 +504,44 @@ export const routes = {
     method: 'DELETE', path: `${V1}/rooms/:id`, params: z.object({ id: z.string().min(1) }),
     body: z.object({ ownerKey: z.string().max(128).optional() }).nullish(), response: ok,
   },
-  /** cria a sessão e grava o cookie `fc_session`; erro sempre igual para usuário ou senha errados */
+  /** cria a sessão e grava o cookie `fc_session`; `username` é "e-mail ou usuário" (com @, procura pelo e-mail); erro sempre igual para conta ou senha errada */
   authLogin: {
     method: 'POST', path: `${V1}/auth/login`,
-    body: z.object({ username: z.string().trim().min(1).max(64), password: z.string().min(1).max(256) }),
+    body: z.object({ username: z.string().trim().min(1).max(254), password: z.string().min(1).max(256) }),
     response: z.object({ account: SessionAccountSchema }),
   },
   /** encerra a sessão do cookie (se houver) e o apaga; responde 204 sem corpo */
   authLogout: { method: 'POST', path: `${V1}/auth/logout`, response: z.null() },
-  /** sempre 200: sem sessão, `account` é nulo */
-  authMe: { method: 'GET', path: `${V1}/auth/me`, response: z.object({ account: SessionAccountSchema.nullable() }) },
+  /** sempre 200: sem sessão, `account` é nulo; `mail`: o servidor envia e-mail (MAIL_DRIVER) */
+  authMe: { method: 'GET', path: `${V1}/auth/me`, response: z.object({ account: SessionAccountSchema.nullable(), mail: z.boolean() }) },
   /** troca a senha da conta da sessão e encerra as outras sessões dela */
   authPassword: {
     method: 'POST', path: `${V1}/auth/password`,
     body: z.object({ current: z.string().min(1).max(256), next: NewPasswordSchema }),
     response: z.object({ account: SessionAccountSchema }),
   },
+  // rotas de token (convite e redefinição): públicas, com o limite de tentativas por endereço do login; o token vai no corpo, nunca
+  // na URL. Todo token que não vale dá 404 com INVITE_INVALID ou RESET_INVALID, sempre a mesma resposta
+  /** confere o convite e devolve o e-mail dele */
+  inviteCheck: { method: 'POST', path: `${V1}/auth/invite/check`, body: z.object({ token: tokenBody }), response: z.object({ email: z.string() }) },
+  /** cria a conta do convite (cargo do convite, sem troca pendente), consome o convite e abre a sessão (cookie `fc_session`) */
+  authRegister: {
+    method: 'POST', path: `${V1}/auth/register`, body: z.object({ token: tokenBody, password: NewPasswordSchema }), response: z.object({ account: SessionAccountSchema }),
+  },
+  /** confere o link de redefinição e devolve o rótulo da conta (usuário, senão e-mail) */
+  resetCheck: { method: 'POST', path: `${V1}/auth/reset/check`, body: z.object({ token: tokenBody }), response: z.object({ account: z.string() }) },
+  /** troca a senha pelo link, desliga a troca pendente e encerra todas as sessões da conta */
+  authReset: { method: 'POST', path: `${V1}/auth/reset`, body: z.object({ token: tokenBody, password: NewPasswordSchema }), response: ok },
+  // convites: invites.manage; convidar para cargo que não é o Usuário pede também accounts.manage, e ninguém convida para cargo com
+  // permissão que não tem
+  /** todos os convites (pendentes, usados, vencidos e revogados), do mais novo para o mais velho, sem paginação */
+  listInvites: { method: 'GET', path: `${V1}/invites`, response: z.object({ items: z.array(InviteSchema) }) },
+  /** `roleId` omitido: o cargo Usuário; e-mail que já tem conta: 409; revoga o convite pendente do mesmo e-mail; o token sai só aqui */
+  createInvite: { method: 'POST', path: `${V1}/invites`, body: z.object({ email: EmailSchema, roleId: id.optional() }), response: CreatedInviteSchema },
+  /** só o pendente (senão 409) */
+  revokeInvite: { method: 'DELETE', path: `${V1}/invites/:id`, params: idParams, response: ok },
+  /** revoga o anterior (se pendente) e cria outro com o mesmo e-mail e cargo; convite usado: 409 */
+  renewInvite: { method: 'POST', path: `${V1}/invites/:id/renew`, params: idParams, response: CreatedInviteSchema },
   // cadastros da administração: contas, cargos e sessões pedem accounts.manage; configurações, settings.manage.
   // Regra de todos: sempre sobra ao menos uma conta ligada cujo cargo tem accounts.manage (senão 409).
   listAccounts: { method: 'GET', path: `${V1}/accounts`, response: z.object({ items: z.array(AccountSchema) }) },
@@ -526,15 +551,17 @@ export const routes = {
     body: z.object({ username: UsernameSchema, displayName: DisplayNameSchema.optional(), password: NewPasswordSchema, roleId: id }),
     response: AccountSchema,
   },
-  /** `disabled: true` desliga e encerra as sessões da conta; a própria conta não se desliga (409) */
+  /** `disabled: true` desliga e encerra as sessões da conta; a própria conta não se desliga (409); `email` põe ou troca (repetido: 409) */
   updateAccount: {
     method: 'PATCH', path: `${V1}/accounts/:id`, params: idParams,
-    body: z.object({ displayName: DisplayNameSchema, roleId: id, disabled: z.boolean() }).partial(), response: AccountSchema,
+    body: z.object({ displayName: DisplayNameSchema, roleId: id, disabled: z.boolean(), email: EmailSchema }).partial(), response: AccountSchema,
   },
   /** repõe a senha de outra conta (a própria usa `authPassword`: 409), liga a troca obrigatória e encerra as sessões dela */
   resetAccountPassword: {
     method: 'POST', path: `${V1}/accounts/:id/password`, params: idParams, body: z.object({ password: NewPasswordSchema }), response: AccountSchema,
   },
+  /** link de redefinição (24 h, uso único) de outra conta (a própria: 409); revoga os pendentes dela; o token sai só aqui */
+  createResetLink: { method: 'POST', path: `${V1}/accounts/:id/reset-link`, params: idParams, response: ResetLinkSchema },
   /** encerra as sessões abertas da conta; na própria, menos a de quem pede */
   endAccountSessions: {
     method: 'DELETE', path: `${V1}/accounts/:id/sessions`, params: idParams, response: z.object({ count: z.number().int().nonnegative() }),

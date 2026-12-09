@@ -79,7 +79,10 @@ describe('mundo fechado das rotas', () => {
 
   it('as abertas que não são de leitura são só as salas, o login e o envio (que se guarda por dentro)', () => {
     const abertas = [...rotas()].filter(([, r]) => r.open).map(([k]) => k).sort();
-    expect(abertas).toEqual([UPLOADS, 'DELETE /api/v1/rooms/:id', 'POST /api/v1/auth/login', 'POST /api/v1/auth/logout', 'POST /api/v1/auth/password', 'POST /api/v1/rooms'].sort());
+    expect(abertas).toEqual([
+      UPLOADS, 'DELETE /api/v1/rooms/:id', 'POST /api/v1/auth/login', 'POST /api/v1/auth/logout', 'POST /api/v1/auth/password', 'POST /api/v1/rooms',
+      'POST /api/v1/auth/invite/check', 'POST /api/v1/auth/register', 'POST /api/v1/auth/reset/check', 'POST /api/v1/auth/reset',
+    ].sort());
   });
 
   it('as leituras sem permissão são só as abertas do desenho (lista fechada): leitura de gestão nova sem permission falha aqui', () => {
@@ -143,6 +146,11 @@ describe('mundo fechado das rotas', () => {
       'PATCH /api/v1/accounts/:id': 'accounts.manage',
       'POST /api/v1/accounts/:id/password': 'accounts.manage',
       'DELETE /api/v1/accounts/:id/sessions': 'accounts.manage',
+      'POST /api/v1/accounts/:id/reset-link': 'accounts.manage',
+      'GET /api/v1/invites': 'invites.manage',
+      'POST /api/v1/invites': 'invites.manage',
+      'DELETE /api/v1/invites/:id': 'invites.manage',
+      'POST /api/v1/invites/:id/renew': 'invites.manage',
       'GET /api/v1/roles': 'accounts.manage',
       'POST /api/v1/roles': 'accounts.manage',
       'PATCH /api/v1/roles/:id': 'accounts.manage',

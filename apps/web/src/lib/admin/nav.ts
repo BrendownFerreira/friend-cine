@@ -13,6 +13,7 @@ export const ADMIN_NAV: NavItem[] = [
   { href: '/admin/classificacao', label: 'Classificação', icon: 'manage', permissions: ['classification.manage'] },
   { href: '/admin/atividade', label: 'Atividade', icon: 'activity', permissions: ['activity.read'] },
   { href: '/admin/contas', label: 'Contas', icon: 'user', permissions: ['accounts.manage'] },
+  { href: '/admin/convites', label: 'Convites', icon: 'mail', permissions: ['invites.manage'] },
   { href: '/admin/cargos', label: 'Cargos', icon: 'lock', permissions: ['accounts.manage'] },
   { href: '/admin/sessoes', label: 'Sessões', icon: 'rooms', permissions: ['accounts.manage'] },
   { href: '/admin/configuracao', label: 'Configuração', icon: 'gear', permissions: ['settings.manage'] },

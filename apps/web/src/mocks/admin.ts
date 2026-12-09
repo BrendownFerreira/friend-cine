@@ -1,7 +1,7 @@
 // Contas, cargos, sessões e configurações simulados, com as regras principais da API: sempre sobra uma conta ligada com
 // accounts.manage, a conta logada (id 1, a do auth.ts) não se desliga nem repõe a própria senha, cargo de sistema não se
 // renomeia nem se apaga, o admin tem todas as permissões e cargo em uso não se apaga.
-import { PERMISSIONS, SETTINGS, type Account, type OpenSession, type Permission, type Role, type Setting } from '@friend-cine/shared';
+import { PERMISSIONS, SETTINGS, accountLabel, type Account, type OpenSession, type Permission, type Role, type Setting } from '@friend-cine/shared';
 import { MockFail } from './torrents';
 
 const ME = 1;
@@ -26,7 +26,7 @@ export function resetMockAdmin() {
     { id: 3, slug: 'curadoria', name: 'Curadoria', system: false, permissions: ['catalog.write', 'incoming.manage', 'media.manage', 'collections.manage'] },
   ];
   const conta = (id: number, username: string, displayName: string, roleId: number, extra: Partial<MockAccount> = {}): MockAccount => ({
-    id, username, displayName, roleId, mustChangePassword: false, disabledAt: null, lastLoginAt: ago(id * 90), createdAt: ago(60 * 24 * 30), ...extra,
+    id, username, email: null, displayName, roleId, mustChangePassword: false, disabledAt: null, lastLoginAt: ago(id * 90), createdAt: ago(60 * 24 * 30), ...extra,
   });
   accounts = [
     conta(1, 'admin', 'Administrador', 1),
@@ -80,12 +80,12 @@ const slugOf = (name: string) => {
 };
 
 export const mockAdmin = {
-  listAccounts: () => ({ items: [...accounts].sort((a, b) => a.username.localeCompare(b.username)).map(toAccount) }),
+  listAccounts: () => ({ items: [...accounts].sort((a, b) => accountLabel(a).localeCompare(accountLabel(b))).map(toAccount) }),
   createAccount(b: { username: string; displayName?: string; roleId: number }) {
     if (accounts.some((a) => a.username === b.username)) throw fail('CONFLICT', 'Já existe uma conta com esse usuário');
     roleOf(b.roleId);
     const a: MockAccount = {
-      id: nextId(accounts), username: b.username, displayName: b.displayName ?? b.username, roleId: b.roleId,
+      id: nextId(accounts), username: b.username, email: null, displayName: b.displayName ?? b.username, roleId: b.roleId,
       mustChangePassword: true, disabledAt: null, lastLoginAt: null, createdAt: new Date().toISOString(),
     };
     accounts.push(a);
@@ -147,7 +147,7 @@ export const mockAdmin = {
   listSessions: () => ({
     items: [...sessions].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt)).map(({ accountId, ...s }): OpenSession => {
       const a = accountOf(accountId);
-      return { ...s, account: { id: a.id, username: a.username, displayName: a.displayName }, current: s.id === ME_SESSION };
+      return { ...s, account: { id: a.id, username: a.username, email: a.email, displayName: a.displayName }, current: s.id === ME_SESSION };
     }),
   }),
   isCurrentSession: (id: number) => id === ME_SESSION,
@@ -155,7 +155,7 @@ export const mockAdmin = {
     const s = sessions.find((x) => x.id === id);
     if (!s) throw fail('NOT_FOUND', 'Sessão não encontrada');
     sessions = sessions.filter((x) => x !== s);
-    return accountOf(s.accountId).username;
+    return accountLabel(accountOf(s.accountId));
   },
 
   listSettings: () => ({ items: Object.keys(SETTINGS).map(settingOf) }),

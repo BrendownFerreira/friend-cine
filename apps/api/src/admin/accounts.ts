@@ -1,10 +1,11 @@
-import { PERMISSIONS, routes, type Account, type Role } from '@friend-cine/shared';
+import { PERMISSIONS, accountLabel, routes, type Account, type Role } from '@friend-cine/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { recordActivity } from '../activity.js';
 import { actorOf } from '../auth/guard.js';
 import { hashPassword } from '../auth/password.js';
 import { revokeAccountSessions } from '../auth/sessions.js';
+import { RESET_TTL_MS, newToken, usable } from '../auth/tokens.js';
 import { orConflict } from '../catalog/conflict.js';
 import type { Tx } from '../catalog/mappers.js';
 import { AppError } from '../errors.js';
@@ -32,7 +33,7 @@ export function requireAll(req: FastifyRequest, permissions: readonly string[]):
 }
 
 const accountSelect = {
-  id: true, username: true, displayName: true, mustChangePassword: true, disabledAt: true, lastLoginAt: true, createdAt: true,
+  id: true, username: true, email: true, displayName: true, mustChangePassword: true, disabledAt: true, lastLoginAt: true, createdAt: true,
   role: { select: { id: true, slug: true, name: true } },
 } as const;
 
@@ -75,8 +76,9 @@ export function accountRoutes(app: FastifyInstance): void {
   const typed = app.withTypeProvider<ZodTypeProvider>();
   const config = { permission: 'accounts.manage' } as const;
 
+  // pelo rótulo (usuário, senão e-mail), como a tela mostra: a ordem do banco poria as contas sem usuário todas antes
   typed.get(routes.listAccounts.path, { config, schema: { response: { 200: routes.listAccounts.response } } }, async () => ({
-    items: (await db.account.findMany({ orderBy: { username: 'asc' }, select: accountSelect })).map(toAccount),
+    items: (await db.account.findMany({ select: accountSelect })).map(toAccount).sort((a, b) => (accountLabel(a) < accountLabel(b) ? -1 : 1)),
   }));
 
   typed.post(routes.createAccount.path, { config, schema: { body: routes.createAccount.body, response: { 200: routes.createAccount.response } } }, async (req) => {
@@ -101,10 +103,10 @@ export function accountRoutes(app: FastifyInstance): void {
   }, async (req) => {
     const actor = actorOf(req);
     const { id } = req.params;
-    const { displayName, roleId, disabled } = req.body;
+    const { displayName, roleId, disabled, email } = req.body;
     if (disabled && id === actor.accountId) throw conflict('A sua própria conta não pode ser desligada');
     let turnedOff = false;
-    const after = await db.$transaction(async (tx) => {
+    const after = await orConflict('Já existe uma conta com esse e-mail', () => db.$transaction(async (tx) => {
       const before = await accountOut(tx, id);
       requireAll(req, (await roleOut(tx, before.role.id)).permissions);
       if (roleId !== undefined) requireAll(req, (await roleOut(tx, roleId)).permissions);
@@ -112,14 +114,14 @@ export function accountRoutes(app: FastifyInstance): void {
       turnedOff = disabled === true && !before.disabledAt;
       const turnedOn = disabled === false && !!before.disabledAt;
       await tx.account.update({
-        where: { id }, data: { displayName, roleId, ...(turnedOff ? { disabledAt: now } : turnedOn ? { disabledAt: null } : {}), updatedAt: now },
+        where: { id }, data: { displayName, roleId, email, ...(turnedOff ? { disabledAt: now } : turnedOn ? { disabledAt: null } : {}), updatedAt: now },
       });
       await keepManager(tx);
       const after = await accountOut(tx, id);
       const what = turnedOff ? 'desligada' : turnedOn ? 'ligada' : 'editada';
-      await recordActivity(tx, { actor, entity: 'account', entityId: id, action: 'update', before, after, summary: `Conta "${after.username}" ${what}` });
+      await recordActivity(tx, { actor, entity: 'account', entityId: id, action: 'update', before, after, summary: `Conta "${accountLabel(after)}" ${what}` });
       return after;
-    });
+    }));
     if (turnedOff) await revokeAccountSessions(db, id);
     return after;
   });
@@ -136,11 +138,32 @@ export function accountRoutes(app: FastifyInstance): void {
     const after = await db.$transaction(async (tx) => {
       await tx.account.update({ where: { id }, data: { passwordHash, mustChangePassword: true, updatedAt: new Date() } });
       const after = await accountOut(tx, id);
-      await recordActivity(tx, { actor, entity: 'account', entityId: id, action: 'update', before: null, after: null, summary: `Senha da conta "${after.username}" reposta` });
+      await recordActivity(tx, { actor, entity: 'account', entityId: id, action: 'update', before: null, after: null, summary: `Senha da conta "${accountLabel(after)}" reposta` });
       return after;
     });
     await revokeAccountSessions(db, id);
     return after;
+  });
+
+  typed.post(routes.createResetLink.path, {
+    config, schema: { params: routes.createResetLink.params, response: { 200: routes.createResetLink.response } },
+  }, async (req) => {
+    const actor = actorOf(req);
+    const { id } = req.params;
+    // na própria conta a troca pede a senha atual (authPassword), como em resetAccountPassword
+    if (id === actor.accountId) throw conflict('Para a sua conta, use "Trocar senha"');
+    return db.$transaction(async (tx) => {
+      const conta = await accountOut(tx, id);
+      requireAll(req, (await roleOut(tx, conta.role.id)).permissions);
+      const now = new Date();
+      // um link por conta: o anterior, se ainda vale, deixa de valer
+      await tx.accountToken.updateMany({ where: { kind: 'reset', accountId: id, ...usable() }, data: { revokedAt: now } });
+      const { token, tokenHash } = newToken();
+      const expiresAt = new Date(now.getTime() + RESET_TTL_MS);
+      await tx.accountToken.create({ data: { kind: 'reset', email: conta.email, accountId: id, tokenHash, createdBy: actor.accountId, createdAt: now, expiresAt } });
+      await recordActivity(tx, { actor, entity: 'account', entityId: id, action: 'update', before: null, after: null, summary: `Link de redefinição gerado para a conta "${accountLabel(conta)}"` });
+      return { token, expiresAt: expiresAt.toISOString() };
+    });
   });
 
   typed.delete(routes.endAccountSessions.path, {
@@ -151,7 +174,7 @@ export function accountRoutes(app: FastifyInstance): void {
     const conta = await accountOut(db, id);
     requireAll(req, (await roleOut(db, conta.role.id)).permissions);
     const count = await revokeAccountSessions(db, id, id === actor.accountId ? req.account?.sessionId : undefined);
-    if (count > 0) await recordActivity(db, { actor, entity: 'account', entityId: id, action: 'logout', before: null, after: null, summary: `Sessões da conta "${conta.username}" encerradas (${count})` });
+    if (count > 0) await recordActivity(db, { actor, entity: 'account', entityId: id, action: 'logout', before: null, after: null, summary: `Sessões da conta "${accountLabel(conta)}" encerradas (${count})` });
     return { count };
   });
 

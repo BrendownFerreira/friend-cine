@@ -5,7 +5,9 @@ servidor, com conta e sessão). Este arquivo descreve a parte da API; as telas e
 
 ## Contas, cargos e permissões
 
-- Uma **conta** tem usuário (minúsculo, único), nome mostrado, senha (`scrypt`, nunca devolvida) e um **cargo**.
+- Uma **conta** tem usuário e e-mail (os dois minúsculos e únicos, cada um opcional, mas ao menos um deles), nome mostrado, senha
+  (`scrypt`, nunca devolvida) e um **cargo**. A conta criada pelo convite tem só o e-mail; listas e resumos da atividade mostram o
+  usuário, senão o e-mail.
 - Um **cargo** é um conjunto de permissões. Dois nascem com o sistema e não se apagam nem se renomeiam: `admin` (todas as permissões,
   sempre) e `user` (nenhuma).
 - As permissões são fixas no código (`PERMISSIONS` em `packages/shared`):
@@ -23,6 +25,7 @@ servidor, com conta e sessão). Este arquivo descreve a parte da API; as telas e
 | `server.read` | métricas, disco e a documentação das rotas (`/api/docs`) |
 | `accounts.manage` | contas, cargos e sessões |
 | `settings.manage` | configurações |
+| `invites.manage` | convites: listar, convidar para o cargo `user` (outro cargo pede também `accounts.manage`), revogar e gerar de novo |
 
 Ninguém concede nem mexe em permissão que a própria conta não tem: para atribuir um cargo, editar um cargo ou mexer numa conta, quem pede
 precisa ter todas as permissões envolvidas.
@@ -38,16 +41,19 @@ devolve o cargo `admin`, encerra as sessões dela e liga a troca obrigatória.
 
 ## Sessão
 
-- `POST /api/v1/auth/login` (`{ username, password }`) abre a sessão e grava o cookie `fc_session`: `HttpOnly`, `SameSite=Lax`,
+- `POST /api/v1/auth/login` (`{ username, password }`, em que `username` é "e-mail ou usuário": com `@`, procura pelo e-mail, com
+  maiúsculas e espaços valendo como o minúsculo) abre a sessão e grava o cookie `fc_session`: `HttpOnly`, `SameSite=Lax`,
   `Path=/`, 30 dias, renovado pelo uso. `Secure` entra quando o pedido chegou por HTTPS (atrás do túnel vale o `X-Forwarded-Proto`,
   com a mesma regra de confiança de `TRUST_CF_CONNECTING_IP`).
 - O banco guarda só o SHA-256 do token.
-- `GET /api/v1/auth/me` devolve `{ account }`, com conta nula quando não há sessão (sempre 200).
+- `GET /api/v1/auth/me` devolve `{ account, mail }`, com conta nula quando não há sessão (sempre 200); `mail` diz se o servidor envia
+  e-mail.
 - `POST /api/v1/auth/password` (`{ current, next }`) troca a senha e encerra as outras sessões da conta.
 - `POST /api/v1/auth/logout` encerra a sessão.
 - Senha errada, usuário que não existe e conta desligada respondem a mesma mensagem (401).
-- Tentativas erradas são contadas por endereço (espera que dobra até 60 s) e por usuário (até 5 s); passou do limite, 429 com
-  `Retry-After`. A contagem fica só na memória do processo.
+- Tentativas erradas são contadas por endereço (espera que dobra até 60 s) e por usuário ou e-mail (até 5 s; cada e-mail válido tem a
+  sua conta, e todo texto fora do formato divide uma só); passou do limite, 429 com `Retry-After`. A contagem fica só na memória do
+  processo. As quatro rotas de token (convite e redefinição) contam os erros na mesma chave do endereço.
 
 ## A guarda
 
@@ -75,8 +81,9 @@ Todos pedem `accounts.manage`, menos as configurações (`settings.manage`).
 |---|---|
 | `GET /api/v1/accounts` | lista as contas |
 | `POST /api/v1/accounts` | cria (`username`, `displayName?`, `password`, `roleId`); nasce com troca de senha obrigatória |
-| `PATCH /api/v1/accounts/:id` | nome mostrado, cargo, ligar ou desligar (`disabled`) |
+| `PATCH /api/v1/accounts/:id` | nome mostrado, cargo, e-mail (põe ou troca), ligar ou desligar (`disabled`) |
 | `POST /api/v1/accounts/:id/password` | repõe a senha de outra conta, com troca obrigatória |
+| `POST /api/v1/accounts/:id/reset-link` | gera o link de redefinição de senha de outra conta (ver "Redefinição de senha") |
 | `DELETE /api/v1/accounts/:id/sessions` | encerra as sessões da conta |
 | `GET /api/v1/roles` | lista os cargos, com as permissões e quantas contas usam |
 | `POST /api/v1/roles`, `PATCH /api/v1/roles/:id`, `DELETE /api/v1/roles/:id` | cria, edita e apaga cargo |
@@ -86,14 +93,68 @@ Todos pedem `accounts.manage`, menos as configurações (`settings.manage`).
 
 Recusas com 409: tirar a última conta ligada com `accounts.manage` (desligando, trocando o cargo ou tirando a permissão do cargo),
 desligar a própria conta, repor a própria senha por aqui, renomear ou apagar cargo de sistema, tirar permissão do `admin`, apagar cargo
-em uso, usuário repetido. Desligar uma conta ou repor a senha encerra as sessões dela. Não há rota de apagar conta.
+em uso, usuário ou e-mail repetido. Desligar uma conta ou repor a senha encerra as sessões dela. Não há rota de apagar conta.
 
 As configurações válidas ficam num registro no código (chave, formato do valor, padrão e descrição); chave fora dele é 404. Hoje o
 registro está vazio: a tabela e as rotas existem para as regras que vierem.
 
+## Convites
+
+Pedem `invites.manage`. Quem só tem essa permissão convida para o cargo `user`; outro cargo pede também `accounts.manage` (403 sem ela),
+e ninguém convida para um cargo com permissão que não tem.
+
+| Rota | Função |
+|---|---|
+| `GET /api/v1/invites` | todos os convites (pendente, usado, vencido, revogado), do mais novo para o mais velho, com e-mail, cargo e quem convidou |
+| `POST /api/v1/invites` | convida (`email`, `roleId?`; sem cargo, o `user`); devolve `{ invite, token }` |
+| `DELETE /api/v1/invites/:id` | revoga o pendente (o que não está pendente: 409) |
+| `POST /api/v1/invites/:id/renew` | revoga o anterior, se pendente, e cria outro com o mesmo e-mail e cargo; devolve `{ invite, token }` (usado: 409) |
+
+- O token sai **uma vez só**, na resposta de quem cria ou gera de novo. A tela monta o link `<origem da aba>/convite#<token>`: o token
+  vai no fragmento, que o navegador não manda ao servidor. O banco guarda só o SHA-256 dele, e nem a lista nem a atividade o trazem.
+- Vale por 7 dias, uma vez só, preso ao e-mail. O e-mail aceita só ASCII e vale como o minúsculo.
+- E-mail que já tem conta: 409. Convite novo para um e-mail com convite pendente revoga o anterior (o link antigo deixa de valer).
+- A atividade registra criar e gerar de novo (`invite`, `create`) e revogar (`invite`, `cancel`), com o e-mail.
+
+## Registro
+
+Rotas públicas, com o token no corpo (nunca na URL):
+
+- `POST /api/v1/auth/invite/check` (`{ token }`) devolve `{ email }`.
+- `POST /api/v1/auth/register` (`{ token, password }`) cria a conta e já abre a sessão (cookie `fc_session`, a da conta nova mesmo que o
+  pedido traga o cookie de outra). A conta nasce com o e-mail do convite, sem usuário, com o nome mostrado tirado da parte antes do `@`
+  (cortada em 32), no cargo do convite e sem troca de senha pendente. A senha segue a regra de sempre (400 `VALIDATION` fora dela).
+- O convite é consumido por uma atualização condicional na mesma transação que cria a conta: de dois registros simultâneos, só um passa.
+- Na hora de registrar a API reconfere: quem convidou existe, está ligado e tem todas as permissões do cargo do convite.
+- Todo convite que não vale (desconhecido, malformado, vencido, usado, revogado, e-mail que virou conta, cargo que não passa na
+  reconferência, quem convidou desligado) dá a mesma resposta: 404 `NOT_FOUND` com "Este convite não vale mais. Peça outro a quem te
+  convidou."
+- A atividade registra `account`, `create`, com a conta nova como autora e o e-mail, sem token nem senha.
+
+## Redefinição de senha
+
+- `POST /api/v1/accounts/:id/reset-link` pede `accounts.manage` e todas as permissões do cargo da conta; para a própria conta é 409 (ela
+  troca a senha pela conta). Devolve `{ token, expiresAt }` uma vez só; a tela monta `<origem da aba>/redefinir#<token>`. Gerar outro
+  revoga o anterior.
+- Vale por 24 horas, uma vez só.
+- `POST /api/v1/auth/reset/check` (`{ token }`) devolve `{ account }`, o usuário da conta, senão o e-mail.
+- `POST /api/v1/auth/reset` (`{ token, password }`) troca a senha, desliga a troca pendente, consome o link e encerra todas as sessões
+  da conta.
+- Link desconhecido, vencido, usado, revogado ou de conta desligada: 404 `NOT_FOUND` com "Este link de redefinição não vale mais. Peça
+  outro a quem administra o Friend Cine."
+- A atividade registra `account`, `update` ao gerar (autor quem gerou) e ao usar (autor a própria conta), sem token.
+
+## Envio de e-mail
+
+A porta existe (`apps/api/src/mail`), desligada: sem `MAIL_DRIVER` (o padrão) o servidor não envia e-mail, e `GET /api/v1/auth/me` diz
+`mail: false`. Nenhum driver existe ainda, então qualquer outro valor recusa a subida com `MAIL_DRIVER "<valor>" ainda não existe: deixe
+vazio`. Os textos do convite e da redefinição já estão escritos (`inviteMail`, `resetMail`); o botão "Enviar por e-mail" e o "Esqueci a
+senha" com formulário chegam com o driver de SMTP.
+
 ## O que ainda não existe
 
-- Conta de usuário comum: o `/login` é só da administração.
+- Login obrigatório: o catálogo, as salas e a mídia ainda abrem sem sessão.
+- Envio de e-mail (ver acima).
 - Sessão encerrada pelo administrador derruba a fila ao vivo em até um minuto, não na hora.
 - Atrás de um proxy que não seja o túnel da Cloudflare com `TRUST_CF_CONNECTING_IP=true`, todos os visitantes contam como um endereço
   só no limite de tentativas.
