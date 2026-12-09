@@ -122,7 +122,7 @@ export function accountRoutes(app: FastifyInstance): void {
       await recordActivity(tx, { actor, entity: 'account', entityId: id, action: 'update', before, after, summary: `Conta "${accountLabel(after)}" ${what}` });
       return after;
     }));
-    if (turnedOff) await revokeAccountSessions(db, id);
+    if (turnedOff) await revokeAccountSessions(db, id, undefined, app.mediaGate);
     return after;
   });
 
@@ -141,7 +141,7 @@ export function accountRoutes(app: FastifyInstance): void {
       await recordActivity(tx, { actor, entity: 'account', entityId: id, action: 'update', before: null, after: null, summary: `Senha da conta "${accountLabel(after)}" reposta` });
       return after;
     });
-    await revokeAccountSessions(db, id);
+    await revokeAccountSessions(db, id, undefined, app.mediaGate);
     return after;
   });
 
@@ -173,7 +173,7 @@ export function accountRoutes(app: FastifyInstance): void {
     const { id } = req.params;
     const conta = await accountOut(db, id);
     requireAll(req, (await roleOut(db, conta.role.id)).permissions);
-    const count = await revokeAccountSessions(db, id, id === actor.accountId ? req.account?.sessionId : undefined);
+    const count = await revokeAccountSessions(db, id, id === actor.accountId ? req.account?.sessionId : undefined, app.mediaGate);
     if (count > 0) await recordActivity(db, { actor, entity: 'account', entityId: id, action: 'logout', before: null, after: null, summary: `Sessões da conta "${accountLabel(conta)}" encerradas (${count})` });
     return { count };
   });

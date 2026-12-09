@@ -35,9 +35,11 @@ export interface FakeGo {
   keys: string[];
   /** um Go que não confere nada: prova que a API recusa sozinha */
   acceptAnyToken: boolean;
+  /** o id de arranque que a saúde manda (null: um Go sem o campo); forget() e start() trocam */
+  arranque: string | null;
   /** solta o resto do lento.bin */
   release(): void;
-  /** como um reinício: zera o tempo no ar e as revogações */
+  /** como um reinício: zera o tempo no ar, troca o arranque e esquece as revogações */
   forget(): void;
   stop(): Promise<void>;
   /** sobe de novo na mesma porta */
@@ -61,12 +63,14 @@ export async function startFakeGo(o: { keyId: string; key: string; dir: string; 
     finished: false,
     keys: [o.keyId],
     acceptAnyToken: false,
+    arranque: randomBytes(16).toString('hex'),
     release() {
       for (const r of releasers) r();
       releasers = [];
     },
     forget() {
       startedAt = Date.now() + 1000; // o tempo no ar volta a zero (e o início estimado anda além da folga de 2 s)
+      fake.arranque = randomBytes(16).toString('hex');
       fake.revoked.clear();
     },
     stop: async () => {
@@ -75,6 +79,7 @@ export async function startFakeGo(o: { keyId: string; key: string; dir: string; 
     },
     start: async () => {
       startedAt = Date.now() + 1000;
+      fake.arranque = randomBytes(16).toString('hex');
       fake.revoked.clear();
       await new Promise<void>((r) => server.listen(port, '127.0.0.1', () => r()));
     },
@@ -86,7 +91,7 @@ export async function startFakeGo(o: { keyId: string; key: string; dir: string; 
     if (url.startsWith('/controle/')) {
       if (req.headers.authorization !== `Bearer ${o.controlSecret}`) return void res.writeHead(401).end();
       if (req.method === 'GET' && url === '/controle/saude') {
-        const body = { versao: 'mentira', no_ar_segundos: Math.max(0, Math.floor((Date.now() - startedAt) / 1000)), disco_livre_bytes: null, midia_acessivel: true, chaves: fake.keys };
+        const body = { versao: 'mentira', no_ar_segundos: Math.max(0, Math.floor((Date.now() - startedAt) / 1000)), ...(fake.arranque === null ? {} : { arranque: fake.arranque }), disco_livre_bytes: null, midia_acessivel: true, chaves: fake.keys };
         return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
       }
       if (req.method === 'POST' && url === '/controle/revogar') {
@@ -94,6 +99,9 @@ export async function startFakeGo(o: { keyId: string; key: string; dir: string; 
         req.on('data', (c: Buffer) => (b += c.toString('utf8')));
         req.on('end', () => {
           const { sessao, ate } = JSON.parse(b) as { sessao: string; ate: number };
+          // como o Go: prazo que já passou ou além de 30 dias é recusado
+          const agoraS = Math.floor(Date.now() / 1000);
+          if (ate <= agoraS || ate > agoraS + 30 * 86400) return void res.writeHead(400).end();
           fake.revoked.set(sessao, ate);
           res.writeHead(204).end();
         });

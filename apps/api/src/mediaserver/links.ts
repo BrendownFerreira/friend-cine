@@ -36,7 +36,7 @@ export function redactMediaToken(url: string): string {
   return segs.join('/') + query;
 }
 
-export function createMediaLinks(o: { key: SigningKey; ttlS: number; publicUrl: string | null; now?: () => number }) {
+export function createMediaLinks(o: { key: SigningKey; ttlS: number; publicUrl: string | null; now?: () => number; revoked?: ReadonlyMap<string, number> }) {
   const nowS = o.now ?? (() => Math.floor(Date.now() / 1000));
   const base = (o.publicUrl ?? '').replace(/\/+$/, '');
   const lines = (token: string) => (rel: string) => `${base}/s/${token}/${rel}`;
@@ -64,8 +64,14 @@ export function createMediaLinks(o: { key: SigningKey; ttlS: number; publicUrl: 
     },
     /** para o master: as linhas reusam o token recebido */
     lines,
-    /** confere um token recebido (o do master) para ler `rel`, com a chave desta API */
-    verify: (token: string, rel: string): VerifyResult => verifyToken(token, rel, [o.key], { now: nowS() }),
+    /**
+     * confere um token recebido (master e repasse) para ler `rel`, com a chave desta API e as sessões encerradas; link de vídeo
+     * sempre leva a sessão: sem ela (o da sonda, que vai direto ao Go) não abre nada pela API
+     */
+    verify: (token: string, rel: string): VerifyResult => {
+      const r = verifyToken(token, rel, [o.key], { now: nowS(), revoked: o.revoked });
+      return r.reason === 'ok' && !r.session ? { reason: 'formato' } : r;
+    },
   };
 }
 

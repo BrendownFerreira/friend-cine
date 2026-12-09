@@ -6,8 +6,10 @@ import type { SigningKey } from './token.js';
 export interface MediaHealth {
   version: string;
   uptimeS: number;
-  /** início estimado do processo (segundos Unix) = agora - tempo no ar; o Go não manda um id de arranque */
+  /** início estimado do processo (segundos Unix) = agora - tempo no ar; reserva para um Go sem o campo arranque */
   startedAtS: number;
+  /** id aleatório do processo do Go (campo arranque), novo a cada reinício; null num Go que não o manda */
+  bootId: string | null;
   diskFreeBytes: number | null;
   mediaAccessible: boolean;
   keyIds: string[];
@@ -43,8 +45,9 @@ export interface MediaControl {
 /** o tempo no ar vem em segundos inteiros: o início estimado oscila ~1 s entre leituras do mesmo processo */
 const RESTART_SLACK_S = 2;
 
-/** o Go reiniciou entre as duas leituras (e esqueceu as revogações): o início estimado andou além da folga */
+/** o Go reiniciou entre as duas leituras (e esqueceu as revogações): o arranque mudou, ou, sem ele, o início estimado andou além da folga */
 export function mediaRestarted(before: MediaHealth, after: MediaHealth): boolean {
+  if (before.bootId !== null && after.bootId !== null) return before.bootId !== after.bootId;
   return after.startedAtS - before.startedAtS > RESTART_SLACK_S;
 }
 
@@ -87,6 +90,7 @@ export function createMediaControl(
         typeof b === 'object' &&
         typeof b.versao === 'string' &&
         Number.isSafeInteger(b.no_ar_segundos) &&
+        (b.arranque === undefined || typeof b.arranque === 'string') &&
         (b.disco_livre_bytes === null || typeof b.disco_livre_bytes === 'number') &&
         typeof b.midia_acessivel === 'boolean' &&
         Array.isArray(b.chaves) &&
@@ -97,6 +101,7 @@ export function createMediaControl(
         version: b.versao as string,
         uptimeS,
         startedAtS: now() - uptimeS,
+        bootId: (b.arranque as string | undefined) ?? null,
         diskFreeBytes: b.disco_livre_bytes as number | null,
         mediaAccessible: b.midia_acessivel as boolean,
         keyIds: b.chaves as string[],

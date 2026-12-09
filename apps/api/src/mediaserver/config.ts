@@ -18,8 +18,10 @@ export interface MediaConfig {
 
 const MIN_SECRET = 32; // o mesmo mínimo do Go
 const MIN_TTL_S = 60;
-// a revogação vai até a maior validade emitida (agora + duração + até 1 h de arredondamento) e o Go recusa revogar além de 30 dias
-const MAX_TTL_S = 30 * 86400 - 3600;
+// a revogação vai até a maior validade emitida (agora + duração + até 1 h de arredondamento) e o Go recusa revogar além de 30 dias;
+// os 5 min a menos são a renovação da sessão (30 dias, regravados no máximo a cada 5 min, auth/sessions.ts): com eles o
+// link nunca vale além do fim da sessão que o pediu, e a sessão que vence por tempo não precisa de revogação
+const MAX_TTL_S = 30 * 86400 - 3600 - 300;
 const REQUIRED = ['MEDIA_URL', 'MEDIA_CONTROL_URL', 'MEDIA_CONTROL_TOKEN', 'MEDIA_SIGNING_KEY'] as const;
 
 /** null quando nenhuma das obrigatórias está preenchida (a API sobe sem vídeo); configuração pela metade ou inválida lança */

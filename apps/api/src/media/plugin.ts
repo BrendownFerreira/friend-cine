@@ -35,9 +35,16 @@ export async function mediaPlugin(app: FastifyInstance, { media }: MediaPluginOp
   const sendMaster = async (req: FastifyRequest, reply: FastifyReply, playableId: number, sourceId?: number) => {
     const { t } = req.query as { t?: unknown };
     const gate = app.mediaGate;
-    if (typeof t !== 'string' || gate.links.verify(t, `${playableId}/master.m3u8`).reason !== 'ok')
-      throw new AppError('FORBIDDEN', 'Link de vídeo inválido ou vencido', 403);
-    // ponto de encaixe da Task 3d: aqui o master confere no banco a sessão do token (revogada → 403)
+    const forbidden = () => new AppError('FORBIDDEN', 'Link de vídeo inválido ou vencido', 403);
+    if (typeof t !== 'string') throw forbidden();
+    const v = gate.links.verify(t, `${playableId}/master.m3u8`);
+    if (v.reason !== 'ok') throw forbidden();
+    // a sessão do token, no banco: encerrada, vencida, apagada ou de conta desligada não abre o master, mesmo com o token
+    // valendo (afastamento 1 do plano)
+    const s = /^[1-9][0-9]*$/.test(v.session)
+      ? await app.db.session.findUnique({ where: { id: Number(v.session) }, select: { revokedAt: true, expiresAt: true, account: { select: { disabledAt: true } } } })
+      : null;
+    if (!s || s.revokedAt || s.expiresAt <= new Date() || s.account.disabledAt) throw forbidden();
     if (!(await gate.ensureUp())) throw new AppError('MEDIA_UNAVAILABLE', 'O servidor de vídeo está fora do ar', 503);
     const body = await media.master(playableId, sourceId, gate.links.lines(t));
     if (body === null) throw new AppError('NOT_FOUND', 'Nenhuma versão pronta para tocar', 404);

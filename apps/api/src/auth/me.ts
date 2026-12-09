@@ -48,7 +48,7 @@ export function meRoutes(app: FastifyInstance): void {
     const s = await db.session.findFirst({ where: { id: req.params.id, ...open(a.id) }, select: { id: true } });
     if (!s) throw new AppError('NOT_FOUND', 'Sessão não encontrada', 404);
     if (s.id === a.sessionId) throw new AppError('CONFLICT', 'Para esta sessão, use "Sair"', 409);
-    await revokeSession(db, s.id);
+    await revokeSession(db, s.id, app.mediaGate);
     await recordActivity(db, {
       actor: actorOf(req), entity: 'session', entityId: s.id, action: 'logout', before: null, after: null, summary: `Sessão de "${accountLabel(a)}" encerrada`,
     });

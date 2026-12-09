@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { createMediaControl } from '../src/mediaserver/control.js';
 import { linkExpiry, signToken, type SigningKey } from '../src/mediaserver/token.js';
-import { makeAuthApp } from './auth.helpers.js';
+import { accountSession, makeAuthApp } from './auth.helpers.js';
 
 const temGo = !spawnSync('go', ['version']).error;
 if (!temGo) console.warn('mediaserver.e2e: `go` não está no PATH; o teste de ponta a ponta com o servidor de mídia foi pulado');
@@ -22,6 +22,7 @@ const tokenControle = randomBytes(32).toString('hex');
 const pedaco = randomBytes(200 * 1024);
 
 let tmp = '';
+let binario = '';
 let proc: ChildProcess | undefined;
 let publico = '';
 let controle = '';
@@ -63,10 +64,39 @@ function esperarSubida(p: ChildProcess): Promise<{ publico: string; controle: st
   });
 }
 
+/** sobe o binário nos endereços dados (127.0.0.1:0 = porta efêmera) e espera o "servidor no ar" */
+async function subirGo(listen: string, controlListen: string): Promise<void> {
+  // ambiente limpo de MEDIA_* de fora; cwd sem .env, então o Go lê só o que vai aqui
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('MEDIA_')));
+  proc = spawn(binario, [], {
+    cwd: tmp,
+    env: {
+      ...env,
+      MEDIA_DIR: path.join(tmp, 'media'),
+      MEDIA_LISTEN: listen,
+      MEDIA_CONTROL_LISTEN: controlListen,
+      MEDIA_SIGNING_KEY: chave.secret,
+      MEDIA_SIGNING_KEY_ID: chave.id,
+      MEDIA_CONTROL_TOKEN: tokenControle,
+      MEDIA_SHUTDOWN_TIMEOUT: '2s',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  ({ publico, controle } = await esperarSubida(proc));
+}
+
+async function matarGo(): Promise<void> {
+  if (proc && proc.exitCode === null && proc.signalCode === null) {
+    const saiu = new Promise((r) => proc!.once('exit', r));
+    proc.kill();
+    await saiu;
+  }
+}
+
 describe.skipIf(!temGo)('servidor de mídia de verdade: token.ts e control.ts contra o binário Go', () => {
   beforeAll(async () => {
     tmp = mkdtempSync(path.join(tmpdir(), 'fc-midia-e2e-'));
-    const binario = path.join(tmp, process.platform === 'win32' ? 'friend-cine-media.exe' : 'friend-cine-media');
+    binario = path.join(tmp, process.platform === 'win32' ? 'friend-cine-media.exe' : 'friend-cine-media');
     const build = spawnSync('go', ['build', '-o', binario, './cmd/friend-cine-media'], {
       cwd: dirMedia,
       env: { ...process.env, CGO_ENABLED: '0' },
@@ -79,32 +109,11 @@ describe.skipIf(!temGo)('servidor de mídia de verdade: token.ts e control.ts co
     const midia = path.join(tmp, 'media');
     mkdirSync(path.join(midia, '12', 'hls'), { recursive: true });
     writeFileSync(path.join(midia, '12', 'hls', 'seg-00001.m4s'), pedaco);
-
-    // ambiente limpo de MEDIA_* de fora; cwd sem .env, então o Go lê só o que vai aqui
-    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('MEDIA_')));
-    proc = spawn(binario, [], {
-      cwd: tmp,
-      env: {
-        ...env,
-        MEDIA_DIR: midia,
-        MEDIA_LISTEN: '127.0.0.1:0',
-        MEDIA_CONTROL_LISTEN: '127.0.0.1:0',
-        MEDIA_SIGNING_KEY: chave.secret,
-        MEDIA_SIGNING_KEY_ID: chave.id,
-        MEDIA_CONTROL_TOKEN: tokenControle,
-        MEDIA_SHUTDOWN_TIMEOUT: '2s',
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    ({ publico, controle } = await esperarSubida(proc));
+    await subirGo('127.0.0.1:0', '127.0.0.1:0');
   }, 200_000);
 
   afterAll(async () => {
-    if (proc && proc.exitCode === null && proc.signalCode === null) {
-      const saiu = new Promise((r) => proc!.once('exit', r));
-      proc.kill();
-      await saiu;
-    }
+    await matarGo();
     if (tmp) rmSync(tmp, { recursive: true, force: true });
   });
 
@@ -162,6 +171,38 @@ describe.skipIf(!temGo)('servidor de mídia de verdade: token.ts e control.ts co
       expect(Buffer.from(await parte.arrayBuffer()).equals(pedaco.subarray(100, 200))).toBe(true);
       const outro = await fetch(`${base}${app.mediaGate.links.forSession(5).url('13/hls/seg-00001.m4s')}`.replace('/13/', '/12/'));
       expect([outro.status, await outro.text()]).toEqual([403, 'proibido\n']);
+    } finally {
+      const closing = app.close();
+      app.server.closeAllConnections();
+      await closing;
+    }
+  });
+
+  it('sair pela API revoga no Go de verdade; matar e subir o Go: a API reenvia a revogação e o link continua 403', async () => {
+    const { app, db } = await makeAuthApp({ DATA_DIR: tmp }, {
+      media: { url: `http://${publico}`, controlUrl: `http://${controle}`, controlToken: tokenControle, signingKey: chave, linkTtlS: 21600, publicUrl: null },
+    });
+    try {
+      await app.listen({ port: 0, host: '127.0.0.1' });
+      const s = await accountSession(app, db);
+      const { id } = await db.session.findFirstOrThrow({ where: { accountId: s.accountId }, select: { id: true } });
+      const caminho = app.mediaGate.links.forSession(id).url('12/hls/seg-00001.m4s');
+      expect(await status(`http://${publico}${caminho}`)).toBe(200);
+
+      expect((await app.inject({ method: 'POST', url: '/api/v1/auth/logout', headers: s.headers })).statusCode).toBe(204);
+      expect(await status(`http://${publico}${caminho}`)).toBe(403);
+
+      // o mesmo processo nas mesmas portas: a API continua apontando para lá
+      const [p, c] = [publico, controle];
+      await matarGo();
+      await subirGo(p, c);
+      expect([publico, controle]).toEqual([p, c]);
+      // o Go novo esqueceu (prova de que o 403 de depois vem do reenvio)
+      expect(await status(`http://${publico}${caminho}`)).toBe(200);
+      expect(await app.mediaGate.check()).toBe('up');
+      expect(await status(`http://${publico}${caminho}`)).toBe(403);
+      const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+      expect(await status(`${base}${caminho}`)).toBe(403);
     } finally {
       const closing = app.close();
       app.server.closeAllConnections();

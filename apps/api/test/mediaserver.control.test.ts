@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createMediaControl, MediaControlError, mediaRestarted, type MediaHealth } from '../src/mediaserver/control.js';
 
 const segredo = 'token-de-controle-de-teste-'.padEnd(64, 'x');
-const saudeGo = { versao: 'v1.2.3', no_ar_segundos: 125, disco_livre_bytes: 1_000_000, midia_acessivel: true, chaves: ['2', '1'] };
+const ARRANQUE = '9f3c'.padEnd(32, '0');
+const saudeGo = { versao: 'v1.2.3', no_ar_segundos: 125, arranque: ARRANQUE, disco_livre_bytes: 1_000_000, midia_acessivel: true, chaves: ['2', '1'] };
 
 interface Pedido {
   method: string;
@@ -60,11 +61,19 @@ describe('cliente do canal de controle do servidor de mídia', () => {
       version: 'v1.2.3',
       uptimeS: 125,
       startedAtS: 10_000 - 125,
+      bootId: ARRANQUE,
       diskFreeBytes: 1_000_000,
       mediaAccessible: true,
       keyIds: ['2', '1'],
     });
     expect(pedidos).toEqual([{ method: 'GET', url: '/controle/saude', auth: `Bearer ${segredo}`, type: undefined, body: '' }]);
+  });
+
+  it('saúde de um Go sem o campo arranque (versão anterior) é válida, com bootId nulo', async () => {
+    const semArranque: Partial<typeof saudeGo> = { ...saudeGo };
+    delete semArranque.arranque;
+    const { url } = await fake((_q, r) => json(r, 200, semArranque));
+    expect((await createMediaControl({ controlUrl: url, controlToken: segredo }).health()).bootId).toBeNull();
   });
 
   it('saúde com disco livre null (o Go não conseguiu medir) é válida', async () => {
@@ -126,7 +135,7 @@ describe('cliente do canal de controle do servidor de mídia', () => {
   });
 
   it('corpo de saúde fora do formato: resposta_invalida', async () => {
-    for (const corpo of [{ ...saudeGo, no_ar_segundos: '125' }, { ...saudeGo, chaves: [1] }, { versao: 'v' }, 'texto']) {
+    for (const corpo of [{ ...saudeGo, no_ar_segundos: '125' }, { ...saudeGo, chaves: [1] }, { ...saudeGo, arranque: 7 }, { versao: 'v' }, 'texto']) {
       const { url } = await fake((_q, r) => json(r, 200, corpo));
       expect((await erroDe(createMediaControl({ controlUrl: url, controlToken: segredo }).health())).kind).toBe('resposta_invalida');
       server!.closeAllConnections();
@@ -137,13 +146,24 @@ describe('cliente do canal de controle do servidor de mídia', () => {
 });
 
 describe('mediaRestarted', () => {
-  const saude = (startedAtS: number): MediaHealth => ({
+  const saude = (startedAtS: number, bootId: string | null = null): MediaHealth => ({
     version: 'v',
     uptimeS: 0,
     startedAtS,
+    bootId,
     diskFreeBytes: null,
     mediaAccessible: true,
     keyIds: ['1'],
+  });
+  it('com o arranque nas duas leituras, ele decide: diferente é reinício mesmo com o tempo no ar contínuo', () => {
+    expect(mediaRestarted(saude(1000, 'a'.repeat(32)), saude(1000, 'b'.repeat(32)))).toBe(true);
+  });
+  it('com o arranque igual nas duas leituras, não reiniciou mesmo que a estimativa ande', () => {
+    expect(mediaRestarted(saude(1000, 'a'.repeat(32)), saude(5000, 'a'.repeat(32)))).toBe(false);
+  });
+  it('sem o arranque numa das leituras, vale a estimativa pelo tempo no ar', () => {
+    expect(mediaRestarted(saude(1000), saude(5000, 'b'.repeat(32)))).toBe(true);
+    expect(mediaRestarted(saude(1000, 'a'.repeat(32)), saude(1001))).toBe(false);
   });
   it('o início estimado andou mais de 2 s: reiniciou (o tempo no ar vem em segundos inteiros, daí a folga)', () => {
     expect(mediaRestarted(saude(1000), saude(1003))).toBe(true);

@@ -5,11 +5,12 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
 import { requireSession } from '../auth/guard.js';
+import type { SessionRevoker } from '../auth/sessions.js';
 import type { Db } from '../db/index.js';
 import type { MediaConfig } from './config.js';
-import { createMediaControl, MediaControlError } from './control.js';
+import { createMediaControl, MediaControlError, mediaRestarted, type MediaHealth } from './control.js';
 import { createMediaLinks, type MediaLink, type MediaLinks } from './links.js';
-import { signToken, type SigningKey } from './token.js';
+import { linkExpiry, signToken, type SigningKey } from './token.js';
 
 export type MediaState = 'unconfigured' | 'unknown' | 'up' | 'down' | 'key_mismatch' | 'dir_mismatch';
 export const MEDIA_HEALTH_INTERVAL_MS = 10_000;
@@ -19,7 +20,7 @@ const EPHEMERAL_KEY_ID = 'efemera';
 const DEFAULT_TTL_S = 21600;
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
-export interface MediaGate {
+export interface MediaGate extends SessionRevoker {
   readonly state: MediaState;
   readonly config: MediaConfig | null;
   readonly links: MediaLinks;
@@ -30,7 +31,7 @@ export interface MediaGate {
   ensureUp(): Promise<boolean>;
   /** o repasse não conectou: a próxima leitura confere antes */
   markDown(): void;
-  /** chamada a cada passagem para up, antes de o estado virar up (o reenvio das revogações) */
+  /** chamada a cada passagem para up (e quando o Go reiniciou), antes de o estado virar up, depois do reenvio das revogações */
   onReconnect(fn: () => Promise<void>): void;
   start(): void;
   stop(): void;
@@ -42,11 +43,38 @@ export const sessionLink = (req: FastifyRequest): MediaLink => req.server.mediaG
 export function createMediaGate(o: { config: MediaConfig | null; db: Db; mediaDir: string; log: FastifyBaseLogger; now?: () => number }): MediaGate {
   const { config, log } = o;
   const key: SigningKey = config?.signingKey ?? { id: EPHEMERAL_KEY_ID, secret: randomBytes(32).toString('hex') };
-  const links = createMediaLinks({ key, ttlS: config?.linkTtlS ?? DEFAULT_TTL_S, publicUrl: config?.publicUrl ?? null, now: o.now });
+  const ttlS = config?.linkTtlS ?? DEFAULT_TTL_S;
+  /** sessões encerradas → até quando um link delas pode valer; o master e o repasse da API recusam por ela, sem consulta por pedaço */
+  const revoked = new Map<string, number>();
+  const links = createMediaLinks({ key, ttlS, publicUrl: config?.publicUrl ?? null, now: o.now, revoked });
   const control = config ? createMediaControl(config, { timeoutMs: MEDIA_CONTROL_TIMEOUT_MS }) : null;
   const local = config ? LOCAL_HOSTS.has(new URL(config.url).hostname) : false;
+  const nowS = () => Math.floor(Date.now() / 1000);
+
+  /**
+   * O banco é a fila (decisão 13): lê as sessões encerradas cujo link ainda pode valer (a maior validade emitida até o
+   * encerramento, `linkExpiry`), guarda na lista da API e manda ao Go: todas quando ele acabou de voltar ou reiniciou, só as
+   * que a lista não tinha (encerradas por outro processo, como o admin:repor) nas outras conferências. Quem falha aqui lança,
+   * e o estado não vira up: nada se repassa antes de o Go saber de todas.
+   */
+  async function syncRevoked(all: boolean): Promise<void> {
+    const now = nowS();
+    const rows = await o.db.session.findMany({ where: { revokedAt: { gt: new Date((now - ttlS - 3600) * 1000) } }, select: { id: true, revokedAt: true } });
+    for (const [id, until] of revoked) if (until <= now) revoked.delete(id);
+    for (const r of rows) {
+      const id = String(r.id);
+      const until = linkExpiry(Math.floor(r.revokedAt!.getTime() / 1000), ttlS);
+      // o Go recusa `ate` que já passou (2 s de folga para o relógio dele): um link que vence até lá já não abre
+      if (until <= now + 2) continue;
+      const known = revoked.has(id);
+      revoked.set(id, until);
+      if (all || !known) await control!.revoke(id, until);
+    }
+  }
+
   const reconnects: (() => Promise<void>)[] = [];
   let state: MediaState = config ? 'unknown' : 'unconfigured';
+  let lastHealth: MediaHealth | null = null;
   let running: Promise<MediaState> | null = null;
   let timer: NodeJS.Timeout | null = null;
 
@@ -71,11 +99,20 @@ export function createMediaGate(o: { config: MediaConfig | null; db: Db; mediaDi
     let next: MediaState;
     try {
       const health = await control!.health();
+      // o Go reiniciou desde a última conferência e esqueceu as revogações: vale como passagem para up (reenvio antes de
+      // repassar; quem pede vídeo enquanto isso espera esta conferência)
+      if (state === 'up' && lastHealth && mediaRestarted(lastHealth, health)) {
+        state = 'down';
+        log.info('servidor de mídia reiniciou: reenviando as revogações');
+      }
+      lastHealth = health;
       if (!health.keyIds.includes(cfg.signingKey.id)) next = 'key_mismatch';
       else if (state !== 'up' && local && !(await sameDir(cfg))) next = 'dir_mismatch';
       else next = 'up';
-      // ponto de encaixe da Task 3d: o reenvio das revogações entra por onReconnect
-      if (next === 'up' && state !== 'up') for (const fn of reconnects) await fn();
+      if (next === 'up') {
+        await syncRevoked(state !== 'up');
+        if (state !== 'up') for (const fn of reconnects) await fn();
+      }
     } catch (err) {
       next = 'down';
       log.warn({ kind: err instanceof MediaControlError ? err.kind : (err as { name?: string }).name }, 'servidor de mídia fora do ar');
@@ -107,6 +144,19 @@ export function createMediaGate(o: { config: MediaConfig | null; db: Db; mediaDi
     },
     onReconnect(fn) {
       reconnects.push(fn);
+    },
+    async revoke(sessionIds) {
+      const until = linkExpiry(nowS(), ttlS);
+      // a API recusa já, mesmo que o Go não receba
+      for (const id of sessionIds) revoked.set(String(id), until);
+      if (!control) return;
+      try {
+        for (const id of sessionIds) await control.revoke(String(id), until);
+      } catch (err) {
+        // a sessão já está encerrada no banco: o reenvio da próxima passagem para up a manda, antes de qualquer repasse
+        gate.markDown();
+        log.warn({ kind: err instanceof MediaControlError ? err.kind : (err as { name?: string }).name }, 'revogação não chegou ao servidor de mídia; vai no reenvio');
+      }
     },
     start() {
       if (!config || timer) return;

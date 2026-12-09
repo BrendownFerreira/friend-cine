@@ -80,13 +80,15 @@ describe('loadMediaConfig', () => {
     }
   });
 
-  it('id da chave fora de [A-Za-z0-9_-]{1,32} e validade que não é inteiro entre 60 s e 30 dias menos 1 h recusam', () => {
+  // teto = 30 dias - 1 h de arredondamento - 5 min de renovação da sessão: o link nunca passa do fim da sessão que o pediu
+  const TETO = 30 * 86400 - 3600 - 300;
+  it('id da chave fora de [A-Za-z0-9_-]{1,32} e validade que não é inteiro entre 60 s e o teto recusam', () => {
     expect(erroDe({ ...completo, MEDIA_SIGNING_KEY_ID: 'com espaço' })).toContain('MEDIA_SIGNING_KEY_ID');
     expect(erroDe({ ...completo, MEDIA_SIGNING_KEY_ID: 'x'.repeat(33) })).toContain('MEDIA_SIGNING_KEY_ID');
-    for (const ttl of ['0', '59', '1.5', '-10', 'seis', String(30 * 86400 - 3600 + 1)]) {
+    for (const ttl of ['0', '59', '1.5', '-10', 'seis', String(TETO + 1)]) {
       expect(erroDe({ ...completo, MEDIA_LINK_TTL_S: ttl }), ttl).toContain('MEDIA_LINK_TTL_S');
     }
-    expect(loadMediaConfig({ ...completo, MEDIA_LINK_TTL_S: String(30 * 86400 - 3600) })?.linkTtlS).toBe(30 * 86400 - 3600);
+    expect(loadMediaConfig({ ...completo, MEDIA_LINK_TTL_S: String(TETO) })?.linkTtlS).toBe(TETO);
   });
 
   it('vários erros saem juntos, um por variável', () => {
