@@ -55,4 +55,11 @@ describe('sessões', () => {
     expect(String(res.headers['set-cookie'])).toMatch(/^fc_session=; Max-Age=0;/);
     expect(await me(dona.cookie)).toBeNull();
   });
+
+  it('quem só gerencia contas não encerra a sessão de quem tem mais permissões', async () => {
+    const gil = await accountSession(app, db, { username: 'gil', permissions: ['accounts.manage'] });
+    const res = await app.inject({ method: 'DELETE', url: `/api/v1/sessions/${await sessionIdOf(dona.accountId)}`, headers: gil.headers });
+    expect(res.statusCode).toBe(403);
+    expect(await me(dona.cookie)).not.toBeNull();
+  });
 });

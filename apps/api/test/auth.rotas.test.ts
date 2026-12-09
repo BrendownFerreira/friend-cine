@@ -214,7 +214,7 @@ describe('socket da fila (/jobs)', () => {
         const s = await accountSession(app, db, { permissions: ['queue.manage'] });
         const socket = connect(`http://127.0.0.1:${port}/jobs`, { transports: ['websocket'], reconnection: false, extraHeaders: { cookie: s.cookie } });
         abertos.push(socket);
-        await new Promise((resolve, reject) => { socket.once('connect', resolve); socket.once('connect_error', reject); });
+        await new Promise<void>((resolve, reject) => { socket.once('connect', () => resolve()); socket.once('connect_error', reject); });
         const caiu = new Promise<string>((resolve) => socket.once('disconnect', resolve));
         return { s, socket, caiu };
       };

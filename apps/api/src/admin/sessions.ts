@@ -5,6 +5,7 @@ import { recordActivity } from '../activity.js';
 import { actorOf, clearSessionCookie } from '../auth/guard.js';
 import { revokeSession } from '../auth/sessions.js';
 import { AppError } from '../errors.js';
+import { requireAll } from './accounts.js';
 
 export function sessionRoutes(app: FastifyInstance): void {
   const { db } = app;
@@ -28,8 +29,9 @@ export function sessionRoutes(app: FastifyInstance): void {
 
   typed.delete(routes.endSession.path, { config, schema: { params: routes.endSession.params, response: { 200: routes.endSession.response } } }, async (req, reply) => {
     const actor = actorOf(req);
-    const s = await db.session.findFirst({ where: { id: req.params.id, ...open() }, select: { id: true, account: { select: { username: true } } } });
+    const s = await db.session.findFirst({ where: { id: req.params.id, ...open() }, select: { id: true, account: { select: { username: true, role: { select: { permissions: { select: { permission: true } } } } } } } });
     if (!s) throw new AppError('NOT_FOUND', 'Sessão não encontrada', 404);
+    requireAll(req, s.account.role.permissions.map((p) => p.permission));
     await revokeSession(db, s.id);
     await recordActivity(db, { actor, entity: 'session', entityId: s.id, action: 'logout', before: null, after: null, summary: `Sessão de "${s.account.username}" encerrada` });
     if (s.id === req.account?.sessionId) clearSessionCookie(req, reply);

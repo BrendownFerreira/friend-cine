@@ -24,7 +24,7 @@ async function keepManager(tx: Tx): Promise<void> {
  * Ninguém concede nem mexe no que não tem: quem pede precisa ter todas as permissões dadas (as do cargo que atribui, as do
  * cargo da conta em que mexe, as do cargo que cria, edita ou apaga). Sem isso, accounts.manage sozinho chegaria a admin.
  */
-function requireAll(req: FastifyRequest, permissions: readonly string[]): void {
+export function requireAll(req: FastifyRequest, permissions: readonly string[]): void {
   const has = req.account?.permissions ?? [];
   const missing = PERMISSIONS.filter((p) => permissions.includes(p) && !has.includes(p));
   if (missing.length)
