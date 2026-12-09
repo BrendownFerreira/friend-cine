@@ -30,7 +30,7 @@ export function resetMockAdmin() {
   });
   accounts = [
     conta(1, 'admin', 'Administrador', 1),
-    conta(2, 'bia', 'Bia', 3),
+    conta(2, 'bia', 'Bia', 3, { email: 'bia@exemplo.com' }),
     conta(3, 'caio', 'Caio', 3, { mustChangePassword: true, lastLoginAt: null }),
     conta(4, 'davi', 'Davi', 3, { disabledAt: ago(60 * 24 * 3) }),
   ];
@@ -92,7 +92,8 @@ export const mockAdmin = {
     return toAccount(a);
   },
   /** `what`: para o resumo da atividade */
-  updateAccount(id: number, b: { displayName?: string; roleId?: number; disabled?: boolean }) {
+  updateAccount(id: number, b: { displayName?: string; roleId?: number; disabled?: boolean; email?: string }) {
+    if (b.email !== undefined && accounts.some((a) => a.id !== id && a.email === b.email)) throw fail('CONFLICT', 'Já existe uma conta com esse e-mail');
     if (b.disabled && id === ME) throw fail('CONFLICT', 'A sua própria conta não pode ser desligada');
     const before = accountOf(id);
     if (b.roleId !== undefined) roleOf(b.roleId);
@@ -100,7 +101,7 @@ export const mockAdmin = {
     const on = b.disabled === false && !!before.disabledAt;
     keepManager(() => {
       const a = accountOf(id);
-      Object.assign(a, { ...(b.displayName !== undefined && { displayName: b.displayName }), ...(b.roleId !== undefined && { roleId: b.roleId }) });
+      Object.assign(a, { ...(b.displayName !== undefined && { displayName: b.displayName }), ...(b.roleId !== undefined && { roleId: b.roleId }), ...(b.email !== undefined && { email: b.email }) });
       if (off) a.disabledAt = new Date().toISOString();
       if (on) a.disabledAt = null;
     });
@@ -118,6 +119,18 @@ export const mockAdmin = {
     const a = accountOf(id);
     return { account: toAccount(a), count: endSessionsOf(id, id === ME ? ME_SESSION : undefined) };
   },
+
+  /** para os convites: o cargo como a lista de convites o mostra, o cargo Usuário e se o e-mail já é de uma conta */
+  roleRef: (id: number) => {
+    const r = roleOf(id);
+    return { id: r.id, slug: r.slug, name: r.name };
+  },
+  userRole: () => {
+    const r = roles.find((x) => x.slug === 'user')!;
+    return { id: r.id, slug: r.slug, name: r.name };
+  },
+  emailTaken: (email: string) => accounts.some((a) => a.email === email),
+  labelOf: (id: number) => accountLabel(accountOf(id)),
 
   listRoles: () => ({ items: roles.map(toRole) }),
   createRole(b: { name: string; permissions: Permission[] }) {

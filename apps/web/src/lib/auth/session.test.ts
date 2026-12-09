@@ -75,7 +75,7 @@ describe('sessão', () => {
     expect(safeNext('/salas')).toBe('/salas');
     expect(safeNext('/sala/abc?x=1')).toBe('/sala/abc?x=1');
     expect(safeNext('/admin/fila?x=1')).toBe('/admin/fila?x=1');
-    for (const ruim of [null, undefined, '', 'salas', '//mal.site', '/\\mal.site', 'https://mal.site', '/login', '/login/senha?next=/x', '/convite', '/redefinir', '/convite#abc'])
+    for (const ruim of [null, undefined, '', 'salas', '//mal.site', '/\\mal.site', '/\t/mal.site', '/\n/mal.site', '/a\\mal', 'https://mal.site', '/login', '/login/senha?next=/x', '/convite', '/redefinir', '/convite#abc'])
       expect(safeNext(ruim), String(ruim)).toBeNull();
   });
   it('homeFor: quem tem área do /admin vai para lá; quem só tem conta, para o Início', () => {

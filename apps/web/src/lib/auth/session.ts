@@ -45,7 +45,8 @@ const AUTH_PAGES = /^\/(?:login(?:[/?#]|$)|convite(?:[/?#]|$)|redefinir(?:[/?#]|
 
 /** Destino depois do login: caminho do próprio site (nunca outro site, "//" ou "/\\"), fora das telas de entrada. */
 export function safeNext(raw: string | null | undefined): string | null {
-  if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) return null;
+  // sem barra invertida nem caractere de controle: o navegador tira tab e quebra de linha do endereço, e "/<tab>/x" viraria "//x"
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//') || [...raw].some((c) => c < ' ' || c === '\\')) return null;
   return AUTH_PAGES.test(raw) ? null : raw;
 }
 

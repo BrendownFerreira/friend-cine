@@ -6,6 +6,7 @@ import {
 } from './fixtures';
 import { mockAdmin } from './admin';
 import { mockAuth } from './auth';
+import { mockLinks } from './convites';
 import { mockDisk } from './disk';
 import { mockRoomPasswords } from './room-passwords';
 import { mockRoomStart } from './room-start';
@@ -34,9 +35,9 @@ class Fail extends Error {
     super(message);
   }
 }
-/** Rota que o simulado ainda não tem (a administração dos convites chega numa tarefa seguinte). */
-const notSimulated = (): never => {
-  throw new Fail('INTERNAL', 'Ainda não simulado', 501);
+// a permissão da sessão simulada, como a guarda da API (só a conta convidadora fica aquém da admin)
+const need = (permission: 'accounts.manage' | 'invites.manage') => {
+  if (!mockAuth.can(permission)) throw new Fail('FORBIDDEN', 'Sua conta não tem permissão para isso', 403);
 };
 // a mensagem inteira vem de quem chama, com o gênero certo ("Sala não encontrada")
 const must = <T>(value: T | undefined, message: string): T => {
@@ -245,7 +246,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     if (!a) throw new Fail('VALIDATION', 'Senha atual incorreta', 400);
     return { account: a };
   },
-  listAccounts: () => mockAdmin.listAccounts(),
+  listAccounts: () => (need('accounts.manage'), mockAdmin.listAccounts()),
   createAccount: (c) => {
     const a = mockAdmin.createAccount(c.body);
     log(c, 'account', a.id, 'create', `Conta "${a.username}" criada`, null, a);
@@ -266,7 +267,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     if (count > 0) log(c, 'account', account.id, 'logout', `Sessões da conta "${account.username}" encerradas (${count})`);
     return { count };
   },
-  listRoles: () => mockAdmin.listRoles(),
+  listRoles: () => (need('accounts.manage'), mockAdmin.listRoles()),
   createRole: (c) => {
     const r = mockAdmin.createRole(c.body);
     log(c, 'role', r.id, 'create', `Cargo "${r.name}" criado`, null, r);
@@ -310,11 +311,35 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     if (r === 'missing') throw new Fail('NOT_FOUND', 'Sessão não encontrada', 404);
     return ok;
   },
-  listInvites: notSimulated,
-  createInvite: notSimulated,
-  revokeInvite: notSimulated,
-  renewInvite: notSimulated,
-  createResetLink: notSimulated,
+  listInvites: () => (need('invites.manage'), mockLinks.listInvites()),
+  createInvite: (c) => {
+    need('invites.manage');
+    const role = mockAdmin.userRole();
+    if (c.body.roleId !== undefined && c.body.roleId !== role.id) need('accounts.manage');
+    const out = mockLinks.createInvite(c.body.email, c.body.roleId, mockAuth.me().account?.displayName ?? c.actor);
+    log(c, 'invite', out.link.id, 'create', `Convite para "${out.link.email}" criado (${out.role.name})`, null, out.link);
+    return { invite: out.link, token: out.token };
+  },
+  renewInvite: (c) => {
+    need('invites.manage');
+    const out = mockLinks.renewInvite(c.params.id, mockAuth.me().account?.displayName ?? c.actor);
+    log(c, 'invite', out.link.id, 'create', `Convite para "${out.link.email}" gerado de novo`, out.before, out.link);
+    return { invite: out.link, token: out.token };
+  },
+  revokeInvite: (c) => {
+    need('invites.manage');
+    const out = mockLinks.revokeInvite(c.params.id);
+    log(c, 'invite', c.params.id, 'cancel', `Convite para "${out.email}" revogado`, out.before);
+    return ok;
+  },
+  createResetLink: (c) => {
+    need('accounts.manage');
+    if (c.params.id === 1) throw new Fail('CONFLICT', 'Para a sua conta, use "Trocar senha"', 409);
+    const label = mockAdmin.labelOf(c.params.id);
+    const out = mockLinks.createResetLink(c.params.id, mockAuth.me().account?.displayName ?? c.actor);
+    log(c, 'account', c.params.id, 'update', `Link de redefinição gerado para a conta "${label}"`);
+    return out;
+  },
   health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite' }),
   getDisk: () => mockDisk(),
   getTorrents: () => listTorrents(),
