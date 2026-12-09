@@ -19,7 +19,7 @@ describe('apiCall', () => {
   });
 
   it('keepalive vai para o fetch', async () => {
-    const fetchMock = vi.fn(async () => Response.json({ items: [], hidden: [] }));
+    const fetchMock = vi.fn(async () => Response.json({ items: [], hidden: [], now: '2026-12-09T10:00:00.000Z' }));
     vi.stubGlobal('fetch', fetchMock);
     await apiCall('getProgress', { query: { account: 1 } }, { keepalive: true });
     await apiCall('getProgress', { query: { account: 1 } });
@@ -29,7 +29,7 @@ describe('apiCall', () => {
   });
 
   it('PUT manda o corpo em JSON', async () => {
-    const fetchMock = vi.fn(async () => Response.json({ items: [], hidden: [] }));
+    const fetchMock = vi.fn(async () => Response.json({ items: [], hidden: [], now: '2026-12-09T10:00:00.000Z' }));
     vi.stubGlobal('fetch', fetchMock);
     await apiCall('syncProgress', { query: { account: 1 }, body: { items: [], hidden: [{ titleId: 7, hiddenAt: null, changedAt: '2026-12-09T10:00:00.000Z' }] } });
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];

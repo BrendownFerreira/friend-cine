@@ -34,8 +34,11 @@ describe('progresso na conta', () => {
     expect(WatchProgressInputSchema.safeParse(item).success).toBe(true);
   });
 
-  it('o estado devolvido leva o título de cada vídeo e os tirados da lista', () => {
-    expect(ProgressStateSchema.safeParse({ items: [{ ...item, titleId: 3 }], hidden: [{ titleId: 3, hiddenAt: null, changedAt: item.changedAt }] }).success).toBe(true);
-    expect(ProgressStateSchema.safeParse({ items: [item], hidden: [] }).success).toBe(false);
+  it('o estado devolvido leva o título de cada vídeo, os tirados da lista e a hora do servidor', () => {
+    const now = '2026-12-09T10:00:05.000Z';
+    expect(ProgressStateSchema.safeParse({ items: [{ ...item, titleId: 3 }], hidden: [{ titleId: 3, hiddenAt: null, changedAt: item.changedAt }], now }).success).toBe(true);
+    expect(ProgressStateSchema.safeParse({ items: [item], hidden: [], now }).success).toBe(false);
+    expect(ProgressStateSchema.safeParse({ items: [], hidden: [] }).success).toBe(false);
+    expect(ProgressStateSchema.safeParse({ items: [], hidden: [], now: 'agora' }).success).toBe(false);
   });
 });

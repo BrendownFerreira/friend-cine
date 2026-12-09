@@ -25,6 +25,7 @@ export function progressRoutes(app: FastifyInstance): void {
         watchedAt: r.watchedAt.toISOString(), changedAt: r.changedAt.toISOString(),
       })),
       hidden: hidden.map((r) => ({ titleId: r.titleId, hiddenAt: r.hiddenAt?.toISOString() ?? null, changedAt: r.changedAt.toISOString() })),
+      now: new Date().toISOString(),
     };
   };
 

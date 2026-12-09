@@ -27,7 +27,8 @@ export const WatchProgressInputSchema = WatchProgressSchema.omit({ titleId: true
 export const WatchHiddenSchema = z.object({ titleId: id, hiddenAt: z.string().datetime().nullable(), changedAt: z.string().datetime() });
 export type WatchHidden = z.infer<typeof WatchHiddenSchema>;
 
-export const ProgressStateSchema = z.object({ items: z.array(WatchProgressSchema), hidden: z.array(WatchHiddenSchema) });
+/** O estado devolvido por GET e PUT. `now`: a hora do servidor ao responder (ISO); o navegador guarda a diferença para o relógio dele e carimba na hora do servidor. */
+export const ProgressStateSchema = z.object({ items: z.array(WatchProgressSchema), hidden: z.array(WatchHiddenSchema), now: z.string().datetime() });
 export type ProgressState = z.infer<typeof ProgressStateSchema>;
 
 export const ProgressBatchSchema = z.object({

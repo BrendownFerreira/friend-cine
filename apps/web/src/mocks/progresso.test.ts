@@ -31,7 +31,18 @@ describe('progresso simulado', () => {
     mockAuth.actAs('guest');
     await call('syncProgress', { items: [item(1, T1)] });
     mockAuth.actAs('inviter');
-    expect((await call('getProgress')).json).toEqual({ items: [], hidden: [] });
+    expect((await call('getProgress')).json).toEqual({ items: [], hidden: [], now: expect.any(String) });
+  });
+  it('GET e PUT devolvem now: a hora do simulado ao responder, em ISO', async () => {
+    mockAuth.actAs('guest');
+    const antes = Date.now();
+    const lido = (await call('getProgress')).json as unknown as { now: string };
+    const posto = (await call('syncProgress', { items: [item(1, T1)] })).json as unknown as { now: string };
+    for (const { now } of [lido, posto]) {
+      expect(now).toBe(new Date(now).toISOString());
+      expect(Date.parse(now)).toBeGreaterThanOrEqual(antes);
+      expect(Date.parse(now)).toBeLessThanOrEqual(Date.now());
+    }
   });
   it('conta da aba diferente da da sessão: GET e PUT dão 409 ACCOUNT_MISMATCH e nada grava', async () => {
     mockAuth.actAs('guest');
@@ -40,12 +51,12 @@ describe('progresso simulado', () => {
       const r = await call(name, body, outra);
       expect([name, r.status, (r.json as unknown as { error?: { code: string } }).error?.code]).toEqual([name, 409, 'ACCOUNT_MISMATCH']);
     }
-    expect((await call('getProgress')).json).toEqual({ items: [], hidden: [] });
+    expect((await call('getProgress')).json).toEqual({ items: [], hidden: [], now: expect.any(String) });
   });
   it('o mais recente vence e a resposta devolve o que ficou; futuro cortado; vídeo inexistente ignorado', async () => {
     mockAuth.actAs('guest');
     await call('syncProgress', { items: [item(1, T2, { position: 500 })] });
-    expect((await call('syncProgress', { items: [item(1, T1, { position: 100 }), item(999_999, T1)] })).json).toEqual({ items: [expect.objectContaining({ playableId: 1, position: 500 })], hidden: [] });
+    expect((await call('syncProgress', { items: [item(1, T1, { position: 100 }), item(999_999, T1)] })).json).toEqual({ items: [expect.objectContaining({ playableId: 1, position: 500 })], hidden: [], now: expect.any(String) });
     expect((await call('syncProgress', { items: [item(1, T2, { position: 999 })] })).json.items[0]?.position).toBe(500); // igual é ignorado
     expect((await call('syncProgress', { items: [item(1, T3, { position: 700 })] })).json.items[0]?.position).toBe(700);
     const r = (await call('syncProgress', { items: [item(1, new Date(Date.now() + 3_600_000).toISOString())] })).json;

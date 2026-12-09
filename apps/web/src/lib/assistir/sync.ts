@@ -4,9 +4,9 @@ import { account } from '../auth/actor';
 import { loadSession } from '../auth/session';
 import { notifyChange } from './changes';
 import {
-  LEGACY_PREFIXES, type HiddenRecord, type Progress, dropPending, isCleared, listHiddenIds, listTitleIds, listVideoIds, markPending, onPending,
-  progressOwner, readHidden, readKey, readPending, readTitleRecord, readVideoRecord, removeTitleRecord, removeVideoRecord, setProgressOwner,
-  writeHidden, writeTitleRecord, writeVideoRecord,
+  LEGACY_PREFIXES, type HiddenRecord, type Progress, dropPending, isCleared, learnServerTime, listHiddenIds, listTitleIds, listVideoIds, markPending,
+  onPending, progressOwner, readHidden, readKey, readPending, readTitleRecord, readVideoRecord, removeHidden, removeTitleRecord, removeVideoRecord,
+  setProgressOwner, writeHidden, writeTitleRecord, writeVideoRecord,
 } from './progress';
 
 /** Atraso da fila: contado da primeira gravação que entra na fila vazia; as seguintes não o adiam. */
@@ -24,11 +24,14 @@ const sameProgress = (a: Progress | null, b: Progress) =>
  * Junta o que a conta tem com a cópia deste navegador (a conta da sessão é a dona dela). Sem `sent`: vale o mais novo por registro,
  * e igual ou mais velho que o local é ignorado. Com `sent` (a resposta de um envio): onde o local não mudou desde o envio, o que voltou
  * o substitui, inclusive mais velho e com a hora cortada, e o que o servidor ignorou (vídeo ou título apagado) sai do navegador.
- * Devolve se algo mudou.
+ * Sem `sent`, o registro local com hora depois da do servidor (`state.now`) veio de um relógio adiantado: vale a hora do servidor, na
+ * comparação e regravado assim. Devolve se algo mudou.
  */
 export function applyRemote(state: ProgressState, sent?: Sent): boolean {
+  if (!sent) clampLocal(ms(state.now));
   const applied: { titleId: number; rec: Progress }[] = [];
   const returned = new Set<number>();
+  const returnedHidden = new Set<number>();
   for (const i of state.items) {
     returned.add(i.playableId);
     const rec: Progress = { playableId: i.playableId, position: i.position, duration: i.duration, updatedAt: ms(i.watchedAt), finished: i.finished, changedAt: ms(i.changedAt) };
@@ -57,6 +60,7 @@ export function applyRemote(state: ProgressState, sent?: Sent): boolean {
     }
   }
   for (const h of state.hidden) {
+    returnedHidden.add(h.titleId);
     const rec: HiddenRecord = { hiddenAt: h.hiddenAt === null ? null : ms(h.hiddenAt), changedAt: ms(h.changedAt) };
     const local = readHidden(h.titleId);
     const mine = sent?.hidden.get(h.titleId);
@@ -66,7 +70,25 @@ export function applyRemote(state: ProgressState, sent?: Sent): boolean {
       changed = true;
     }
   }
+  if (sent) {
+    for (const [id, at] of sent.hidden) {
+      if (returnedHidden.has(id) || readHidden(id)?.changedAt !== at) continue;
+      removeHidden(id);
+      changed = true;
+    }
+  }
   return changed;
+}
+
+function clampLocal(now: number): void {
+  for (const id of listVideoIds()) {
+    const r = readVideoRecord(id);
+    if (r && r.changedAt > now) writeVideoRecord({ ...r, changedAt: now });
+  }
+  for (const id of listHiddenIds()) {
+    const h = readHidden(id);
+    if (h && h.changedAt > now) writeHidden(id, { ...h, changedAt: now });
+  }
 }
 
 /** Copia o que não tinha dono (as chaves de antes das contas) para a conta que está entrando, onde o da conta não é mais novo, e apaga as chaves. */
@@ -134,6 +156,7 @@ export async function pullProgress(): Promise<void> {
     await recusada(e);
     return;
   }
+  learnServerTime(state.now); // do navegador todo: vale mesmo que a conta tenha mudado no meio do pedido
   if (progressOwner() !== owner) return; // outra conta entrou no meio do pedido: a resposta não é desta cópia
   try {
     const changed = applyRemote(state);
@@ -186,6 +209,7 @@ async function sendBatch(keepalive: boolean): Promise<boolean> {
     await recusada(e); // recusada por ser de outra conta: a fila fica na chave da conta antiga
     return false; // a fila fica para a próxima vez
   }
+  learnServerTime(state.now);
   if (progressOwner() !== owner) return false;
   try {
     // o que não mudou no navegador desde o envio sai da fila (a resposta, depois, o corrige); o que mudou segue no lote seguinte

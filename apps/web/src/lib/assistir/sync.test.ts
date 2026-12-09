@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { account } from '../auth/actor';
 import { changes } from './changes';
 import { hideFromContinue, listContinue, markUnseen } from './continue';
-import { type Progress, readHidden, readPending, readProgress, readTitleRecord, readVideoProgress, readVideoRecord, resumeFrom, saveProgress, setProgressOwner } from './progress';
+import { CLOCK_KEY, type Progress, readHidden, readPending, readProgress, readTitleRecord, readVideoProgress, readVideoRecord, resumeFrom, saveProgress, setProgressOwner } from './progress';
 import { FLUSH_DELAY_MS, flushProgress, pullProgress, startProgressSync } from './sync';
 import { trackProgress } from './track';
 
@@ -30,6 +30,7 @@ function servidor() {
     conta: 1,
     fora: false,
     falhaGet: false,
+    falhaPut: false,
     parado: false,
     relogio: () => Date.now(),
     /** vídeo → título dos que existem */
@@ -48,6 +49,7 @@ function servidor() {
     solta: () => esperando.splice(0).forEach((f) => f()),
   };
   const estado = (conta: number, so?: { videos: number[]; titulos: number[] }) => ({
+    now: iso(s.relogio()),
     items: [...linhas].filter(([k, l]) => k.startsWith(`${conta}:`) && (!so || so.videos.includes(l.playableId))).map(([, l]) => l),
     hidden: [...ocultos].filter(([k, h]) => k.startsWith(`${conta}:`) && (!so || so.titulos.includes(h.titleId))).map(([, h]) => h),
   });
@@ -81,7 +83,7 @@ function servidor() {
     const body = init.body ? (JSON.parse(String(init.body)) as Pedido['body']) : (undefined as never);
     s.pedidos.push({ method, body, keepalive: init.keepalive, conta, account: account === null ? null : Number(account) });
     if (Number(account) !== conta) return Promise.resolve(Response.json({ error: { code: 'ACCOUNT_MISMATCH', message: 'A conta desta aba não é a da sessão.' } }, { status: 409 }));
-    if (s.fora || (s.falhaGet && method === 'GET')) return Promise.reject(new TypeError('fetch failed'));
+    if (s.fora || (s.falhaGet && method === 'GET') || (s.falhaPut && method === 'PUT')) return Promise.reject(new TypeError('fetch failed'));
     const responde = () => Response.json(method === 'GET' ? estado(conta) : aplicar(conta, body));
     if (s.parado) return new Promise<Response>((ok) => esperando.push(() => ok(responde())));
     return Promise.resolve(responde());
@@ -345,7 +347,7 @@ describe('a adoção do progresso sem dono', () => {
     expect(readProgress(7)).toMatchObject({ playableId: 12, position: 600, changedAt: 1000 });
     expect(readHidden(8)).toEqual({ hiddenAt: 1500, changedAt: 1500 });
     expect(srv.linha(1, 12)).toMatchObject({ position: 600 });
-    expect(Object.keys(localStorage).filter((k) => !k.startsWith('friend-cine:conta:'))).toEqual([]);
+    expect(Object.keys(localStorage).filter((k) => !k.startsWith('friend-cine:conta:') && k !== CLOCK_KEY)).toEqual([]);
     srv.conta = 2;
     entrar(2);
     await vi.runAllTimersAsync();
@@ -360,7 +362,7 @@ describe('a adoção do progresso sem dono', () => {
     await vi.runAllTimersAsync();
     expect(readVideoRecord(12)).toMatchObject({ position: 600 });
     expect(readTitleRecord(3)).toBeNull();
-    expect(Object.keys(localStorage).filter((k) => !k.startsWith('friend-cine:conta:'))).toEqual([]);
+    expect(Object.keys(localStorage).filter((k) => !k.startsWith('friend-cine:conta:') && k !== CLOCK_KEY)).toEqual([]);
   });
 
   it('não sobrescreve o progresso mais novo da conta', async () => {
@@ -535,5 +537,88 @@ describe('a conta da aba contra a da sessão', () => {
     voltarAVer();
     await vi.runAllTimersAsync();
     expect([contas('GET'), srv.sessoes]).toEqual([[1], 1]);
+  });
+});
+
+describe('o relógio do aparelho não manda no progresso', () => {
+  const H = 3_600_000;
+  const real = 10 * H; // 10:00 de verdade
+
+  it('relógio adiantado e a resposta do envio perdida ao fechar: a posição de outro aparelho, gravada depois da reabertura, vence', async () => {
+    // o aparelho A está 1 h adiantado e fechou a aba na posição 600 às 10:00: o servidor cortou para 10:00, mas a resposta não chegou a ser
+    // aplicada, e a cópia local ficou com 11:00
+    srv.poe(1, 12, { position: 600, changedAt: real });
+    semear(1, reg(12, 600, real + H));
+    // A reabre às 10:30 (no relógio dele, 11:30) e o envio falha: a hora do futuro não pode ficar valendo
+    srv.relogio = () => real + 0.5 * H;
+    vi.setSystemTime(real + 1.5 * H);
+    srv.falhaPut = true;
+    entrar(1);
+    await vi.runAllTimersAsync();
+    expect(readVideoRecord(12)).toMatchObject({ position: 600, changedAt: real + 0.5 * H });
+    // B (relógio certo) assiste até 2700, gravado às 10:45, depois da reabertura de A
+    srv.poe(1, 12, { position: 2700, changedAt: real + 0.75 * H });
+    srv.relogio = () => real + 0.8 * H;
+    vi.setSystemTime(real + 1.8 * H);
+    srv.falhaPut = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.runAllTimersAsync();
+    expect(readVideoRecord(12)).toMatchObject({ position: 2700 });
+    expect(srv.linha(1, 12)).toMatchObject({ position: 2700 });
+  });
+
+  it('relógio atrasado: com a diferença aprendida na junção, a gravação nova vence a que já estava na conta', async () => {
+    srv.poe(1, 12, { position: 600, changedAt: real }); // de outro aparelho, às 10:00
+    srv.relogio = () => real + 0.5 * H; // agora são 10:30...
+    vi.setSystemTime(real - 0.5 * H); // ...e o aparelho marca 09:30
+    entrar(1);
+    await vi.runAllTimersAsync();
+    saveProgress(7, { playableId: 12, position: 700, duration: 7200 });
+    await vi.runAllTimersAsync();
+    expect(srv.linha(1, 12)).toMatchObject({ position: 700 });
+    expect(readVideoRecord(12)).toMatchObject({ position: 700 });
+  });
+
+  it('a resposta do envio também ensina a diferença', async () => {
+    srv.falhaGet = true;
+    srv.relogio = () => real;
+    vi.setSystemTime(real + H);
+    entrar(1);
+    await vi.runAllTimersAsync();
+    expect(localStorage.getItem(CLOCK_KEY)).toBeNull();
+    saveProgress(7, { playableId: 12, position: 100, duration: 7200 }, real);
+    await vi.runAllTimersAsync();
+    expect(Number(localStorage.getItem(CLOCK_KEY))).toBeLessThan(-H + 60_000);
+  });
+});
+
+describe('o tirado da lista que o servidor ignorou', () => {
+  it('título que não existe mais sai do navegador e da fila: quatro junções seguidas mandam um PUT só com ele', async () => {
+    localStorage.setItem('friend-cine:conta:1:continuar-oculto:99', JSON.stringify({ hiddenAt: 1000, changedAt: 1000 }));
+    entrar(1);
+    await vi.runAllTimersAsync();
+    for (let i = 0; i < 3; i++) {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.runAllTimersAsync();
+    }
+    expect(gets(srv)).toHaveLength(4);
+    expect(puts(srv).filter((p) => p.body.hidden?.some((h) => h.titleId === 99))).toHaveLength(1);
+    expect(readHidden(99)).toBeNull();
+    expect(readPending()).toEqual({ videos: [], hidden: [] });
+  });
+
+  it('o que mudou no navegador durante o envio não é apagado pela resposta: vai no lote seguinte e só então sai', async () => {
+    entrar(1);
+    await vi.runAllTimersAsync();
+    hideFromContinue(99, 1000);
+    srv.parado = true;
+    void flushProgress();
+    hideFromContinue(99, 2000);
+    srv.parado = false;
+    srv.solta();
+    await vi.runAllTimersAsync();
+    expect(puts(srv).flatMap((p) => (p.body.hidden ?? []).map((h) => h.changedAt))).toEqual([iso(1000), iso(2000)]);
+    expect(readHidden(99)).toBeNull();
+    expect(readPending()).toEqual({ videos: [], hidden: [] });
   });
 });

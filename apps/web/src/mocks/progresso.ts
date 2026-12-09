@@ -5,7 +5,7 @@
 import type { ProgressBatch, ProgressState } from '@friend-cine/shared';
 import { fixtures } from './fixtures';
 
-type Store = Record<number, ProgressState>;
+type Store = Record<number, Omit<ProgressState, 'now'>>;
 const KEY = 'friend-cine:mock-progresso';
 
 const storage = (): Storage | null => {
@@ -36,7 +36,7 @@ function write(next: Store) {
 }
 
 export const mockProgress = {
-  get: (accountId: number): ProgressState => read()[accountId] ?? { items: [], hidden: [] },
+  get: (accountId: number): ProgressState => ({ items: [], hidden: [], ...read()[accountId], now: new Date().toISOString() }),
 
   sync(accountId: number, batch: ProgressBatch): ProgressState {
     const all = read();
@@ -71,6 +71,7 @@ export const mockProgress = {
     return {
       items: [...touchedVideos].sort((a, b) => a - b).flatMap((id) => items.get(id) ?? []),
       hidden: [...touchedTitles].sort((a, b) => a - b).flatMap((id) => hidden.get(id) ?? []),
+      now: new Date().toISOString(),
     };
   },
 };

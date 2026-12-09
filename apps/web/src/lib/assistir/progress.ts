@@ -41,6 +41,23 @@ export const LEGACY_PREFIXES = {
   hidden: 'friend-cine:continuar-oculto:',
 } as const;
 
+/**
+ * Relógio do servidor: a diferença `servidor - aparelho`, medida na resposta de cada pedido, vale para o navegador todo (não é por conta).
+ * Todo carimbo de `changedAt`, `updatedAt`, `watchedAt` e `hiddenAt` sai de `serverNow()`: com o relógio do aparelho errado, o mais recente ainda vence.
+ */
+export const CLOCK_KEY = 'friend-cine:relogio-do-servidor';
+function clockOffset(): number {
+  try {
+    const n = Number(localStorage.getItem(CLOCK_KEY));
+    return Number.isFinite(n) ? n : 0; // ausente, ilegível ou sem armazenamento: o relógio do aparelho
+  } catch {
+    return 0;
+  }
+}
+export const serverNow = (): number => Date.now() + clockOffset();
+/** Guarda a diferença entre a hora que o servidor mandou (`now`, ISO) e a do aparelho. */
+export const learnServerTime = (serverIso: string): void => writeKey(CLOCK_KEY, Date.parse(serverIso) - Date.now());
+
 // de quem é a cópia que as telas leem: sem conta, nada se lê nem se grava
 let owner: number | null = null;
 export const setProgressOwner = (accountId: number | null): void => void (owner = accountId);
@@ -149,6 +166,7 @@ export function readHidden(titleId: number): HiddenRecord | null {
   }
 }
 export const writeHidden = (titleId: number, r: HiddenRecord): void => writeKey(hiddenKey(titleId), r);
+export const removeHidden = (titleId: number): void => removeKey(hiddenKey(titleId));
 
 /** Os ids que esperam envio à conta (só os ids: o envio lê o registro atual na hora de mandar). */
 export function readPending(): { videos: number[]; hidden: number[] } {
@@ -193,7 +211,7 @@ export function dropPending(p: { videos: number[]; hidden: number[] }): void {
 export function saveProgress(
   titleId: number,
   p: { playableId: number; position: number; duration: number | null; finished?: boolean },
-  now: number = Date.now(),
+  now: number = serverNow(),
 ): void {
   const finished = p.finished ?? isFinished(p.position, p.duration);
   if (p.position < MIN_SAVE_S && !finished) return;

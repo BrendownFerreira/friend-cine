@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FINISHED_RATIO, MIN_SAVE_S, isCleared, isFinished, progressRatio, readProgress, readVideoProgress, resumeFrom, saveProgress, setProgressOwner } from './progress';
+import { hideFromContinue, markSeen, markUnseen } from './continue';
+import {
+  CLOCK_KEY, FINISHED_RATIO, MIN_SAVE_S, isCleared, isFinished, learnServerTime, progressRatio, readHidden, readProgress, readVideoProgress, readVideoRecord, resumeFrom,
+  saveProgress, serverNow, setProgressOwner,
+} from './progress';
 
 function store(initial: Record<string, string> = {}) {
   const m = new Map(Object.entries(initial));
@@ -151,5 +155,60 @@ describe('progresso por conta', () => {
     // o do vídeo existe (zerado): não cai no registro do título, mesmo que ele esteja no meio
     store({ [KEY]: JSON.stringify(rec), 'friend-cine:conta:1:progresso-video:12': JSON.stringify(zero) });
     expect(readVideoProgress(12, 7)).toBeNull();
+  });
+});
+
+describe('relógio do servidor', () => {
+  const H = 3_600_000;
+  const real = 1_000_000_000;
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ['adiantado', H],
+    ['atrasado', -H],
+  ])('aparelho %s uma hora: todo carimbo novo sai na hora do servidor', (_, desvio) => {
+    vi.useFakeTimers();
+    const m = store();
+    vi.setSystemTime(real + desvio);
+    learnServerTime(new Date(real).toISOString());
+    expect(m.get(CLOCK_KEY)).toBe(String(-desvio));
+    saveProgress(7, { playableId: 12, position: 600, duration: 7200 });
+    expect(readVideoRecord(12)).toMatchObject({ updatedAt: real, changedAt: real });
+    const desfazer = markSeen(7, [12]);
+    expect(readVideoRecord(12)).toMatchObject({ finished: true, changedAt: real });
+    markUnseen(7, [12]);
+    expect(readVideoRecord(12)).toMatchObject({ position: 0, changedAt: real });
+    hideFromContinue(7);
+    expect(readHidden(7)).toEqual({ hiddenAt: real, changedAt: real });
+    vi.setSystemTime(real + desvio + 5000); // passou um tempo: o desfazer carimba de novo, também na hora do servidor
+    desfazer();
+    expect(readVideoRecord(12)).toMatchObject({ position: 600, changedAt: real + 5000 });
+    expect(serverNow()).toBe(real + 5000);
+  });
+
+  it('a diferença é do navegador (não por conta) e é lida de volta ao carregar; valor inválido vale 0', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(real);
+    setProgressOwner(null);
+    const m = store();
+    learnServerTime(new Date(real + 2000).toISOString());
+    expect([...m.keys()]).toEqual([CLOCK_KEY]);
+    expect(CLOCK_KEY).not.toContain('conta');
+    expect(serverNow()).toBe(real + 2000);
+    for (const ruim of ['lixo', '', 'Infinity', 'NaN']) {
+      store({ [CLOCK_KEY]: ruim });
+      expect(serverNow(), ruim).toBe(real);
+    }
+    store({ [CLOCK_KEY]: '-60000' });
+    expect(serverNow()).toBe(real - 60_000);
+  });
+
+  it('sem armazenamento a diferença vale 0 e nada lança', () => {
+    const boom = () => {
+      throw new DOMException('bloqueado', 'SecurityError');
+    };
+    vi.stubGlobal('localStorage', { getItem: boom, setItem: boom });
+    expect(() => learnServerTime(new Date().toISOString())).not.toThrow();
+    expect(Math.abs(serverNow() - Date.now())).toBeLessThan(5);
   });
 });

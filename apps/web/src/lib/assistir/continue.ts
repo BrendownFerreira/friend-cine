@@ -4,7 +4,7 @@ import { notifyChange } from './changes';
 import { mainAction } from './main-action';
 import {
   type Progress, listTitleIds, markPending, progressOwner, progressRatio, readHidden, readProgress, readTitleRecord, readVideoRecord,
-  removeTitleRecord, writeHidden, writeTitleRecord, writeVideoRecord,
+  removeTitleRecord, serverNow, writeHidden, writeTitleRecord, writeVideoRecord,
 } from './progress';
 
 /** O que a faixa "Continue assistindo" mostra, no máximo. */
@@ -33,7 +33,7 @@ function snapshot(titleId: number, playableIds: number[], what: { hidden?: boole
   const hidden = readHidden(titleId);
   return () => {
     if (owner === null || progressOwner() !== owner) return; // outra conta entrou: o desfazer não é dela
-    const now = Date.now();
+    const now = serverNow();
     if (what.hidden) writeHidden(titleId, { hiddenAt: hidden?.hiddenAt ?? null, changedAt: now });
     else {
       // vídeo que não existia volta zerado; o registro do título não sobe, então ausente volta a ausente
@@ -51,7 +51,7 @@ const zeroed = (playableId: number, old: Progress | null, now: number): Progress
 });
 
 /** Tira o título da faixa sem apagar a posição; ele volta quando a pessoa assistir de novo. */
-export function hideFromContinue(titleId: number, now: number = Date.now()): Undo {
+export function hideFromContinue(titleId: number, now: number = serverNow()): Undo {
   const undo = snapshot(titleId, [], { hidden: true });
   writeHidden(titleId, { hiddenAt: now, changedAt: now });
   markPending({ hidden: [titleId] });
@@ -64,7 +64,7 @@ export function hideFromContinue(titleId: number, now: number = Date.now()): Und
  * se estiver no meio de outro episódio, que continua sendo onde a pessoa está. A data do registro que já existe fica:
  * marcar não é assistir, e o cartão não pula para o começo da faixa.
  */
-export function markSeen(titleId: number, playableIds: number[], now: number = Date.now()): Undo {
+export function markSeen(titleId: number, playableIds: number[], now: number = serverNow()): Undo {
   const undo = snapshot(titleId, playableIds, {});
   const current = readTitleRecord(titleId);
   let last: Progress | null = null;
@@ -85,7 +85,7 @@ export function markSeen(titleId: number, playableIds: number[], now: number = D
  * Zera o registro destes vídeos, e o do título se ele aponta para um deles, com a hora de agora: zerar atravessa aparelhos
  * (apagar não, o outro mandaria o registro velho de volta) e as telas leem o zerado como sem registro.
  */
-export function markUnseen(titleId: number, playableIds: number[], now: number = Date.now()): Undo {
+export function markUnseen(titleId: number, playableIds: number[], now: number = serverNow()): Undo {
   const undo = snapshot(titleId, playableIds, {});
   const current = readTitleRecord(titleId);
   for (const id of playableIds) writeVideoRecord(zeroed(id, readVideoRecord(id) ?? (current?.playableId === id ? current : null), now));

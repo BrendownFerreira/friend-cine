@@ -45,14 +45,26 @@ describe('progresso na conta', () => {
   });
 
   it('conta nova lê as duas listas vazias; o PUT grava e o GET devolve, com o título tirado do vídeo', async () => {
-    expect((await ler(ana)).json()).toEqual({ items: [], hidden: [] });
+    expect((await ler(ana)).json()).toEqual({ items: [], hidden: [], now: expect.any(String) });
     await gravar(ana, { items: [{ ...item(p1, T1), titleId: t2 }] }); // o titleId do pedido é ignorado
     expect((await ler(ana)).json().items).toEqual([{ playableId: p1, titleId: t1, position: 600, duration: 7200, finished: false, watchedAt: T1, changedAt: T1 }]);
   });
 
+  it('GET e PUT devolvem now: a hora do servidor ao responder, em ISO', async () => {
+    const antes = Date.now();
+    const lido = (await ler(ana)).json();
+    const posto = (await gravar(ana, { items: [item(p1, T1)] })).json();
+    for (const { now } of [lido, posto]) {
+      expect(now).toBe(new Date(now).toISOString());
+      expect(Date.parse(now)).toBeGreaterThanOrEqual(antes);
+      expect(Date.parse(now)).toBeLessThanOrEqual(Date.now());
+    }
+    expect(Date.parse(posto.now)).toBeGreaterThanOrEqual(Date.parse(lido.now));
+  });
+
   it('uma conta nunca lê nem grava o progresso de outra: o mesmo vídeo em duas sessões fica separado, e accountId no corpo não muda nada', async () => {
     await gravar(ana, { items: [item(p1, T1, { position: 100 })], hidden: [{ titleId: t1, hiddenAt: T1, changedAt: T1 }] });
-    expect((await ler(bia)).json()).toEqual({ items: [], hidden: [] });
+    expect((await ler(bia)).json()).toEqual({ items: [], hidden: [], now: expect.any(String) });
     await gravar(bia, { accountId: ana.accountId, items: [item(p1, T2, { position: 900 })] });
     expect((await ler(ana)).json().items[0].position).toBe(100);
     expect((await ler(bia)).json().items[0].position).toBe(900);
@@ -128,8 +140,8 @@ describe('progresso na conta', () => {
       expect([lido.statusCode, lido.json().error?.code]).toEqual([409, 'ACCOUNT_MISMATCH']);
       const posto = await gravar(bia, { items: [item(p1, T3, { position: 900 })], hidden: [{ titleId: t1, hiddenAt: T3, changedAt: T3 }] }, ana.accountId);
       expect([posto.statusCode, posto.json().error?.code]).toEqual([409, 'ACCOUNT_MISMATCH']);
-      expect((await ler(ana)).json()).toEqual({ items: [expect.objectContaining({ position: 100, changedAt: T1 })], hidden: [] });
-      expect((await ler(bia)).json()).toEqual({ items: [], hidden: [] });
+      expect((await ler(ana)).json()).toEqual({ items: [expect.objectContaining({ position: 100, changedAt: T1 })], hidden: [], now: expect.any(String) });
+      expect((await ler(bia)).json()).toEqual({ items: [], hidden: [], now: expect.any(String) });
     });
 
     it('com a conta certa segue 200; sem a conta, ou com valor que não é inteiro positivo, é 400; conta que não existe é 409', async () => {
