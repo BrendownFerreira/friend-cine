@@ -2,7 +2,7 @@ import { routes } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { recordActivity } from '../activity.js';
-import { requireActor } from '../actor.js';
+import { actorOf } from '../auth/guard.js';
 import { AppError } from '../errors.js';
 import { orConflict } from './conflict.js';
 import { pickName, setNames } from './labels.js';
@@ -48,8 +48,8 @@ export function categoryRoutes(app: FastifyInstance) {
     return { items: rows.map(({ _count, ...r }) => toCategory(r, _count.titles)) };
   });
 
-  typed.post(routes.createCategory.path, { schema: { body: routes.createCategory.body, response: { 200: routes.createCategory.response } } }, async (req) => {
-    const actor = requireActor(req);
+  typed.post(routes.createCategory.path, { config: { permission: 'classification.manage' }, schema: { body: routes.createCategory.body, response: { 200: routes.createCategory.response } } }, async (req) => {
+    const actor = actorOf(req);
     const { names } = req.body;
     // o único do slug só choca numa corrida entre dois pedidos com o mesmo nome
     return orConflict('Já existe uma categoria com esse nome', () => db.$transaction(async (tx) => {
@@ -66,9 +66,10 @@ export function categoryRoutes(app: FastifyInstance) {
 
   // `position` é o índice na lista (0..n-1); as outras se ajeitam em volta
   typed.patch(routes.updateCategory.path, {
+    config: { permission: 'classification.manage' },
     schema: { params: routes.updateCategory.params, body: routes.updateCategory.body, response: { 200: routes.updateCategory.response } },
   }, async (req) => {
-    const actor = requireActor(req);
+    const actor = actorOf(req);
     const { names, position } = req.body;
     return db.$transaction(async (tx) => {
       const before = await out(tx, req.params.id);
@@ -86,8 +87,8 @@ export function categoryRoutes(app: FastifyInstance) {
   });
 
   // o banco tira a categoria dos títulos e solta os gêneros presos a ela
-  typed.delete(routes.deleteCategory.path, { schema: { params: routes.deleteCategory.params, response: { 200: routes.deleteCategory.response } } }, async (req) => {
-    const actor = requireActor(req);
+  typed.delete(routes.deleteCategory.path, { config: { permission: 'classification.manage' }, schema: { params: routes.deleteCategory.params, response: { 200: routes.deleteCategory.response } } }, async (req) => {
+    const actor = actorOf(req);
     return db.$transaction(async (tx) => {
       const before = await out(tx, req.params.id);
       await tx.category.delete({ where: { id: before.id } });

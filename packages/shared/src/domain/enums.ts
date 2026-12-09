@@ -53,13 +53,13 @@ export type CollectionRole = z.infer<typeof CollectionRole>;
 /** Entidade registrada na atividade (coluna `activity.entity`). */
 export const ActivityEntity = z.enum([
   'title', 'season', 'episode', 'playable', 'source', 'version', 'audio_track', 'subtitle_track', 'job', 'incoming', 'room', 'collection',
-  'category', 'genre', 'tag', 'torrent',
+  'category', 'genre', 'tag', 'torrent', 'account', 'role', 'session', 'setting',
 ]);
 export type ActivityEntity = z.infer<typeof ActivityEntity>;
 
 /** Ação registrada na atividade (coluna `activity.action`). */
 export const ActivityAction = z.enum([
-  'create', 'update', 'delete', 'classify', 'discard', 'upload', 'replace', 'activate', 'deactivate', 'cancel', 'retry', 'download',
+  'create', 'update', 'delete', 'classify', 'discard', 'upload', 'replace', 'activate', 'deactivate', 'cancel', 'retry', 'download', 'login', 'logout',
 ]);
 export type ActivityAction = z.infer<typeof ActivityAction>;
 

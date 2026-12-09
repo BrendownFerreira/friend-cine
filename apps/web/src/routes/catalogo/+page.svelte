@@ -3,6 +3,7 @@
   import { page } from '$app/state';
   import type { Category, Genre, Person, Tag, TitleListItem } from '@friend-cine/shared';
   import { tick, untrack } from 'svelte';
+  import { canOpenIncoming } from '../../lib/admin/access';
   import { ApiClientError, apiCall } from '../../lib/api';
   import { categoryChoices, genreChoices, pickCategory, tagChoices } from '../../lib/catalogo/facets';
   import FilterBar from '../../lib/catalogo/FilterBar.svelte';
@@ -168,8 +169,8 @@
           <Button onclick={() => setFilters(DEFAULT_FILTERS)}>Limpar filtros</Button>
         </EmptyState>
       {:else}
-        <EmptyState title="Nenhum título ainda" text="Envie arquivos em Gerenciar › Entrada." icon="play">
-          <Button variant="primary" href="/entrada">Ir para Entrada</Button>
+        <EmptyState title="Nenhum título ainda" text={$canOpenIncoming ? 'Envie arquivos na Entrada da administração.' : 'Quando houver filmes e séries, eles aparecem aqui.'} icon="play">
+          {#if $canOpenIncoming}<Button variant="primary" href="/admin/entrada">Ir para Entrada</Button>{/if}
         </EmptyState>
       {/if}
     {:else}

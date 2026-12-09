@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { fold } from '../../src/catalog/titles.js';
+import { accountSession } from '../auth.helpers.js';
 import { closeApps, makeApp, seedMovie } from './helpers.js';
 
 afterEach(closeApps);
@@ -168,12 +169,11 @@ describe('tags dos títulos', () => {
     const res = await c.app.inject({ method: 'PATCH', url: `${T}/${titleId}`, headers: c.actorHeaders, payload: { tmdbId: 603 } });
     expect(names(res.json().tags)).toEqual(['Distopia']);
   });
-  it('sem apelido não salva', async () => {
+  it('sem sessão não salva', async () => {
     const c = await makeApp();
     const { titleId } = await seedMovie(c.db);
     const res = await c.app.inject({ method: 'PATCH', url: `${T}/${titleId}`, payload: { tags: [{ name: 'X' }] } });
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error.message).toBe('Informe seu apelido');
+    expect(res.statusCode).toBe(401);
     expect(await c.db.tag.count()).toBe(0);
   });
   it('atividade guarda tags no antes e depois', async () => {
@@ -282,13 +282,14 @@ describe('editar e apagar tag', () => {
     expect((await patch(c, 9999, { names: { en: 'x' } })).statusCode).toBe(404);
     expect((await del(c, 9999)).statusCode).toBe(404);
   });
-  it('sem apelido → 400 e nada muda', async () => {
+  it('sem sessão → 401, conta sem classification.manage → 403, e nada muda', async () => {
     const { c, id } = await withTag();
     const res = await patch(c, id, { names: { en: 'x' } }, {});
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error.message).toBe('Informe seu apelido');
+    expect(res.statusCode).toBe(401);
     const del2 = await c.app.inject({ method: 'DELETE', url: `/api/v1/tags/${id}` });
-    expect(del2.statusCode).toBe(400);
+    expect(del2.statusCode).toBe(401);
+    const outra = await accountSession(c.app, c.db, { permissions: ['catalog.write'] });
+    expect((await patch(c, id, { names: { en: 'x' } }, outra.headers)).statusCode).toBe(403);
     expect(await c.db.tag.count()).toBe(1);
   });
   it('apagar tag solta dos títulos', async () => {

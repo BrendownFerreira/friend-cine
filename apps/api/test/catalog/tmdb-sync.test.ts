@@ -234,7 +234,7 @@ describe('POST /titles/:id/tmdb-sync', () => {
     expect(await atividades(db)).toHaveLength(0);
   });
 
-  it('409 em filme e em série sem TMDB; 404 em título inexistente; 400 sem ator', async () => {
+  it('409 em filme e em série sem TMDB; 404 em título inexistente; 401 sem sessão', async () => {
     const { app } = await montar({});
     const { app: server, db, actorHeaders } = await app;
     const filme = await seedMovie(db);
@@ -249,8 +249,8 @@ describe('POST /titles/:id/tmdb-sync', () => {
     const n = await post(9999);
     expect(n.statusCode).toBe(404);
     expect(n.json().error.message).toBe('Título não encontrado');
-    expect((await post(9999, {})).statusCode).toBe(400); // o ator vem antes de tudo
-    expect((await post(semTmdb.titleId, {})).statusCode).toBe(400);
+    expect((await post(9999, {})).statusCode).toBe(401); // a sessão vem antes de tudo
+    expect((await post(semTmdb.titleId, {})).statusCode).toBe(401);
   });
 
   it('o TMDB sem a temporada (404) a pula; sem a série (404) a rota dá 404', async () => {
@@ -314,8 +314,8 @@ describe('syncSeasons: concorrência', () => {
     const { f, tmdb } = base({ [`/tv/${TMDB_ID}`]: tv(1), [`/tv/${TMDB_ID}/season/1`]: temporada([ep(1), ep(2)]) });
     const { db } = await makeApp({ scanIntervalMs: 0 });
     const s = await serie(db);
-    const a = syncSeasons(db, tmdb, s.titleId, 'Ana');
-    const b = syncSeasons(db, tmdb, s.titleId, 'Bia');
+    const a = syncSeasons(db, tmdb, s.titleId, { name: 'Ana', accountId: null });
+    const b = syncSeasons(db, tmdb, s.titleId, { name: 'Bia', accountId: null });
     expect(b).toBe(a);
     expect(await Promise.all([a, b])).toEqual([
       { seasonsCreated: 0, seasonsUpdated: 1, episodesCreated: 1, episodesUpdated: 1 },
@@ -324,7 +324,7 @@ describe('syncSeasons: concorrência', () => {
     expect(tvCalls(f.calls)).toBe(1);
     expect(await atividades(db)).toHaveLength(1);
 
-    const c = await syncSeasons(db, tmdb, s.titleId, 'Ana'); // a guarda soltou: lê de novo
+    const c = await syncSeasons(db, tmdb, s.titleId, { name: 'Ana', accountId: null }); // a guarda soltou: lê de novo
     expect(tvCalls(f.calls)).toBe(2);
     expect(c).toEqual({ seasonsCreated: 0, seasonsUpdated: 0, episodesCreated: 0, episodesUpdated: 0 }); // nada mudou desde a primeira
   });
@@ -333,8 +333,8 @@ describe('syncSeasons: concorrência', () => {
     const { f, tmdb } = base({ [`/tv/${TMDB_ID}`]: 500 });
     const { db } = await makeApp({ scanIntervalMs: 0 });
     const s = await serie(db);
-    await expect(syncSeasons(db, tmdb, s.titleId, 'Ana')).rejects.toMatchObject({ status: 503 });
-    await expect(syncSeasons(db, tmdb, s.titleId, 'Ana')).rejects.toMatchObject({ status: 503 });
+    await expect(syncSeasons(db, tmdb, s.titleId, { name: 'Ana', accountId: null })).rejects.toMatchObject({ status: 503 });
+    await expect(syncSeasons(db, tmdb, s.titleId, { name: 'Ana', accountId: null })).rejects.toMatchObject({ status: 503 });
     expect(tvCalls(f.calls)).toBe(2);
   });
 
@@ -356,7 +356,7 @@ describe('syncSeasons: concorrência', () => {
     const { db } = await makeApp({ scanIntervalMs: 0 });
     const s = await serie(db);
     const { proxy, tx } = comFalhas(db, codigo, 1);
-    expect(await syncSeasons(proxy, tmdb, s.titleId, 'Ana')).toMatchObject({ seasonsUpdated: 1, episodesUpdated: 1 });
+    expect(await syncSeasons(proxy, tmdb, s.titleId, { name: 'Ana', accountId: null })).toMatchObject({ seasonsUpdated: 1, episodesUpdated: 1 });
     expect(tx).toHaveBeenCalledTimes(2);
   });
 
@@ -365,7 +365,7 @@ describe('syncSeasons: concorrência', () => {
     const { db } = await makeApp({ scanIntervalMs: 0 });
     const s = await serie(db);
     const { proxy, tx } = comFalhas(db, 'P2002', 2);
-    expect(await syncSeasons(proxy, tmdb, s.titleId, 'Ana')).toMatchObject({ seasonsUpdated: 1, episodesUpdated: 1 });
+    expect(await syncSeasons(proxy, tmdb, s.titleId, { name: 'Ana', accountId: null })).toMatchObject({ seasonsUpdated: 1, episodesUpdated: 1 });
     expect(tx).toHaveBeenCalledTimes(3);
   });
 
@@ -374,7 +374,7 @@ describe('syncSeasons: concorrência', () => {
     const { db } = await makeApp({ scanIntervalMs: 0 });
     const s = await serie(db);
     const { proxy, tx } = comFalhas(db, 'P2002', 5);
-    await expect(syncSeasons(proxy, tmdb, s.titleId, 'Ana')).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+    await expect(syncSeasons(proxy, tmdb, s.titleId, { name: 'Ana', accountId: null })).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
     expect(tx).toHaveBeenCalledTimes(3); // duas repetições, não um laço
   });
 
@@ -383,7 +383,7 @@ describe('syncSeasons: concorrência', () => {
     const { db } = await makeApp({ scanIntervalMs: 0 });
     const s = await serie(db);
     const { proxy, tx } = comFalhas(db, 'P2003', 5);
-    await expect(syncSeasons(proxy, tmdb, s.titleId, 'Ana')).rejects.toMatchObject({ code: 'P2003' });
+    await expect(syncSeasons(proxy, tmdb, s.titleId, { name: 'Ana', accountId: null })).rejects.toMatchObject({ code: 'P2003' });
     expect(tx).toHaveBeenCalledTimes(1);
   });
 });

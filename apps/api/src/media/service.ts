@@ -26,6 +26,7 @@ import { applyProbe, cleanLabel, isVideoContainer, parseProbe, type ParsedProbe,
 import {
   isCopyable, planAudio, planPoster, planPreview, planSubtitle, planThumbs, planVideo, subtitlePlaylist, thumbsVtt,
 } from './plan.js';
+import type { Actor } from '../actor.js';
 
 type PlayableDetail = z.infer<typeof PlayableDetailSchema>;
 
@@ -183,7 +184,7 @@ export class MediaService {
 
   // ───────────────────────────── posições e faixas ─────────────────────────────
 
-  async activateVersion(playableId: number, slot: Slot, actor: string): Promise<Version> {
+  async activateVersion(playableId: number, slot: Slot, actor: Actor): Promise<Version> {
     if (slot === 'original') throw new AppError('VALIDATION', 'A versão original é preparada automaticamente', 400);
     const v = await this.version(playableId, slot);
     if (v.origin === 'custom') throw new AppError('CONFLICT', 'Esta posição usa um arquivo próprio', 409);
@@ -221,7 +222,7 @@ export class MediaService {
   }
 
   /** Põe de novo na fila as miniaturas e a prévia da fonte; os arquivos novos saem com nome novo (cache do navegador e da Cloudflare). */
-  async refreshThumbnails(sourceId: number, actor: string): Promise<Job[]> {
+  async refreshThumbnails(sourceId: number, actor: Actor): Promise<Job[]> {
     const src = await this.source(sourceId);
     if (!src.width || !src.height) throw new AppError('CONFLICT', 'Este arquivo ainda não foi analisado', 409);
     const encoder = await this.encoderOrDetect();
@@ -246,7 +247,7 @@ export class MediaService {
     return Promise.all(rows.map((j) => this.toLabeledJob(j)));
   }
 
-  async deactivateVersion(playableId: number, slot: Slot, actor: string): Promise<Version> {
+  async deactivateVersion(playableId: number, slot: Slot, actor: Actor): Promise<Version> {
     if (slot === 'original') throw new AppError('VALIDATION', 'A versão original não pode ser desligada', 400);
     const v = await this.version(playableId, slot);
     if (v.origin === 'custom') throw new AppError('CONFLICT', 'Apague o arquivo próprio para liberar esta posição', 409);
@@ -269,7 +270,7 @@ export class MediaService {
     return this.toVersion(await this.version(playableId, slot));
   }
 
-  async updateAudioTrack(id: number, body: { enabled?: boolean; isDefault?: boolean; label?: string | null; language?: string }, actor: string): Promise<AudioTrack> {
+  async updateAudioTrack(id: number, body: { enabled?: boolean; isDefault?: boolean; label?: string | null; language?: string }, actor: Actor): Promise<AudioTrack> {
     const before = await this.db.audioTrack.findUnique({ where: { id } });
     const notFound = () => new AppError('NOT_FOUND', 'Faixa de áudio não encontrada', 404);
     if (!before) throw notFound();
@@ -289,7 +290,7 @@ export class MediaService {
   }
 
   async updateSubtitleTrack(
-    id: number, body: { enabled?: boolean; isDefault?: boolean; forced?: boolean; label?: string | null; language?: string }, actor: string,
+    id: number, body: { enabled?: boolean; isDefault?: boolean; forced?: boolean; label?: string | null; language?: string }, actor: Actor,
   ): Promise<SubtitleTrack> {
     const before = await this.db.subtitleTrack.findUnique({ where: { id } });
     const notFound = () => new AppError('NOT_FOUND', 'Legenda não encontrada', 404);
@@ -314,7 +315,7 @@ export class MediaService {
 
   /** Legenda .srt/.vtt enviada pelo dono: vira WebVTT em `media/<playable>/legendas/`, sem passar pela fila. */
   async addSubtitle(
-    sourceId: number, body: { filename: string; language: string; label: string | null; content: string }, actor: string,
+    sourceId: number, body: { filename: string; language: string; label: string | null; content: string }, actor: Actor,
   ): Promise<SubtitleTrack> {
     const ext = path.extname(body.filename).slice(1).toLowerCase();
     if (ext !== 'srt' && ext !== 'vtt') throw new AppError('VALIDATION', 'Envie um arquivo .srt ou .vtt', 400);
@@ -328,7 +329,7 @@ export class MediaService {
    * .ass/.ssa passam pelo FFmpeg sem o estilo e o rótulo ganha "(sem estilo)".
    */
   async addSubtitleText(
-    sourceId: number, input: { name: string; ext: 'srt' | 'vtt' | 'ass' | 'ssa'; language: string; label: string | null; content: string; forced?: boolean }, actor: string,
+    sourceId: number, input: { name: string; ext: 'srt' | 'vtt' | 'ass' | 'ssa'; language: string; label: string | null; content: string; forced?: boolean }, actor: Actor,
   ): Promise<SubtitleTrack> {
     const src = await this.source(sourceId);
     const styled = input.ext === 'ass' || input.ext === 'ssa';
@@ -366,7 +367,7 @@ export class MediaService {
   }
 
   /** Só a legenda enviada se apaga; a embutida no arquivo se desliga. */
-  async deleteSubtitleTrack(id: number, actor: string): Promise<void> {
+  async deleteSubtitleTrack(id: number, actor: Actor): Promise<void> {
     const before = await this.db.subtitleTrack.findUnique({ where: { id } });
     if (!before) throw new AppError('NOT_FOUND', 'Legenda não encontrada', 404);
     if (before.streamIndex !== null) throw new AppError('CONFLICT', 'Só legenda enviada pode ser apagada', 409);
@@ -469,7 +470,7 @@ export class MediaService {
     ], q.pageSize, (q.page - 1) * q.pageSize);
   }
 
-  async cancelJob(id: number, actor: string): Promise<Job> {
+  async cancelJob(id: number, actor: Actor): Promise<Job> {
     const before = await this.queue.get(id);
     const job = await this.toLabeledJob(await this.queue.cancel(id));
     await recordActivity(this.db, {
@@ -479,7 +480,7 @@ export class MediaService {
     return job;
   }
 
-  async retryJob(id: number, actor: string): Promise<Job> {
+  async retryJob(id: number, actor: Actor): Promise<Job> {
     const before = await this.queue.get(id);
     if (before) await this.assertJobStillValid(before);
     if (before?.kind === 'video' && before.target_id) {

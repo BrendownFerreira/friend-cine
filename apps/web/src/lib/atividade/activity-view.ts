@@ -4,15 +4,15 @@ import type { Activity, ActivityAction, ActivityEntity } from '@friend-cine/shar
 export const entityNames: Record<ActivityEntity, string> = {
   title: 'título', season: 'temporada', episode: 'episódio', playable: 'vídeo', source: 'arquivo de origem', version: 'versão',
   audio_track: 'faixa de áudio', subtitle_track: 'legenda', job: 'tarefa', incoming: 'arquivo da entrada', room: 'sala',
-  collection: 'coleção', category: 'categoria', genre: 'gênero', tag: 'tag', torrent: 'torrent',
+  collection: 'coleção', category: 'categoria', genre: 'gênero', tag: 'tag', torrent: 'torrent', account: 'conta', role: 'cargo', session: 'sessão', setting: 'configuração',
 };
 const article: Record<ActivityEntity, 'o' | 'a'> = {
   title: 'o', season: 'a', episode: 'o', playable: 'o', source: 'o', version: 'a', audio_track: 'a', subtitle_track: 'a', job: 'a', incoming: 'o', room: 'a', collection: 'a',
-  category: 'a', genre: 'o', tag: 'a', torrent: 'o',
+  category: 'a', genre: 'o', tag: 'a', torrent: 'o', account: 'a', role: 'o', session: 'a', setting: 'a',
 };
 const verbs: Record<ActivityAction, string> = {
   create: 'criou', update: 'editou', delete: 'apagou', classify: 'classificou', discard: 'descartou', upload: 'enviou', replace: 'trocou',
-  activate: 'ativou', deactivate: 'desligou', cancel: 'cancelou', retry: 'reiniciou', download: 'baixou',
+  activate: 'ativou', deactivate: 'desligou', cancel: 'cancelou', retry: 'reiniciou', download: 'baixou', login: 'iniciou', logout: 'encerrou',
 };
 
 /** "Ana descartou o arquivo da entrada" */

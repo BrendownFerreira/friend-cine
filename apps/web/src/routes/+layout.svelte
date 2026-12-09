@@ -4,7 +4,9 @@
   import '../lib/ui/base.css';
   import { afterNavigate } from '$app/navigation';
   import { page } from '$app/state';
-  import { tick, type Snippet } from 'svelte';
+  import { onMount, tick, type Snippet } from 'svelte';
+  import { account, actorName } from '../lib/auth/actor';
+  import { loadSession, logout } from '../lib/auth/session';
   import { nickname } from '../lib/nickname';
   import Icon from '../lib/ui/Icon.svelte';
   import NicknameGate from '../lib/ui/NicknameGate.svelte';
@@ -14,7 +16,7 @@
 
   let shell: HTMLElement | undefined = $state();
   let scrolled = $state(false);
-  let menuOpen = $state<'manage' | 'me' | null>(null);
+  let menuOpen = $state<'me' | null>(null);
   let changing = $state(false);
   let menuButton: HTMLElement | undefined;
 
@@ -24,18 +26,13 @@
   const onPlayer = $derived(path.startsWith('/sala/') || path.startsWith('/assistir/'));
   const onHome = $derived(path === '/');
   const onCatalog = $derived(path.startsWith('/catalogo'));
-  const initial = $derived(($nickname.trim()[0] ?? '?').toLocaleUpperCase('pt-BR'));
-  const manage = [
-    { href: '/entrada', label: 'Entrada', icon: 'inbox' },
-    { href: '/fila', label: 'Fila', icon: 'queue' },
-    { href: '/atividade', label: 'Atividade', icon: 'activity' },
-    { href: '/colecoes', label: 'Coleções', icon: 'grid' },
-    { href: '/classificacao', label: 'Classificação', icon: 'manage' },
-  ] as const;
-  const onManage = $derived(manage.some((m) => path.startsWith(m.href)) || path.startsWith('/colecao/'));
+  const initial = $derived(($actorName.trim()[0] ?? '?').toLocaleUpperCase('pt-BR'));
+  // /login e /admin têm moldura própria: sem o cabeçalho do site e sem o pedido de apelido
+  const bare = $derived(/^\/(login|admin)(\/|$)/.test(path));
 
+  onMount(() => void loadSession());
   $effect(() => {
-    if (shell) return spatialNav(shell);
+    if (shell && !bare) return spatialNav(shell);
   });
   $effect(() => {
     document.documentElement.toggleAttribute('data-rota-player', onPlayer);
@@ -79,7 +76,7 @@
     menuOpen = null;
     menuButton?.focus();
   }
-  function toggleMenu(which: 'manage' | 'me', e: MouseEvent) {
+  function toggleMenu(which: 'me', e: MouseEvent) {
     menuButton = e.currentTarget as HTMLElement;
     menuOpen = menuOpen === which ? null : which;
     if (menuOpen) queueMicrotask(() => menuButton?.parentElement?.querySelector<HTMLElement>('.menu a, .menu button')?.focus());
@@ -87,6 +84,10 @@
   function changeNickname() {
     menuOpen = null;
     changing = true;
+  }
+  async function signOut() {
+    menuOpen = null;
+    await logout().catch(() => {});
   }
 
   // Trocou de rota: o foco volta para o conteúdo em vez de ficar num elemento que sumiu
@@ -99,52 +100,61 @@
 <svelte:window onscroll={() => (scrolled = window.scrollY > 8)} />
 
 <div class="shell" bind:this={shell}>
-  <a class="skip" href="#conteudo">Ir para o conteúdo</a>
-  <header class:scrolled>
-    <nav aria-label="Principal" class="primary">
-      <a class="logo" href="/" aria-label="Friend Cine, início">Friend Cine</a>
-      <a class="link home-link" href="/" aria-current={onHome ? 'page' : undefined}>Início</a>
-      <a class="link" href="/catalogo" aria-current={onCatalog ? 'page' : undefined}>Catálogo</a>
-      <a class="link" href="/salas" aria-current={onSala ? 'page' : undefined}>Salas</a>
-    </nav>
+  {#if bare}
+    {@render children()}
+  {:else}
+    <a class="skip" href="#conteudo">Ir para o conteúdo</a>
+    <header class:scrolled>
+      <nav aria-label="Principal" class="primary">
+        <a class="logo" href="/" aria-label="Friend Cine, início">Friend Cine</a>
+        <a class="link home-link" href="/" aria-current={onHome ? 'page' : undefined}>Início</a>
+        <a class="link" href="/catalogo" aria-current={onCatalog ? 'page' : undefined}>Catálogo</a>
+        <a class="link" href="/salas" aria-current={onSala ? 'page' : undefined}>Salas</a>
+      </nav>
 
-    <div class="tools">
-      <div class="manage" data-menu>
-        <button class="tool" class:active={onManage} type="button" aria-expanded={menuOpen === 'manage'} aria-controls="menu-gerenciar" aria-label="Gerenciar" onclick={(e) => toggleMenu('manage', e)}>
-          <Icon name="manage" />
-          <span class="wide">Gerenciar</span>
-        </button>
-        {#if menuOpen === 'manage'}
-          <div class="menu" id="menu-gerenciar" data-nav-layer use:navClose>
-            {#each manage as item (item.href)}
-              <a href={item.href} aria-current={path.startsWith(item.href) ? 'page' : undefined}><Icon name={item.icon} />{item.label}</a>
-            {/each}
+      <div class="tools">
+        {#if $account}
+          <a class="tool" href="/admin" aria-label="Administração">
+            <Icon name="manage" />
+            <span class="wide">Administração</span>
+          </a>
+          <div class="manage me" data-menu>
+            <button class="tool profile" type="button" aria-expanded={menuOpen === 'me'} aria-controls="menu-eu" aria-label={`Menu de ${$account.displayName}`} onclick={(e) => toggleMenu('me', e)}>
+              <span class="avatar" aria-hidden="true">{initial}</span>
+              <span class="nick wide">{$account.displayName}</span>
+            </button>
+            {#if menuOpen === 'me'}
+              <div class="menu" id="menu-eu" data-nav-layer use:navClose>
+                <a href="/login/senha"><Icon name="lock" />Trocar senha</a>
+                <button type="button" onclick={signOut}><Icon name="close" />Sair</button>
+              </div>
+            {/if}
+          </div>
+        {:else if $account === null && $nickname}
+          <div class="manage me" data-menu>
+            <button class="tool profile" type="button" aria-expanded={menuOpen === 'me'} aria-controls="menu-eu" aria-label={`Menu de ${$nickname}`} onclick={(e) => toggleMenu('me', e)}>
+              <span class="avatar" aria-hidden="true">{initial}</span>
+              <span class="nick wide">{$nickname}</span>
+            </button>
+            {#if menuOpen === 'me'}
+              <div class="menu" id="menu-eu" data-nav-layer use:navClose>
+                <button type="button" onclick={changeNickname}><Icon name="user" />Trocar apelido</button>
+              </div>
+            {/if}
           </div>
         {/if}
       </div>
+    </header>
 
-      {#if $nickname}
-        <div class="manage me" data-menu>
-          <button class="tool profile" type="button" aria-expanded={menuOpen === 'me'} aria-controls="menu-eu" aria-label={`Menu de ${$nickname}`} onclick={(e) => toggleMenu('me', e)}>
-            <span class="avatar" aria-hidden="true">{initial}</span>
-            <span class="nick wide">{$nickname}</span>
-          </button>
-          {#if menuOpen === 'me'}
-            <div class="menu" id="menu-eu" data-nav-layer use:navClose>
-              <button type="button" onclick={changeNickname}><Icon name="user" />Trocar apelido</button>
-            </div>
-          {/if}
-        </div>
-      {/if}
-    </div>
-  </header>
-
-  <main id="conteudo" tabindex="-1">
-    {@render children()}
-  </main>
+    <main id="conteudo" tabindex="-1">
+      {@render children()}
+    </main>
+  {/if}
 </div>
 
-<NicknameGate open={!$nickname || changing} required={!$nickname} onclose={closeGate} />
+{#if !bare}
+  <NicknameGate open={$account !== undefined && (!$actorName || changing)} required={!$actorName} onclose={closeGate} />
+{/if}
 
 <style>
   .shell {
@@ -224,7 +234,6 @@
   }
   .link:hover,
   .tool:hover,
-  .tool.active,
   .link[aria-current='page'] {
     color: var(--text);
   }
@@ -281,8 +290,7 @@
     cursor: pointer;
   }
   .menu a:hover,
-  .menu button:hover,
-  .menu a[aria-current='page'] {
+  .menu button:hover {
     background: var(--raised);
   }
   .profile {

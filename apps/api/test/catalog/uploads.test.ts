@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../src/db/index.js';
 import { AppError } from '../../src/errors.js';
+import { accountSession } from '../auth.helpers.js';
 import { closeApps, makeApp, seedMovie } from './helpers.js';
 
 afterEach(closeApps);
@@ -82,11 +83,30 @@ describe('upload tus: reserva de disco', () => {
 });
 
 describe('upload tus: criação', () => {
-  it('sem x-actor → 400', async () => {
+  it('sem sessão → 401 em JSON, mesmo com o apelido', async () => {
     const t = await mk();
-    const res = await t.create({ filename: 'a.mkv' }, 3, {});
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ error: { code: 'VALIDATION', message: 'Informe seu apelido' } });
+    for (const headers of [{}, { 'x-actor': 'Ana' }] as Record<string, string>[]) {
+      const res = await t.create({ filename: 'a.mkv' }, 3, headers);
+      expect(res.status).toBe(401);
+      expect(await res.json()).toMatchObject({ error: { code: 'UNAUTHORIZED' } });
+    }
+    expect(await t.db.incomingFile.count()).toBe(0);
+  });
+  it('arquivo novo pede incoming.manage; arquivo próprio ou troca da original, media.manage', async () => {
+    const t = await mk();
+    const { playableId } = await seedMovie(t.db);
+    const entrada = await accountSession(t.app, t.db, { permissions: ['incoming.manage'] });
+    const midia = await accountSession(t.app, t.db, { permissions: ['media.manage'] });
+    const proprio = { filename: 'a.mkv', playableId: String(playableId), slot: '720p' };
+    const troca = { filename: 'a.mkv', playableId: String(playableId), replaceOriginal: 'true' };
+    expect((await t.create({ filename: 'a.mkv' }, 3, midia.headers)).status).toBe(403);
+    expect((await t.create(proprio, 3, entrada.headers)).status).toBe(403);
+    expect((await t.create(troca, 3, entrada.headers)).status).toBe(403);
+    const loc = (await t.create({ filename: 'a.mkv' }, 3, entrada.headers)).headers.get('location')!;
+    expect((await t.create(proprio, 3, midia.headers)).status).toBe(201);
+    // depois da criação vale a permissão do envio guardado
+    expect((await t.patch(loc, Buffer.from('abc'), midia.headers)).status).toBe(403);
+    expect((await t.patch(loc, Buffer.from('abc'), entrada.headers)).status).toBe(204);
   });
   it('metadados inválidos → 400 (slot com replaceOriginal; slot sem playableId)', async () => {
     const { db, create } = await mk();
@@ -145,14 +165,14 @@ describe('upload tus: protocolo', () => {
     expect(head.headers.get('upload-offset')).toBe('0');
     expect((await send(loc, 'DELETE')).status).toBe(204);
   });
-  it('HEAD, PATCH e DELETE sem ator → 400 JSON', async () => {
+  it('GET, HEAD, PATCH e DELETE sem sessão → 401 JSON', async () => {
     const { create, patch, send } = await mk();
     const loc = (await create({ filename: 'a.mkv' }, 3)).headers.get('location')!;
-    for (const res of [await send(loc, 'HEAD', {}), await patch(loc, Buffer.from('abc'), {}), await send(loc, 'DELETE', {})]) {
-      expect(res.status).toBe(400);
+    for (const res of [await send(loc, 'GET', {}), await send(loc, 'HEAD', {}), await patch(loc, Buffer.from('abc'), {}), await send(loc, 'DELETE', {})]) {
+      expect(res.status).toBe(401);
     }
     const res = await send(loc, 'DELETE', {});
-    expect(await res.json()).toEqual({ error: { code: 'VALIDATION', message: 'Informe seu apelido' } });
+    expect(await res.json()).toEqual({ error: { code: 'UNAUTHORIZED', message: 'Entre com a sua conta' } });
   });
   it('DELETE depois do fim não apaga o arquivo nem a linha de entrada', async () => {
     const { db, dataDir, create, patch, send } = await mk();
@@ -165,6 +185,30 @@ describe('upload tus: protocolo', () => {
     const [row] = await incomingPaths(db);
     expect(readFileSync(path.join(dataDir, row!), 'utf8')).toBe('abc');
   });
+  it('id com barra, com % ou URL com query → 404 antes do tus, mesmo apontando para um envio que existe', async () => {
+    const { create, send, patch } = await mk();
+    const loc = (await create({ filename: 'a.mkv' }, 3)).headers.get('location')!;
+    const id = loc.split('/').pop()!;
+    // o Fastify já decodifica o parâmetro uma vez (como o tus): o % que sobra é o de %2F e o da dupla codificação
+    const dupla = `${loc.slice(0, -1)}%25${loc.at(-1)!.charCodeAt(0).toString(16)}`;
+    for (const url of [`${loc}/x`, `/uploads/x/${id}`, `${loc}%2Fx`, dupla, `${loc}?x=1`]) {
+      const res = await send(url, 'DELETE');
+      expect(res.status, url).toBe(404);
+      expect(await res.json(), url).toEqual({ error: { code: 'NOT_FOUND', message: 'Envio não encontrado' } });
+      expect((await patch(url, Buffer.from('abc'))).status, url).toBe(404);
+    }
+    const head = await send(loc, 'HEAD');
+    expect(head.status).toBe(200);
+    expect(head.headers.get('upload-offset')).toBe('0');
+  });
+  it('envio que não existe cobra a permissão mais restrita: só incoming.manage → 403; media.manage chega ao tus (404)', async () => {
+    const t = await mk();
+    const entrada = await accountSession(t.app, t.db, { permissions: ['incoming.manage'] });
+    const midia = await accountSession(t.app, t.db, { permissions: ['media.manage'] });
+    for (const method of ['HEAD', 'DELETE']) expect((await t.send('/uploads/nao-existe', method, entrada.headers)).status, method).toBe(403);
+    expect((await t.patch('/uploads/nao-existe', Buffer.from('abc'), entrada.headers)).status).toBe(403);
+    expect((await t.patch('/uploads/nao-existe', Buffer.from('abc'), midia.headers)).status).toBe(404);
+  });
   it('erro do núcleo do tus sai em JSON: PATCH em URL inexistente → 404', async () => {
     const { patch } = await mk();
     const res = await patch('/uploads/nao-existe', Buffer.from('abc'));
@@ -175,13 +219,13 @@ describe('upload tus: protocolo', () => {
 
 describe('upload tus: fim', () => {
   it('sem playableId vira linha de entrada com o tamanho certo e atividade', async () => {
-    const { db, dataDir, upload } = await mk();
+    const { db, dataDir, upload, accountId } = await mk();
     const res = await upload({ filename: 'Duna.2021.mkv' }, 'conteudo-do-video');
     expect(res.status).toBe(204);
     const row = await db.incomingFile.findFirstOrThrow();
     expect({ originalName: row.originalName, size: Number(row.size) }).toEqual({ originalName: 'Duna.2021.mkv', size: 'conteudo-do-video'.length });
     expect(readFileSync(path.join(dataDir, row.path), 'utf8')).toBe('conteudo-do-video');
-    expect(await db.activity.findMany({ where: { entity: 'incoming', action: 'upload' }, select: { actor: true } })).toEqual([{ actor: 'Ana' }]);
+    expect(await db.activity.findMany({ where: { entity: 'incoming', action: 'upload' }, select: { actor: true, accountId: true } })).toEqual([{ actor: 'Ana', accountId }]);
     expect(existsSync(path.join(dataDir, `${row.path}.json`))).toBe(false);
   });
 

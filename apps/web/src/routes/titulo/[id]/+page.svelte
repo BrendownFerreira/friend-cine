@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { EpisodeListItem, NextEpisode, SeasonListItem, TitleDetail, TitleListItem, Version } from '@friend-cine/shared';
   import { untrack } from 'svelte';
+  import { canEditTitles, canOpenIncoming } from '../../../lib/admin/access';
   import { ApiClientError, apiCall } from '../../../lib/api';
   import { DEFAULT_FILTERS, toQuery } from '../../../lib/catalogo/filters';
   import { mainAction, usableProgress } from '../../../lib/assistir/main-action';
@@ -229,7 +230,7 @@
               <Button disabled aria-describedby={whyNot ? 'play-why' : undefined}>Assistir junto</Button>
             {/if}
             <Trailer name={title.name} trailerKey={title.trailerKey} />
-            <Button variant="ghost" href={`/titulo/${title.id}/editar`}>Editar</Button>
+            {#if $canEditTitles}<Button variant="ghost" href={`/admin/titulos/${title.id}`}>Editar</Button>{/if}
           </div>
           {#if !isEpisodic && versionChips.length}
             <ul class="versions" aria-label="Versões">
@@ -239,7 +240,7 @@
         {:else}
           <div class="actions">
             <Trailer name={title.name} trailerKey={title.trailerKey} />
-            <Button variant="ghost" href={`/titulo/${title.id}/editar`}>Editar</Button>
+            {#if $canEditTitles}<Button variant="ghost" href={`/admin/titulos/${title.id}`}>Editar</Button>{/if}
           </div>
         {/if}
         <TitleFacts {title}>
@@ -286,7 +287,7 @@
       </div>
     </section>
   {:else if title.kind !== 'movie' && title.kind !== 'other' && !moviePlayable}
-    <div class="page-x"><EmptyState title="Nenhum episódio ainda" text="Envie arquivos em Gerenciar › Entrada." icon="play" /></div>
+    <div class="page-x"><EmptyState title="Nenhum episódio ainda" text={$canOpenIncoming ? 'Envie arquivos na Entrada da administração.' : 'Quando houver episódios, eles aparecem aqui.'} icon="play" /></div>
   {/if}
   {#if title.credits.cast.length || colRails.length || similar.length}
     <div class="similar">

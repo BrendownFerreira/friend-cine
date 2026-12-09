@@ -2,7 +2,7 @@ import { routes } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { recordActivity } from '../activity.js';
-import { requireActor } from '../actor.js';
+import { actorOf } from '../auth/guard.js';
 import { AppError } from '../errors.js';
 import { findByName, findOrCreate, matches, setNames } from './labels.js';
 import { NAMES, toTag, type Tx } from './mappers.js';
@@ -87,9 +87,10 @@ export function tagRoutes(app: FastifyInstance) {
 
   // `names` substitui o objeto inteiro (tirar um idioma apaga o nome); nome repetido no idioma → 409
   typed.patch(routes.updateTag.path, {
+    config: { permission: 'classification.manage' },
     schema: { params: routes.updateTag.params, body: routes.updateTag.body, response: { 200: routes.updateTag.response } },
   }, async (req) => {
-    const actor = requireActor(req);
+    const actor = actorOf(req);
     return db.$transaction(async (tx) => {
       const before = await out(tx, req.params.id);
       await setNames(tx, 'tag', before.id, req.body.names);
@@ -100,8 +101,8 @@ export function tagRoutes(app: FastifyInstance) {
   });
 
   // o banco solta a tag dos títulos e apaga os nomes e as palavras-chave ligadas
-  typed.delete(routes.deleteTag.path, { schema: { params: routes.deleteTag.params, response: { 200: routes.deleteTag.response } } }, async (req) => {
-    const actor = requireActor(req);
+  typed.delete(routes.deleteTag.path, { config: { permission: 'classification.manage' }, schema: { params: routes.deleteTag.params, response: { 200: routes.deleteTag.response } } }, async (req) => {
+    const actor = actorOf(req);
     return db.$transaction(async (tx) => {
       const before = await out(tx, req.params.id);
       await tx.tag.delete({ where: { id: before.id } });

@@ -4,7 +4,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { rm, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 import { recordActivity } from '../activity.js';
-import { requireActor } from '../actor.js';
+import { actorOf } from '../auth/guard.js';
 import { AppError } from '../errors.js';
 import { orConflict } from './conflict.js';
 import { returnSourceToIncoming } from './incoming-store.js';
@@ -99,9 +99,10 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
   }
 
   typed.delete(routes.deleteTitle.path, {
+    config: { permission: 'catalog.write' },
     schema: { params: routes.deleteTitle.params, querystring: routes.deleteTitle.query, response: { 200: routes.deleteTitle.response } },
   }, async (req) => {
-    const actor = requireActor(req);
+    const actor = actorOf(req);
     const row = await db.title.findUnique({ where: { id: req.params.id }, include: TITLE_INCLUDE });
     if (!row) throw notFound('Título');
     const playablesNow = async (tx: Tx) => (await tx.title.findUnique({ where: { id: row.id }, select: { id: true } }))
@@ -119,9 +120,10 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
   });
 
   typed.delete(routes.deletePlayable.path, {
+    config: { permission: 'catalog.write' },
     schema: { params: routes.deletePlayable.params, querystring: routes.deletePlayable.query, response: { 200: routes.deletePlayable.response } },
   }, async (req) => {
-    const actor = requireActor(req);
+    const actor = actorOf(req);
     const row = await db.playable.findUnique({ where: { id: req.params.id }, include: { title: { select: { name: true } } } });
     if (!row) throw notFound('Vídeo');
     const { title } = row;
@@ -138,9 +140,10 @@ export function deleteRoutes(app: FastifyInstance, ctx: CatalogContext) {
   });
 
   typed.delete(routes.deleteSource.path, {
+    config: { permission: 'catalog.write' },
     schema: { params: routes.deleteSource.params, response: { 200: routes.deleteSource.response } },
   }, async (req) => {
-    const actor = requireActor(req);
+    const actor = actorOf(req);
     const row = await db.source.findUnique({ where: { id: req.params.id } });
     if (!row) throw notFound('Fonte');
     if (row.role !== 'custom') throw new AppError('VALIDATION', 'A fonte original se troca, não se apaga', 400);

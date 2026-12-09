@@ -34,6 +34,14 @@ const ConfigSchema = z.object({
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   /** atrás do túnel da Cloudflare: conta os erros de senha pelo CF-Connecting-IP (só de par loopback/privado) */
   TRUST_CF_CONNECTING_IP: z.enum(['true', '1', 'false', '0']).default('false').transform((v) => v === 'true' || v === '1'),
+  /** conta de admin criada na primeira subida (sem conta nenhuma) e reposta por `npm run admin:repor`; a senha nunca vai para log */
+  ADMIN_USERNAME: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9._-]{1,32}$/, { message: 'ADMIN_USERNAME aceita só letras, números, ponto, hífen e sublinhado (até 32)' })
+    .default('admin'),
+  ADMIN_PASSWORD: z.string().min(1).max(256).default('admin'),
   DB_DRIVER: z.enum(['mysql', 'sqlite']).default('sqlite'),
   DB_HOST: z.string().optional(),
   DB_PORT: z.coerce.number().int().min(1).max(65535).default(3306),

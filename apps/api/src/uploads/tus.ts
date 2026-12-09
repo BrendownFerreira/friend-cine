@@ -1,4 +1,4 @@
-import { ACTOR_HEADER, decodeActor, UPLOAD_PATH, UploadMetadataSchema, type UploadMetadata } from '@friend-cine/shared';
+import { UPLOAD_PATH, UploadMetadataSchema, type Permission, type UploadMetadata } from '@friend-cine/shared';
 import { FileStore } from '@tus/file-store';
 import { Server, type Upload } from '@tus/server';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -6,6 +6,9 @@ import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { recordActivity } from '../activity.js';
+import type { Actor } from '../actor.js';
+import { readSessionCookie, requirePermission } from '../auth/guard.js';
+import { readSession } from '../auth/sessions.js';
 import { originalDestination } from '../catalog/originals.js';
 import { insertIncoming, returnSourceToIncoming, suggestFromFilename } from '../catalog/incoming-store.js';
 import { lockPlayable, NOT_CUSTOM, type Tx } from '../catalog/mappers.js';
@@ -59,9 +62,13 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
       throw new AppError('CONFLICT', 'Esse item não tem original para trocar', 409);
   }
 
-  const actorOf = (req: Request): string => {
-    const actor = decodeActor(req.headers.get(ACTOR_HEADER) ?? undefined);
-    return actor ?? abort(400, 'VALIDATION', 'Informe seu apelido');
+  // arquivo novo vai para a Entrada; arquivo próprio ou troca da original (com playableId) é da mídia
+  const permissionFor = (hasPlayable: boolean): Permission => (hasPlayable ? 'media.manage' : 'incoming.manage');
+  /** Conta da sessão do pedido do tus, para conferir a permissão pelos metadados lidos e gravar quem enviou. */
+  const sessionAccount = async (req: Request) => {
+    const token = readSessionCookie(req.headers.get('cookie') ?? undefined);
+    const account = token ? await readSession(db, token) : null;
+    return account ?? abort(401, 'UNAUTHORIZED', 'Entre com a sua conta');
   };
   const parseMeta = (raw: Upload['metadata']): UploadMetadata => {
     const r = UploadMetadataSchema.safeParse(raw ?? {});
@@ -71,7 +78,7 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
   const incomingDir = path.join(dataDir, 'incoming');
   mkdirSync(incomingDir, { recursive: true });
 
-  const addIncoming = (actor: string, filename: string, rel: string, size: number) =>
+  const addIncoming = (actor: Actor, filename: string, rel: string, size: number) =>
     db.$transaction(async (tx) => {
       const id = await insertIncoming(tx, { path: rel, originalName: filename, size, ...suggestFromFilename(filename) });
       await recordActivity(tx, {
@@ -99,7 +106,7 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
     return e && VIDEO_EXT.has(e) ? e : '.mkv';
   };
 
-  async function addCustom(actor: string, m: UploadMetadata, rel: string, size: number): Promise<SourceCreated> {
+  async function addCustom(actor: Actor, m: UploadMetadata, rel: string, size: number): Promise<SourceCreated> {
     const playableId = m.playableId!;
     const slot = m.slot!;
     const sourceId = await db.$transaction(async (tx) => {
@@ -126,7 +133,7 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
     return { id: sourceId, playableId, role: 'custom', slot };
   }
 
-  async function replaceOriginal(actor: string, m: UploadMetadata, rel: string, size: number): Promise<SourceCreated> {
+  async function replaceOriginal(actor: Actor, m: UploadMetadata, rel: string, size: number): Promise<SourceCreated> {
     const playableId = m.playableId!;
     const old = await originalOf(db, playableId);
     if (!old) throw new AppError('CONFLICT', 'Esse item não tem original para trocar', 409);
@@ -193,9 +200,6 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
     // o arquivo concluído é gerenciado pelo catálogo; DELETE do cliente não pode apagá-lo
     disableTerminationForFinishedUploads: true,
     relativeLocation: true,
-    async onIncomingRequest(req) {
-      actorOf(req);
-    },
     onResponseError(_req, err) {
       const e = err as { status_code?: number; body?: string; message?: string };
       const status = e.status_code ?? 500;
@@ -206,9 +210,11 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
       return { status_code: status, body: JSON.stringify({ error: { code, message } }) };
     },
     async onUploadCreate(req, upload) {
-      const actor = actorOf(req);
+      const account = await sessionAccount(req);
       const meta = parseMeta(upload.metadata);
       try {
+        // de novo pelos metadados já lidos pelo tus: a guarda de `handle` olhou só as chaves do cabeçalho
+        requirePermission({ account }, permissionFor(meta.playableId !== undefined));
         await check(meta);
         if (upload.size === undefined) abort(400, 'VALIDATION', 'Informe o tamanho do arquivo no envio');
         await app.disk.check(upload.size!);
@@ -216,11 +222,11 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
         if (err instanceof AppError) fromApp(err);
         throw err;
       }
-      return { metadata: { ...upload.metadata, actor } };
+      return { metadata: { ...upload.metadata, actor: account.displayName, accountId: String(account.id) } };
     },
     async onUploadFinish(_req, upload) {
       const meta = parseMeta(upload.metadata);
-      const actor = upload.metadata?.actor ?? 'desconhecido';
+      const actor: Actor = { name: upload.metadata?.actor ?? 'desconhecido', accountId: Number(upload.metadata?.accountId) || null };
       const rel = `incoming/${upload.id}`;
       const size = upload.size ?? upload.offset;
       let created: SourceCreated | undefined;
@@ -255,12 +261,29 @@ export function uploadRoutes(app: FastifyInstance, ctx: CatalogContext) {
 
   // o Fastify não deve consumir o corpo: o tus lê direto do stream
   app.addContentTypeParser('application/offset+octet-stream', (_req, _payload, done) => done(null));
+  /** Guarda antes do hijack (com o erro no formato da API): na criação pelos metadados enviados, depois pelos guardados. */
+  async function guard(req: FastifyRequest) {
+    if (req.method === 'OPTIONS') return;
+    if (req.method === 'POST') {
+      const keys = String(req.headers['upload-metadata'] ?? '').split(',').map((pair) => pair.trim().split(' ')[0]);
+      requirePermission(req, permissionFor(keys.includes('playableId')));
+      return;
+    }
+    const id = (req.params as { '*'?: string })['*'];
+    // o id é um segmento só e sem query: o tus tira o id da URL crua, e não pode ler outro envio que não o conferido aqui
+    if (!id || id.includes('/') || id.includes('%') || /[?#]/.test(req.raw.url ?? '')) throw new AppError('NOT_FOUND', 'Envio não encontrado', 404);
+    const stored = await store.getUpload(id).catch(() => null);
+    // envio que não se consegue ler cobra a permissão mais restrita, nunca a mais frouxa
+    requirePermission(req, permissionFor(!stored || stored.metadata?.playableId != null));
+  }
   const handle = async (req: FastifyRequest, reply: FastifyReply) => {
+    await guard(req);
     reply.hijack();
     await server.handle(req.raw, reply.raw);
   };
-  app.all(UPLOAD_PATH, handle);
-  app.all(`${UPLOAD_PATH}/*`, handle);
+  // aberta para a guarda global (o Origin é conferido lá); a permissão depende dos metadados e sai de `guard`
+  app.all(UPLOAD_PATH, { config: { open: true } }, handle);
+  app.all(`${UPLOAD_PATH}/*`, { config: { open: true } }, handle);
 
   // envios parados expiram em 24 h; sem varrer, ficariam ocupando disco
   const sweep = setInterval(() => {

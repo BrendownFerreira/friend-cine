@@ -18,6 +18,7 @@ import { tagRoutes } from './tags.js';
 import { titleRoutes } from './titles.js';
 import { tmdbRefreshRoutes } from './tmdb-refresh.js';
 import { tmdbSyncRoutes } from './tmdb-sync.js';
+import type { Actor } from '../actor.js';
 
 export interface CatalogHooks {
   /**
@@ -35,7 +36,7 @@ export interface CatalogHooks {
     id: number; playableId: number; role: 'original' | 'custom'; slot: string | null; reactivate?: string[];
   }): void | Promise<void>;
   /** a mídia grava uma legenda (.srt/.vtt/.ass/.ssa) lida de um arquivo, ligada a uma fonte já criada */
-  addSubtitleText?(sourceId: number, input: Parameters<MediaService['addSubtitleText']>[1], actor: string): Promise<unknown>;
+  addSubtitleText?(sourceId: number, input: Parameters<MediaService['addSubtitleText']>[1], actor: Actor): Promise<unknown>;
 }
 
 export interface CatalogOptions {

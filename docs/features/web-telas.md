@@ -2,7 +2,7 @@
 
 Plano de origem: [docs/planos/2026-12-05-web-telas.md](../planos/2026-12-05-web-telas.md). Sistema visual: [web-sistema-visual](../design/2026-12-05-web-sistema-visual.md). Contratos: `packages/shared/src` (rotas em `api/routes*`).
 
-Regras comuns: tudo por `apiCall`; imagens e mídia só pelas URLs que a API devolve; sockets por `connectSocket` (`jobsSocket` em `/jobs`); texto em pt-BR; tudo por teclado e setas; alvos de 44px ou mais; contraste AA; de 360px a 3840px. Estados de toda tela: carregando, vazio, erro (ver sistema visual). Sem apelido, o diálogo de apelido bloqueia a entrada.
+Regras comuns: tudo por `apiCall`; imagens e mídia só pelas URLs que a API devolve; sockets por `connectSocket` (`jobsSocket` em `/jobs`); texto em pt-BR; tudo por teclado e setas; alvos de 44px ou mais; contraste AA; de 360px a 3840px. Estados de toda tela: carregando, vazio, erro (ver sistema visual). Sem apelido, o diálogo de apelido bloqueia a entrada no site (o `/login` e o `/admin` não pedem apelido). Tela de gestão mora no `/admin`; as telas de uso mostram um atalho de gestão só a quem tem a permissão dele, e quem não tem sessão não vê nenhum.
 
 ## Fluxo principal
 
@@ -15,13 +15,14 @@ flowchart LR
   A -->|"Abrir como sala"| S
   S -->|"Sair ou sala encerrada"| L["Salas /salas"]
   L -->|"Entrar"| S
-  T -->|"Editar"| E["Editor /titulo/id/editar"]
-  I["Entrada /entrada"] -->|"classificar"| T
+  T -->|"Editar (só com permissão)"| E["Editor /admin/titulos/id"]
+  M["Títulos /admin/titulos"] -->|"linha"| E
+  I["Entrada /admin/entrada"] -->|"classificar"| T
   C -->|"Coleções"| K["Coleções /colecoes"]
   K -->|"coleção"| P["Coleção /colecao/id"]
   T -->|"trilha"| P
   P -->|"título"| T
-  G["Classificação /classificacao"] -.->|"nomes que o editor usa"| E
+  G["Classificação /admin/classificacao"] -.->|"nomes que o editor usa"| E
 ```
 
 ## Sequência do player e da sincronia
@@ -55,7 +56,7 @@ sequenceDiagram
 
 - Problema: achar o que ver e quem já está assistindo, como num streaming.
 - Requisitos: destaque com fundo do título e ação direta: o botão diz "Assistir" e leva a `/titulo/id`, onde está o botão principal (sem versão pronta, fica desligado com o motivo embaixo); com `logoUrl`, o `h2` do destaque mostra o logo no lugar do nome, com o nome como `alt` (até 100px de altura no celular e até 520 x 170px no desktop; falhou, volta ao texto; `TitleName`, o mesmo da página do título); "Salas abertas agora" (ou um convite para abrir uma, quando não há nenhuma); trilhos horizontais: "Adicionados recentemente" (seguido do trilho "Coleções", com "Ver tudo" em `/colecoes`, quando há coleções), um por categoria com título (na ordem das categorias, com o nome que o dono deu), um por formato (Filmes, Séries, Outros vídeos) e os quatro gêneros com mais títulos, cada um com "Ver tudo" para o Catálogo já filtrado. Trilho de formato ou de gênero com menos de 3 títulos não aparece. No mouse, setas nas bordas passam uma página de cartazes; teclado e controle andam pelos cartões.
-- Estados: esqueleto do destaque e de um trilho; vazio com ida à Entrada; erro com tentar de novo. "Salas abertas agora" tem estados próprios: esqueleto da fileira enquanto `listRooms` responde, "Não foi possível carregar as salas." com "Tentar de novo" quando falha, e o convite só quando a lista chega vazia.
+- Estados: esqueleto do destaque e de um trilho; vazio, com ida à Entrada só para quem pode abri-la; erro com tentar de novo. "Salas abertas agora" tem estados próprios: esqueleto da fileira enquanto `listRooms` responde, "Não foi possível carregar as salas." com "Tentar de novo" quando falha, e o convite só quando a lista chega vazia.
 - Rotas da API: `listTitles` (200 mais novos), `getTitle` (destaque), `listRooms`, `listCategories`, `listCollections`.
 
 ## Catálogo (`/catalogo`)
@@ -72,7 +73,7 @@ sequenceDiagram
 ## Título (`/titulo/[id]`)
 
 - Problema: decidir e começar a assistir, sozinho ou junto.
-- Requisitos: fundo grande com degradê, pôster, nome, ano, formato, duração, sinopse; trilha de coleções ("Marvel › Homem-Aranha", um caminho por coleção direta, cada nível um link para `/colecao/id`); categorias, gêneros e etiquetas como links para o Catálogo já filtrado; botão principal e, ao lado, "Assistir junto" (ver abaixo); ordem do topo (a mesma no celular e no desktop): nome e selos, ações, frase de efeito e sinopse, ficha, coleções e por fim categorias, gêneros e etiquetas. No celular nome e selos ocupam a largura toda: com fundo, o pôster sai e o fundo aparece numa faixa acima do nome; sem fundo, o pôster pequeno (96px) fica acima. O botão principal ocupa a linha toda e as outras ações vão na linha de baixo; no desktop, pôster à esquerda e as ações numa linha só. Os links de coleção, categoria, gênero e etiqueta têm 32px de desenho e 44px de área de toque (um `::after` 6px para cima e para baixo; 12px entre as linhas, para as áreas não se sobreporem); filme ou outro vídeo: estado das versões; série: seletor de temporada e episódios numa lista no celular (miniatura à esquerda, número, nome, duração e estado ao lado, resumo em até duas linhas embaixo) e, da tablet em diante (560px), em cards numa grade de quantos cards de ~250px couberem, cada card inteiro um link para `/assistir/<vídeo>` (nome acessível "Assistir: episódio 3, Nome") com miniatura (imagem do TMDB; sem ela, o quadro tirado do vídeo; sem nenhuma, o número), número, nome, duração e estado (Em preparo, Falhou, Sem versão; o Pronto fica implícito no botão de tocar que aparece no hover e no foco); parar o mouse (ou segurar o dedo) no card toca a prévia sem som, e soltar depois de segurar não abre o vídeo; "Editar" é a última ação da linha, botão fantasma (sem fundo, texto apagado) que leva ao editor. Episódio que o TMDB conhece e o acervo ainda não tem (sem arquivo, `playableId` nulo) mantém imagem do TMDB, nome e número, e no lugar do estado mostra "Estreia em 12 de janeiro de 2027" (data futura, com o ano e comparada com a data local de hoje) ou "Ainda não está no acervo" (data de hoje, passada ou ausente); o card fica sem link (`role="group"` com `aria-disabled`, fora da ordem de tabulação), ligado a esse texto por `aria-describedby`, sem prévia e sem o "Nenhuma versão pronta" embaixo, e nunca abre sala (a regra é a `watchState` com `originalState` nulo). A página abre a primeira temporada (menor número) com algum episódio com arquivo, que `listSeasons` informa em `episodesWithFile`; se nenhuma tem, a primeira (a escolha feita depois no seletor é mantida). O botão principal da série só vale com um episódio pronto na temporada aberta; desligado, o motivo segue o estado real dos episódios dela: algum em preparo, "Versões em preparo"; com arquivo mas nenhum pronto, "Nenhuma versão pronta"; nenhum com arquivo, "Nenhum episódio desta temporada tem arquivo ainda". Abaixo, um trilho por coleção direta ("Ver tudo" leva à coleção) e o trilho "Parecidos" (`getSimilar`; sem parecidos, não aparece). Entre os episódios (ou o fim do topo, no filme) e esses trilhos, a faixa "Elenco".
+- Requisitos: fundo grande com degradê, pôster, nome, ano, formato, duração, sinopse; trilha de coleções ("Marvel › Homem-Aranha", um caminho por coleção direta, cada nível um link para `/colecao/id`); categorias, gêneros e etiquetas como links para o Catálogo já filtrado; botão principal e, ao lado, "Assistir junto" (ver abaixo); ordem do topo (a mesma no celular e no desktop): nome e selos, ações, frase de efeito e sinopse, ficha, coleções e por fim categorias, gêneros e etiquetas. No celular nome e selos ocupam a largura toda: com fundo, o pôster sai e o fundo aparece numa faixa acima do nome; sem fundo, o pôster pequeno (96px) fica acima. O botão principal ocupa a linha toda e as outras ações vão na linha de baixo; no desktop, pôster à esquerda e as ações numa linha só. Os links de coleção, categoria, gênero e etiqueta têm 32px de desenho e 44px de área de toque (um `::after` 6px para cima e para baixo; 12px entre as linhas, para as áreas não se sobreporem); filme ou outro vídeo: estado das versões; série: seletor de temporada e episódios numa lista no celular (miniatura à esquerda, número, nome, duração e estado ao lado, resumo em até duas linhas embaixo) e, da tablet em diante (560px), em cards numa grade de quantos cards de ~250px couberem, cada card inteiro um link para `/assistir/<vídeo>` (nome acessível "Assistir: episódio 3, Nome") com miniatura (imagem do TMDB; sem ela, o quadro tirado do vídeo; sem nenhuma, o número), número, nome, duração e estado (Em preparo, Falhou, Sem versão; o Pronto fica implícito no botão de tocar que aparece no hover e no foco); parar o mouse (ou segurar o dedo) no card toca a prévia sem som, e soltar depois de segurar não abre o vídeo; "Editar" é a última ação da linha, botão fantasma (sem fundo, texto apagado) que leva ao editor em `/admin/titulos/<id>`, e só aparece para quem tem `catalog.write` ou `media.manage`. Episódio que o TMDB conhece e o acervo ainda não tem (sem arquivo, `playableId` nulo) mantém imagem do TMDB, nome e número, e no lugar do estado mostra "Estreia em 12 de janeiro de 2027" (data futura, com o ano e comparada com a data local de hoje) ou "Ainda não está no acervo" (data de hoje, passada ou ausente); o card fica sem link (`role="group"` com `aria-disabled`, fora da ordem de tabulação), ligado a esse texto por `aria-describedby`, sem prévia e sem o "Nenhuma versão pronta" embaixo, e nunca abre sala (a regra é a `watchState` com `originalState` nulo). A página abre a primeira temporada (menor número) com algum episódio com arquivo, que `listSeasons` informa em `episodesWithFile`; se nenhuma tem, a primeira (a escolha feita depois no seletor é mantida). O botão principal da série só vale com um episódio pronto na temporada aberta; desligado, o motivo segue o estado real dos episódios dela: algum em preparo, "Versões em preparo"; com arquivo mas nenhum pronto, "Nenhuma versão pronta"; nenhum com arquivo, "Nenhum episódio desta temporada tem arquivo ainda". Abaixo, um trilho por coleção direta ("Ver tudo" leva à coleção) e o trilho "Parecidos" (`getSimilar`; sem parecidos, não aparece). Entre os episódios (ou o fim do topo, no filme) e esses trilhos, a faixa "Elenco".
 - Badges e ficha (`TitleBadges`, `TitleFacts`): a linha de metadados fica ano, duração, badge de formato e, logo depois dele, classificação (`RatingBadge` de 26px), qualidade e áudio (`Dublado`, `Legendado`, `5.1`, cada um só se verdadeiro, com o traço do badge de formato). A classificação tem nome para leitor de tela ("Classificação 14", "Classificação Livre"); a convertida dos EUA tem a mesma cor, com a dica "Aproximada, pela classificação dos EUA" no `title` e no nome ("Classificação 14, aproximada, pela classificação dos EUA"). A frase de efeito abre o bloco do texto, a sinopse vem em seguida e uma ficha compacta (`<dl>` em linha, rótulo pequeno e apagado sobre o valor) fecha: nota do público ("7,4" e "1.832 votos"; sem votos não aparece), estreia por extenso ("22 de agosto de 2019", formatada em UTC para não voltar um dia em fuso negativo), situação traduzida (Lançado, Encerrada, Em exibição, Cancelada, Em produção, Em pós-produção, Planejado, Anunciado, Piloto; a desconhecida aparece crua), país ou países de origem em pt-BR (`Intl.DisplayNames`) e a origem da classificação ("Classificação do Brasil", "Aproximada, pela classificação dos EUA", "Escolhida à mão"). A ficha também traz, primeiro, "Direção" (filme) ou "Criação" (série) com os nomes unidos em português ("Ana", "Ana e Beto", "Ana, Beto e Caio"), cada nome um link sublinhado de leve para o catálogo filtrado pela pessoa (área de toque aumentada para cima e para baixo sem mexer na linha), e, depois dos países, "Produção" (produtoras) e "Exibição original" (canal ou serviço da série), em texto. Campo vazio não aparece; sem nenhum, a ficha não existe.
 - Elenco (`CastRail`): faixa horizontal rolável no jeito dos trilhos (`TitleRail`: encaixe por item, setas nas bordas só com mouse, teclado e controle andam pelas pessoas), com até 20 pessoas na ordem do TMDB. Cada uma é um link para `/catalogo?pessoa=<id>` com foto redonda de 88px (`PersonPhoto`, `loading="lazy"`, tamanho fixo; sem foto ou com a foto quebrada, as iniciais da primeira e da última palavra num círculo `--raised` com texto `--muted`), o nome e o personagem embaixo (duas linhas no máximo cada; o leitor ouve "Helena Prado como Dona Lúcia"). Item de 112px no celular (três e um pedaço à vista) e 128px a partir de 720px, 148px de altura, acima do alvo de 44px. Foco: o anel duplo (`--focus-ring`) vai na foto e o nome ganha sublinhado, porque o contorno do link seria cortado pela rolagem. Sem elenco (documentário, título sem TMDB), a faixa não aparece.
 - Botão principal (`lib/assistir/main-action.ts`): link para `/assistir/<vídeo>` que lê o progresso gravado neste navegador (`friend-cine:progresso:<título>`, um registro por título) e escolhe o rótulo. Filme: "Assistir" (sem registro), "Continuar (12:34)" (registro desse vídeo, não visto) e "Assistir de novo" (visto). Série: "Assistir, T1:E1" (o primeiro episódio com versão pronta da temporada aberta) e "Continuar, T1:E3" (o episódio do registro, que não foi visto; o número vem de `getPlayable` e, se essa leitura falha, o botão cai para o primeiro episódio). Registro de vídeo que não é mais do título, ou de um episódio que deixou de estar pronto (em preparo ou sem versão pronta), é ignorado, sem apagar (`usableProgress`). Série com o registro de um episódio visto até o fim: o botão segue o episódio seguinte (`getNextEpisode`, chamada na abertura da página, sem exigir que o episódio visto ainda esteja pronto): "Assistir, T1:E4" (link para ele, se está pronto); "Assistir, T1:E4" desligado, com o motivo, se ele está em preparo ("Versões em preparo") ou ainda não tem arquivo ("Estreia em 7 de janeiro de 2027", data futura, ou "Ainda não está no acervo"; a data de estreia vem dos episódios da temporada aberta, então um episódio de outra temporada cai em "Ainda não está no acervo", limite conhecido); e "Assistir de novo, T1:E1" (o primeiro episódio com versão pronta da temporada aberta) quando o visto era o último. Se `getNextEpisode` falha, o botão cai para "Assistir, T1:E1". Sem nada para tocar, ou com o próximo episódio desligado, o botão fica com `aria-disabled` (com o rótulo da ação, por exemplo "Assistir, T1:E3"), desenhado sem fundo, com contorno tracejado e texto apagado, ligado por `aria-describedby` ao motivo (`role="status"`, com ícone de alerta, logo abaixo do botão no celular e embaixo da linha de ações no desktop), e "Assistir junto" fica desligado; a lista de episódios continua clicável.
@@ -100,9 +101,10 @@ sequenceDiagram
 - Critérios: tocar, pausar e recarregar retoma do ponto gravado; sair por navegação ou fechar a aba grava a última posição; trocar de vídeo na mesma rota mantém o player montado, troca o `src` e lê o registro de novo no `canplay`.
 - Rotas da API: `getPlayable` (a mesma resposta traz `episode`: temporada, número e nome, nulo em filme), `getNextEpisode`, `getSimilar` e `getCollection` (a tela do fim, por `loadUpNext`), `getTitle` (ao escolher um item da tela do fim) e `createRoom` (pelo diálogo "Abrir como sala").
 
-## Editor (`/titulo/[id]/editar`)
+## Editor (`/admin/titulos/[id]`)
 
 - Problema: o dono corrige metadados e cuida de versões e faixas.
+- Onde: dentro do `/admin`, aberto pela linha da lista de Títulos ou pelo "Editar" da página do título (só com `catalog.write` ou `media.manage`); o endereço antigo `/titulo/<id>/editar` leva para cá. O topo traz "Títulos" (volta à lista) e "Ver no site"; apagar o título volta à lista. O vazio "Nenhum vídeo ainda" só oferece a Entrada a quem pode abri-la. A barra de salvar fica presa ao rodapé, ao lado da lateral, e as linhas de faixa passam a uma coluna quando a coluna do editor é estreita.
 - Requisitos: dados do título com busca TMDB (`tmdbSearch`, `tmdbDetails`); versões e vagas; áudios e legendas com padrão e rótulos; fontes (informação e remoção, com confirmação); envio do arquivo próprio e troca do original por tus.
 - Classificação do título (`MetadataForm`): Formato em pílulas (Filme, Série, Outro; só `series` tem temporadas, Anime é categoria); Categorias (só as que existem, sem criar), Gêneros (sugere os que cabem nas categorias marcadas, com o caminho pelos pais; nome novo cria o gênero em pt-BR), Tags (palavras soltas; sugere as que têm título e as ligadas às palavras-chave do TMDB do título) e Coleções (cada uma com o papel do título nela: principal, prequel, sequência, spin-off, especial, crossover, relacionado; a coleção do TMDB aparece como sugestão). Ao escolher um resultado do TMDB, categorias e gêneros vêm da tradução do servidor (`suggested`), a coleção do TMDB entra, e as palavras-chave aparecem num grupo "Do TMDB" para adicionar uma a uma ou todas.
 - Classificação indicativa (`MetadataForm`): pílulas "Automática" e L, 10, 12, 14, 16, 18 (cada faixa com a cor dela e nome "Classificação 14" para leitor de tela, alvo de 44px). Enquanto a automática vale, a pílula diz qual é ("Automática (14, do Brasil)", "Automática (12, dos EUA)"); com a escolha à mão gravada o contrato não traz a automática, e a pílula diz só "Automática". O campo só vai no PATCH se o dono mexeu: a faixa grava a origem `manual`, "Automática" manda `ageRating: null` e o título volta na hora à regra do TMDB.
@@ -120,9 +122,10 @@ sequenceDiagram
 - Retomada: o assistir retoma pelo registro do próprio vídeo (`readVideoProgress`), o mesmo que a barra do episódio mostra; o registro do título só diz qual foi o último episódio visto.
 - Rotas da API: `getTitle`, `updateTitle`, `listCategories`, `listGenres`, `listTags`, `listCollections`, `getPlayable`, `updateAudioTrack`, `updateSubtitleTrack`, `addSubtitle`, `deleteSubtitleTrack`, `refreshThumbnails`, `deleteSource`, `tmdbSearch`, `tmdbDetails`, `syncTitleTmdb`, `refreshTitleTmdb`, `listSeasons`, `listEpisodes`; envio em `UPLOAD_PATH` (tus).
 
-## Entrada (`/entrada`)
+## Entrada (`/admin/entrada`)
 
 - Problema: classificar arquivos novos sem digitar tudo, e saber de relance o que falta decidir.
+- Onde: dentro do `/admin`, para quem tem `incoming.manage` ou `torrent.manage`; `/entrada` leva para cá, com a query string. Abaixo de 760 px, com algo marcado, Descartar e Confirmar vão para o rodapé.
 - Hierarquia (de cima para baixo, igual no desktop e no celular):
   1. Cabeçalho com o placar ("6 arquivos esperando: 5 prontos, 1 para revisar.", `tallyText`) e, à direita, "Escolher arquivos" e "Colar link magnético" compactos. Soltar arquivos vale em qualquer parte da página; durante o arrasto, um véu de tela cheia diz "Solte para enviar" (sem animação com movimento reduzido; o véu não captura o ponteiro).
   2. "Chegando", só quando há envios, torrents ou erro de torrents: cartões em grade (`auto-fill`, mínimo 340 px). O torrent que espera a escolha dos arquivos vem primeiro, ocupa a linha inteira e tem a borda em tom de destaque; o que baixa mostra o percentual grande no topo do cartão.
@@ -144,46 +147,116 @@ sequenceDiagram
 
 ## Coleções (`/colecoes`)
 
-- Problema: ver e criar as coleções do acervo.
-- Requisitos: só as coleções de topo (`listCollections` com `root=1`), agrupadas por tipo (Universos, Franquias, Sagas, Coleções temáticas, Estúdios), cada uma um cartão com a imagem e a contagem; "Nova coleção" (nome em pt-BR e o tipo em pílulas; abaixo de 720 px o formulário fica recolhido atrás do botão "Nova coleção", que o abre e põe o foco no nome, para a lista aparecer na primeira tela) e "Buscar coleções no TMDB" (`fillCollectionsFromTmdb`, mostra quantos títulos entraram).
+- Problema: ver as coleções do acervo.
+- Requisitos: só leitura. Só as coleções de topo (`listCollections` com `root=1`), agrupadas por tipo (Universos, Franquias, Sagas, Coleções temáticas, Estúdios), cada uma um cartão com a imagem e a contagem, que leva a `/colecao/<id>`. Quem tem `collections.manage` vê também o atalho "Gerenciar as coleções" (para `/admin/colecoes`); os outros não veem nada de gestão.
 - Estados: esqueleto; vazio; erro com tentar de novo.
-- Rotas da API: `listCollections`, `createCollection`, `fillCollectionsFromTmdb`.
+- Rotas da API: `listCollections`.
+
+## Coleções na administração (`/admin/colecoes`, `/admin/colecoes/[id]`)
+
+- Problema: criar, ordenar e apagar coleções.
+- Lista (`/admin/colecoes`, com `collections.manage`): os mesmos cartões, agora levando a `/admin/colecoes/<id>`; "Nova coleção" (nome em pt-BR e o tipo em pílulas; abaixo de 720 px o formulário fica recolhido atrás do botão "Nova coleção", que o abre e põe o foco no nome, para a lista aparecer na primeira tela; ao criar, abre a página da coleção nova) e "Buscar coleções no TMDB" (`fillCollectionsFromTmdb`, mostra quantos títulos entraram).
+- Página da coleção (`/admin/colecoes/<id>`): trilha "Coleções" com os pais, o nome, o tipo, a contagem e "Ver no site" (`/colecao/<id>`); e os painéis de edição: nome (pt-BR) e tipo; itens (buscar título ou coleção para pôr, tirar, subir, descer e escolher o papel, cada ação anunciada em `role="status"`; Enter na busca só busca); imagem (o pôster e o fundo de um título da coleção ou das de dentro dela); e apagar (os títulos e as filhas continuam no catálogo), com confirmação.
+- Estados: esqueleto; coleção inexistente; vazia; erro. Pôr uma coleção dentro dela mesma ou de uma neta mostra o 409 da API.
+- Rotas da API: `listCollections`, `createCollection`, `fillCollectionsFromTmdb`, `getCollection`, `updateCollection`, `deleteCollection`, `listTitles` (`collection`).
 
 ## Coleção (`/colecao/[id]`)
 
-- Problema: assistir uma coleção na ordem certa e organizá-la.
-- Requisitos: o visual segue o tipo. Universo e estúdio mostram um trilho por coleção filha (e "Outros títulos" ou "Títulos" para os itens soltos); franquia e saga mostram os títulos numa lista numerada, com o papel de cada um e a troca "Ordem da história" / "Ordem de lançamento"; tema mostra uma grade. Trilha "Onde esta coleção está" com os pais. Edição na própria página: nome (pt-BR) e tipo, itens (buscar título ou coleção para pôr, tirar, reordenar e escolher o papel), imagem (de um título da coleção) e apagar (as filhas ficam).
-- Estados: esqueleto; coleção inexistente; vazia; erro. Pôr uma coleção dentro dela mesma ou de uma neta mostra o 409 da API.
-- Rotas da API: `getCollection`, `updateCollection`, `deleteCollection`, `listTitles` (`collection`), `listCollections`.
+- Problema: assistir uma coleção na ordem certa.
+- Requisitos: o visual segue o tipo. Universo e estúdio mostram um trilho por coleção filha (e "Outros títulos" ou "Títulos" para os itens soltos); franquia e saga mostram os títulos numa lista numerada, com o papel de cada um e a troca "Ordem da história" / "Ordem de lançamento"; tema mostra uma grade. Trilha "Onde esta coleção está" com os pais. A página é só de leitura: quem tem `collections.manage` vê "Editar coleção" (e, na coleção vazia, "Adicionar itens"), que levam a `/admin/colecoes/<id>`.
+- Estados: esqueleto; coleção inexistente; vazia; erro.
+- Rotas da API: `getCollection`.
 
-## Classificação (`/classificacao`)
+## Classificação (`/admin/classificacao`)
 
 - Problema: o dono cuida dos nomes que os títulos usam para se organizar.
+- Onde: dentro do `/admin`, para quem tem `classification.manage`; `/classificacao` leva para cá.
 - Requisitos: três abas (Categorias, Gêneros, Tags) com setas, Home e End. Categorias: criar, renomear, subir, descer e apagar. Gêneros: árvore com filhos e categoria; criar (também "Novo filho"), editar (nomes, pai e categoria) e apagar (os filhos sobem para a raiz). Tags: lista filtrável com a contagem de títulos, renomear e apagar (a tag sem título continua até o dono apagá-la). Todo nome tem pt-BR e en (`names`); a tela mostra o pt-BR e, sem ele, o en.
-- Dados do TMDB de todos (`TmdbRefreshAll`, acima das abas): botão "Atualizar dados do TMDB de todos". Lê a lista inteira (`listTitles` em páginas de 200), pega os que têm `tmdbId` e chama `refreshTitleTmdb` um por vez, com 300 ms entre um pedido e o próximo (cerca de 3 por segundo, bem abaixo do limite do TMDB). Progresso "Atualizando 3 de 10" em `role="status"` (com `aria-live`) e numa barra; falha conta ("1 falhou") e não para. O mesmo botão vira "Interromper" enquanto roda (o foco fica nele): para entre um título e o próximo, e o resumo diz "Interrompido: 2 de 10 atualizados.". No fim: "9 títulos atualizados, 1 falhou."; sem nenhum com vínculo, "Nenhum título com vínculo no TMDB."; erro ao ler a lista em `role="alert"`. Sair da tela interrompe. Roda só a pedido. O laço é a função pura `refreshAll` (`lib/classificacao/tmdb-refresh-all.ts`, espera e cancelamento injetados, testada). Fica nesta tela porque ela é a de organizar o catálogo como um todo e a classificação indicativa é o dado principal da ação; a de coleções já tem a busca de coleções no TMDB, mas trata só de coleções.
+- Dados do TMDB de todos: a ação saiu desta tela e está em Configuração, na seção Manutenção (`/admin/configuracao`), com o mesmo comportamento.
 - Estados: esqueleto; vazio; erro com tentar de novo; `Confirm` antes de apagar, dizendo em quantos títulos ela está.
-- Rotas da API: `listCategories`, `createCategory`, `updateCategory`, `deleteCategory`, `listGenres`, `createGenre`, `updateGenre`, `deleteGenre`, `listTags`, `updateTag`, `deleteTag`, `listTitles`, `refreshTitleTmdb`.
+- Rotas da API: `listCategories`, `createCategory`, `updateCategory`, `deleteCategory`, `listGenres`, `createGenre`, `updateGenre`, `deleteGenre`, `listTags`, `updateTag`, `deleteTag`.
 
-## Fila (`/fila`)
+## Fila (`/admin/fila`)
 
-- Problema: ver o que a máquina está processando, o que travou e se o servidor aguenta.
-- Hierarquia, de cima para baixo: título com a frase do momento ("2 tarefas em andamento, 2 esperando a vez, 1 falhou." ou "Nada em andamento agora.") e, ao lado, o selo da saúde do servidor (link para o painel `#saude`: "Servidor tranquilo"; "Servidor sob carga: memória em 82%" acima de 75%; "Servidor no limite: …" acima de 90%; "Servidor sem resposta"), com a pior das quatro medidas da máquina (`health` em `lib/fila/metrics.ts`); a faixa de disco baixo; o quadro "Uma tarefa falhou" / "n tarefas falharam", tingido de erro, com o erro e "Tentar de novo" (só aparece com falhas); "Agora", com as três raias lado a lado a partir de 1100 px (empilhadas abaixo disso; sem nada ativo, a linha "GPU, CPU e disco estão livres"); "Terminadas há pouco" (prontas e canceladas, até 10); e o painel "Saúde do servidor". Fila sem nenhuma tarefa mostra o estado vazio no lugar dos três blocos. O conteúdo ocupa a largura toda até 1440 px e se centraliza acima disso.
+- Problema: ver o que a máquina está processando e o que travou.
+- Onde: dentro do `/admin`, para quem tem `queue.manage`; `/fila` leva para cá. A saúde do servidor (métricas e gráficos) não fica mais aqui: está no painel `/admin`.
+- Hierarquia, de cima para baixo: título com a frase do momento ("2 tarefas em andamento, 2 esperando a vez, 1 falhou." ou "Nada em andamento agora."); a faixa de disco baixo; o quadro "Uma tarefa falhou" / "n tarefas falharam", tingido de erro, com o erro e "Tentar de novo" (só aparece com falhas); "Agora", com as três raias lado a lado a partir de 1100 px (empilhadas abaixo disso; sem nada ativo, a linha "GPU, CPU e disco estão livres"); "Terminadas há pouco" (prontas e canceladas, até 10). Fila sem nenhuma tarefa mostra o estado vazio no lugar dos três blocos. O conteúdo ocupa a largura da moldura, até 1440 px.
 - Requisitos: raias por recurso (GPU, CPU, Disco) com a tarefa em andamento destacada num quadro e as que esperam numeradas na ordem de chegada; concluídos, falhos e cancelados; progresso, velocidade e tempo restante; cancelar (pede confirmação num diálogo, porque descarta o que já foi feito) e tentar de novo; no celular a barra ocupa a largura do texto com o percentual na ponta, e "Cancelar" fica no alto, junto do nome; atualização ao vivo pelo socket `/jobs`.
 - Estados: vazio por pista; erro de carga; reconexão sem perder a lista.
 - Critérios: evento do socket atualiza a linha sem recarregar.
-- Métricas (embaixo, `lib/fila/ServerMetrics.svelte`, painel "Saúde do servidor"): duas faixas de quatro células cada, separadas por fio, que viram duas colunas quando o painel tem menos de 900 px (consulta de contêiner). "Máquina" (no cabeçalho: sistema e "ligada há", com a data): processador, memória e carga média com gráfico de linha das leituras recentes e o pico ("pico de 47% no último minuto"), e disco da pasta de dados com barra. "API" (no cabeçalho: "ligado há"): memória do processo com rss e a barra do heap contra o limite do V8 (não contra o heap reservado no momento, que vive perto do usado), tarefas em andamento e esperando, banco e codificador, versão e Node. O valor e a linha ficam verdes até 75%, amarelos até 90% e vermelhos acima; barras e gráficos marcam as faixas de 75% e 90%. A leitura (`lib/fila/metrics-poll.svelte.ts`) consulta `metrics` a cada 5 s, só com a aba visível (ao voltar, lê na hora), e mostra "Atualizado às" com a hora da leitura; a página e o painel dividem a mesma leitura.
-- Gráficos (`lib/fila/Spark.svelte`): SVG puro, sem biblioteca. O histórico fica só na memória do navegador, nos últimos 5 minutos (`pushSample`), e sobrevive a sair da Fila e voltar na mesma aba; o eixo do tempo vai da primeira leitura guardada até a última (`spanOf`, `sparkPoints`), então uma pausa de aba escondida aparece como trecho reto. O gráfico é decorativo para leitor de tela: o número e o pico dizem o mesmo em texto.
-- Faixa de disco baixo (acima do quadro, `lib/fila/DiskStrip.svelte`, texto de `stripText` em `lib/fila/disk.ts`): quando o livre do servidor fica abaixo da reserva, mostra "Conversões paradas: pouco espaço no disco (6 GB livres, reserva de 10 GB)." num aviso em cor de aviso, `role="status"`, sem tirar o foco nem bloquear nada. Lê `getDisk` ao abrir, a cada 30 s (só com a aba visível) e quando a lista de jobs muda de tarefa ou de estado; sumiu o aviso quando o disco está bom ou a leitura falha. No modo simulado, `/fila?disco=baixo` mostra a faixa, `/fila?fila=vazia` mostra a fila sem tarefas e `/fila?fila=sem-falha` tira a tarefa que falhou.
-- Estados das métricas: esqueleto; erro sem dados ("Tentando de novo a cada 5 segundos"); erro com dados mantém os últimos e troca o carimbo por "Sem resposta. Dados das …"; disco ou carga média ausentes mostram "—" com o porquê.
-- Rotas da API: `listJobs`, `cancelJob`, `retryJob`, `metrics`, `getDisk`; socket `/jobs`.
+- Faixa de disco baixo (acima do quadro, `lib/fila/DiskStrip.svelte`, texto de `stripText` em `lib/fila/disk.ts`): quando o livre do servidor fica abaixo da reserva, mostra "Conversões paradas: pouco espaço no disco (6 GB livres, reserva de 10 GB)." num aviso em cor de aviso, `role="status"`, sem tirar o foco nem bloquear nada. Lê `getDisk` ao abrir, a cada 30 s (só com a aba visível) e quando a lista de jobs muda de tarefa ou de estado; sumiu o aviso quando o disco está bom ou a leitura falha. No modo simulado, `/admin/fila?disco=baixo` mostra a faixa, `/admin/fila?fila=vazia` mostra a fila sem tarefas e `/admin/fila?fila=sem-falha` tira a tarefa que falhou.
+- Rotas da API: `listJobs`, `cancelJob`, `retryJob`, `getDisk`; socket `/jobs`.
 
-## Atividade (`/atividade`)
+## Atividade (`/admin/atividade`)
 
 - Problema: saber quem mudou o quê.
+- Onde: dentro do `/admin`, para quem tem `activity.read`; `/atividade` leva para cá, com os filtros da query string.
 - Requisitos: linha do tempo com ator, ação, resumo e diferença antes e depois; filtros (Tipo e Pessoa, lado a lado também no celular; numa coluna fixa à esquerda a partir de 1100 px).
 - Estados: vazio; erro; carregar mais.
 - Critérios: cada item mostra o diff legível, sem JSON cru.
 - Rotas da API: `listActivity`.
+
+## Contas (`/admin/contas`)
+
+- Problema: quem entra na administração, com que cargo, e o que fazer quando alguém sai ou esquece a senha.
+- Onde: dentro do `/admin`, para quem tem `accounts.manage`.
+- Requisitos: lista densa com usuário, nome mostrado, cargo, estado (Ligada ou Desligada), último acesso (relativo, com a data no `title`; "Nunca entrou") e o selo "Troca de senha pendente". Em tabela quando a coluna de conteúdo passa de 940 px; abaixo disso cada conta vira um cartão com os rótulos escritos (Cargo, Estado, Último acesso), sem rolagem horizontal da página. "Nova conta" abre um diálogo com usuário (minúsculo; usuário repetido volta como erro do campo), nome mostrado (opcional, vazio vale o usuário), senha inicial (mínimo de 8 caracteres) e cargo; o texto diz que a conta nasce com a troca de senha obrigatória no primeiro acesso. "Editar" muda nome e cargo. "Repor senha" pede a senha nova (mínimo de 8) e avisa que as sessões da conta caem e que a pessoa troca a senha no próximo acesso. "Encerrar sessões", "Desligar" e "Ligar" pedem confirmação nomeando a conta. A própria conta vem marcada "você", sem "Repor senha" nem "Desligar" (a API recusa os dois) e com a indicação de usar "Trocar senha"; "Encerrar outras sessões" preserva a sessão em uso.
+- Diálogos (`lib/admin/Modal.svelte`): o formulário é o do diálogo, então Enter num campo envia só ele; o foco abre no primeiro campo (ou em "Cancelar", nas confirmações) e volta ao botão que abriu; Esc e "Cancelar" fecham; o erro da API (última conta gestora, desligar a si mesma, usuário repetido) aparece dentro do diálogo, em `role="alert"`, e o campo envolvido fica com `aria-invalid` e `aria-describedby`. Depois de salvar, o aviso em `role="status"` vem com a lista já atualizada.
+- Estados: esqueleto; erro com tentar de novo (com a lista já na tela, o erro de uma recarga aparece acima dela e a lista segue); vazio.
+- Rotas da API: `listAccounts`, `listRoles`, `createAccount`, `updateAccount`, `resetAccountPassword`, `endAccountSessions`.
+
+## Cargos (`/admin/cargos`)
+
+- Problema: dar a cada conta só as permissões que ela precisa.
+- Onde: dentro do `/admin`, para quem tem `accounts.manage`.
+- Requisitos: lista com o nome, o selo "Sistema" nos cargos de sistema, quantas contas usam, quantas das 11 permissões tem e o resumo delas pelo nome ("Catálogo, Entrada, Mídia e Coleções"; "Todas as permissões"; "Nenhuma permissão"). "Novo cargo" e "Editar" abrem o diálogo com o nome e as permissões em caixas de marcar, em três grupos (Catálogo; Entrada e fila; Servidor e contas), cada uma com um nome e uma frase em português (`lib/admin/permissions.ts`; a frase é a descrição da caixa por `aria-describedby`). Cargo de sistema não muda de nome; o Administrador mostra as 11 marcadas e travadas, sem "Salvar" ("Ver permissões"). "Apagar" pede confirmação nomeando o cargo e fica desabilitado com o porquê escrito logo abaixo (ligado ao botão por `aria-describedby`): "Cargo de sistema não se apaga." ou "Em uso por 3 contas: mude o cargo delas antes de apagar." Apagado o cargo, o foco vai ao título da página, porque a linha sumiu.
+- Estados: esqueleto; erro com tentar de novo; vazio.
+- Rotas da API: `listRoles`, `createRole`, `updateRole`, `deleteRole`.
+
+## Sessões (`/admin/sessoes`)
+
+- Problema: ver quem está dentro e tirar alguém de lá na hora.
+- Onde: dentro do `/admin`, para quem tem `accounts.manage`.
+- Requisitos: as sessões abertas de todas as contas, a mais recente primeiro: conta (nome e usuário), criada e vista por último (relativos, com a data no `title`), endereço e navegador em forma curta ("Chrome no Windows", `browserOf` em `lib/admin/display.ts`), com o texto cru do navegador abrindo por baixo (`<details>`, que também funciona no toque). A sessão de quem está olhando vem marcada "esta sessão". "Encerrar" pede confirmação nomeando a conta e o navegador; encerrada, a linha sai, o aviso diz qual e o foco vai ao título. Encerrar a própria avisa que a pessoa sai da administração; feito isso, a moldura do `/admin` leva ao `/login` (com `?next=` para voltar a esta tela).
+- Estados: esqueleto; erro com tentar de novo; vazio ("Nenhuma sessão aberta").
+- Rotas da API: `listSessions`, `endSession`.
+
+## Configuração (`/admin/configuracao`)
+
+- Problema: as opções do servidor num lugar só, e as ações de manutenção que não pertencem a nenhuma outra tela.
+- Onde: dentro do `/admin`, para quem tem `settings.manage`.
+- Requisitos: duas seções. "Configurações" lista o que `listSettings` devolver; cada chave é um formulário próprio (Enter envia só ela) com a descrição, o valor, o padrão ("Padrão: desligado"), quem alterou por último e quando ("Usando o valor padrão" se nunca foi gravada). O campo segue o tipo do padrão: caixa de marcar para booleano, campo de texto para número (aceita vírgula decimal; vazio ou texto é recusado na tela) e para texto, e área de texto com JSON validado antes de enviar para o resto. A recusa da API (400) fica ligada ao campo. Hoje a API não registra nenhuma chave, então a seção mostra "Nenhuma configuração ainda". "Manutenção" traz a ação abaixo.
+- Dados do TMDB de todos (`lib/admin/TmdbRefreshAll.svelte`, na seção Manutenção): botão "Atualizar dados do TMDB de todos". Lê a lista inteira (`listTitles` em páginas de 200), pega os que têm `tmdbId` e chama `refreshTitleTmdb` um por vez, com 300 ms entre um pedido e o próximo (cerca de 3 por segundo, bem abaixo do limite do TMDB). Progresso "Atualizando 3 de 10" em `role="status"` (com `aria-live`) e numa barra; falha conta ("1 falhou") e não para. O mesmo botão vira "Interromper" enquanto roda (o foco fica nele): para entre um título e o próximo, e o resumo diz "Interrompido: 2 de 10 atualizados.". No fim: "9 títulos atualizados, 1 falhou."; sem nenhum com vínculo, "Nenhum título com vínculo no TMDB."; erro ao ler a lista em `role="alert"`. Sair da tela interrompe. Roda só a pedido. O laço é a função pura `refreshAll` (`lib/classificacao/tmdb-refresh-all.ts`, espera e cancelamento injetados, testada). Fica em Configuração porque é uma ação de manutenção do servidor, não de organizar nomes.
+- Permissão da ação: o botão chama `refreshTitleTmdb`, que a API guarda com `catalog.write`; sem ela a seção mostra a explicação no lugar do botão. O desenho dá a ação como parte de `settings.manage`, mas a rota pede `catalog.write`.
+- Estados: esqueleto; erro com tentar de novo; vazio.
+- Rotas da API: `listSettings`, `updateSetting`, `listTitles`, `refreshTitleTmdb`.
+
+## Entrar (`/login`)
+
+- Problema: a administração entra com conta; assistir, criar sala e conversar continuam só com apelido, sem conta.
+- Requisitos: tela própria, sem o cabeçalho do site e sem o pedido de apelido. "Entrar" com Usuário e Senha, um aviso de que por enquanto só a administração entra por aqui e "Voltar ao site". Usuário ou senha errados dão uma mensagem só, que não diz qual dos dois falhou; depois de muitas tentativas aparece "Muitas tentativas." com o aviso de esperar. Quem já tem sessão passa direto. Depois de entrar vai para o endereço do `/admin` que a pessoa queria (`?next=`, só endereços do `/admin`) ou para o painel.
+- Troca de senha (`/login/senha`): obrigatória no primeiro acesso, com a senha padrão, antes de abrir o `/admin` (a tela diz por quê e só deixa "Sair"); depois, "Trocar senha" no menu da conta. Pede a senha atual, a nova (pelo menos 8 caracteres, diferente de "admin" e da atual) e a confirmação, com o erro no campo certo. Trocar encerra as outras sessões da conta.
+- Estados: botão com carregando; erro em `role="alert"`; o foco vai ao campo com problema.
+- Rotas da API: `authMe`, `authLogin`, `authLogout`, `authPassword`.
+
+## Administração (`/admin`)
+
+- Problema: o dono cuida do acervo e do servidor num lugar só, separado do site de quem assiste.
+- Moldura: lateral fixa no desktop e gaveta (botão "Menu") no celular, com o nome da conta e o cargo, "Voltar ao site", "Trocar senha" e "Sair". Sem sessão, qualquer endereço do `/admin` vai para o `/login` e volta depois; com a troca de senha pendente, vai para a troca. Não mostra o cabeçalho do site nem pede apelido. É mais densa que o site (itens de 38 px no desktop; 44 px no celular), com os mesmos tokens e componentes.
+- Itens da lateral (só os que a conta pode abrir): Painel, Entrada (`incoming.manage` ou `torrent.manage`), Fila (`queue.manage`), Títulos (`catalog.write` ou `media.manage`), Coleções (`collections.manage`), Classificação (`classification.manage`), Atividade (`activity.read`), Contas, Cargos e Sessões (`accounts.manage`) e Configuração (`settings.manage`). Tela aberta pelo endereço sem a permissão mostra "Sua conta não tem acesso a esta área", dentro da moldura, com "Voltar ao painel". Endereço que ainda não tem tela mostra "Esta tela ainda está em construção".
+- Painel (`/admin`): blocos, cada um só com a permissão dele: "Saúde do servidor" (`server.read`), "Fila" e "Falhas recentes" (`queue.manage`), "Entrada" (`incoming.manage`) e "Atividade recente" (`activity.read`), cada um com o atalho para a tela completa e os três estados (carregando, erro com tentar de novo, vazio). Conta sem nenhuma dessas permissões vê "Nada para mostrar aqui".
+- Saúde do servidor (`lib/fila/ServerMetrics.svelte`, no painel; antes ficava no fim da Fila): duas faixas de quatro células cada, separadas por fio, que viram duas colunas quando o painel tem menos de 900 px (consulta de contêiner). "Máquina" (no cabeçalho: sistema e "ligada há", com a data): processador, memória e carga média com gráfico de linha das leituras recentes e o pico ("pico de 47% no último minuto"), e disco da pasta de dados com barra. "API" (no cabeçalho: "ligado há"): memória do processo com rss e a barra do heap contra o limite do V8 (não contra o heap reservado no momento, que vive perto do usado), tarefas em andamento e esperando, banco e codificador, versão e Node. O valor e a linha ficam verdes até 75%, amarelos até 90% e vermelhos acima; barras e gráficos marcam as faixas de 75% e 90%. A leitura (`lib/fila/metrics-poll.svelte.ts`) consulta `metrics` a cada 5 s, só com a aba visível (ao voltar, lê na hora), e mostra "Atualizado às" com a hora da leitura; a página e o painel dividem a mesma leitura.
+- Gráficos (`lib/fila/Spark.svelte`): SVG puro, sem biblioteca. O histórico fica só na memória do navegador, nos últimos 5 minutos (`pushSample`), e sobrevive a sair da Fila e voltar na mesma aba; o eixo do tempo vai da primeira leitura guardada até a última (`spanOf`, `sparkPoints`), então uma pausa de aba escondida aparece como trecho reto. O gráfico é decorativo para leitor de tela: o número e o pico dizem o mesmo em texto.
+- Estados das métricas: esqueleto; erro sem dados ("Tentando de novo a cada 5 segundos"); erro com dados mantém os últimos e troca o carimbo por "Sem resposta. Dados das …"; disco ou carga média ausentes mostram "—" com o porquê.
+- Rotas da API: `authMe`, `listJobs`, `listIncoming`, `listActivity`, `metrics`, `getDisk`.
+
+## Títulos na administração (`/admin/titulos`)
+
+- Problema: achar um título para corrigir sem passar pelo catálogo.
+- Requisitos: lista densa em ordem alfabética (nome, formato, ano e a melhor qualidade pronta; sem nenhuma, "Sem versão pronta"), cada linha um link para o editor (`/admin/titulos/<id>`). Busca pelo nome (espera a pessoa parar de digitar; Enter não faz nada além disso e não envia formulário), formato (Tudo, Filme, Série, Outro), qualidade e "versão pronta" (Tudo, Com versão pronta, Sem versão pronta). Busca e formato vão para a API; qualidade e versão pronta filtram o que a lista já trouxe, então, com um deles ligado, o resto da lista é carregado sozinho. Páginas de 50, com "Carregar mais". "N títulos" em `aria-live`. No celular a linha vira nome e, embaixo, formato, ano e qualidade, com alvo de 44 px.
+- Estados: esqueleto; vazio ("Nenhum título ainda", com a ida à Entrada só para quem pode); nada com os filtros, com "Limpar filtros"; erro com tentar de novo.
+- Limite: a lista da API ainda não traz o estado de cada versão (na fila, com falha), só a melhor qualidade pronta; por isso o filtro é "versão pronta" e não o estado da versão original.
+- Rotas da API: `listTitles`.
 
 ## Salas (`/salas`)
 
@@ -237,6 +310,7 @@ Permite desenvolver e demonstrar a interface sem a API.
 | Pessoas no simulado | `listTitles` filtra por `person` (elenco, direção ou criação, por `titlesWithPerson`); `getPerson` responde as 22 e dá 404 "Pessoa não encontrada" para as outras |
 | Handlers | `apps/web/src/mocks/handlers.ts` (MSW), `jobs-socket.ts` (socket falso da fila), `browser.ts` |
 | Servidor da mídia | `apps/web/vite.mock.ts`, plugin ativo só no modo `mock` |
+| Sessão | por padrão há uma conta de administração logada; `?sem-sessao` na URL de carga simula o visitante (guardado na aba) e `?com-sessao` volta à conta. Como visitante, só o que o visitante faz na API real funciona; o `/admin` vai para o `/login` |
 | Fumaça | `python apps/web/scripts/fumaca.py` |
 
 Sem API, o `socket.io` da sala recebe 404; a sincronia local não depende dele.
@@ -253,7 +327,7 @@ Na integração com a API real: trocar `src/lib/sala/sync.ts` para re-exportar `
 ## Torrent na Entrada
 
 - Problema: trazer um filme de um link magnético ou de um `.torrent` sem baixar no computador e subir de novo.
-- Onde: página `/entrada`, na seção "Chegando". O botão "Colar link magnético" fica ao lado de "Escolher arquivos" no cabeçalho (e na porta "Por torrent" da Entrada vazia); um `.torrent` solto ou escolhido ali vira `addTorrentFile` (lido em base64, recusado acima de 10 MB antes de enviar).
+- Onde: página `/admin/entrada`, na seção "Chegando". O botão "Colar link magnético" fica ao lado de "Escolher arquivos" no cabeçalho (e na porta "Por torrent" da Entrada vazia); um `.torrent` solto ou escolhido ali vira `addTorrentFile` (lido em base64, recusado acima de 10 MB antes de enviar).
 - Telas: `lib/torrent/` (`MagnetField`, `TorrentList`, `TorrentCard`, `FileTree`); funções puras em `torrent-view.ts`; lista ao vivo em `torrents-store.ts` (eventos `torrents:progress` e `torrents:changed` do socket de `/jobs`).
 - Card por torrent, conforme o estado: `metadata` busca o conteúdo (aviso de "ninguém compartilhando" depois de 20 s sem pares); `choosing` mostra a árvore de arquivos com o total escolhido e o espaço livre, e "Baixar" fica sem efeito, com o motivo escrito, quando nada está marcado, o disco não comporta ou o campo "Id do IMDb (opcional)" tem texto sem id; esse campo, acima do rodapé, aceita o id `tt…` ou o endereço da página e, ao sair dele ou com Enter, mostra o título resolvido ("Filhos da Anarquia (2008), série") ou o erro, e o id vai no `startTorrent`; `queued`, `downloading` e `paused` mostram a barra de progresso, velocidade, tempo restante e pares, com Pausar, Retomar e Cancelar (cancelar pede confirmação, porque apaga o que já veio); `delivering` (transitório) mostra só a frase do estado; `done` e `canceled` mostram a frase e "Dispensar"; `failed` mostra o erro e só "Dispensar", com a frase "Dispensar apaga o que já foi baixado." (o dispensar apaga a pasta e o `.torrent` de um torrent com erro).
 - Erros: o do servidor, inclusive o 507 de falta de espaço, aparece na linha do próprio card; o do magnet, na linha do campo.
@@ -265,11 +339,11 @@ Na integração com a API real: trocar `src/lib/sala/sync.ts` para re-exportar `
 
 | URL | O que mostra |
 |---|---|
-| `/entrada` | cola um magnet (`magnet:?xt=urn:btih:` mais 40 hexadecimais, `&dn=` dá o nome): vira `choosing` em 3 s com 6 arquivos; baixar leva cerca de 10 s e entrega o vídeo à Entrada |
-| `/entrada`, id do IMDb | o simulado só conhece `tt1124373` (a série) e `tt1284388` (T1 E1, "Piloto"); qualquer outro id responde "O TMDB não conhece esse id" |
-| `/entrada?disco=baixo` | "Baixar" responde 507 com a mensagem de espaço |
-| `/entrada?torrent=semfontes` | o magnet fica em `metadata` com 0 pares |
-| `/entrada?torrent=indisponivel` | `available` falso |
+| `/admin/entrada` | cola um magnet (`magnet:?xt=urn:btih:` mais 40 hexadecimais, `&dn=` dá o nome): vira `choosing` em 3 s com 6 arquivos; baixar leva cerca de 10 s e entrega o vídeo à Entrada |
+| `/admin/entrada`, id do IMDb | o simulado só conhece `tt1124373` (a série) e `tt1284388` (T1 E1, "Piloto"); qualquer outro id responde "O TMDB não conhece esse id" |
+| `/admin/entrada?disco=baixo` | "Baixar" responde 507 com a mensagem de espaço |
+| `/admin/entrada?torrent=semfontes` | o magnet fica em `metadata` com 0 pares |
+| `/admin/entrada?torrent=indisponivel` | `available` falso |
 
 Estado e relógio do simulado: `src/mocks/torrents.ts` (`tickTorrents`, chamado a cada 1 s por `jobs-socket.ts`).
 
@@ -285,5 +359,5 @@ Estado e relógio do simulado: `src/mocks/torrents.ts` (`tickTorrents`, chamado 
 
 | URL | O que mostra |
 |---|---|
-| `/entrada` | a linha "Noites.de.Cobre.S01E05" traz três legendas (a do par marcada, uma em inglês e uma "Já usada em T1:E1"); a seção "Legendas soltas" lista duas, uma sem torrent de origem |
-| `/titulo/<id>/editar` | na parte de legendas, "Usar uma legenda solta" liga a escolhida ao vídeo |
+| `/admin/entrada` | a linha "Noites.de.Cobre.S01E05" traz três legendas (a do par marcada, uma em inglês e uma "Já usada em T1:E1"); a seção "Legendas soltas" lista duas, uma sem torrent de origem |
+| `/admin/titulos/<id>` | na parte de legendas, "Usar uma legenda solta" liga a escolhida ao vídeo |

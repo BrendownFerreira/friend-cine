@@ -1,4 +1,3 @@
-import { ACTOR_HEADER, encodeActor } from '@friend-cine/shared';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -9,6 +8,7 @@ import { loadConfig } from '../../src/config.js';
 import type { Db } from '../../src/db/index.js';
 import { genreId } from '../../src/catalog/genres.js';
 import { fold } from '../../src/catalog/titles.js';
+import { accountSession } from '../auth.helpers.js';
 import { novoBancoTeste } from '../db.helpers.js';
 
 const opened: FastifyInstance[] = [];
@@ -18,7 +18,8 @@ export async function closeApps() {
   await Promise.all(opened.splice(0).map((a) => a.close()));
 }
 
-export interface TestApp { app: FastifyInstance; db: Db; dataDir: string; actorHeaders: Record<string, string> }
+/** `actorHeaders`: o cookie de uma sessão de admin (todas as permissões) com o nome mostrado "Ana", o autor das atividades. */
+export interface TestApp { app: FastifyInstance; db: Db; dataDir: string; actorHeaders: Record<string, string>; accountId: number }
 
 export async function makeApp(opts: CatalogOptions = {}, env: Record<string, string> = {}, appOptions: Partial<BuildAppOptions> = {}): Promise<TestApp> {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'fc-catalog-'));
@@ -33,7 +34,8 @@ export async function makeApp(opts: CatalogOptions = {}, env: Record<string, str
   });
   await app.register(catalogPlugin, opts);
   opened.push(app);
-  return { app, db, dataDir, actorHeaders: { [ACTOR_HEADER]: encodeActor('Ana') } };
+  const { headers: actorHeaders, accountId } = await accountSession(app, db, { username: 'ana', displayName: 'Ana' });
+  return { app, db, dataDir, actorHeaders, accountId };
 }
 
 /** Cria fonte original + as 5 versões (`original` no estado dado, ligada à fonte; as demais `off`). */

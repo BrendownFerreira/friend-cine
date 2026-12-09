@@ -13,6 +13,7 @@ import { staleReads } from './stale-db.js';
 afterEach(closeApps);
 
 const ME = 'Ana';
+const EU = { name: ME, accountId: null };
 
 type Spec = { name: string; files: { path: string[]; length: number }[] };
 
@@ -29,9 +30,9 @@ async function setup(find?: (imdbId: string) => Promise<ImdbMatch>) {
   /** Adiciona, escolhe o que vem liberado, grava os arquivos (menos os de `skip`) e diz ao motor que acabou. Não espera a entrega. */
   async function finish(spec: Spec, o: { skip?: string[]; beforeTick?: (id: number) => Promise<void>; imdbId?: string } = {}) {
     const tor = makeTorrent(spec);
-    const added = await svc.addFile('x.torrent', tor.buf.toString('base64'), ME);
+    const added = await svc.addFile('x.torrent', tor.buf.toString('base64'), EU);
     const chosen = added.files.filter((f) => f.chosen && !f.lockedReason).map((f) => f.id);
-    await svc.start(added.id, chosen, ME, o.imdbId);
+    await svc.start(added.id, chosen, EU, o.imdbId);
     for (const f of spec.files) {
       if (o.skip?.includes(f.path.join('/'))) continue;
       const abs = path.join(dirOf(added.id), spec.name, ...f.path);
@@ -359,8 +360,8 @@ describe('readicionar um hash que o motor ainda guarda', () => {
 
   /** .torrent que começou, gravou um parcial e falhou por erro local: o card fica em failed e o torrent continua no motor. */
   async function failedFile(t: T) {
-    const old = await t.svc.addFile('x.torrent', tor.buf.toString('base64'), ME);
-    await t.svc.start(old.id, freeIds(old), ME);
+    const old = await t.svc.addFile('x.torrent', tor.buf.toString('base64'), EU);
+    await t.svc.start(old.id, freeIds(old), EU);
     engineWrites(t, tor.infoHash, [...VIDEO.slice(0, -1), 'velho.part']);
     t.engine.fail(tor.infoHash, 'No space left on device');
     await t.svc.tick();
@@ -371,11 +372,11 @@ describe('readicionar um hash que o motor ainda guarda', () => {
 
   /** O mesmo com um magnet: metadados, escolha, início e erro local. */
   async function failedMagnet(t: T) {
-    const old = await t.svc.addMagnet(magnet, ME);
+    const old = await t.svc.addMagnet(magnet, EU);
     t.engine.setMetadata(HASH, 'Filme', [{ index: 0, path: VIDEO.join('/'), size: 1000 }]);
     await t.svc.tick();
     const choosing = (await t.svc.list()).find((x) => x.id === old.id)!;
-    await t.svc.start(old.id, freeIds(choosing), ME);
+    await t.svc.start(old.id, freeIds(choosing), EU);
     engineWrites(t, HASH, [...VIDEO.slice(0, -1), 'velho.part']);
     t.engine.fail(HASH, 'No space left on device');
     await t.svc.tick();
@@ -387,9 +388,9 @@ describe('readicionar um hash que o motor ainda guarda', () => {
   it('.torrent: o card novo baixa na pasta dele, com a escolha dele, e entrega; a sobra do velho fica com o velho', async () => {
     const t = await setup();
     const old = await failedFile(t);
-    const novo = await t.svc.addFile('x.torrent', tor.buf.toString('base64'), ME);
+    const novo = await t.svc.addFile('x.torrent', tor.buf.toString('base64'), EU);
     expect(novo.id).not.toBe(old);
-    expect((await t.svc.start(novo.id, freeIds(novo), ME)).state).toBe('queued');
+    expect((await t.svc.start(novo.id, freeIds(novo), EU)).state).toBe('queued');
     expect(removes(t)).toEqual([{ method: 'remove', args: [tor.infoHash, false] }]);
     expect(t.engine.downloadDir(tor.infoHash)).toBe(t.dirOf(novo.id));
     expect(t.engine.choiceOf(tor.infoHash)).toEqual({ wanted: [0], unwanted: [1] });
@@ -404,7 +405,7 @@ describe('readicionar um hash que o motor ainda guarda', () => {
   it('magnet: o card novo busca os metadados na pasta dele e entrega', async () => {
     const t = await setup();
     const old = await failedMagnet(t);
-    const novo = await t.svc.addMagnet(magnet, ME);
+    const novo = await t.svc.addMagnet(magnet, EU);
     expect(novo).toMatchObject({ state: 'metadata' });
     expect(novo.id).not.toBe(old);
     expect(removes(t)).toEqual([{ method: 'remove', args: [HASH, false] }]);
@@ -413,7 +414,7 @@ describe('readicionar um hash que o motor ainda guarda', () => {
     await t.svc.tick();
     const choosing = (await t.svc.list()).find((x) => x.id === novo.id)!;
     expect(choosing.state).toBe('choosing');
-    await t.svc.start(novo.id, freeIds(choosing), ME);
+    await t.svc.start(novo.id, freeIds(choosing), EU);
     engineWrites(t, HASH, VIDEO);
     t.engine.complete(HASH);
     await t.svc.tick();
@@ -424,11 +425,11 @@ describe('readicionar um hash que o motor ainda guarda', () => {
   it.each(['dismiss', 'cancel'] as const)('%s do card velho com o novo baixando não apaga a pasta do novo nem o tira do motor', async (action) => {
     const t = await setup();
     const old = await failedFile(t);
-    const novo = await t.svc.addFile('x.torrent', tor.buf.toString('base64'), ME);
-    await t.svc.start(novo.id, freeIds(novo), ME);
+    const novo = await t.svc.addFile('x.torrent', tor.buf.toString('base64'), EU);
+    await t.svc.start(novo.id, freeIds(novo), EU);
     engineWrites(t, tor.infoHash, [...VIDEO.slice(0, -1), 'novo.part']);
     t.engine.calls.length = 0;
-    await t.svc.control(old, action, ME);
+    await t.svc.control(old, action, EU);
     expect(removes(t)).toEqual([]);
     expect(t.engine.downloadDir(tor.infoHash)).toBe(t.dirOf(novo.id));
     expect(existsSync(path.join(t.dirOf(novo.id), 'Filme', 'novo.part'))).toBe(true);
@@ -438,22 +439,22 @@ describe('readicionar um hash que o motor ainda guarda', () => {
   it('.torrent: o motor não solta o torrent velho, ou recusa a segunda adição: o card novo falha com a mensagem e nada fica pela metade', async () => {
     const t = await setup();
     const old = await failedFile(t);
-    const novo = await t.svc.addFile('x.torrent', tor.buf.toString('base64'), ME);
+    const novo = await t.svc.addFile('x.torrent', tor.buf.toString('base64'), EU);
     t.engine.failNext('remove');
-    await expect(t.svc.start(novo.id, freeIds(novo), ME)).rejects.toMatchObject({ status: 503, code: 'TORRENT_UNAVAILABLE', message: STUCK });
+    await expect(t.svc.start(novo.id, freeIds(novo), EU)).rejects.toMatchObject({ status: 503, code: 'TORRENT_UNAVAILABLE', message: STUCK });
     expect(await stateOf(t, novo.id)).toMatchObject({ state: 'failed', error: STUCK });
     expect(t.engine.calls.filter((c) => c.method === 'addAndStart')).toHaveLength(1); // não tentou de novo
     expect(t.engine.downloadDir(tor.infoHash)).toBe(t.dirOf(old)); // o torrent velho segue no motor como estava
     expect(existsSync(path.join(t.dirOf(old), 'Filme', 'velho.part'))).toBe(true);
 
     // a remoção passa e a segunda adição falha: o card falha e o motor fica sem o torrent (nada a vigiar)
-    const terceiro = await t.svc.addFile('x.torrent', tor.buf.toString('base64'), ME);
+    const terceiro = await t.svc.addFile('x.torrent', tor.buf.toString('base64'), EU);
     const remove = t.engine.remove.bind(t.engine);
     t.engine.remove = async (hash, deleteData) => {
       await remove(hash, deleteData);
       t.engine.failNext('addAndStart');
     };
-    await expect(t.svc.start(terceiro.id, freeIds(terceiro), ME)).rejects.toMatchObject({ status: 503, message: 'Falha simulada do motor' });
+    await expect(t.svc.start(terceiro.id, freeIds(terceiro), EU)).rejects.toMatchObject({ status: 503, message: 'Falha simulada do motor' });
     expect(await stateOf(t, terceiro.id)).toMatchObject({ state: 'failed', error: 'Falha simulada do motor' });
     expect(await t.engine.status([tor.infoHash])).toEqual([]);
     expect(existsSync(path.join(t.dirOf(old), 'Filme', 'velho.part'))).toBe(true);
@@ -463,7 +464,7 @@ describe('readicionar um hash que o motor ainda guarda', () => {
     const t = await setup();
     const old = await failedMagnet(t);
     t.engine.failNext('remove');
-    await expect(t.svc.addMagnet(magnet, ME)).rejects.toMatchObject({ status: 503, message: STUCK });
+    await expect(t.svc.addMagnet(magnet, EU)).rejects.toMatchObject({ status: 503, message: STUCK });
     expect((await t.db.torrent.findMany()).map((r) => r.id)).toEqual([old]);
     expect(t.engine.calls.filter((c) => c.method === 'fetchMetadata')).toHaveLength(1);
     expect(existsSync(path.join(t.dirOf(old), 'Filme', 'velho.part'))).toBe(true);

@@ -16,16 +16,17 @@ import { EngineError, type Added, type EngineStatus, type FileChoice, type Torre
 import { MAX_FILES, classifyFile, safeTorrentPath, uniquePath } from './files.js';
 import { settleLeftovers } from './leftovers.js';
 import { parseMagnet, sanitizeMagnet } from './magnet.js';
+import type { Actor } from '../actor.js';
 
 export type TorrentEvent = 'torrents:progress' | 'torrents:changed';
 
 export type TorrentService = {
   list(): Promise<Torrent[]>;
-  addMagnet(uri: string, actor: string): Promise<Torrent>;
-  addFile(filename: string, contentBase64: string, actor: string): Promise<Torrent>;
+  addMagnet(uri: string, actor: Actor): Promise<Torrent>;
+  addFile(filename: string, contentBase64: string, actor: Actor): Promise<Torrent>;
   /** `imdbId`: id do IMDb forçado (código ou endereço); resolvido no TMDB antes de iniciar, aplicado aos vídeos na entrega. */
-  start(id: number, fileIds: number[], actor: string, imdbId?: string): Promise<Torrent>;
-  control(id: number, action: 'pause' | 'resume' | 'cancel' | 'dismiss', actor: string): Promise<Torrent>;
+  start(id: number, fileIds: number[], actor: Actor, imdbId?: string): Promise<Torrent>;
+  control(id: number, action: 'pause' | 'resume' | 'cancel' | 'dismiss', actor: Actor): Promise<Torrent>;
   tick(): Promise<void>;
   reconcile(): Promise<void>;
   committed(): Promise<number>;
@@ -154,7 +155,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
     return r ? toTorrent(r) : null;
   };
 
-  const logged = (id: number, name: string, infoHash: string, origin: string, actor: string, tx: Prisma.TransactionClient | Db = db) =>
+  const logged = (id: number, name: string, infoHash: string, origin: string, actor: Actor, tx: Prisma.TransactionClient | Db = db) =>
     recordActivity(tx, {
       actor, entity: 'torrent', entityId: id, action: 'create', before: null, after: { infoHash, origin, name },
       summary: `Torrent adicionado: ${name} (${infoHash})`,
@@ -173,7 +174,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
     for (let i = 0; i < data.length; i += BATCH) await tx.torrentFile.createMany({ data: data.slice(i, i + BATCH) });
   }
 
-  async function addMagnet(uri: string, actor: string): Promise<Torrent> {
+  async function addMagnet(uri: string, actor: Actor): Promise<Torrent> {
     const { infoHash, name: dn } = parseMagnet(uri);
     needEngine();
     return serial(async () => {
@@ -186,7 +187,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
       let id: number;
       try {
         ({ id } = await db.torrent.create({
-          data: { infoHash, name, origin: 'magnet', state: 'metadata', addedBy: actor, createdAt: now, updatedAt: now },
+          data: { infoHash, name, origin: 'magnet', state: 'metadata', addedBy: actor.name, createdAt: now, updatedAt: now },
         }));
         try {
           const hash = await addFresh(id, () => engine.fetchMetadata(sanitizeMagnet(uri), dirOf(id)));
@@ -211,7 +212,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
     });
   }
 
-  async function addFile(_filename: string, contentBase64: string, actor: string): Promise<Torrent> {
+  async function addFile(_filename: string, contentBase64: string, actor: Actor): Promise<Torrent> {
     if (contentBase64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(contentBase64))
       throw new AppError('VALIDATION', 'O conteúdo do .torrent não está em base64 válido', 400);
     const buf = Buffer.from(contentBase64, 'base64');
@@ -226,7 +227,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
         const row = await tx.torrent.create({
           data: {
             infoHash: parsed.infoHash, name: parsed.name, origin: 'file', state: 'choosing', totalSize: BigInt(parsed.totalSize),
-            addedBy: actor, createdAt: now, updatedAt: now,
+            addedBy: actor.name, createdAt: now, updatedAt: now,
           },
         });
         await insertFiles(
@@ -364,7 +365,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
   const CANCELABLE = ['metadata', 'choosing', 'queued', 'downloading', 'paused', 'failed'];
   const DISMISSABLE = ['done', 'canceled', 'failed'];
 
-  async function controlNow(id: number, action: 'pause' | 'resume' | 'cancel' | 'dismiss', actor: string): Promise<Torrent> {
+  async function controlNow(id: number, action: 'pause' | 'resume' | 'cancel' | 'dismiss', actor: Actor): Promise<Torrent> {
     const row = await load(id);
     const conflict = (m = 'Este torrent não admite esta ação agora') => new AppError('CONFLICT', m, 409);
 
@@ -443,12 +444,12 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
           const incomingId = await insertIncoming(tx, { path: `torrents/${id}/${f.path}`, originalName: name, size: Number(f.size), ...suggested });
           await tx.torrentFile.update({ where: { id: f.id }, data: { incomingId } });
           await recordActivity(tx, {
-            actor: row.addedBy, entity: 'incoming', entityId: incomingId, action: 'upload', before: null, after: { filename: name, size: Number(f.size) },
+            actor: { name: row.addedBy, accountId: null }, entity: 'incoming', entityId: incomingId, action: 'upload', before: null, after: { filename: name, size: Number(f.size) },
             summary: `Arquivo "${name}" baixado do torrent para a entrada`,
           });
         }
         await recordActivity(tx, {
-          actor: row.addedBy, entity: 'torrent', entityId: id, action: 'download', before: { state: 'delivering' }, after: { state: 'done' },
+          actor: { name: row.addedBy, accountId: null }, entity: 'torrent', entityId: id, action: 'download', before: { state: 'delivering' }, after: { state: 'done' },
           summary: `Torrent baixado: ${row.name} (${sizeText(Number(row.chosenSize))})`,
         });
       });

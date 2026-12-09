@@ -1,7 +1,7 @@
 import { ACTOR_HEADER, ApiErrorSchema, UPLOAD_PATH, UploadMetadataSchema, encodeActor, type UploadMetadata } from '@friend-cine/shared';
 import { get } from 'svelte/store';
 import { Upload } from 'tus-js-client';
-import { nickname } from '../nickname';
+import { actorName } from '../auth/actor';
 
 export type UploadHandlers = {
   onProgress?: (sent: number, total: number) => void;
@@ -37,7 +37,7 @@ export function startUpload(file: File, meta: UploadMetadata, handlers: UploadHa
   const upload = new Upload(file, {
     endpoint: UPLOAD_PATH,
     metadata,
-    headers: { [ACTOR_HEADER]: encodeActor(get(nickname)) },
+    headers: { [ACTOR_HEADER]: encodeActor(get(actorName)) },
     retryDelays: [0, 1000, 3000],
     // pedaços abaixo do limite de corpo do Cloudflare (100 MB no plano grátis): pelo túnel, um PATCH com o arquivo inteiro nunca chega
     chunkSize: 50 * 1024 ** 2,

@@ -293,6 +293,8 @@ export const ActivitySchema = z.object({
   id,
   at: iso,
   actor: z.string(),
+  /** conta que fez; nula para o histórico anterior às contas e para quem só tem apelido (salas) */
+  accountId: z.number().int().nullable(),
   entity: ActivityEntity,
   entityId: z.number().int().nullable(),
   action: ActivityAction,

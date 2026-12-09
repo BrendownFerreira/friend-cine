@@ -6,6 +6,9 @@ import {
 import { ActivityEntity, AgeRating, CollectionKind, CollectionRole, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
 import { MAGNET_MAX, TORRENT_FILE_MAX_BYTES, TorrentSchema } from '../domain/torrent.js';
 import { CreatedRoomSchema, RoomPassword, RoomSchema } from '../domain/room.js';
+import {
+  AccountSchema, DisplayNameSchema, NewPasswordSchema, OpenSessionSchema, PermissionSchema, RoleNameSchema, RoleSchema, SessionAccountSchema, SettingSchema, UsernameSchema,
+} from '../domain/auth.js';
 import { IMDB_INVALID, parseImdbId } from '../rules/imdb.js';
 import { LanguageCodeSchema } from '../rules/language.js';
 
@@ -497,5 +500,65 @@ export const routes = {
   closeRoom: {
     method: 'DELETE', path: `${V1}/rooms/:id`, params: z.object({ id: z.string().min(1) }),
     body: z.object({ ownerKey: z.string().max(128).optional() }).nullish(), response: ok,
+  },
+  /** cria a sessão e grava o cookie `fc_session`; erro sempre igual para usuário ou senha errados */
+  authLogin: {
+    method: 'POST', path: `${V1}/auth/login`,
+    body: z.object({ username: z.string().trim().min(1).max(64), password: z.string().min(1).max(256) }),
+    response: z.object({ account: SessionAccountSchema }),
+  },
+  /** encerra a sessão do cookie (se houver) e o apaga; responde 204 sem corpo */
+  authLogout: { method: 'POST', path: `${V1}/auth/logout`, response: z.null() },
+  /** sempre 200: sem sessão, `account` é nulo */
+  authMe: { method: 'GET', path: `${V1}/auth/me`, response: z.object({ account: SessionAccountSchema.nullable() }) },
+  /** troca a senha da conta da sessão e encerra as outras sessões dela */
+  authPassword: {
+    method: 'POST', path: `${V1}/auth/password`,
+    body: z.object({ current: z.string().min(1).max(256), next: NewPasswordSchema }),
+    response: z.object({ account: SessionAccountSchema }),
+  },
+  // cadastros da administração: contas, cargos e sessões pedem accounts.manage; configurações, settings.manage.
+  // Regra de todos: sempre sobra ao menos uma conta ligada cujo cargo tem accounts.manage (senão 409).
+  listAccounts: { method: 'GET', path: `${V1}/accounts`, response: z.object({ items: z.array(AccountSchema) }) },
+  /** nasce com a troca de senha obrigatória; `displayName` omitido vale o usuário; usuário repetido: 409 */
+  createAccount: {
+    method: 'POST', path: `${V1}/accounts`,
+    body: z.object({ username: UsernameSchema, displayName: DisplayNameSchema.optional(), password: NewPasswordSchema, roleId: id }),
+    response: AccountSchema,
+  },
+  /** `disabled: true` desliga e encerra as sessões da conta; a própria conta não se desliga (409) */
+  updateAccount: {
+    method: 'PATCH', path: `${V1}/accounts/:id`, params: idParams,
+    body: z.object({ displayName: DisplayNameSchema, roleId: id, disabled: z.boolean() }).partial(), response: AccountSchema,
+  },
+  /** repõe a senha de outra conta (a própria usa `authPassword`: 409), liga a troca obrigatória e encerra as sessões dela */
+  resetAccountPassword: {
+    method: 'POST', path: `${V1}/accounts/:id/password`, params: idParams, body: z.object({ password: NewPasswordSchema }), response: AccountSchema,
+  },
+  /** encerra as sessões abertas da conta; na própria, menos a de quem pede */
+  endAccountSessions: {
+    method: 'DELETE', path: `${V1}/accounts/:id/sessions`, params: idParams, response: z.object({ count: z.number().int().nonnegative() }),
+  },
+  listRoles: { method: 'GET', path: `${V1}/roles`, response: z.object({ items: z.array(RoleSchema) }) },
+  /** o slug sai do nome; permissão fora de PERMISSIONS: 400 */
+  createRole: {
+    method: 'POST', path: `${V1}/roles`, body: z.object({ name: RoleNameSchema, permissions: z.array(PermissionSchema) }), response: RoleSchema,
+  },
+  /** `permissions` troca a lista inteira; cargo de sistema não muda de nome e o `admin` não perde permissão (409) */
+  updateRole: {
+    method: 'PATCH', path: `${V1}/roles/:id`, params: idParams,
+    body: z.object({ name: RoleNameSchema, permissions: z.array(PermissionSchema) }).partial(), response: RoleSchema,
+  },
+  /** cargo de sistema ou com alguma conta (desligada inclusive) não se apaga: 409 */
+  deleteRole: { method: 'DELETE', path: `${V1}/roles/:id`, params: idParams, response: ok },
+  /** sessões abertas (nem encerradas nem vencidas) de todas as contas, a mais recente primeiro */
+  listSessions: { method: 'GET', path: `${V1}/sessions`, response: z.object({ items: z.array(OpenSessionSchema) }) },
+  /** a própria também se encerra (o cookie é apagado); encerrada, vencida ou inexistente: 404 */
+  endSession: { method: 'DELETE', path: `${V1}/sessions/:id`, params: idParams, response: ok },
+  /** as chaves do registro SETTINGS, na ordem dele */
+  listSettings: { method: 'GET', path: `${V1}/settings`, response: z.object({ items: z.array(SettingSchema) }) },
+  /** chave fora do registro: 404; valor que o schema da chave não aceita: 400 */
+  updateSetting: {
+    method: 'PATCH', path: `${V1}/settings/:key`, params: z.object({ key: z.string().min(1).max(64) }), body: z.object({ value: z.unknown() }), response: SettingSchema,
   },
 } as const satisfies Record<string, RouteDef>;

@@ -1,11 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { ACTOR_HEADER, encodeActor, routes } from '@friend-cine/shared';
+import { routes } from '@friend-cine/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MediaService } from '../../src/media/service.js';
 import { drain, makeH264, makeHevc10, openMedia, seed, tempDir } from './fixtures.js';
 
-const actor = { [ACTOR_HEADER]: encodeActor('Bruno') };
 const segDurations = (file: string) =>
   readFileSync(file, 'utf8').split('\n').filter((l) => l.startsWith('#EXTINF:')).map((l) => Number.parseFloat(l.slice(8)));
 
@@ -77,31 +76,31 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
   it('faixa desligada some do master sem regerar nada; padrão é único por fonte; atividade gravada', async () => {
     const d = routes.getPlayable.response.parse((await ctx.app.inject(`/api/v1/playables/${ids.playableId}`)).json());
     const [eng, por] = d.audioTracks;
-    const off = await ctx.app.inject({ method: 'PATCH', url: `/api/v1/audio-tracks/${por!.id}`, headers: actor, payload: { enabled: false } });
+    const off = await ctx.app.inject({ method: 'PATCH', url: `/api/v1/audio-tracks/${por!.id}`, headers: ctx.actor, payload: { enabled: false } });
     expect(off.json()).toMatchObject({ enabled: false });
     let m = (await ctx.app.inject(`/api/v1/playables/${ids.playableId}/master.m3u8`)).body;
     expect(m.match(/TYPE=AUDIO/g)).toHaveLength(1);
-    await ctx.app.inject({ method: 'PATCH', url: `/api/v1/audio-tracks/${por!.id}`, headers: actor, payload: { enabled: true } });
-    await ctx.app.inject({ method: 'PATCH', url: `/api/v1/audio-tracks/${eng!.id}`, headers: actor, payload: { isDefault: true, label: 'Original\u0007' } });
+    await ctx.app.inject({ method: 'PATCH', url: `/api/v1/audio-tracks/${por!.id}`, headers: ctx.actor, payload: { enabled: true } });
+    await ctx.app.inject({ method: 'PATCH', url: `/api/v1/audio-tracks/${eng!.id}`, headers: ctx.actor, payload: { isDefault: true, label: 'Original\u0007' } });
     const after = routes.getPlayable.response.parse((await ctx.app.inject(`/api/v1/playables/${ids.playableId}`)).json());
     expect(after.audioTracks.map((a) => [a.isDefault, a.label])).toEqual([[true, 'Original'], [false, 'Português "dublado" nova linha']]);
     m = (await ctx.app.inject(`/api/v1/playables/${ids.playableId}/master.m3u8`)).body;
     expect(m).toContain('NAME="Original",LANGUAGE="eng",DEFAULT=YES');
-    const sub = await ctx.app.inject({ method: 'PATCH', url: `/api/v1/subtitle-tracks/${after.subtitleTracks[0]!.id}`, headers: actor, payload: { forced: false } });
+    const sub = await ctx.app.inject({ method: 'PATCH', url: `/api/v1/subtitle-tracks/${after.subtitleTracks[0]!.id}`, headers: ctx.actor, payload: { forced: false } });
     expect(sub.json()).toMatchObject({ forced: false });
-    expect((await ctx.app.inject({ method: 'PATCH', url: `/api/v1/audio-tracks/${eng!.id}`, payload: { enabled: true } })).statusCode).toBe(400);
+    expect((await ctx.app.inject({ method: 'PATCH', url: `/api/v1/audio-tracks/${eng!.id}`, payload: { enabled: true } })).statusCode).toBe(401);
     const acts = await ctx.db.activity.findMany({ where: { entity: { in: ['audio_track', 'subtitle_track'] } } });
     expect(acts).toHaveLength(4);
   });
 
   it('ativar 360p gera da original com quadros-chave alinhados; acima da fonte só arquivo próprio', async () => {
     for (const slot of ['1080p', '720p'])
-      expect((await ctx.app.inject({ method: 'POST', url: `/api/v1/playables/${ids.playableId}/versions/${slot}/activate`, headers: actor })).json())
+      expect((await ctx.app.inject({ method: 'POST', url: `/api/v1/playables/${ids.playableId}/versions/${slot}/activate`, headers: ctx.actor })).json())
         .toMatchObject({ error: { code: 'CONFLICT' } });
-    expect((await ctx.app.inject({ method: 'POST', url: `/api/v1/playables/${ids.playableId}/versions/original/activate`, headers: actor })).statusCode).toBe(400);
-    const res = await ctx.app.inject({ method: 'POST', url: `/api/v1/playables/${ids.playableId}/versions/360p/activate`, headers: actor });
+    expect((await ctx.app.inject({ method: 'POST', url: `/api/v1/playables/${ids.playableId}/versions/original/activate`, headers: ctx.actor })).statusCode).toBe(400);
+    const res = await ctx.app.inject({ method: 'POST', url: `/api/v1/playables/${ids.playableId}/versions/360p/activate`, headers: ctx.actor });
     expect(res.json()).toMatchObject({ slot: '360p', state: 'queued', origin: 'generated', sourceId: ids.sourceId });
-    const jobs = routes.listJobs.response.parse((await ctx.app.inject(`/api/v1/jobs?playableId=${ids.playableId}&kind=video`)).json());
+    const jobs = routes.listJobs.response.parse((await ctx.app.inject({ url: `/api/v1/jobs?playableId=${ids.playableId}&kind=video`, headers: ctx.actor })).json());
     expect(jobs.items[0]).toMatchObject({ kind: 'video', label: 'Filme Teste — 360p', resource: 'cpu' });
     expect(['queued', 'running']).toContain(jobs.items[0]!.state);
     await drain(ctx.db, media.queue);
@@ -125,19 +124,19 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
   it('desativar cancela, apaga a pasta e tira do master; cancelar/tentar de novo pela API', async () => {
     const root = path.join(dir, 'data', 'media', String(ids.playableId), String(ids.sourceId), 'video', '360p');
     expect(existsSync(root)).toBe(true);
-    const res = await ctx.app.inject({ method: 'POST', url: `/api/v1/playables/${ids.playableId}/versions/360p/deactivate`, headers: actor });
+    const res = await ctx.app.inject({ method: 'POST', url: `/api/v1/playables/${ids.playableId}/versions/360p/deactivate`, headers: ctx.actor });
     expect(res.json()).toMatchObject({ state: 'off', origin: null, sourceId: null });
     expect(existsSync(root)).toBe(false);
     expect((await ctx.app.inject(`/api/v1/playables/${ids.playableId}/master.m3u8`)).body.match(/#EXT-X-STREAM-INF/g)).toHaveLength(1);
 
     // cancela (na fila ou já rodando) e tenta de novo
-    await ctx.app.inject({ method: 'POST', url: `/api/v1/playables/${ids.playableId}/versions/360p/activate`, headers: actor });
+    await ctx.app.inject({ method: 'POST', url: `/api/v1/playables/${ids.playableId}/versions/360p/activate`, headers: ctx.actor });
     const job = await ctx.db.job.findFirstOrThrow({ where: { kind: 'video' }, orderBy: { id: 'desc' }, select: { id: true } });
-    const canceled = await ctx.app.inject({ method: 'POST', url: `/api/v1/jobs/${job.id}/cancel`, headers: actor });
+    const canceled = await ctx.app.inject({ method: 'POST', url: `/api/v1/jobs/${job.id}/cancel`, headers: ctx.actor });
     expect(canceled.json()).toMatchObject({ state: 'canceled', label: 'Filme Teste — 360p' });
     const v360 = { playableId_slot: { playableId: ids.playableId, slot: '360p' } };
     expect(await ctx.db.version.findUnique({ where: v360, select: { state: true } })).toEqual({ state: 'off' });
-    const retried = await ctx.app.inject({ method: 'POST', url: `/api/v1/jobs/${job.id}/retry`, headers: actor });
+    const retried = await ctx.app.inject({ method: 'POST', url: `/api/v1/jobs/${job.id}/retry`, headers: ctx.actor });
     expect(retried.json()).toMatchObject({ state: 'queued' });
     const requeued = await ctx.db.version.findUniqueOrThrow({ where: v360 });
     expect(requeued.sourceId).toBe(ids.sourceId);
@@ -225,7 +224,7 @@ describe('fonte HEVC 10-bit', () => {
       expect(m.statusCode).toBe(200);
       expect(m.body.match(/#EXT-X-STREAM-INF/g)).toHaveLength(1);
       expect((await ctx.app.inject(`/api/v1/playables/${ids.playableId}/master.m3u8`)).body).not.toContain(`/${custom}/`);
-      expect((await ctx.app.inject({ method: 'POST', url: `/api/v1/playables/${ids.playableId}/versions/360p/deactivate`, headers: actor })).statusCode).toBe(409);
+      expect((await ctx.app.inject({ method: 'POST', url: `/api/v1/playables/${ids.playableId}/versions/360p/deactivate`, headers: ctx.actor })).statusCode).toBe(409);
     } finally {
       await ctx.app.close();
       rmSync(dir, { recursive: true, force: true, maxRetries: 5 });

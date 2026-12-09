@@ -1,11 +1,9 @@
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { ACTOR_HEADER, encodeActor } from '@friend-cine/shared';
 import { afterEach, expect, it } from 'vitest';
 import { PRIORITY } from '../../src/jobs/queue.js';
 import { drain, makeH264, seed, setupMedia } from './fixtures.js';
 
-const actor = { [ACTOR_HEADER]: encodeActor('Bruno') };
 const cleanup: (() => Promise<void>)[] = [];
 const TIMEOUT = 120_000;
 afterEach(async () => {
@@ -13,7 +11,7 @@ afterEach(async () => {
 });
 
 const refresh = (t: Awaited<ReturnType<typeof setupMedia>>, sourceId: number) =>
-  t.app.inject({ method: 'POST', url: `/api/v1/sources/${sourceId}/refresh-thumbnails`, headers: actor });
+  t.app.inject({ method: 'POST', url: `/api/v1/sources/${sourceId}/refresh-thumbnails`, headers: t.actor });
 
 async function analyzed() {
   const t = await setupMedia();

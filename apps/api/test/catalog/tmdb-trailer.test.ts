@@ -60,7 +60,7 @@ describe('leitura: trailer e logo', () => {
 
   it('a rota tmdbDetails não expõe trailerKey nem logoPath', async () => {
     const t = await makeApp({ fetch: (async () => json({ id: 1, title: 'F', videos: { results: [video('boaChave123')] }, images: { logos: [logo('/l.png', 'pt')] } })) as never, scanIntervalMs: 0 }, { TMDB_API_TOKEN: 'k3y' });
-    const r = await t.app.inject('/api/v1/tmdb/movie/1');
+    const r = await t.app.inject({ url: '/api/v1/tmdb/movie/1', headers: t.actorHeaders });
     expect(r.statusCode).toBe(200);
     for (const k of ['trailerKey', 'logoPath']) expect(r.json()).not.toHaveProperty(k);
   });

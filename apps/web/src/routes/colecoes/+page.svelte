@@ -1,9 +1,8 @@
 <script lang="ts">
-  import { CollectionKind, TITLE_NAME_MAX, type Collection } from '@friend-cine/shared';
-  import { goto } from '$app/navigation';
-  import { onMount, tick } from 'svelte';
+  import { CollectionKind, type Collection } from '@friend-cine/shared';
+  import { onMount } from 'svelte';
   import { ApiClientError, apiCall } from '../../lib/api';
-  import KindPicker from '../../lib/colecao/KindPicker.svelte';
+  import Can from '../../lib/auth/Can.svelte';
   import { KIND_LABELS } from '../../lib/colecao/items';
   import Button from '../../lib/ui/Button.svelte';
   import EmptyState from '../../lib/ui/EmptyState.svelte';
@@ -13,21 +12,6 @@
   let items = $state<Collection[]>([]);
   let loading = $state(true);
   let loadError = $state('');
-  let name = $state('');
-  let kind = $state<CollectionKind>('franchise');
-  let creating = $state(false);
-  let createError = $state('');
-  let filling = $state(false);
-  let notice = $state('');
-  // no celular o formulário de criar fica recolhido atrás de um botão: quem chega quer ver a lista
-  let newOpen = $state(false);
-  async function openNew() {
-    newOpen = !newOpen;
-    if (!newOpen) return;
-    await tick();
-    document.getElementById('nova')?.focus();
-  }
-
   const message = (e: unknown) => (e instanceof ApiClientError ? e.message : 'Algo deu errado.');
   const count = (n: number) => `${n} ${n === 1 ? 'título' : 'títulos'}`;
   // só as raízes: as coleções de dentro aparecem na página da coleção que as contém
@@ -44,64 +28,16 @@
     }
   }
   onMount(load);
-
-  // a coleção nasce vazia: o próximo passo é pôr títulos nela, na página dela
-  async function create(e: SubmitEvent) {
-    e.preventDefault();
-    if (creating || !name.trim()) return;
-    creating = true;
-    createError = '';
-    try {
-      const c = await apiCall('createCollection', { body: { names: { 'pt-BR': name.trim() }, kind } });
-      await goto(`/colecao/${c.id}`);
-    } catch (err) {
-      createError = message(err);
-      creating = false;
-      await tick();
-      document.getElementById('nova')?.focus({ preventScroll: true }); // o Criar ficou desabilitado durante o pedido
-    }
-  }
-
-  async function fill() {
-    filling = true;
-    notice = '';
-    try {
-      const r = await apiCall('fillCollectionsFromTmdb', {});
-      const n = r.collections.length;
-      notice = r.added === 0 ? 'Nenhum título novo.' : `${count(r.added)} ${r.added === 1 ? 'entrou' : 'entraram'} em ${n} ${n === 1 ? 'coleção' : 'coleções'}.`;
-      await load();
-    } catch (err) {
-      notice = message(err);
-    } finally {
-      filling = false;
-    }
-    await tick();
-    if (document.activeElement === document.body) document.getElementById('buscar-tmdb')?.focus({ preventScroll: true });
-  }
 </script>
 
 <svelte:head><title>Coleções | Friend Cine</title></svelte:head>
 
 <div class="page-top page-x wrap">
   <h1>Coleções</h1>
-  <p class="lede">Organize universos, franquias e sagas. Uma coleção junta títulos e também outras coleções, na ordem que você escolher.</p>
-
-  <div class="tools">
-    <Button class="new-toggle" aria-expanded={newOpen} aria-controls="nova-form" onclick={openNew}>Nova coleção</Button>
-    <form class="new" class:open={newOpen} id="nova-form" onsubmit={create}>
-      <div class="field">
-        <label for="nova">Nova coleção</label>
-        <div class="row">
-          <input id="nova" bind:value={name} maxlength={TITLE_NAME_MAX} autocomplete="off" placeholder="Ex.: Marvel" aria-describedby={createError ? 'nova-erro' : undefined} aria-invalid={createError ? 'true' : undefined} />
-          <Button type="submit" variant="primary" loading={creating} disabled={!name.trim()}>Criar</Button>
-        </div>
-        {#if createError}<p id="nova-erro" class="alert" role="alert">{createError}</p>{/if}
-      </div>
-      <KindPicker id="nova-tipo" label="Tipo" value={kind} disabled={creating} onchange={(k) => (kind = k)} />
-    </form>
-    <Button id="buscar-tmdb" icon="refresh" onclick={fill} disabled={filling}>{filling ? 'Buscando…' : 'Buscar coleções no TMDB'}</Button>
-  </div>
-  <p class="status" role="status">{notice}</p>
+  <p class="lede">Universos, franquias e sagas: os títulos que andam juntos, na ordem em que fazem sentido.</p>
+  <Can permission="collections.manage">
+    <p class="manage"><Button icon="gear" href="/admin/colecoes">Gerenciar as coleções</Button></p>
+  </Can>
 
   {#if loading}
     <div class="grid" aria-busy="true" aria-label="Carregando as coleções">
@@ -110,7 +46,7 @@
   {:else if loadError && items.length === 0}
     <ErrorState message={loadError} onretry={load} />
   {:else if items.length === 0}
-    <EmptyState icon="grid" title="Nenhuma coleção ainda." text="Crie uma acima ou busque no TMDB as coleções dos títulos do catálogo." />
+    <EmptyState icon="grid" title="Nenhuma coleção ainda." text="Quando alguém criar uma coleção, ela aparece aqui." />
   {:else}
     {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
     {#each groups as g (g.kind)}
@@ -140,72 +76,15 @@
   }
   .lede {
     max-width: 62ch;
-    margin: 8px 0 28px;
+    margin: 8px 0 20px;
     color: var(--muted);
   }
-  .tools {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 16px 32px;
-  }
-  .new {
-    display: grid;
-    gap: 14px;
-    flex: 1 1 320px;
-    max-width: 560px;
-  }
-  .tools :global(.new-toggle) {
-    display: none;
-  }
-  @media (max-width: 719px) {
-    .tools {
-      align-items: stretch;
-    }
-    .tools :global(.new-toggle) {
-      display: inline-flex;
-    }
-    .new:not(.open) {
-      display: none;
-    }
-  }
-  .new label {
-    display: block;
-    margin-bottom: 6px;
-    font-size: var(--text-sm);
-    font-weight: 700;
-    color: var(--muted);
-  }
-  .row {
-    display: flex;
-    gap: 8px;
-  }
-  input {
-    flex: 1;
-    min-width: 0;
-    min-height: var(--tap);
-    padding: 0 14px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
-  }
-  input::placeholder {
-    color: var(--muted);
-  }
-  input[aria-invalid='true'] {
-    border-color: var(--bad);
+  .manage {
+    margin-bottom: 20px;
   }
   .alert {
     margin-top: 8px;
     color: var(--bad);
-  }
-  .status {
-    min-height: 1.5em;
-    margin: 12px 0 20px;
-    color: var(--muted);
   }
   .group + .group {
     margin-top: 48px;
@@ -293,9 +172,6 @@
     .grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 16px 12px;
-    }
-    .tools > :global(.btn) {
-      width: 100%;
     }
   }
   @media (prefers-reduced-motion: reduce) {

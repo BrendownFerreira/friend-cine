@@ -37,14 +37,14 @@ describe('legendas soltas', () => {
   it('lista com o nome do torrent de origem; sem a linha do torrent, torrentName nulo', async () => {
     const t = await setup();
     const s = await t.withLoose([{ path: 'Filme.pt-BR.srt' }, { path: 'Extra.srt' }]);
-    const items = (await t.app.inject({ url: LOOSE })).json().items;
+    const items = (await t.app.inject({ url: LOOSE, headers: t.actorHeaders })).json().items;
     expect(items).toMatchObject([
       { name: 'Filme.pt-BR.srt', language: 'pt-BR', size: SRT.length, torrentName: 'Pacote' },
       { name: 'Extra.srt', language: 'und', torrentName: 'Pacote' },
     ]);
     expect(Object.keys(items[0]).sort()).toEqual(['createdAt', 'id', 'language', 'name', 'size', 'torrentName']);
     await t.db.torrent.delete({ where: { id: s.id } });
-    expect((await t.app.inject({ url: LOOSE })).json().items.map((x: { torrentName: string | null }) => x.torrentName)).toEqual([null, null]);
+    expect((await t.app.inject({ url: LOOSE, headers: t.actorHeaders })).json().items.map((x: { torrentName: string | null }) => x.torrentName)).toEqual([null, null]);
   });
 
   it('apagar: some a linha e o arquivo; a pasta sai quando fica vazia e fica enquanto há outra solta', async () => {
@@ -60,12 +60,12 @@ describe('legendas soltas', () => {
     expect(await t.db.looseSubtitle.count()).toBe(0);
   });
 
-  it('apagar: 404 se não existe, 400 sem ator', async () => {
+  it('apagar: 404 se não existe, 401 sem sessão', async () => {
     const t = await setup();
     const s = await t.withLoose([{ path: 'A.srt' }]);
     const id = (await t.db.looseSubtitle.findFirstOrThrow()).id;
     expect((await t.del(999999)).statusCode).toBe(404);
-    expect((await t.del(id, {})).statusCode).toBe(400);
+    expect((await t.del(id, {})).statusCode).toBe(401);
     expect(existsSync(s.subs[0]!.abs)).toBe(true);
   });
 
@@ -88,7 +88,7 @@ describe('legendas soltas', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ sourceId, streamIndex: null, language: 'por', label: 'Português', state: 'ready' });
     expect(await t.db.subtitleTrack.count({ where: { sourceId } })).toBe(1);
-    expect((await t.app.inject({ url: LOOSE })).json().items).toHaveLength(1);
+    expect((await t.app.inject({ url: LOOSE, headers: t.actorHeaders })).json().items).toHaveLength(1);
     expect(existsSync(s.subs[0]!.abs)).toBe(true);
     expect((await t.attach(sourceId, { looseId: loose.id, language: 'por', label: null })).statusCode).toBe(200); // pode ligar de novo
   });

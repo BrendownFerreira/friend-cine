@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { rm } from 'node:fs/promises';
 import type { z } from 'zod';
-import { requireActor } from '../actor.js';
+import { actorOf } from '../auth/guard.js';
 import type { CatalogHooks } from '../catalog/plugin.js';
 import { resolveInside } from '../catalog/paths.js';
 import { AppError } from '../errors.js';
@@ -40,7 +40,7 @@ export function looseSubtitleRoutes(app: FastifyInstance, addSubtitleText: Catal
   const dataDir = app.config.DATA_DIR;
   const r = app.withTypeProvider<ZodTypeProvider>();
 
-  r.get(routes.getLooseSubtitles.path, { schema: { response: { 200: routes.getLooseSubtitles.response } } }, async () => {
+  r.get(routes.getLooseSubtitles.path, { config: { permission: 'incoming.manage' }, schema: { response: { 200: routes.getLooseSubtitles.response } } }, async () => {
     const rows = await db.looseSubtitle.findMany({ orderBy: { id: 'asc' }, include: { torrent: { select: { name: true } } } });
     return {
       items: rows.map((s) => ({
@@ -50,9 +50,10 @@ export function looseSubtitleRoutes(app: FastifyInstance, addSubtitleText: Catal
   });
 
   r.delete(routes.deleteLooseSubtitle.path, {
+    config: { permission: 'incoming.manage' },
     schema: { params: routes.deleteLooseSubtitle.params, response: { 200: routes.deleteLooseSubtitle.response } },
   }, async (req) => {
-    requireActor(req);
+    actorOf(req);
     const row = await db.looseSubtitle.findUnique({ where: { id: req.params.id } });
     if (!row) throw new AppError('NOT_FOUND', 'Legenda solta não encontrada', 404);
     // a linha sai primeiro (0 linhas: outro pedido a levou); o arquivo só se o caminho estiver mesmo dentro de torrents/
@@ -72,9 +73,10 @@ export function looseSubtitleRoutes(app: FastifyInstance, addSubtitleText: Catal
   });
 
   r.post(routes.attachLooseSubtitle.path, {
+    config: { permission: 'incoming.manage' },
     schema: { params: routes.attachLooseSubtitle.params, body: routes.attachLooseSubtitle.body, response: { 200: routes.attachLooseSubtitle.response } },
   }, async (req) => {
-    const actor = requireActor(req);
+    const actor = actorOf(req);
     const loose = await db.looseSubtitle.findUnique({ where: { id: req.body.looseId } });
     if (!loose) throw new AppError('NOT_FOUND', 'Legenda solta não encontrada', 404);
     if (!(await db.source.findUnique({ where: { id: req.params.id }, select: { id: true } }))) throw new AppError('NOT_FOUND', 'Fonte não encontrada', 404);

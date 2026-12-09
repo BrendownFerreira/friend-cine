@@ -180,7 +180,8 @@
   .state.bad {
     color: var(--bad);
   }
-  @media (min-width: 900px) {
+  /* a coluna do editor é mais estreita que a janela (lateral do /admin), então a medida é a dela */
+  @container editor (min-width: 620px) {
     .row {
       grid-template-columns: 1fr minmax(160px, 200px) minmax(180px, 240px) auto;
       align-items: center;

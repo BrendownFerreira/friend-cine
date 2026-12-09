@@ -14,9 +14,12 @@ vi.mock('../../src/catalog/tmdb-sync.js', async (original) => {
 });
 
 // ready() antes: a varredura inicial apaga linhas de importar/ sem arquivo, e os testes as criam depois
+/** cookie de admin do último app montado (a lista da Entrada pede incoming.manage) */
+let auth: Record<string, string> = {};
 const mkApp = async (...a: Parameters<typeof makeApp>) => {
   const t = await makeApp(...a);
   await t.app.ready();
+  auth = t.actorHeaders;
   return t;
 };
 
@@ -59,7 +62,7 @@ describe('listIncoming', () => {
     const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0 });
     await addIncoming(db, dataDir, 'importar/Duna.2021.mkv');
     await addIncoming(db, dataDir, 'importar/Dark.S01E02.mkv');
-    const res = await app.inject({ url: `${IN}?pageSize=1&page=2` });
+    const res = await app.inject({ url: `${IN}?pageSize=1&page=2`, headers: auth });
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.total).toBe(2);
@@ -70,7 +73,7 @@ describe('listIncoming', () => {
     const fetch = tmdbFetch([hit]);
     const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0, fetch: fetch as never }, { TMDB_API_KEY: 'k' });
     await addIncoming(db, dataDir, 'importar/Duna.2021.mkv');
-    const res = await app.inject({ url: IN });
+    const res = await app.inject({ url: IN, headers: auth });
     expect(res.json().items[0].suggestion.tmdb).toMatchObject({ tmdbId: 438631, name: 'Duna', tmdbKind: 'movie' });
     expect(String((fetch.mock.calls as unknown[][])[0]![0])).toContain('/search/movie');
     const saved = (await db.incomingFile.findFirstOrThrow()).suggestion as { tmdb: { tmdbId: number } };
@@ -79,7 +82,7 @@ describe('listIncoming', () => {
   it('TMDB falhando não derruba a lista', async () => {
     const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0, fetch: tmdbFetch('erro') as never }, { TMDB_API_KEY: 'k' });
     await addIncoming(db, dataDir, 'importar/Duna.2021.mkv');
-    const res = await app.inject({ url: IN });
+    const res = await app.inject({ url: IN, headers: auth });
     expect(res.statusCode).toBe(200);
     expect(res.json().items[0].suggestion.tmdb).toBeNull();
   });
@@ -115,7 +118,7 @@ describe('listIncoming: título do acervo com o mesmo TMDB', () => {
     return id;
   }
   const existingDe = async (app: import('fastify').FastifyInstance) =>
-    (await app.inject({ url: `${IN}?pageSize=50` })).json().items.map((i: { filename: string; existing: unknown }) => [i.filename, i.existing]);
+    (await app.inject({ url: `${IN}?pageSize=50`, headers: auth })).json().items.map((i: { filename: string; existing: unknown }) => [i.filename, i.existing]);
 
   it('listagem aponta o título do acervo com o mesmo TMDB e diz se o episódio já tem arquivo', async () => {
     const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0 });
@@ -183,7 +186,7 @@ describe('listIncoming com muitas linhas', () => {
     const fetch = tmdbFetch('erro');
     const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0, fetch: fetch as never }, { TMDB_API_KEY: 'k' });
     await seed(db, dataDir);
-    const res = await app.inject({ url: `${IN}?pageSize=50` });
+    const res = await app.inject({ url: `${IN}?pageSize=50`, headers: auth });
     expect(res.statusCode).toBe(200);
     expect(fetch.mock.calls.length).toBeLessThanOrEqual(4);
     expect(res.json().items.every((i: { suggestion: { tmdb: unknown } }) => i.suggestion.tmdb === null)).toBe(true);
@@ -191,7 +194,7 @@ describe('listIncoming com muitas linhas', () => {
   it('TMDB ok: as 10 sugestões são preenchidas', async () => {
     const { app, db, dataDir } = await mkApp({ scanIntervalMs: 0, fetch: tmdbFetch([hit]) as never }, { TMDB_API_KEY: 'k' });
     await seed(db, dataDir);
-    const res = await app.inject({ url: `${IN}?pageSize=50` });
+    const res = await app.inject({ url: `${IN}?pageSize=50`, headers: auth });
     expect(res.json().items.filter((i: { suggestion: { tmdb: unknown } }) => i.suggestion.tmdb !== null)).toHaveLength(10);
   });
 });
@@ -398,11 +401,11 @@ describe('classifyIncoming', () => {
     for (const m of ['title', 'playable', 'source', 'version', 'activity'] as const) expect(await (db[m] as { count(): Promise<number> }).count(), m).toBe(0);
     expect(await db.incomingFile.count()).toBe(1);
   });
-  it('404 e 400 sem ator', async () => {
+  it('404 e 401 sem sessão', async () => {
     const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
     const id = await addIncoming(db, dataDir, 'importar/a.mkv');
     expect((await classify(app, 999, { titleId: 1 }, actorHeaders)).statusCode).toBe(404);
-    expect((await classify(app, id, { newTitle: { kind: 'movie', name: 'X' } })).statusCode).toBe(400);
+    expect((await classify(app, id, { newTitle: { kind: 'movie', name: 'X' } })).statusCode).toBe(401);
     expect(await db.title.count()).toBe(0);
   });
 
@@ -588,10 +591,10 @@ describe('discardIncoming', () => {
     expect(res.map((r) => r.statusCode).sort()).toEqual([200, 404]);
     expect(await db.activity.count()).toBe(1);
   });
-  it('arquivo já ausente não é erro; 404; 400 sem ator', async () => {
+  it('arquivo já ausente não é erro; 404; 401 sem sessão', async () => {
     const { app, db, dataDir, actorHeaders } = await mkApp({ scanIntervalMs: 0 });
     const id = await insertIncoming(db, { path: 'importar/some.mkv', originalName: 'some.mkv', size: 1, ...suggestFromFilename('some.mkv') });
-    expect((await app.inject({ method: 'DELETE', url: `${IN}/${id}` })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'DELETE', url: `${IN}/${id}` })).statusCode).toBe(401);
     expect((await app.inject({ method: 'DELETE', url: `${IN}/${id}`, headers: actorHeaders })).statusCode).toBe(200);
     expect((await app.inject({ method: 'DELETE', url: `${IN}/${id}`, headers: actorHeaders })).statusCode).toBe(404);
     expect(dataDir).toBeTruthy();

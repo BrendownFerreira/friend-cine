@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { genreIdsForNames } from '../../src/catalog/genres.js';
 import { pickName } from '../../src/catalog/labels.js';
 import type { Db } from '../../src/db/index.js';
+import { accountSession } from '../auth.helpers.js';
 import { closeApps, makeApp, seedMovie } from './helpers.js';
 import { insertIncoming, suggestFromFilename } from '../../src/catalog/incoming-store.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -116,11 +117,13 @@ describe('rotas de categorias', () => {
     // o mesmo nome em outro idioma entra
     expect((await send(c, 'POST', '/categories', { names: { ja: 'Anime' } })).statusCode).toBe(200);
   });
-  it('sem apelido não cria', async () => {
+  it('sem sessão não cria (401); conta sem classification.manage, 403', async () => {
     const c = await makeApp();
     const res = await send(c, 'POST', '/categories', { names: { 'pt-BR': 'Nova' } }, {});
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error.message).toBe('Informe seu apelido');
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.code).toBe('UNAUTHORIZED');
+    const outra = await accountSession(c.app, c.db, { permissions: ['catalog.write'] });
+    expect((await send(c, 'POST', '/categories', { names: { 'pt-BR': 'Nova' } }, outra.headers)).statusCode).toBe(403);
   });
   it('editar troca todos os nomes (apaga o idioma que saiu) e reordena pelo índice', async () => {
     const c = await makeApp();

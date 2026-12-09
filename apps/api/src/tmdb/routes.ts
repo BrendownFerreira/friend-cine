@@ -8,14 +8,14 @@ import type { TmdbClient } from './client.js';
 export function tmdbRoutes(app: FastifyInstance, tmdb: TmdbClient): void {
   const typed = app.withTypeProvider<ZodTypeProvider>();
   const s = routes.tmdbSearch;
-  typed.get(s.path, { schema: { querystring: s.query, response: { 200: s.response } } }, async (req) => ({
+  typed.get(s.path, { config: { permission: 'catalog.write' }, schema: { querystring: s.query, response: { 200: s.response } } }, async (req) => ({
     items: await tmdb.search(req.query.q, { kind: req.query.kind, year: req.query.year }),
   }));
   const f = routes.tmdbFind;
   // o parâmetro já passou pelo ImdbRef: o código existe dentro do texto
-  typed.get(f.path, { schema: { params: f.params, response: { 200: f.response } } }, async (req) => tmdb.find(parseImdbId(req.params.imdbId)!));
+  typed.get(f.path, { config: { permission: 'catalog.write' }, schema: { params: f.params, response: { 200: f.response } } }, async (req) => tmdb.find(parseImdbId(req.params.imdbId)!));
   const d = routes.tmdbDetails;
-  typed.get(d.path, { schema: { params: d.params, response: { 200: d.response } } }, async (req) => {
+  typed.get(d.path, { config: { permission: 'catalog.write' }, schema: { params: d.params, response: { 200: d.response } } }, async (req) => {
     const det = await tmdb.details(req.params.kind, req.params.id);
     const { genreSlugs, categorySlugs } = suggestFromTmdb(det.genres.map((g) => g.tmdbId), det.originalLanguage);
     // gênero do catálogo por id do TMDB ou por slug da semente; sem par no catálogo, não sugere (e não cria)

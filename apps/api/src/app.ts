@@ -7,6 +7,11 @@ import { jsonSchemaTransform, serializerCompiler, validatorCompiler } from 'fast
 import type { Config } from './config.js';
 import type { Server as SocketServer } from 'socket.io';
 import type { Db } from './db/index.js';
+import { accountRoutes } from './admin/accounts.js';
+import { sessionRoutes } from './admin/sessions.js';
+import { settingRoutes } from './admin/settings.js';
+import { installGuard } from './auth/guard.js';
+import { authRoutes } from './auth/routes.js';
 import { errorHandler } from './errors.js';
 import { createDiskGate, type DiskGate } from './disk/gate.js';
 import { diskRoutes } from './routes/disk.js';
@@ -56,6 +61,9 @@ export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs }: Bu
     await app.io?.close();
   });
 
+  // a guarda antes de qualquer rota: o onRoute dela recusa a rota de escrita sem declaração, e /api/docs também passa por ela
+  installGuard(app);
+
   // só o quadro do YouTube sem cookies; uma diretiva só não restringe script, estilo nem imagem; antes do swagger, que copia os hooks ao ser registrado
   app.addHook('onRequest', async (_req, reply) => {
     reply.header('Content-Security-Policy', 'frame-src https://www.youtube-nocookie.com');
@@ -65,7 +73,13 @@ export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs }: Bu
     openapi: { info: { title: 'Friend Cine', version: '3.0.0' } },
     transform: jsonSchemaTransform,
   });
-  await app.register(swaggerUi, { routePrefix: '/api/docs' });
+  // /api/docs atrás de server.read: toda rota que o swagger-ui registra (página, json, yaml, estáticos) recebe a permissão
+  await app.register(async (docs) => {
+    docs.addHook('onRoute', (route) => {
+      route.config = { ...route.config, permission: 'server.read' };
+    });
+    await docs.register(swaggerUi, { routePrefix: '/api/docs' });
+  });
 
   // o @fastify/static resolve cada pedido dentro de webDir (recusa .. e caminhos fora da raiz)
   if (webDir) await app.register(fastifyStatic, { root: webDir });
@@ -76,6 +90,10 @@ export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs }: Bu
     return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Recurso não encontrado' } });
   });
 
+  authRoutes(app);
+  accountRoutes(app);
+  sessionRoutes(app);
+  settingRoutes(app);
   healthRoutes(app, config, hwEncoder);
   metricsRoutes(app, config, hwEncoder);
   diskRoutes(app);

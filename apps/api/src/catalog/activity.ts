@@ -7,7 +7,7 @@ export function activityRoutes(app: FastifyInstance) {
   const r = routes.listActivity;
   app.withTypeProvider<ZodTypeProvider>().get(
     r.path,
-    { schema: { querystring: r.query, response: { 200: r.response } } },
+    { schema: { querystring: r.query, response: { 200: r.response } }, config: { permission: 'activity.read' } },
     async (req) => {
       const { page, pageSize, entity, entityId, actor } = req.query;
       const where = { entity, entityId, actor: actor || undefined }; // ator vazio não filtra

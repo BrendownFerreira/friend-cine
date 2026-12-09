@@ -11,6 +11,7 @@
     "db:copiar": "tsx --conditions=development scripts/db-copiar.ts",
     "db:ensaio": "tsx --conditions=development scripts/db-ensaio.ts",
     "db:trazer": "tsx --conditions=development scripts/db-trazer.ts",
+    "admin:repor": "tsx --conditions=development scripts/admin-repor.ts",
     "postinstall": "npm run db:cliente",
     "db:cliente": "prisma generate --config prisma.mysql.config.ts && prisma generate --config prisma.sqlite.config.ts",
     "start": "node dist/index.js"

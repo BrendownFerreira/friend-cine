@@ -505,7 +505,7 @@
   }
   .bar.float {
     position: fixed;
-    inset: auto 0 0;
+    inset: auto 0 0 var(--frame-side, 0px);
     z-index: var(--z-header);
     flex-wrap: nowrap;
     justify-content: flex-end;

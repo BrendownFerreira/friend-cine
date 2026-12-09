@@ -2,7 +2,7 @@ import { routes, type CollectionDetail, type CollectionKind, type CollectionRole
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { recordActivity } from '../activity.js';
-import { requireActor } from '../actor.js';
+import { actorOf } from '../auth/guard.js';
 import { AppError } from '../errors.js';
 import { TITLE_NAME_MAX } from '@friend-cine/shared';
 import type { Prisma } from '../generated/mysql/client.js';
@@ -337,9 +337,10 @@ export function collectionRoutes(app: FastifyInstance, opts: { tmdb: TmdbClient;
   });
 
   typed.post(routes.fillCollectionsFromTmdb.path, {
+    config: { permission: 'collections.manage' },
     schema: { response: { 200: routes.fillCollectionsFromTmdb.response } },
   }, async (req) => {
-    const actor = requireActor(req);
+    const actor = actorOf(req);
     const wait = opts.intervalMs ?? 300;
     const perCollection = new Map<number, { id: number; name: string; added: number }>();
     let added = 0;
@@ -404,9 +405,10 @@ export function collectionRoutes(app: FastifyInstance, opts: { tmdb: TmdbClient;
   });
 
   typed.post(routes.createCollection.path, {
+    config: { permission: 'collections.manage' },
     schema: { body: routes.createCollection.body, response: { 200: routes.createCollection.response } },
   }, async (req) => {
-    const actor = requireActor(req);
+    const actor = actorOf(req);
     const b = req.body;
     // sem imagem do TMDB, a do título
     const image = b.imageFromTitleId === undefined ? null : await titleImages(db, b.imageFromTitleId);
@@ -440,9 +442,10 @@ export function collectionRoutes(app: FastifyInstance, opts: { tmdb: TmdbClient;
   });
 
   typed.patch(routes.updateCollection.path, {
+    config: { permission: 'collections.manage' },
     schema: { params: routes.updateCollection.params, body: routes.updateCollection.body, response: { 200: routes.updateCollection.response } },
   }, async (req) => {
-    const actor = requireActor(req);
+    const actor = actorOf(req);
     const { names, kind, items, posterFromTitleId, backdropFromTitleId } = req.body;
     return orConflict(DUPLICATE, () => db.$transaction(async (tx) => {
       if (items?.some((i) => 'collectionId' in i)) {
@@ -475,9 +478,10 @@ export function collectionRoutes(app: FastifyInstance, opts: { tmdb: TmdbClient;
   });
 
   typed.delete(routes.deleteCollection.path, {
+    config: { permission: 'collections.manage' },
     schema: { params: routes.deleteCollection.params, response: { 200: routes.deleteCollection.response } },
   }, async (req) => {
-    const actor = requireActor(req);
+    const actor = actorOf(req);
     return db.$transaction(async (tx) => {
       const before = await out(tx, req.params.id);
       // as filhas ficam (sem outro pai, viram raiz); os pais perdem o item e fecham o buraco na ordem

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ApiClientError, apiCall } from '../api';
   import Button from '../ui/Button.svelte';
-  import { refreshAll, type RefreshProgress } from './tmdb-refresh-all';
+  import { refreshAll, type RefreshProgress } from '../classificacao/tmdb-refresh-all';
 
   let controller = $state<AbortController | null>(null);
   let progress = $state<RefreshProgress | null>(null);
@@ -51,7 +51,7 @@
 
 <section class="box" aria-labelledby="tmdb-todos">
   <div class="copy">
-    <h2 id="tmdb-todos">Dados do TMDB</h2>
+    <h3 id="tmdb-todos">Dados do TMDB</h3>
     <p>Relê classificação indicativa, nota, frase, situação, estreia e países de todos os títulos com vínculo no TMDB, um por vez. O que foi escolhido à mão fica como está.</p>
   </div>
   <div class="act">
@@ -69,18 +69,13 @@
     display: grid;
     gap: 14px;
     max-width: 72ch;
-    margin-bottom: 28px;
-    padding: 20px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--surface);
   }
   .copy {
     display: grid;
     gap: 4px;
   }
-  h2 {
-    font-size: var(--text-lg);
+  h3 {
+    font-size: var(--text-md);
   }
   .copy p {
     color: var(--muted);

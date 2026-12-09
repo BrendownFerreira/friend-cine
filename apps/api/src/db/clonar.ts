@@ -12,10 +12,14 @@ const DELEGATES = {
   audio_tracks: 'audioTrack', subtitle_tracks: 'subtitleTrack', versions: 'version', jobs: 'job', sources: 'source', playables: 'playable',
   episodes: 'episode', seasons: 'season', tags: 'tag', collections: 'collection', genres: 'genre', categories: 'category', titles: 'title',
   activity: 'activity', incoming_files: 'incomingFile',
+  sessions: 'session', settings: 'setting', accounts: 'account', role_permissions: 'rolePermission', roles: 'role',
 } as const;
 
 /** Tabelas do Prisma, filhas antes das mães (a ordem de apagar; a de inserir é a inversa). */
 export const TABELAS_EM_ORDEM: readonly string[] = Object.keys(DELEGATES);
+
+/** Tabelas que vão sem linhas (só a estrutura): sessão da origem não vale no destino, e o token não sai do banco dela. */
+const SEM_LINHAS = new Set(['sessions']);
 
 const q = (nome: string) => '`' + nome.replace(/`/g, '``') + '`';
 const LOTE = 500;
@@ -64,6 +68,10 @@ export async function clonarMysql(
         [origem, t],
       )) as { nome: string }[];
       const lista = colunas.map((c) => q(c.nome)).join(', ');
+      if (SEM_LINHAS.has(t)) {
+        copiadas[t] = 0;
+        continue;
+      }
       if (mesmoServidor) {
         const res = (await escrita.query(`INSERT INTO ${q(destino)}.${q(t)} (${lista}) SELECT ${lista} FROM ${q(origem)}.${q(t)}`)) as { affectedRows: number | bigint };
         copiadas[t] = Number(res.affectedRows);
@@ -130,7 +138,7 @@ export async function trazerParaSqlite(origem: Db, destino: Db): Promise<Record<
   const copiadas: Record<string, number> = {};
   for (const t of [...TABELAS_EM_ORDEM].reverse()) {
     let n = 0;
-    for (;;) {
+    while (!SEM_LINHAS.has(t)) {
       const linhas = await d(origem, t).findMany({ skip: n, take: LOTE, orderBy: [{ id: 'asc' }] });
       if (!linhas.length) break;
       // Json nulo volta como null, mas o createMany pede DbNull

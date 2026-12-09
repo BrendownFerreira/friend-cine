@@ -4,7 +4,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { z } from 'zod';
 import type { Prisma } from '../generated/mysql/client.js';
 import { recordActivity } from '../activity.js';
-import { requireActor } from '../actor.js';
+import { actorOf } from '../auth/guard.js';
 import { AppError } from '../errors.js';
 import { isForeignKeyViolation, isUniqueViolation, isWriteConflict, orConflict } from './conflict.js';
 import {
@@ -19,6 +19,7 @@ import { refreshTitleTmdb } from './tmdb-refresh.js';
 import { syncSeasons } from './tmdb-sync.js';
 import type { TmdbClient } from '../tmdb/client.js';
 import { playableMediaUrls, toEpisode, toSeason, toTitle, TITLE_INCLUDE, type Tx, type TitleRow } from './mappers.js';
+import type { Actor } from '../actor.js';
 
 const TMDB_PATH = /^\/([A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))$/;
 const OWN_URL = /^\/images\/(tmdb\/(?:w92|w154|w185|w342|w500|w780|w1280|original)\/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))$/;
@@ -166,7 +167,7 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
   };
 
   // título novo ou ligado a outro do TMDB: traz faixa, nota e o resto sem a resposta esperar (o editor já pediu os detalhes, então sai do cache); série também traz temporadas e episódios
-  const refreshInBackground = (req: { log: FastifyInstance['log'] }, t: { id: number; kind: string; tmdbKind: string | null }, actor: string) => {
+  const refreshInBackground = (req: { log: FastifyInstance['log'] }, t: { id: number; kind: string; tmdbKind: string | null }, actor: Actor) => {
     if (!tmdb.available) return;
     const titleId = t.id;
     void refreshTitleTmdb(db, tmdb, titleId, actor, { fresh: false }).catch((err) => req.log.warn({ err, titleId }, 'Atualização com o TMDB falhou depois de salvar o título'));
@@ -262,9 +263,10 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
   });
 
   typed.post(routes.createTitle.path, {
+    config: { permission: 'catalog.write' },
     schema: { body: routes.createTitle.body, response: { 200: routes.createTitle.response } },
   }, async (req) => {
-    const actor = requireActor(req);
+    const actor = actorOf(req);
     const b = req.body;
     // gêneros novos nascem fora da transação (ver ensureTags), depois do 404 dos ids
     await checkTitleRefs(db, b);
@@ -284,9 +286,10 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
   });
 
   typed.patch(routes.updateTitle.path, {
+    config: { permission: 'catalog.write' },
     schema: { params: routes.updateTitle.params, body: routes.updateTitle.body, response: { 200: routes.updateTitle.response } },
   }, async (req) => {
-    const actor = requireActor(req);
+    const actor = actorOf(req);
     const b = req.body;
     // fora da transação: imagem inválida → 400 antes de abrir (e undefined = não mexe)
     const posterPath = b.posterPath === undefined ? undefined : imageRel(b.posterPath, 'w500');
@@ -394,9 +397,10 @@ export function titleRoutes(app: FastifyInstance, tmdb: TmdbClient) {
   });
 
   typed.patch(routes.updateEpisode.path, {
+    config: { permission: 'catalog.write' },
     schema: { params: routes.updateEpisode.params, body: routes.updateEpisode.body, response: { 200: routes.updateEpisode.response } },
   }, async (req) => {
-    const actor = requireActor(req);
+    const actor = actorOf(req);
     const { name, overview, number } = req.body;
     return orConflict('Já existe um episódio com esse número na temporada', () => db.$transaction(async (tx) => {
       const row = await tx.episode.findUnique({ where: { id: req.params.id } });

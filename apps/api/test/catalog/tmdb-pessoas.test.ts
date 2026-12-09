@@ -113,7 +113,7 @@ describe('leitura do TMDB: elenco, direção, criação e empresas', () => {
 
   it('a rota tmdbDetails não expõe os campos internos', async () => {
     const t = await makeApp({ fetch: (async () => json({ id: 1, title: 'F', credits: { cast: [ator(1, 0)] }, production_companies: [{ id: 1, name: 'E' }] })) as never, scanIntervalMs: 0 }, { TMDB_API_TOKEN: 'k3y' });
-    const r = await t.app.inject('/api/v1/tmdb/movie/1');
+    const r = await t.app.inject({ url: '/api/v1/tmdb/movie/1', headers: t.actorHeaders });
     expect(r.statusCode).toBe(200);
     for (const k of ['cast', 'directors', 'creators', 'studios', 'networks']) expect(r.json()).not.toHaveProperty(k);
   });
@@ -262,7 +262,7 @@ describe('robustez do refresh', () => {
         return (fn: (tx: unknown) => unknown) => (v as (f: unknown) => unknown).call(target, (tx: { title: object }) => fn({ ...tx, title: new Proxy(tx.title, { get: (a, n, rr) => (n === 'count' ? async () => 1 : Reflect.get(a, n, rr)) }) }));
       },
     });
-    await refreshTitleTmdb(db as never, tmdb, id, 'test', { fresh: true });
+    await refreshTitleTmdb(db as never, tmdb, id, { name: 'test', accountId: null }, { fresh: true });
     expect(await t.db.titleCredit.count({ where: { titleId: id } })).toBe(0);
   });
 });
