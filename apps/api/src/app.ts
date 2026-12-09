@@ -7,6 +7,9 @@ import { jsonSchemaTransform, serializerCompiler, validatorCompiler } from 'fast
 import type { Config } from './config.js';
 import type { Server as SocketServer } from 'socket.io';
 import type { Db } from './db/index.js';
+import { accountRoutes } from './admin/accounts.js';
+import { sessionRoutes } from './admin/sessions.js';
+import { settingRoutes } from './admin/settings.js';
 import { installGuard } from './auth/guard.js';
 import { authRoutes } from './auth/routes.js';
 import { errorHandler } from './errors.js';
@@ -88,6 +91,9 @@ export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs }: Bu
   });
 
   authRoutes(app);
+  accountRoutes(app);
+  sessionRoutes(app);
+  settingRoutes(app);
   healthRoutes(app, config, hwEncoder);
   metricsRoutes(app, config, hwEncoder);
   diskRoutes(app);

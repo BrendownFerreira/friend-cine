@@ -4,6 +4,7 @@ import { delay, http, HttpResponse } from 'msw';
 import {
   autoRatings, buildPlayable, categoryRef, fixtures, genreRef, people, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, titlesWithPerson, type CollectionItemRow, type MockCollection,
 } from './fixtures';
+import { mockAdmin } from './admin';
 import { mockAuth } from './auth';
 import { mockDisk } from './disk';
 import { mockRoomPasswords } from './room-passwords';
@@ -215,7 +216,9 @@ const mockQueue = () => {
 
 // o que o visitante (sem sessão) ainda faz: salas e auth. Toda outra escrita e as leituras de gestão pedem sessão, como a API.
 const OPEN_WRITES = new Set<keyof typeof routes>(['createRoom', 'closeRoom']);
-const MANAGE_READS = new Set<keyof typeof routes>(['listJobs', 'metrics', 'getDisk', 'listIncoming', 'listActivity', 'getTorrents', 'getLooseSubtitles', 'tmdbSearch']);
+const MANAGE_READS = new Set<keyof typeof routes>([
+  'listJobs', 'metrics', 'getDisk', 'listIncoming', 'listActivity', 'getTorrents', 'getLooseSubtitles', 'tmdbSearch', 'listAccounts', 'listRoles', 'listSessions', 'listSettings',
+]);
 function guard(name: keyof typeof routes, method: string) {
   if (name.startsWith('auth') || (method === 'GET' && !MANAGE_READS.has(name)) || OPEN_WRITES.has(name)) return;
   if (!mockAuth.logged()) throw new Fail('UNAUTHORIZED', 'Entre com a sua conta', 401);
@@ -237,6 +240,55 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const a = mockAuth.changePassword(body.current, body.next);
     if (!a) throw new Fail('VALIDATION', 'Senha atual incorreta', 400);
     return { account: a };
+  },
+  listAccounts: () => mockAdmin.listAccounts(),
+  createAccount: (c) => {
+    const a = mockAdmin.createAccount(c.body);
+    log(c, 'account', a.id, 'create', `Conta "${a.username}" criada`, null, a);
+    return a;
+  },
+  updateAccount: (c) => {
+    const { account, what } = mockAdmin.updateAccount(c.params.id, c.body);
+    log(c, 'account', account.id, 'update', `Conta "${account.username}" ${what}`, null, account);
+    return account;
+  },
+  resetAccountPassword: (c) => {
+    const a = mockAdmin.resetPassword(c.params.id);
+    log(c, 'account', a.id, 'update', `Senha da conta "${a.username}" reposta`);
+    return a;
+  },
+  endAccountSessions: (c) => {
+    const { account, count } = mockAdmin.endAccountSessions(c.params.id);
+    if (count > 0) log(c, 'account', account.id, 'logout', `Sessões da conta "${account.username}" encerradas (${count})`);
+    return { count };
+  },
+  listRoles: () => mockAdmin.listRoles(),
+  createRole: (c) => {
+    const r = mockAdmin.createRole(c.body);
+    log(c, 'role', r.id, 'create', `Cargo "${r.name}" criado`, null, r);
+    return r;
+  },
+  updateRole: (c) => {
+    const r = mockAdmin.updateRole(c.params.id, c.body);
+    log(c, 'role', r.id, 'update', `Cargo "${r.name}" editado`, null, r);
+    return r;
+  },
+  deleteRole: (c) => {
+    const r = mockAdmin.deleteRole(c.params.id);
+    log(c, 'role', r.id, 'delete', `Cargo "${r.name}" apagado`, r);
+    return ok;
+  },
+  listSessions: () => mockAdmin.listSessions(),
+  endSession: (c) => {
+    const username = mockAdmin.endSession(c.params.id);
+    log(c, 'session', c.params.id, 'logout', `Sessão de "${username}" encerrada`);
+    return ok;
+  },
+  listSettings: () => mockAdmin.listSettings(),
+  updateSetting: (c) => {
+    const s = mockAdmin.updateSetting(c.params.key, c.body.value, mockAuth.me().account?.displayName ?? c.actor);
+    log(c, 'setting', null, 'update', `Configuração "${s.key}" alterada`, null, s.value);
+    return s;
   },
   health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite' }),
   getDisk: () => mockDisk(),

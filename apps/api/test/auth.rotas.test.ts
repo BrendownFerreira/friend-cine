@@ -70,7 +70,7 @@ describe('mundo fechado das rotas', () => {
   });
 
   it('as leituras de gestão pedem permissão', () => {
-    const gestao = /\/api\/v1\/(activity|jobs|metrics|disk|incoming|torrents|loose-subtitles|tmdb)\b|^\/api\/docs/;
+    const gestao = /\/api\/v1\/(activity|jobs|metrics|disk|incoming|torrents|loose-subtitles|tmdb|accounts|roles|sessions|settings)\b|^\/api\/docs/;
     const lidas = [...rotas()].filter(([, r]) => LEITURA.has(r.method) && gestao.test(r.url));
     expect(lidas.length).toBeGreaterThan(10);
     expect(lidas.filter(([, r]) => !r.permission).map(([k]) => k)).toEqual([]);
@@ -127,6 +127,19 @@ describe('mundo fechado das rotas', () => {
       'DELETE /api/v1/genres/:id': 'classification.manage',
       'PATCH /api/v1/tags/:id': 'classification.manage',
       'DELETE /api/v1/tags/:id': 'classification.manage',
+      'GET /api/v1/accounts': 'accounts.manage',
+      'POST /api/v1/accounts': 'accounts.manage',
+      'PATCH /api/v1/accounts/:id': 'accounts.manage',
+      'POST /api/v1/accounts/:id/password': 'accounts.manage',
+      'DELETE /api/v1/accounts/:id/sessions': 'accounts.manage',
+      'GET /api/v1/roles': 'accounts.manage',
+      'POST /api/v1/roles': 'accounts.manage',
+      'PATCH /api/v1/roles/:id': 'accounts.manage',
+      'DELETE /api/v1/roles/:id': 'accounts.manage',
+      'GET /api/v1/sessions': 'accounts.manage',
+      'DELETE /api/v1/sessions/:id': 'accounts.manage',
+      'GET /api/v1/settings': 'settings.manage',
+      'PATCH /api/v1/settings/:key': 'settings.manage',
     });
     const docs = [...rotas()].filter(([, r]) => r.url.startsWith('/api/docs'));
     expect(docs.length).toBeGreaterThan(3);
