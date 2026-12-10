@@ -55,7 +55,7 @@ instalar_node_linux() {
   curl -fL --progress-bar "$base/$arquivo" -o "$temp/$arquivo"
   (cd "$temp" && echo "$linha" | sha256sum -c -) || erro "O download do Node veio corrompido. Rode de novo."
   mkdir -p "$NODE_LOCAL.novo"
-  tar -xzf "$temp/$arquivo" -C "$NODE_LOCAL.novo" --strip-components=1
+  tar --no-same-owner -xzf "$temp/$arquivo" -C "$NODE_LOCAL.novo" --strip-components=1
   rm -rf "$NODE_LOCAL"
   mv "$NODE_LOCAL.novo" "$NODE_LOCAL"
   rm -rf "$temp"

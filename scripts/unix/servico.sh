@@ -106,6 +106,8 @@ servico_sincronizar() {
   if [ -f "$_alvo" ]; then
     servico_gerar "$_tipo" "$_tmp"
     if ! cmp -s "$_tmp" "$_alvo"; then
+      # para com o arquivo antigo: o novo, com outro usuário, não acha o processo que está no ar
+      servico_acao stop || true
       if [ "$_tipo" = systemd ]; then
         como_root install -m 644 "$_tmp" "$_alvo"
         como_root systemctl daemon-reload
@@ -119,8 +121,9 @@ servico_sincronizar() {
   if [ "$_tipo" = openrc ] && [ -f "$_torrent" ]; then
     sed -e "s|@DATA@|$PASTA_DADOS|g" -e "s|@USUARIO@|$USUARIO_SERVICO|g" scripts/unix/servico/friend-cine-torrent.openrc >"$_tmp"
     if ! cmp -s "$_tmp" "$_torrent"; then
+      como_root rc-service friend-cine-torrent stop || true # o Transmission demora a sair; o start abaixo espera
       como_root install -m 755 "$_tmp" "$_torrent"
-      como_root rc-service friend-cine-torrent restart
+      como_root rc-service friend-cine-torrent start
     fi
   fi
   rm -f "$_tmp"
