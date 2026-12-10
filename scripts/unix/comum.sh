@@ -153,7 +153,7 @@ acertar_dono() {
   else
     for _sub in backups transmission torrents; do
       [ -d "$PASTA_DADOS/$_sub" ] || continue
-      como_root find "$PASTA_DADOS/$_sub" -maxdepth 1 ! -type l ! -user "$USUARIO_SERVICO" -exec chown -h "$USUARIO_SERVICO:$GRUPO_SERVICO" {} +
+      como_root find "$PASTA_DADOS/$_sub" -maxdepth 1 -xdev \( -type d -o -type f -links 1 \) ! -user "$USUARIO_SERVICO" -exec chown -h "$USUARIO_SERVICO:$GRUPO_SERVICO" {} +
     done
   fi
   # 751: o servidor de vídeo atravessa a pasta para ler a mídia, sem listar o resto e sem entrar no grupo da API
