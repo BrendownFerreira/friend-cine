@@ -46,9 +46,13 @@ fi
 
 # shellcheck source=scripts/unix/servico.sh
 . scripts/unix/servico.sh
+# usuário do serviço e permissões: a cópia do banco e a montagem acima rodaram como quem atualiza
+preparar_dono
+servico_sincronizar
 if [ "$SIMULAR" = 1 ] || servico_instalado; then
   echo "=== Reiniciando o serviço ==="
   servico_acao restart
+  acertar_dono
 else
   echo "Pronto. Sem serviço instalado: reinicie com scripts/friend-cine.sh executar."
 fi

@@ -8,6 +8,9 @@ import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 
+// a cópia leva o banco inteiro: pasta e arquivo só para o dono (vale também para o mariadb-dump, que herda)
+process.umask(0o077);
+
 const falhar = (msg) => {
   console.error(`[ERRO] ${msg}`);
   process.exit(1);

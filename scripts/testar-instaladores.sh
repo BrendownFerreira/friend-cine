@@ -246,7 +246,7 @@ for linha in \
   '"rpc-bind-address": "127.0.0.1",' '"rpc-enabled": true,' '"rpc-username": "friend-cine",'; do
   no_arquivo "$cfg" "    $linha"
 done
-no_arquivo "$cfg" '    "umask": 2'
+no_arquivo "$cfg" '    "umask": 18'
 if [ "$(grep -c '^    "' "$cfg")" != 15 ]; then
   echo "FALHOU: o settings.json não tem as 15 chaves conferidas" >&2
   exit 1
@@ -306,6 +306,59 @@ for suf in 'a b' 'a$b' 'a`b' 'a"b' "a'b" 'a\b' 'a|b' 'a&b'; do
   espera "$s" "tem espaço"
   if [ -s "$temp/doas.log" ] || [ -e "$tor/$suf" ] || ! cmp -s "$tor/.env" "$temp/env.antes"; then
     printf 'FALHOU: gravou algo antes de recusar DATA_DIR com "%s"\n' "$suf" >&2
+    exit 1
+  fi
+done
+
+# Usuário do serviço (preparar): numa árvore falsa, com o id trocado. Root ganha o usuário de fábrica; quem não é
+# root continua sendo o dono do serviço; FCINE_USER escrita vale; root e nome estranho são recusados.
+prep="$temp/prep"
+mkdir -p "$prep/scripts/unix"
+cp scripts/friend-cine.sh "$prep/scripts/"
+cp -r scripts/unix/. "$prep/scripts/unix/"
+falso rid id 'case "$1" in -u) echo 0 ;; -un) echo root ;; -gn) echo "$2" ;; *) exit 1 ;; esac'
+prep_roda() { # pastas do PATH; deixa a saída em $s e o status em $st
+  st=0
+  s="$(export FCINE_INIT=openrc; PATH="$1:$temp/base" HOME="$temp/home" "$temp/base/sh" "$prep/scripts/friend-cine.sh" preparar --dry-run 2>&1)" || st=$?
+}
+printf 'DATA_DIR=%s/dados\n' "$prep" >"$prep/.env"
+prep_roda "$temp/rid:$temp/apk:$temp/pronto"
+[ "$st" = 0 ] || { printf 'FALHOU: o preparar como root saiu com %s:\n%s\n' "$st" "$s" >&2; exit 1; }
+espera "$s" "[simulação] adduser -S -D -H -h /nonexistent -s /sbin/nologin -G friend-cine friend-cine"
+espera "$s" "[simulação] find $prep/dados ! -user friend-cine -exec chown -h friend-cine:friend-cine {} +"
+espera "$s" "[simulação] chmod 751 $prep/dados"
+espera "$s" "[simulação] chmod 700 $prep/dados/backups"
+espera "$s" "[simulação] chown root:friend-cine .env"
+espera "$s" "[simulação] chmod 640 .env"
+espera "$s" "roda como friend-cine"
+if grep -qF "restart" <<<"$s"; then
+  echo "FALHOU: o preparar reiniciou um serviço que não mudou" >&2
+  exit 1
+fi
+prep_roda "$temp/apk:$temp/doas:$temp/pronto"
+espera "$s" "nada a preparar"
+if grep -qF "[simulação]" <<<"$s"; then
+  echo "FALHOU: o preparar mexeu no sistema para quem não é root e não pediu outro usuário" >&2
+  exit 1
+fi
+printf 'DATA_DIR=%s/dados\nFCINE_USER=cinema\n' "$prep" >"$prep/.env"
+prep_roda "$temp/apk:$temp/doas:$temp/pronto"
+espera "$s" "[simulação] doas adduser -S -D -H -h /nonexistent -s /sbin/nologin -G cinema cinema"
+espera "$s" "roda como cinema"
+for ruim in root Cinema 'ci nema' '9cine'; do
+  printf 'DATA_DIR=%s/dados\nFCINE_USER=%s\n' "$prep" "$ruim" >"$prep/.env"
+  prep_roda "$temp/rid:$temp/apk:$temp/pronto"
+  if [ "$st" = 0 ] || grep -qF "[simulação]" <<<"$s"; then
+    printf 'FALHOU: o preparar aceitou FCINE_USER=%s:\n%s\n' "$ruim" "$s" >&2
+    exit 1
+  fi
+done
+# pasta de dados do sistema, de primeiro nível ou com caractere que escaparia no arquivo de serviço: recusa antes de trocar dono
+for ruim in /etc /etc/friend /opt /var/lib /var/spool/cron "$prep" "$temp" '/srv/a|b' '/srv/a b' '/srv/a$(id)' /srv/../etc/x; do
+  printf 'DATA_DIR=%s\n' "$ruim" >"$prep/.env"
+  prep_roda "$temp/rid:$temp/apk:$temp/pronto"
+  if [ "$st" = 0 ] || grep -qF "[simulação]" <<<"$s"; then
+    printf 'FALHOU: o preparar aceitou DATA_DIR=%s:\n%s\n' "$ruim" "$s" >&2
     exit 1
   fi
 done
@@ -389,6 +442,21 @@ if MEDIA_ARQ=mips sh "$mid/apps/media/scripts/implantar.sh" --dry-run >/dev/null
   echo "FALHOU: o implantar aceitou uma arquitetura desconhecida" >&2
   exit 1
 fi
+# usuário do serviço: de fábrica friend-cine-media; MEDIA_USER vale quando escrita; root é recusado
+s="$(sh "$mid/apps/media/scripts/implantar.sh" --dry-run 2>&1)"
+espera "$s" "USUARIO='friend-cine-media'"
+espera "$s" 'preparar_midia "$DEST" "$USUARIO"'
+printf 'MEDIA_USER=cinema\n' >>"$env_mid"
+s="$(sh "$mid/apps/media/scripts/implantar.sh" --dry-run 2>&1)"
+espera "$s" "USUARIO='cinema'"
+for ruim in root Cinema ci.nema 9cine; do
+  sed -i "s/^MEDIA_USER=.*/MEDIA_USER=$ruim/" "$env_mid"
+  if sh "$mid/apps/media/scripts/implantar.sh" --dry-run >/dev/null 2>&1; then
+    echo "FALHOU: o implantar aceitou MEDIA_USER=$ruim" >&2
+    exit 1
+  fi
+done
+sed -i '/^MEDIA_USER=/d' "$env_mid"
 sed -i 's/^MEDIA_LISTEN=.*/MEDIA_LISTEN=0.0.0.0:4100/' "$env_mid"
 s="$(sh "$mid/apps/media/scripts/implantar.sh" --dry-run 2>&1)"
 espera "$s" "ficaria exposta"
@@ -397,12 +465,14 @@ espera "$s" "ficaria exposta"
 roteiro="$(sh "$mid/apps/media/scripts/implantar.sh" --dry-run 2>&1 | sed -n '/com este roteiro:/,/^Pronto/p' | sed '1d;$d;s/^    //')"
 srv="$temp/srv"
 roteiro="${roteiro//\/opt\/friend-cine\/apps\/media/$srv}"
-falso rdoas doas "echo \"\$*\" >>\"$temp/rdoas.log\""
+falso rdoas doas "echo \"\$*\" >>\"$temp/rdoas.log\"; if [ \"\$1\" = sed ]; then exec \"\$@\"; fi"
+# quem roda o roteiro não é root e o usuário do serviço já existe: o preparo só acerta .env, log e leitura
+falso rdoas id 'case "$*" in -u) echo 1000 ;; -un) echo teste ;; "-gn friend-cine-media") echo friend-cine-media ;; friend-cine-media) exit 0 ;; *) exit 1 ;; esac'
 falso rcurl curl 'printf 401'
 falso rcurl500 curl 'printf 500'
 roda_srv() { # pasta do curl; deixa a saída em $s e o status em $st
   mkdir -p "$srv/dist"
-  printf 'MEDIA_CONTROL_LISTEN=127.0.0.1:4101\r\nMEDIA_X=%s\r\n' "$2" >"$srv/.env.novo"
+  printf 'MEDIA_DIR=/srv/midia\r\nMEDIA_CONTROL_LISTEN=127.0.0.1:4101\r\nMEDIA_X=%s\r\n' "$2" >"$srv/.env.novo"
   : >"$srv/dist/friend-cine-media.novo"
   echo modelo >"$srv/friend-cine-media.openrc.novo"
   st=0
@@ -422,6 +492,17 @@ fi
 no_arquivo "$temp/rdoas.log" "install -m 755 friend-cine-media.openrc.novo /etc/init.d/friend-cine-media"
 no_arquivo "$temp/rdoas.log" "rc-update add friend-cine-media default"
 no_arquivo "$temp/rdoas.log" "rc-service friend-cine-media restart"
+# usuário do serviço: .env para root e o grupo dele, log dele, prova de leitura da mídia, e só então o restart
+espera "$s" "usuário: friend-cine-media (grupo friend-cine-media) lê /srv/midia"
+no_arquivo "$temp/rdoas.log" "su -s /bin/sh friend-cine-media -c ls '/srv/midia' >/dev/null 2>&1"
+no_arquivo "$temp/rdoas.log" "chown root:friend-cine-media $srv/.env"
+no_arquivo "$temp/rdoas.log" "chmod 640 $srv/.env"
+no_arquivo "$temp/rdoas.log" "chown friend-cine-media:friend-cine-media /var/log/friend-cine-media.log"
+grep -qF "su -s /bin/sh friend-cine-media -c ls" "$temp/rdoas.log" || { echo "FALHOU: o roteiro não provou a leitura da mídia como o usuário do serviço" >&2; exit 1; }
+[ "$(grep -n 'chown root:friend-cine-media' "$temp/rdoas.log" | head -n 1 | cut -d: -f1)" -lt "$(grep -n 'rc-service friend-cine-media restart' "$temp/rdoas.log" | head -n 1 | cut -d: -f1)" ] \
+  || { echo "FALHOU: o serviço reiniciou antes de o usuário estar pronto" >&2; exit 1; }
+[ "$(grep -n 'chown root:friend-cine-media' "$temp/rdoas.log" | head -n 1 | cut -d: -f1)" -lt "$(grep -n 'install -m 755 friend-cine-media.openrc.novo' "$temp/rdoas.log" | head -n 1 | cut -d: -f1)" ] \
+  || { echo "FALHOU: o arquivo do serviço foi instalado antes de o usuário estar pronto" >&2; exit 1; }
 roda_srv "$temp/rcurl" 1
 espera "$s" ".env: igual, mantido"
 [ "$(find "$srv" -maxdepth 1 -name '.env.bak-*' | wc -l)" = 0 ] || { echo "FALHOU: copiou o .env sem mudança" >&2; exit 1; }

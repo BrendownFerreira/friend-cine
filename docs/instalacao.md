@@ -11,6 +11,7 @@ scripts/friend-cine.sh start | stop | restart | status
 scripts/friend-cine.sh update
 scripts/friend-cine.sh remover-servico
 scripts/friend-cine.sh torrent
+scripts/friend-cine.sh preparar
 ```
 
 | Comando           | O que faz                                                                                                                       |
@@ -20,6 +21,7 @@ scripts/friend-cine.sh torrent
 | `start`/`stop`/`restart`/`status` | Controlam o serviço.                                                                                    |
 | `update`          | `git pull --ff-only`, cópia do banco em `DATA_DIR/backups/`, `npm ci`, montagem, instalação do Transmission se o `.env` tem `TRANSMISSION_URL` e o Alpine ainda não o tem, e reinício do serviço (sem serviço, só avisa para reiniciar). |
 | `torrent`         | Instala e configura o Transmission no Alpine e grava as chaves `TRANSMISSION_*` no `.env` (seção Torrent). |
+| `preparar`        | Cria o usuário do serviço e acerta as permissões (seção Usuário e permissões). O `instalar --servico`, o `update` e o `torrent` já chamam. |
 | `remover-servico` | Tira o serviço do sistema. A pasta `data/` fica como está.                                                                      |
 
 Todos aceitam `--dry-run`: mostram o que fariam e não alteram nada. `update` só funciona numa pasta baixada com `git clone`; se o `git pull` não puder avançar (alterações locais), ele para sem mexer em nada. A cópia do banco é `fcine-AAAAMMDD-HHMMSS.sql` no MariaDB/MySQL (`mariadb-dump --single-transaction`, ou `mysqldump`; a senha vai por `MYSQL_PWD`, nunca na linha de comando; no Alpine, `apk add mariadb-client`) e `.db` no SQLite; se ela falhar, o `update` para antes do `npm ci`. As cópias antigas não são apagadas.
@@ -45,7 +47,7 @@ Outras distros: instale Node 24+ e FFmpeg à mão e use `executar`. O serviço �
 
 ## O serviço
 
-Modelos em `scripts/unix/servico/` (`friend-cine.service`, `friend-cine.openrc`, `friend-cine.plist`). O `instalar --servico` troca os marcadores pela pasta onde o projeto está, pelo `node` do PATH (caminho absoluto) e pelo usuário que chamou o script, e instala com `doas`/`sudo` quando precisa de administrador. O serviço roda `node --env-file-if-exists=.env apps/api/dist/index.js` dentro da pasta do projeto, como esse usuário e não como root, e reinicia sozinho se cair (systemd).
+Modelos em `scripts/unix/servico/` (`friend-cine.service`, `friend-cine.openrc`, `friend-cine.plist`). O `instalar --servico` troca os marcadores pela pasta onde o projeto está, pelo `node` do PATH (caminho absoluto) e pelo usuário do serviço (seção seguinte), e instala com `doas`/`sudo` quando precisa de administrador. O serviço roda `node --env-file-if-exists=.env apps/api/dist/index.js` dentro da pasta do projeto, como esse usuário e não como root, e reinicia sozinho se cair (systemd).
 
 Logs: `journalctl -u friend-cine -f` (systemd), `/var/log/friend-cine.log` (OpenRC), `~/Library/Logs/friend-cine.log` (macOS).
 
@@ -55,6 +57,45 @@ Cuidados:
 - **SELinux (Rocky, RHEL, Fedora):** o script avisa quando ele está ativo. O Node instalado em `~/.local` ou o projeto em `/home` podem ser barrados pelo SELinux; se o serviço não subir, veja `journalctl -u friend-cine` e `ausearch -m avc`. Esse caso não foi testado.
 - **Firewall:** o script só lembra o comando para liberar a porta, nunca altera o firewall.
 - **macOS:** é um LaunchAgent do usuário (sem root): sobe quando você entra na sessão.
+
+## Usuário e permissões
+
+Nenhum serviço roda como root. São dois usuários de sistema, sem senha e sem shell, um por peça:
+
+| Chave | Onde | Vale para | De fábrica |
+|---|---|---|---|
+| `FCINE_USER` | `.env` da raiz | API e torrent | `friend-cine` quando quem instala é root; senão, quem chamou o script |
+| `MEDIA_USER` | `apps/media/.env` | servidor de vídeo | `friend-cine-media` quando a implantação entra como root; senão, quem entrou |
+
+O nome leva letras minúsculas, números, `_` e `-`, começando por letra; `root` é recusado. A API e o servidor de vídeo ignoram essas chaves: só os scripts leem.
+
+`scripts/friend-cine.sh preparar` deixa a API e o torrent prontos, e pode rodar quantas vezes quiser (só faz o que falta; `--dry-run` mostra sem mexer):
+
+1. Cria o grupo e o usuário, e o põe em `video` e `render` se a máquina os tiver (aceleração por placa de vídeo).
+2. Confere, como esse usuário, que ele executa o Node e o FFmpeg e lê a pasta do projeto. Se não, para antes de mexer em qualquer coisa.
+3. Passa `DATA_DIR` para ele e a deixa em 751. A pasta toda só na primeira vez; depois, só o que o `update` e o `torrent` gravam como administrador (`backups`, `transmission`, `torrents`). `DATA_DIR` do sistema (`/etc`, `/usr`...), de primeiro nível (`/opt`, `/srv`) ou com caractere fora de letras, números, `.`, `_`, `-` e `/` é recusado.
+4. Acerta o `.env` e, no OpenRC, os logs.
+5. Regrava os arquivos de serviço que mudaram e reinicia o que mudou.
+
+| O quê | Dono | Modo |
+|---|---|---|
+| Código (a pasta do projeto) | quem instalou (root na produção); o serviço só lê | como está |
+| `.env` da raiz | root, grupo de `FCINE_USER` | 640 |
+| `DATA_DIR` | `FCINE_USER` | 751 na pasta; dentro, como a API cria |
+| `DATA_DIR/backups` e `DATA_DIR/transmission` | `FCINE_USER` | 700 |
+| `/var/log/friend-cine.log`, `friend-cine-torrent.log` | `FCINE_USER` | 600 |
+| `apps/media/.env` | root, grupo de `MEDIA_USER` | 640 |
+| `/var/log/friend-cine-media.log` | `MEDIA_USER` | 600 |
+
+O `update` e o `torrent` continuam rodando como administrador (baixam código, montam, copiam o banco); o que gravam em `DATA_DIR` volta para o usuário do serviço no fim. O serviço não consegue alterar o próprio código nem o `.env`, que é do root e ele só lê pelo grupo.
+
+O servidor de vídeo se prepara pela implantação dele (`apps/media/scripts/implantar.sh`) ou, numa máquina só dele, por `apps/media/scripts/preparar.sh`. Ele não entra no grupo da API (leria o `.env` dela): com a mídia dentro de `DATA_DIR`, atravessa a pasta pelo 751 e lê a mídia, que a API cria legível; por isso prepare a API primeiro. Limite conhecido: pelo 751, qualquer usuário da máquina que saiba o caminho de um arquivo de `DATA_DIR` criado legível (o banco SQLite, se for o caso) consegue lê-lo, sem conseguir listar a pasta; `backups` e `transmission` ficam fechados. Isso acaba quando a mídia tiver pasta própria.
+
+Na produção, a primeira troca é `scripts/implantar.sh update` (derruba as salas) e depois `apps/media/scripts/implantar.sh`. Confira com `ps -o user,args | grep -e node -e friend-cine-media -e transmission`: nenhum como root.
+
+**Voltar para o root:** volte o código para antes desta mudança (`git revert` do commit dela), rode `scripts/friend-cine.sh instalar --servico` e `apps/media/scripts/implantar.sh` de novo, e devolva os dados: `chown -R root:root <DATA_DIR> /var/log/friend-cine*.log`. Os usuários criados podem ficar ou sair com `deluser`.
+
+Sem administrador, no próprio computador, nada muda: o serviço roda como quem chamou o script. No macOS é sempre o usuário da sessão.
 
 ## Implantar de outra máquina
 
@@ -178,7 +219,7 @@ Depois rode `scripts/friend-cine.sh restart` para o Friend Cine ler o `.env`. Pa
 
 **Firewall de saída (recomendado).** O torrent é aberto a todos, e o Transmission faz buscas de saída a mando de quem envia o torrent ou o link: um rastreador `http` ou um webseed (`url-list`) pode apontar para um endereço da rede interna (é um GET cego: a resposta não volta à pessoa), e, com DHT e PEX ligados (o padrão, que o script não muda), ele conecta em pares de qualquer IP, inclusive internos que um par anuncie. Ponha no host uma regra de saída que impeça o usuário do Transmission de falar com a rede interna (faixas privadas e link-local), salvo o que você precisar. O que o Friend Cine já faz está em [torrent](features/torrent.md#limites-e-riscos-conhecidos).
 
-Em outro sistema, instale o Transmission, aplique as mesmas chaves do `settings.json` acima, rode-o como o usuário do Friend Cine e ponha as três chaves no `.env`.
+Em outro sistema, instale o Transmission, aplique as mesmas chaves do `settings.json` acima, rode-o como o usuário do serviço (`FCINE_USER`) e ponha as três chaves no `.env`.
 
 ## Backlog
 

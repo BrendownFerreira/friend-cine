@@ -52,7 +52,7 @@ entrando por chave.
    No fim confere que o controle responde (401 sem token, que prova que subiu, sem usar o segredo). Pode rodar
    de novo à vontade. `--so-compilar` só compila (em `MEDIA_SAIDA`, padrão `apps/media/dist/`), sem SSH.
 
-   O serviço roda com o usuário do SSH, reinicia sozinho se cair (`supervise-daemon`), escreve em
+   O serviço roda como `MEDIA_USER` (abaixo), nunca como root, reinicia sozinho se cair (`supervise-daemon`), escreve em
    `/var/log/friend-cine-media.log` e depende da rede. Publique nesta ordem: configurar, implantar a peça,
    e só então `scripts/implantar.sh tudo` para a API.
 
@@ -69,6 +69,21 @@ entrando por chave.
 
    Compilar no próprio servidor fica como alternativa (`apk add go`; o módulo pede Go 1.27, e um Go mais
    velho baixa o 1.27 sozinho); nada disso é instalado por estes scripts.
+
+### Usuário e permissões
+
+O serviço roda como um usuário de sistema só dele, sem senha e sem shell: `MEDIA_USER` no `.env` da peça; sem a
+chave, `friend-cine-media` quando a implantação entra como root, senão quem entrou. `root` é recusado. O servidor
+ignora a chave: só os scripts leem.
+
+O `implantar.sh` prepara tudo antes de reiniciar: cria o usuário, deixa o `.env` com root e o grupo dele (640), o
+log `/var/log/friend-cine-media.log` com ele (600) e prova, como ele, que lista `MEDIA_DIR` e executa o binário. Ele
+não entra no grupo de ninguém; se não ler a mídia, a implantação para e diz o que falta. Com a API na mesma
+máquina, prepare a API primeiro (`scripts/friend-cine.sh preparar` deixa a pasta de dados atravessável).
+
+Numa máquina só da peça, sem o `implantar.sh`: copie o binário para `dist/` e o `.env` para a pasta da peça e rode,
+como root, `sh scripts/preparar.sh [--dir /pasta/da/peça] [--user nome]`. Dê leitura da mídia ao grupo do usuário
+(`chgrp -R` e `chmod -R g+rX`), se ela for de outro dono.
 
 ### Desenvolvimento
 
