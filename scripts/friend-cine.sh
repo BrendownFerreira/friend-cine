@@ -14,6 +14,7 @@ Uso: scripts/friend-cine.sh <comando> [--dry-run]
   start | stop | restart | status   controlam o serviço
   update                baixa a versão nova do GitHub, remonta e reinicia o serviço
   torrent               instala e configura o Transmission (motor de torrent) no Alpine e liga o Friend Cine a ele
+  preparar              cria o usuário do serviço e acerta as permissões (o instalar e o update já fazem)
   remover-servico       tira o serviço do sistema (os dados em data/ ficam)
 
 --dry-run mostra o que seria feito sem alterar nada.
@@ -27,6 +28,7 @@ case "$comando" in
   instalar) exec sh scripts/unix/instalar.sh "$@" ;;
   executar) exec sh scripts/unix/executar.sh "$@" ;;
   torrent) exec sh scripts/unix/torrent.sh "$@" ;;
+  preparar) exec sh scripts/unix/preparar.sh "$@" ;;
   update | atualizar) exec sh scripts/unix/atualizar.sh "$@" ;;
   start | stop | restart | status | remover-servico)
     # shellcheck source=unix/comum.sh

@@ -4,7 +4,8 @@
 #   systemd (Debian, Ubuntu, Fedora, Rocky, Arch...) -> /etc/systemd/system/friend-cine.service
 #   OpenRC  (Alpine, Gentoo...)                      -> /etc/init.d/friend-cine
 #   launchd (macOS)                                  -> ~/Library/LaunchAgents/com.friendcine.plist (sem root)
-# O serviço roda como o usuário que chamou o script, a partir da pasta onde o projeto está.
+# O serviço roda como FCINE_USER (comum.sh, usuario_servico): friend-cine quando quem instala é root, senão quem chamou.
+# O código fica onde o projeto está; preparar_dono (comum.sh) acerta dados, .env e logs.
 
 SERVICO=friend-cine
 PLIST_ETIQUETA=com.friendcine
@@ -41,7 +42,7 @@ servico_instalado() { [ -f "$(servico_arquivo "$(servico_tipo)")" ]; }
 servico_gerar() { # tipo destino
   _dir="$(pwd -P)"
   _node="$(command -v node)"
-  _usuario="$(id -un)"
+  _usuario="${USUARIO_SERVICO:-$(usuario_servico .env FCINE_USER friend-cine)}"
   _log="$HOME/Library/Logs/friend-cine.log"
   case "$_dir$_node$_usuario" in
     *'|'* | *'&'* | *'\'*) erro "O caminho do projeto ou do Node tem um caractere (| & \\) que o modelo do serviço não aceita: $_dir" ;;
@@ -56,12 +57,13 @@ instalar_servico() {
   [ -n "$_tipo" ] || erro "Não reconheço o sistema de serviços (systemd, OpenRC ou launchd). Use scripts/friend-cine.sh executar."
   tem node || erro "Node.js não encontrado: instale o Node antes do serviço."
   if [ "$SIMULAR" = 0 ] && [ ! -f apps/api/dist/index.js ]; then erro "O app não está montado. Rode scripts/friend-cine.sh instalar primeiro."; fi
-  if [ "$(id -u)" = 0 ]; then aviso "Rodando como root: o serviço também vai rodar como root. Prefira chamar o script com o seu usuário."; fi
   if tem getenforce && [ "$(getenforce 2>/dev/null)" = Enforcing ]; then
     aviso "SELinux ativo: ele pode impedir o serviço de executar o Node ou ler a pasta se ela estiver em /home. Se o serviço não subir, veja: journalctl -u $SERVICO e ausearch -m avc."
   fi
   _alvo="$(servico_arquivo "$_tipo")"
-  confirmar "Registrar o serviço $_tipo em $_alvo, rodando como $(id -un) em $(pwd -P)?" || erro "Instalação do serviço cancelada."
+  _quem="$(usuario_servico .env FCINE_USER friend-cine)"
+  confirmar "Registrar o serviço $_tipo em $_alvo, rodando como $_quem em $(pwd -P)?" || erro "Instalação do serviço cancelada."
+  preparar_dono
   _tmp="$(mktemp)"
   servico_gerar "$_tipo" "$_tmp"
   case "$_tipo" in
@@ -89,6 +91,38 @@ instalar_servico() {
       erro "Tipo de serviço desconhecido: $_tipo"
       ;;
   esac
+  rm -f "$_tmp"
+  acertar_dono
+}
+
+# Regrava os arquivos de serviço já instalados (API e torrent) quando o conteúdo mudou, por exemplo o usuário.
+# Reinicia o torrent se o arquivo dele mudou; a API fica para quem chamou (SERVICO_MUDOU=1 avisa).
+servico_sincronizar() {
+  SERVICO_MUDOU=0
+  _tipo="$(servico_tipo)"
+  case "$_tipo" in systemd | openrc) ;; *) return 0 ;; esac
+  _tmp="$(mktemp)"
+  _alvo="$(servico_arquivo "$_tipo")"
+  if [ -f "$_alvo" ]; then
+    servico_gerar "$_tipo" "$_tmp"
+    if ! cmp -s "$_tmp" "$_alvo"; then
+      if [ "$_tipo" = systemd ]; then
+        como_root install -m 644 "$_tmp" "$_alvo"
+        como_root systemctl daemon-reload
+      else
+        como_root install -m 755 "$_tmp" "$_alvo"
+      fi
+      SERVICO_MUDOU=1
+    fi
+  fi
+  _torrent=/etc/init.d/friend-cine-torrent
+  if [ "$_tipo" = openrc ] && [ -f "$_torrent" ]; then
+    sed -e "s|@DATA@|$PASTA_DADOS|g" -e "s|@USUARIO@|$USUARIO_SERVICO|g" scripts/unix/servico/friend-cine-torrent.openrc >"$_tmp"
+    if ! cmp -s "$_tmp" "$_torrent"; then
+      como_root install -m 755 "$_tmp" "$_torrent"
+      como_root rc-service friend-cine-torrent restart
+    fi
+  fi
   rm -f "$_tmp"
 }
 

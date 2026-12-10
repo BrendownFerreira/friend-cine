@@ -41,7 +41,7 @@ valor_env() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -n 1 || true; }
 DADOS="$(valor_env DATA_DIR)"
 DADOS="${DADOS:-./data}"
 case "$DADOS" in /*) ;; *) DADOS="$(pwd -P)/${DADOS#./}" ;; esac
-USUARIO="$(id -un)"
+USUARIO="$(usuario_servico .env FCINE_USER friend-cine)"
 case "$DADOS$USUARIO" in
   *' '* | *'$'* | *'`'* | *'"'* | *"'"* | *'\'* | *'|'* | *'&'*) erro "DATA_DIR (ou o usuário) tem espaço, \$, crase, aspas, apóstrofo, barra invertida, | ou &; o Transmission e o serviço não leriam esse caminho direito. Use um caminho simples: $DADOS" ;;
 esac
@@ -89,7 +89,6 @@ fi
 
 [ -f .env ] || erro "Não achei o .env. Rode scripts/friend-cine.sh instalar primeiro."
 tem rc-service || erro "O Alpine precisa do OpenRC (rc-service); não encontrei."
-if [ "$(id -u)" = 0 ]; then aviso "Rodando como root: o Transmission também vai rodar como root. Prefira chamar o script com o usuário do Friend Cine."; fi
 [ "$SIM" = 1 ] || confirmar "Instalar o Transmission com o apk e configurá-lo para o Friend Cine (usuário $USUARIO, dados em $DADOS)?" || erro "Cancelado."
 
 como_root apk add --no-cache transmission-daemon
@@ -115,6 +114,8 @@ fi
 mkdir -p "$DADOS/torrents"
 (umask 077 && settings >"$DADOS/transmission/settings.json")
 chmod 600 "$DADOS/transmission/settings.json" # o umask só vale na criação; arquivo que já existia mantinha o modo antigo
+# o que foi gravado acima passa para o usuário do serviço (o mesmo da API)
+preparar_dono
 
 _tmp="$(mktemp)"
 trap 'rm -f "$_tmp"' EXIT

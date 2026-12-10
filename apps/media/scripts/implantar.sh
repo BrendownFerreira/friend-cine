@@ -8,6 +8,9 @@
 #   --so-compilar  compila e para, sem ssh (a pasta de saída vem de MEDIA_SAIDA, padrão apps/media/dist)
 # Variável: MEDIA_ARQ = arquitetura do servidor (amd64, padrão, ou arm64).
 #
+# O serviço roda como MEDIA_USER (.env da peça; de fábrica friend-cine-media quando o SSH entra como root), nunca como root:
+# o roteiro cria o usuário e acerta as permissões (preparar.sh).
+#
 # Pré-requisitos: apps/media/scripts/configurar.sh já rodou (gera apps/media/.env.producao) e o destino está em
 # .env.implantar (FCINE_SSH e FCINE_DIR, o mesmo do scripts/implantar.sh). O SSH entra por chave. Nenhum valor do .env é impresso.
 set -eu
@@ -56,12 +59,17 @@ case "$(sed -n 's/^MEDIA_LISTEN=//p' "$ENV_LOCAL" 2>/dev/null | tail -n 1)" in
   *) aviso "MEDIA_LISTEN em $ENV_LOCAL não é 127.0.0.1: a peça ficaria exposta fora da máquina, sem a API na frente." ;;
 esac
 
-if [ "$SIMULAR" = 1 ]; then
-  USUARIO='<usuário do SSH>'
-else
-  USUARIO="$(ssh -o BatchMode=yes "$FCINE_SSH" id -un | tr -d '\r')"
-  case "$USUARIO" in '' | *[!A-Za-z0-9._-]*) erro "Usuário remoto estranho: $USUARIO" ;; esac
+# Usuário do serviço: MEDIA_USER do .env da peça; sem ela, friend-cine-media quando o SSH entra como root, senão quem entrou
+USUARIO="$(sed -n 's/^MEDIA_USER=//p' "$ENV_LOCAL" 2>/dev/null | tail -n 1 | tr -d '\r')"
+if [ -z "$USUARIO" ]; then
+  if [ "$SIMULAR" = 1 ]; then
+    USUARIO=friend-cine-media
+  else
+    USUARIO="$(ssh -o BatchMode=yes "$FCINE_SSH" id -un | tr -d '\r')"
+    if [ "$USUARIO" = root ]; then USUARIO=friend-cine-media; fi
+  fi
 fi
+case "$USUARIO" in '' | root | *[!A-Za-z0-9._-]*) erro "Usuário do serviço inválido: '$USUARIO' (MEDIA_USER não pode ser root nem ter caracteres estranhos)." ;; esac
 MODELO="$(mktemp)"
 trap 'rm -f "$MODELO"' EXIT
 # tr tira o CR de um checkout com CRLF: "#!/sbin/openrc-run\r" não executaria no servidor
@@ -76,9 +84,9 @@ rodar scp -q -o BatchMode=yes "$MODELO" "$FCINE_SSH:$DEST/$SERVICO_MIDIA.openrc.
 
 # Roda no servidor (sh -s); o que for do servidor fica sem expandir aqui
 script_remoto() {
-  printf "DEST='%s'\nSERVICO='%s'\n" "$DEST" "$SERVICO_MIDIA"
+  printf "DEST='%s'\nSERVICO='%s'\nUSUARIO='%s'\nPREPARAR_SO_FUNCAO=1\n" "$DEST" "$SERVICO_MIDIA" "$USUARIO"
+  tr -d '\r' <"$PECA/scripts/preparar.sh"
   cat <<'FIM'
-set -eu
 cd "$DEST"
 if [ "$(id -u)" = 0 ]; then R=''; elif command -v doas >/dev/null 2>&1; then R=doas; elif command -v sudo >/dev/null 2>&1; then R='sudo -n'; else echo 'Preciso de root, doas ou sudo.' >&2; exit 1; fi
 # .env: só troca se mudou (CRLF do Windows quebraria a leitura), com cópia do anterior
@@ -92,6 +100,8 @@ fi
 chmod 755 "dist/$SERVICO.novo" && mv "dist/$SERVICO.novo" "dist/$SERVICO"
 if cmp -s "$SERVICO.openrc.novo" "/etc/init.d/$SERVICO"; then echo 'serviço: igual, mantido'; else $R install -m 755 "$SERVICO.openrc.novo" "/etc/init.d/$SERVICO"; echo 'serviço: instalado ou atualizado'; fi
 rm -f "$SERVICO.openrc.novo"
+# usuário do serviço: cria, acerta .env e log e prova que ele lê a pasta de mídia (preparar.sh, colado acima)
+preparar_midia "$DEST" "$USUARIO"
 $R rc-update add "$SERVICO" default >/dev/null 2>&1 || true
 $R rc-service "$SERVICO" restart
 # O controle responde 401 sem o token: prova que o processo subiu e escuta, sem usar o segredo

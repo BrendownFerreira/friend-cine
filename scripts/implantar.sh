@@ -38,7 +38,8 @@ enviar_env() {
   remoto "cd '$FCINE_DIR' && cp -p .env .env.bak-$carimbo"
   scp -q -o BatchMode=yes .env.producao "$FCINE_SSH:$FCINE_DIR/.env.novo"
   # CRLF do Windows quebraria a leitura do .env no servidor
-  remoto "cd '$FCINE_DIR' && tr -d '\r' < .env.novo > .env.tmp && rm -f .env.novo && chmod 600 .env.tmp && mv .env.tmp .env"
+  # cat por cima, e não mv: o .env mantém o dono e o modo que o preparar deixou (root, grupo do serviço, 640)
+  remoto "cd '$FCINE_DIR' && (umask 077 && tr -d '\r' < .env.novo > .env.tmp) && rm -f .env.novo && cat .env.tmp > .env && rm -f .env.tmp"
   echo "Enviei .env.producao ao servidor (o anterior ficou em .env.bak-$carimbo)."
 }
 
