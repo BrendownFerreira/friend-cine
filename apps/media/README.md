@@ -3,8 +3,83 @@
 Servidor de mídia em Go: serve a pasta `MEDIA_DIR` (playlists HLS, pedaços `.m4s`, legendas) por link
 assinado e é orquestrado pela API numa porta de controle. Só a biblioteca padrão, um binário estático.
 
-> Peça futura: o projeto ainda não a usa. Hoje a mídia sai da API; este módulo vive ao lado, com testes e
-> medidas próprios, até a troca ser decidida.
+É uma das três peças instaláveis do Friend Cine (a API e a web são as outras), com scripts próprios em
+`scripts/`. Instala-se como serviço (OpenRC, `friend-cine-media`), escuta só em `127.0.0.1` e é alcançado
+pela API por endereço e segredo configurados. A API o usa: assina os links, repassa `/s/*` a ele e o acompanha pelo canal de controle
+(`docs/midia.md`; desenho em `docs/design/2026-12-09-midia-pelo-servidor-go-design.md`).
+
+## Instalar, configurar, implantar
+
+Tudo parte da raiz do repositório, na máquina de desenvolvimento (Linux, macOS ou Git Bash no Windows), e
+precisa do Go 1.27 só aqui: o servidor não instala nada. O destino é o mesmo do `scripts/implantar.sh`:
+`.env.implantar` (fora do git) com `FCINE_SSH=usuario@servidor` e `FCINE_DIR=/caminho/do/projeto`, e o SSH
+entrando por chave.
+
+1. **Configurar, uma vez:**
+
+   ```sh
+   apps/media/scripts/configurar.sh                 # pasta de mídia = FCINE_DIR/data/media
+   apps/media/scripts/configurar.sh --dir /outra    # ou a pasta que a API usa lá (o DATA_DIR dela, mais /media)
+   ```
+
+   Cria `apps/media/.env.producao` (permissão 600, fora do git) a partir do `.env.example`, com os dois
+   segredos novos (assinatura dos links e controle), gerados com `/dev/urandom`. Nada secreto é impresso.
+   Rodar de novo não troca nada; só gera o que estiver em branco. O script diz o que copiar para o
+   `.env.producao` da API, que precisa dos mesmos valores:
+
+   | Linha na API | Valor |
+   |---|---|
+   | `MEDIA_SIGNING_KEY`, `MEDIA_SIGNING_KEY_ID`, `MEDIA_CONTROL_TOKEN` | iguais aos de `apps/media/.env.producao` (`grep -E '^MEDIA_(SIGNING_KEY\|SIGNING_KEY_ID\|CONTROL_TOKEN)=' apps/media/.env.producao >> .env.producao` copia sem mostrar) |
+   | `MEDIA_URL` | `http://127.0.0.1:4100` |
+   | `MEDIA_CONTROL_URL` | `http://127.0.0.1:4101` |
+   | `MEDIA_PUBLIC_URL` | vazio (links relativos, pela API) |
+
+   A API não lê `MEDIA_DIR` (ela grava em `DATA_DIR/media`). Que as duas peças vejam a mesma pasta é
+   conferido pela saúde da API: com o Go em `127.0.0.1`, ela grava um arquivo de sonda e o pede pelo Go;
+   se não voltar, `mediaServer` fica `dir_mismatch`.
+
+2. **Implantar:**
+
+   ```sh
+   apps/media/scripts/implantar.sh --dry-run   # só mostra o que faria
+   apps/media/scripts/implantar.sh
+   ```
+
+   Compila aqui para linux (`CGO_ENABLED=0`, `MEDIA_ARQ=amd64` por padrão, ou `arm64`), envia por `scp` o
+   binário, o `.env.producao` e o modelo do serviço, e no servidor: guarda o binário em
+   `apps/media/dist/friend-cine-media`, grava o `.env` da peça (com cópia do anterior se mudou), instala ou
+   atualiza o serviço `/etc/init.d/friend-cine-media` (modelo em `scripts/servico/`), liga no boot e reinicia.
+   No fim confere que o controle responde (401 sem token, que prova que subiu, sem usar o segredo). Pode rodar
+   de novo à vontade. `--so-compilar` só compila (em `MEDIA_SAIDA`, padrão `apps/media/dist/`), sem SSH.
+
+   O serviço roda com o usuário do SSH, reinicia sozinho se cair (`supervise-daemon`), escreve em
+   `/var/log/friend-cine-media.log` e depende da rede. Publique nesta ordem: configurar, implantar a peça,
+   e só então `scripts/implantar.sh tudo` para a API.
+
+3. **Desfazer** (no servidor, como root): pare e tire o serviço, depois apague o binário e o `.env`:
+
+   ```sh
+   rc-service friend-cine-media stop
+   rc-update del friend-cine-media default
+   rm /etc/init.d/friend-cine-media
+   rm -r /caminho/do/projeto/apps/media/dist /caminho/do/projeto/apps/media/.env /caminho/do/projeto/apps/media/.env.bak-*
+   ```
+
+   Aqui, `apps/media/.env.producao` pode ir junto. Sem a peça, a API nova não tem vídeo: desfaça a API antes.
+
+   Compilar no próprio servidor fica como alternativa (`apk add go`; o módulo pede Go 1.27, e um Go mais
+   velho baixa o 1.27 sozinho); nada disso é instalado por estes scripts.
+
+### Desenvolvimento
+
+```sh
+npm run dev:media
+```
+
+Roda `go run` neste checkout. Na primeira vez cria `apps/media/.env.dev` (fora do git) do `.env.example`, com
+segredos novos só de desenvolvimento e `MEDIA_DIR` em `data/media` (a pasta que a API usa no dev), e diz que a
+API precisa de `MEDIA_SIGNING_KEY`, `MEDIA_SIGNING_KEY_ID` e `MEDIA_CONTROL_TOKEN` iguais aos de lá. Nunca use
+os segredos de produção no dev. O `npm run dev` não sobe a peça.
 
 ## Compilar
 
@@ -30,7 +105,7 @@ go build -trimpath -ldflags "-s -w -X main.versao=$(git describe --always)" -o f
 
 ## Configurar
 
-Copie `.env.example` para `.env` e ajuste; o `.env.example` comenta cada linha. O ambiente do processo
+Em produção e no dev os scripts acima criam o arquivo; à mão, copie `.env.example` para `.env` e ajuste; o `.env.example` comenta cada linha. O ambiente do processo
 vence o arquivo. Sem `MEDIA_DIR`, `MEDIA_SIGNING_KEY` ou `MEDIA_CONTROL_TOKEN` o servidor recusa subir e
 diz qual variável falta (nunca mostra o valor).
 
@@ -45,7 +120,7 @@ diz qual variável falta (nunca mostra o valor).
 | `MEDIA_CACHE_BYTES` | `67108864` | teto do cache de arquivos pequenos |
 | `MEDIA_TOKEN_CACHE` | `65536` | tokens já conferidos que ficam guardados |
 | `MEDIA_META_TTL` | `2s` | até quando o disco é revalidado (playlist reescrita aparece em até isso) |
-| `MEDIA_MAX_CONN_POR_IP` | `256` | conexões simultâneas por IP |
+| `MEDIA_MAX_CONN_POR_IP` | `256` | conexões simultâneas por IP; atrás da API todas chegam de `127.0.0.1`, então tem de ficar acima dos 200 repasses simultâneos que a API admite |
 | `MEDIA_READAHEAD` | `0` | leitura antecipada do próximo pedaço, só Linux (`0`/`1`) |
 | `MEDIA_HEADER_TIMEOUT` | `10s` | prazo para o cabeçalho do pedido |
 | `MEDIA_IDLE_TIMEOUT` | `120s` | conexão ociosa |
@@ -90,7 +165,7 @@ Só na porta `MEDIA_CONTROL_LISTEN`, todas com `Authorization: Bearer <MEDIA_CON
 AUTH="Authorization: Bearer $MEDIA_CONTROL_TOKEN"
 C=http://127.0.0.1:4101
 
-# saúde: versão, tempo no ar, disco livre, mídia acessível, ids das chaves
+# saúde: versão, tempo no ar, arranque (id aleatório do processo, muda a cada reinício), disco livre, mídia acessível, ids das chaves
 curl -H "$AUTH" $C/controle/saude
 
 # métricas em JSON, ou em texto Prometheus

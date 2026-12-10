@@ -72,17 +72,34 @@ export async function readSession(db: Db, token: string): Promise<ReadSession | 
   return { ...toSessionAccount(s.account), sessionId: s.id, renewedUntil };
 }
 
-export async function revokeSession(db: Db, sessionId: number): Promise<void> {
-  await db.session.updateMany({ where: { id: sessionId, revokedAt: null }, data: { revokedAt: new Date() } });
+/**
+ * Quem avisa o servidor de mídia (o portão, `MediaGate`): os links de vídeo dessas sessões deixam de abrir. Nunca lança: a
+ * falha fica devida e vai no reenvio (o banco é a fila), então sair e desligar a conta não dependem do Go.
+ * Sessão que vence por tempo não passa por aqui, nem precisa: o link vale no máximo a duração + 1 h de arredondamento
+ * (teto de 30 dias - 2 h - 5 min, mediaserver/config.ts: a outra hora é a folga da revogação), e a sessão, quando o link sai, vale ainda ao menos 30 dias - 5 min
+ * (renovada pelo uso no máximo a cada 5 min): o link vence antes dela.
+ */
+export interface SessionRevoker {
+  revoke(sessionIds: number[]): Promise<void>;
+}
+
+export async function revokeSession(db: Db, sessionId: number, media?: SessionRevoker): Promise<void> {
+  const r = await db.session.updateMany({ where: { id: sessionId, revokedAt: null }, data: { revokedAt: new Date() } });
+  if (r.count) await media?.revoke([sessionId]);
 }
 
 /** Encerra as sessões abertas da conta, menos `exceptSessionId` (a de quem trocou a senha). */
-export async function revokeAccountSessions(db: Db, accountId: number, exceptSessionId?: number): Promise<number> {
+export async function revokeAccountSessions(db: Db, accountId: number, exceptSessionId?: number, media?: SessionRevoker): Promise<number> {
   // todo caminho que derruba as sessões (senha trocada ou reposta, conta desligada) mata também o link de redefinição pendente
   await db.accountToken.updateMany({ where: { kind: 'reset', accountId, usedAt: null, revokedAt: null }, data: { revokedAt: new Date() } });
-  const r = await db.session.updateMany({
+  const open = await db.session.findMany({
     where: { accountId, revokedAt: null, ...(exceptSessionId === undefined ? {} : { id: { not: exceptSessionId } }) },
-    data: { revokedAt: new Date() },
+    select: { id: true },
   });
+  const ids = open.map((s) => s.id);
+  if (!ids.length) return 0;
+  // revokedAt: null de novo: a que outro pedido encerrou entre a leitura e aqui não é contada duas vezes
+  const r = await db.session.updateMany({ where: { id: { in: ids }, revokedAt: null }, data: { revokedAt: new Date() } });
+  await media?.revoke(ids);
   return r.count;
 }

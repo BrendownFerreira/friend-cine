@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 
-const mockMedia = join(dirname(fileURLToPath(import.meta.url)), 'mock-media');
+export const mockMedia = join(dirname(fileURLToPath(import.meta.url)), 'mock-media');
 const types: Record<string, string> = {
   '.m3u8': 'application/vnd.apple.mpegurl', '.m4s': 'video/iso.segment', '.mp4': 'video/mp4', '.vtt': 'text/vtt; charset=utf-8',
   '.jpg': 'image/jpeg', '.js': 'text/javascript; charset=utf-8',
@@ -18,6 +18,14 @@ const stream = (src: ReadStream, res: ServerResponse) => {
   src.on('error', () => res.destroy());
   src.pipe(res);
 };
+
+/** Arquivo simulado de `/s/<token>/<rel>` (o token não é conferido) ou `/images/<rel>`; null fora disso ou fora da pasta. */
+export function mockMediaFile(urlPath: string): string | null {
+  const m = /^\/s\/[^/]+\/(.+)$/.exec(urlPath);
+  const file = m ? join(mockMedia, 'media', m[1]!) : urlPath.startsWith('/images/') ? join(mockMedia, urlPath) : null;
+  const n = file && normalize(file);
+  return n && n.startsWith(mockMedia + sep) ? n : null;
+}
 
 export function mockPlugin(): Plugin {
   const worker = join(dirname(createRequire(import.meta.url).resolve('msw/package.json')), 'lib', 'mockServiceWorker.js');
@@ -32,12 +40,12 @@ export function mockPlugin(): Plugin {
           res.statusCode = 400; // %-escape malformado
           return res.end();
         }
-        const file = path === '/mockServiceWorker.js' ? worker : /^\/(media|images)\//.test(path) ? normalize(join(mockMedia, path)) : null;
-        if (!file || (file !== worker && !file.startsWith(mockMedia + sep))) return next();
+        const file = path === '/mockServiceWorker.js' ? worker : mockMediaFile(path);
+        if (!file) return next();
         let size: number;
         try {
           const st = statSync(file);
-          if (!st.isFile()) throw new Error('diretório'); // pedir /media/ não pode derrubar o servidor
+          if (!st.isFile()) throw new Error('diretório'); // pedir /s/<token>/ não pode derrubar o servidor
           size = st.size;
         } catch {
           res.statusCode = 404;

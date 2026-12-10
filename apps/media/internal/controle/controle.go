@@ -6,8 +6,10 @@ package controle
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,6 +59,7 @@ type Opcoes struct {
 type servidor struct {
 	Opcoes
 	hashToken [sha256.Size]byte
+	arranque  string // 16 bytes aleatórios em hex, gerados na subida
 	aquecendo atomic.Bool
 	uma       sync.Once
 	ctx       context.Context // pai dos aquecimentos; cancelado ao encerrar
@@ -68,7 +71,11 @@ func Novo(o Opcoes) http.Handler {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	s := &servidor{Opcoes: o, hashToken: sha256.Sum256([]byte(o.Token))}
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		panic(err) // crypto/rand só falha com o sistema quebrado
+	}
+	s := &servidor{Opcoes: o, hashToken: sha256.Sum256([]byte(o.Token)), arranque: hex.EncodeToString(id[:])}
 	pai := o.Contexto
 	if pai == nil {
 		pai = context.Background()

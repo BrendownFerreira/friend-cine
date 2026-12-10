@@ -9,7 +9,8 @@
   import { createPlayerAdapter } from './adapter';
   import { castRemote, castTo, initCast, onCastSession } from './cast';
   import { completeSubtitle, initialSubtitle } from './subtitle-default';
-  import { cueAt, parseThumbsVtt, type ThumbCue } from './thumbs';
+  import { createMediaRecovery, MEDIA_DOWN_TEXT } from './recovery';
+import { cueAt, parseThumbsVtt, type ThumbCue } from './thumbs';
   import type { PlayerAdapter } from '../sala/sync';
   import { qualityName } from '../titulo/playable-state';
 
@@ -25,8 +26,10 @@
     onready?: (adapter: PlayerAdapter) => void;
     /** Camada sobre o vídeo e os controles, dentro da raiz (aparece também em tela cheia); o teclado dela não mexe no player. */
     layer?: Snippet;
+    /** Link vencido (403): a página pede um link novo e troca `src`/`thumbs`; o player retoma na mesma posição. Sem ela, o 403 é erro. */
+    renew?: () => Promise<void>;
   };
-  let { src, thumbs = null, poster = null, title = '', notice = '', adapter = $bindable(), onready, layer }: Props = $props();
+  let { src, thumbs = null, poster = null, title = '', notice = '', adapter = $bindable(), onready, layer, renew }: Props = $props();
 
   type Menu = 'audio' | 'subs' | 'quality';
   const HIDE_MS = 3000;
@@ -40,7 +43,7 @@
   let bar = $state<HTMLDivElement>();
   let layerEl = $state<HTMLDivElement>();
 
-  let status = $state<'loading' | 'ready' | 'reconnecting' | 'error'>('loading');
+  let status = $state<'loading' | 'ready' | 'reconnecting' | 'down' | 'error'>('loading');
   let attempt = $state(0);
   let paused = $state(true);
   let buffering = $state(false);
@@ -84,6 +87,20 @@
   // posição a retomar quando "Tentar de novo" recarrega; onready dispara uma vez por montagem
   let resumeAt = 0;
   let readyFired = false;
+  // a recarga pausa o elemento: quem estava tocando volta a tocar quando o vídeo fica pronto de novo
+  let resumePlay = false;
+  const keepPlaying = () => (resumePlay ||= !!video && !video.paused);
+  const recovery = createMediaRecovery({
+    get renew() {
+      return renew;
+    },
+    position: () => video?.currentTime ?? 0,
+    source: () => src,
+    resumeAt: (t) => (keepPlaying(), (resumeAt = t)),
+    reload: () => attempt++,
+    down: () => (status = 'down'),
+    error: () => (status = 'error'),
+  });
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -148,6 +165,10 @@
 
   function ready() {
     status = 'ready';
+    if (resumePlay) {
+      resumePlay = false;
+      video?.play().catch(() => {});
+    }
     if (readyFired) return;
     readyFired = true;
     onready?.(adapter!);
@@ -202,6 +223,7 @@
     h.on(Hls.Events.LEVEL_SWITCHED, (_e, d) => (playingLevel = d.level));
     h.on(Hls.Events.FRAG_BUFFERED, () => {
       retries = 0;
+      recovery.buffered();
       if (status === 'reconnecting') status = 'ready';
       try {
         localStorage.setItem(BAND_KEY, String(Math.round(h.bandwidthEstimate)));
@@ -227,12 +249,16 @@
       if (d.type === Hls.ErrorTypes.NETWORK_ERROR) {
         if (!d.fatal) {
           if (!sideTrack) status = 'reconnecting';
-        } else if (++retries <= MAX_RETRIES) {
-          status = 'reconnecting';
-          // sem manifesto não há o que retomar: recarrega a fonte
-          const noManifest = d.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR || d.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT || !levels.length;
-          setTimeout(() => hls === h && (noManifest ? h.loadSource(url) : h.startLoad(video?.currentTime ?? -1)), 1000 * retries);
-        } else status = 'error';
+        } else {
+          // o status HTTP do erro fatal vem em `response.code` (hls.js 1.7: o erro de pedaço e o de lista o preenchem; timeout e queda de rede, não)
+          recovery.handle(d.response?.code, () => {
+            if (++retries > MAX_RETRIES) return void (status = 'error');
+            status = 'reconnecting';
+            // sem manifesto não há o que retomar: recarrega a fonte
+            const noManifest = d.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR || d.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT || !levels.length;
+            setTimeout(() => hls === h && (noManifest ? h.loadSource(url) : h.startLoad(video?.currentTime ?? -1)), 1000 * retries);
+          });
+        }
       } else if (d.fatal) {
         if (d.type === Hls.ErrorTypes.MEDIA_ERROR && ++retries <= 2) h.recoverMediaError();
         else status = 'error';
@@ -241,6 +267,7 @@
     h.attachMedia(el);
     h.loadSource(url);
     return () => {
+      recovery.dispose();
       h.destroy();
       if (hls === h) hls = null;
     };
@@ -642,11 +669,19 @@
       {#if status === 'reconnecting'}<span class="pill">Reconectando</span>{/if}
     </div>
   {/if}
+  {#if status === 'down'}
+    <div class="overlay solid" role="status">
+      <p>{MEDIA_DOWN_TEXT}</p>
+      <Spinner size={32} />
+    </div>
+  {/if}
   {#if status === 'error'}
     <div class="overlay solid">
       <p>Não foi possível carregar o vídeo.</p>
       <Button variant="primary" icon="refresh" onclick={() => {
           resumeAt = video?.currentTime ?? 0;
+          keepPlaying();
+          recovery.reset();
           attempt++;
         }}>Tentar de novo</Button>
     </div>

@@ -1,7 +1,7 @@
 # API do servidor
 
 As rotas de sistema (`health` e `metrics`) são só de leitura, sobre a própria máquina e o processo da API, sem banco do catálogo. `health` é pública (não pede sessão); `metrics` e `disk` pedem sessão com a permissão `server.read` (ver [área administrativa](admin-e-login.md)). Contratos em `packages/shared` (`routes.health`, `routes.metrics`);
-código em `apps/api/src/routes/` (`health.ts`, `metrics.ts`), registrado direto no `buildApp`. A seção "Salas" abaixo cobre `POST /api/v1/rooms`, que usa o registro de salas em memória e o banco para ler o vídeo e gravar a criação na Atividade.
+código em `apps/api/src/routes/` (`health.ts`, `metrics.ts`), registrado direto no `buildApp`. A seção "Servidor de mídia" abaixo cobre as variáveis `MEDIA_*`, o repasse de `/s/*` e o portão que acompanha o servidor de vídeo. A seção "Salas" cobre `POST /api/v1/rooms`, que usa o registro de salas em memória e o banco para ler o vídeo e gravar a criação na Atividade.
 
 ## Política de conteúdo
 
@@ -11,7 +11,9 @@ Toda resposta do servidor (API, arquivos do SPA e 404) leva `Content-Security-Po
 
 | Rota | Observações |
 |---|---|
-| `GET /api/v1/health` | `status`, `uptime` do processo, `version`, `tmdbAvailable`, `hwEncoder` e `dbDriver`; nenhuma credencial nem caminho |
+| `GET /api/v1/health` | `status`, `uptime` do processo, `version`, `tmdbAvailable`, `hwEncoder`, `dbDriver` e `mediaServer` (`up`, `down`, `unknown`, `unconfigured`, `key_mismatch` ou `dir_mismatch`; ver [mídia](../midia.md#se-o-servidor-de-mídia-cai)); nenhuma credencial nem caminho |
+| `GET /s/*` | público com token; a API confere o token e repassa ao servidor de mídia, que o confere de novo (ver "Servidor de mídia" abaixo) |
+| `GET /api/v1/playables/:id/master.m3u8` e `GET /api/v1/playables/:id/sources/:sourceId/master.m3u8` | públicos com token: o `?t=<token>` faz o papel do cookie (403 sem ele ou com token que não confere; 503 `MEDIA_UNAVAILABLE` com o servidor de vídeo fora do ar) |
 | `GET /api/v1/metrics` | métricas para a tela da fila (abaixo); só `node:os`, `fs.statfs` e duas contagens na tabela `jobs` |
 | `POST /api/v1/rooms` | cria uma sala no registro em memória (pede sessão; lê o vídeo no banco e grava na Atividade com a conta de quem criou); ver "Salas: `POST /api/v1/rooms`" abaixo |
 | `GET /api/v1/progress` e `PUT /api/v1/progress` | o progresso de quem assiste, da conta da sessão (pedem sessão, sem permissão própria; só enxergam a conta da sessão); ver "Progresso: `GET` e `PUT /api/v1/progress`" abaixo |
@@ -60,6 +62,30 @@ Contratos em `routes.getProgress` e `routes.syncProgress` (esquemas em `packages
 | Corrida | dois pedidos criando a mesma linha: o que perde a criação (violação de único) cai de novo na atualização condicional, e vale o mais recente dos dois |
 
 Testes em `apps/api/test/progress.test.ts` e `apps/api/test/db.migracao-0012.test.ts`; contrato em `packages/shared/test/progress.test.ts`.
+
+## Servidor de mídia
+
+A API não serve mais arquivo de mídia: assina os links, monta os masters e repassa `/s/*` ao servidor de mídia (`apps/media`). Visão geral, validade do link, revogação e limites em [mídia](../midia.md#a-mídia-sai-pelo-servidor-em-go). Código em `apps/api/src/mediaserver/` (`config.ts`, `token.ts`, `control.ts` e, nas rotas, o repasse, o portão e os links).
+
+Variáveis do `.env` da API (todas pelo nome; os valores nunca vão para log, resposta nem documento). Têm o mesmo nome e o mesmo valor no `.env` da peça, menos as de endereço (tabela completa em [instalação](../instalacao.md#as-variáveis-das-duas-peças)):
+
+| Variável | Padrão | Para quê |
+|---|---|---|
+| `MEDIA_URL` | obrigatória* | endereço interno dos dados do Go, para o repasse (sem barra final) |
+| `MEDIA_CONTROL_URL` | obrigatória* | endereço do canal de controle do Go |
+| `MEDIA_CONTROL_TOKEN` | obrigatória* | Bearer do controle, mínimo de 32 bytes |
+| `MEDIA_SIGNING_KEY` | obrigatória* | segredo dos links, mínimo de 32 bytes |
+| `MEDIA_SIGNING_KEY_ID` | `1` | id da chave (`[A-Za-z0-9_-]{1,32}`) |
+| `MEDIA_LINK_TTL_S` | `21600` | duração mínima do link, em segundos (a validade sai arredondada para a hora cheia); inteiro de 60 até 2 584 500 (30 dias menos 2 h 5 min; a API recusa subir fora disso) |
+| `MEDIA_PUBLIC_URL` | vazio | com valor, os links saem absolutos nesse endereço; vazio, relativos (a API repassa) |
+
+\* Nenhuma das quatro obrigatórias preenchida: a API sobe sem vídeo (`mediaServer: "unconfigured"`). Só algumas, ou um valor inválido: ela recusa subir e a mensagem nomeia a variável, nunca o valor.
+
+Portão: confere o Go na subida e a cada 10 s (`MEDIA_HEALTH_INTERVAL_MS`), com prazo de 2 s (`MEDIA_CONTROL_TIMEOUT_MS`), e na hora de um pedido com o estado diferente de `up`; os estados estão em [mídia](../midia.md#se-o-servidor-de-mídia-cai).
+
+Repasse de `GET /s/*`: é `public` (a guarda não pede cookie; a conferência é o token). Vão ao Go `Range`, `If-Range`, `If-None-Match`, `If-Modified-Since` e `Accept-Encoding`; voltam só os cabeçalhos de conteúdo, cache e CORS de uma lista fixa (ver [mídia](../midia.md#o-repasse-de-s)); caminho com `%` ou fora do formato é 404 sem chamar o Go, token que não confere é 403 em texto; o corpo passa em fluxo e o cancelamento do navegador fecha o pedido ao Go. O token é conferido antes de qualquer consulta ao Go. Limites (`PROXY_LIMITS`): 16 repasses ao mesmo tempo por sessão e 32 por conta (acima, 429 com `Retry-After: 1`), 200 no total (acima, 503 `MEDIA_UNAVAILABLE` "ocupado" com `Retry-After: 5`), corte quando andam menos de 16 KiB numa janela de 30 s e 10 s para o Go começar a responder (`MEDIA_MAX_CONN_POR_IP` da peça fica acima de 200). Só a conexão que não se estabelece (recusada ou inalcançável) responde 503 `MEDIA_UNAVAILABLE` e marca o Go como `down`; prazo, corte e o Go cheio respondem 503 sem derrubar o portão. Todo fim de sessão revoga o vídeo ([mídia](../midia.md#revogação)).
+
+Testes: `apps/api/test/mediaserver.token.test.ts` (o assinador contra os vetores do Go), `mediaserver.config.test.ts`, `mediaserver.control.test.ts` e `mediaserver.e2e.test.ts` (sobe o binário de verdade em portas efêmeras; sem `go` no PATH, pula com aviso). Os de links, repasse, portão, master e revogação usam um "Go de mentira" (`mediaserver.go-de-mentira.ts`) no lugar do binário.
 
 ## Testes
 

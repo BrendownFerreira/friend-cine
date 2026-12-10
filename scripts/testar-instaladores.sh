@@ -5,10 +5,12 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-for f in scripts/friend-cine.sh scripts/unix/*.sh scripts/unix/servico/*.openrc; do
+for f in scripts/friend-cine.sh scripts/unix/*.sh scripts/unix/servico/*.openrc apps/media/scripts/*.sh apps/media/scripts/servico/*.openrc; do
   sh -n "$f"
   if command -v busybox >/dev/null 2>&1; then busybox sh -n "$f"; fi
 done
+# shellcheck, se estiver instalado (não é instalado aqui); só os scripts da peça de mídia, que são os novos
+if command -v shellcheck >/dev/null 2>&1; then shellcheck -s sh -x apps/media/scripts/*.sh; fi
 
 temp="$(mktemp -d)"
 trap 'rm -rf "$temp"' EXIT
@@ -307,5 +309,139 @@ for suf in 'a b' 'a$b' 'a`b' 'a"b' "a'b" 'a\b' 'a|b' 'a&b'; do
     exit 1
   fi
 done
+
+# Servidor de mídia (apps/media/scripts): configurar gera os segredos uma vez e não os imprime; implantar --dry-run só mostra.
+mid="$temp/mid"
+mkdir -p "$mid/scripts/unix" "$mid/apps/media/scripts/servico"
+cp scripts/unix/comum.sh "$mid/scripts/unix/"
+cp apps/media/scripts/*.sh "$mid/apps/media/scripts/"
+cp apps/media/scripts/servico/* "$mid/apps/media/scripts/servico/"
+cp apps/media/.env.example "$mid/apps/media/"
+printf 'FCINE_SSH=teste@servidor.invalido\nFCINE_DIR=/opt/friend-cine\n' >"$mid/.env.implantar"
+env_mid="$mid/apps/media/.env.producao"
+valor_mid() { sed -n "s/^$1=//p" "$env_mid" | tail -n 1 | tr -d '\r'; }
+
+s="$(sh "$mid/apps/media/scripts/configurar.sh" 2>&1)"
+chave="$(valor_mid MEDIA_SIGNING_KEY)"
+token="$(valor_mid MEDIA_CONTROL_TOKEN)"
+for v in "$chave" "$token"; do
+  [[ "$v" =~ ^[0-9a-f]{64}$ ]] || { echo "FALHOU: segredo da peça não tem 64 hexadecimais" >&2; exit 1; }
+done
+[ "$chave" != "$token" ] || { echo "FALHOU: os dois segredos da peça são iguais" >&2; exit 1; }
+no_arquivo "$env_mid" "MEDIA_DIR=/opt/friend-cine/data/media"
+no_arquivo "$env_mid" "MEDIA_LISTEN=127.0.0.1:4100"
+no_arquivo "$env_mid" "MEDIA_CONTROL_LISTEN=127.0.0.1:4101"
+espera "$s" "MEDIA_SIGNING_KEY, MEDIA_SIGNING_KEY_ID e MEDIA_CONTROL_TOKEN"
+espera "$s" ".env.producao"
+if grep -qF -e "$chave" -e "$token" <<<"$s"; then
+  echo "FALHOU: o configurar imprimiu um segredo" >&2
+  exit 1
+fi
+case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) ;; *) [ "$(stat -c %a "$env_mid")" = 600 ] || { echo "FALHOU: .env da peça sem permissão 600" >&2; exit 1; } ;; esac
+
+cp "$env_mid" "$temp/env.mid.antes"
+s="$(sh "$mid/apps/media/scripts/configurar.sh" 2>&1)"
+cmp -s "$env_mid" "$temp/env.mid.antes" || { echo "FALHOU: a segunda rodada do configurar mudou o .env da peça" >&2; exit 1; }
+espera "$s" "nada foi trocado"
+if grep -qF -e "$chave" -e "$token" <<<"$s"; then
+  echo "FALHOU: a segunda rodada do configurar imprimiu um segredo" >&2
+  exit 1
+fi
+
+# token em branco volta a ser gerado; a chave que já existia fica
+sed -i 's/^MEDIA_CONTROL_TOKEN=.*/MEDIA_CONTROL_TOKEN=/' "$env_mid"
+sh "$mid/apps/media/scripts/configurar.sh" >/dev/null 2>&1
+[ "$(valor_mid MEDIA_SIGNING_KEY)" = "$chave" ] || { echo "FALHOU: o configurar trocou a chave que já existia" >&2; exit 1; }
+novo_token="$(valor_mid MEDIA_CONTROL_TOKEN)"
+[[ "$novo_token" =~ ^[0-9a-f]{64}$ ]] && [ "$novo_token" != "$token" ] || { echo "FALHOU: o token em branco não foi regerado" >&2; exit 1; }
+no_arquivo "$env_mid" "MEDIA_DIR=/opt/friend-cine/data/media"
+
+# pasta de mídia estranha ou relativa: recusa antes de gravar
+rm -f "$env_mid"
+for ruim in 'relativa/pasta' '/opt/a b'; do
+  if sh "$mid/apps/media/scripts/configurar.sh" --dir "$ruim" >/dev/null 2>&1 || [ -e "$env_mid" ]; then
+    printf 'FALHOU: o configurar aceitou --dir "%s"\n' "$ruim" >&2
+    exit 1
+  fi
+done
+sh "$mid/apps/media/scripts/configurar.sh" --dir /srv/midia >/dev/null 2>&1
+no_arquivo "$env_mid" "MEDIA_DIR=/srv/midia"
+
+# implantar --dry-run: mostra tudo, não compila, não envia, não mostra segredo (o ssh do destino não existe: se tentasse, falharia)
+s="$(sh "$mid/apps/media/scripts/implantar.sh" --dry-run 2>&1)"
+espera "$s" "[simulação] env GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath"
+espera "$s" "-o "
+espera "$s" "[simulação] scp -q -o BatchMode=yes"
+espera "$s" "teste@servidor.invalido:/opt/friend-cine/apps/media/dist/friend-cine-media.novo"
+espera "$s" "teste@servidor.invalido:/opt/friend-cine/apps/media/.env.novo"
+espera "$s" "/opt/friend-cine/apps/media/friend-cine-media.openrc.novo"
+espera "$s" "cmp -s .env.tmp .env"
+espera "$s" 'rc-update add "$SERVICO" default'
+espera "$s" 'rc-service "$SERVICO" restart'
+if grep -qF -e "$(valor_mid MEDIA_SIGNING_KEY)" -e "$(valor_mid MEDIA_CONTROL_TOKEN)" <<<"$s"; then
+  echo "FALHOU: o implantar --dry-run imprimiu um segredo" >&2
+  exit 1
+fi
+[ ! -e "$mid/apps/media/dist" ] || { echo "FALHOU: o implantar --dry-run compilou" >&2; exit 1; }
+s="$(MEDIA_ARQ=arm64 sh "$mid/apps/media/scripts/implantar.sh" --dry-run 2>&1)"
+espera "$s" "GOARCH=arm64"
+if MEDIA_ARQ=mips sh "$mid/apps/media/scripts/implantar.sh" --dry-run >/dev/null 2>&1; then
+  echo "FALHOU: o implantar aceitou uma arquitetura desconhecida" >&2
+  exit 1
+fi
+sed -i 's/^MEDIA_LISTEN=.*/MEDIA_LISTEN=0.0.0.0:4100/' "$env_mid"
+s="$(sh "$mid/apps/media/scripts/implantar.sh" --dry-run 2>&1)"
+espera "$s" "ficaria exposta"
+
+# O roteiro que roda no servidor, executado aqui numa pasta falsa: doas, rc-service e curl são dublês que só registram
+roteiro="$(sh "$mid/apps/media/scripts/implantar.sh" --dry-run 2>&1 | sed -n '/com este roteiro:/,/^Pronto/p' | sed '1d;$d;s/^    //')"
+srv="$temp/srv"
+roteiro="${roteiro//\/opt\/friend-cine\/apps\/media/$srv}"
+falso rdoas doas "echo \"\$*\" >>\"$temp/rdoas.log\""
+falso rcurl curl 'printf 401'
+falso rcurl500 curl 'printf 500'
+roda_srv() { # pasta do curl; deixa a saída em $s e o status em $st
+  mkdir -p "$srv/dist"
+  printf 'MEDIA_CONTROL_LISTEN=127.0.0.1:4101\r\nMEDIA_X=%s\r\n' "$2" >"$srv/.env.novo"
+  : >"$srv/dist/friend-cine-media.novo"
+  echo modelo >"$srv/friend-cine-media.openrc.novo"
+  st=0
+  s="$(PATH="$temp/rdoas:$1:$PATH" sh -s <<<"$roteiro" 2>&1)" || st=$?
+}
+: >"$temp/rdoas.log"
+roda_srv "$temp/rcurl" 1
+[ "$st" = 0 ] || { printf 'FALHOU: o roteiro do servidor saiu com %s:\n%s\n' "$st" "$s" >&2; exit 1; }
+espera "$s" ".env: atualizado"
+espera "$s" "responde (401"
+no_arquivo "$srv/.env" "MEDIA_X=1"
+if grep -q $'\r' "$srv/.env" || [ -e "$srv/.env.novo" ] || [ -e "$srv/dist/friend-cine-media.novo" ] || [ -e "$srv/friend-cine-media.openrc.novo" ]; then
+  echo "FALHOU: o roteiro do servidor deixou CRLF ou arquivo .novo" >&2
+  exit 1
+fi
+[ -f "$srv/dist/friend-cine-media" ] || { echo "FALHOU: o binário não foi para dist/" >&2; exit 1; }
+no_arquivo "$temp/rdoas.log" "install -m 755 friend-cine-media.openrc.novo /etc/init.d/friend-cine-media"
+no_arquivo "$temp/rdoas.log" "rc-update add friend-cine-media default"
+no_arquivo "$temp/rdoas.log" "rc-service friend-cine-media restart"
+roda_srv "$temp/rcurl" 1
+espera "$s" ".env: igual, mantido"
+[ "$(find "$srv" -maxdepth 1 -name '.env.bak-*' | wc -l)" = 0 ] || { echo "FALHOU: copiou o .env sem mudança" >&2; exit 1; }
+roda_srv "$temp/rcurl" 2
+espera "$s" ".env: atualizado"
+[ "$(find "$srv" -maxdepth 1 -name '.env.bak-*' | wc -l)" = 1 ] || { echo "FALHOU: não guardou uma cópia do .env anterior" >&2; exit 1; }
+roda_srv "$temp/rcurl500" 2
+[ "$st" != 0 ] || { echo "FALHOU: o roteiro deu certo com o controle respondendo 500" >&2; exit 1; }
+espera "$s" "não respondeu como esperado"
+
+# O modelo do serviço: sem @marcador@ sobrando, binário e .env da peça, supervisão e log
+modelo="$(sed -e 's|@DIR@|/opt/friend-cine|g' -e 's|@USUARIO@|root|g' apps/media/scripts/servico/friend-cine-media.openrc)"
+if grep -q '@[A-Z]' <<<"$modelo"; then
+  echo "FALHOU: sobrou @marcador@ no modelo do serviço da mídia" >&2
+  exit 1
+fi
+espera "$modelo" 'command="/opt/friend-cine/apps/media/dist/friend-cine-media"'
+espera "$modelo" 'command_args="--env /opt/friend-cine/apps/media/.env"'
+espera "$modelo" "supervisor=supervise-daemon"
+espera "$modelo" 'output_log="/var/log/${RC_SVCNAME}.log"'
+espera "$modelo" "need net"
 
 echo "Instaladores .sh: ok"

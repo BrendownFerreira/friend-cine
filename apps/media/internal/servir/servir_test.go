@@ -158,7 +158,7 @@ func TestPedacoComRange(t *testing.T) {
 		if !bytes.Equal(w.Body.Bytes(), dados[100:1124]) {
 			t.Fatalf("%s: corpo errado (%d bytes)", nome, w.Body.Len())
 		}
-		if w.Header().Get("Content-Type") != "video/iso.segment" || w.Header().Get("Cache-Control") != "public, max-age=86400" {
+		if w.Header().Get("Content-Type") != "video/iso.segment" || w.Header().Get("Cache-Control") != "private, max-age=86400" {
 			t.Fatalf("%s: cabeçalhos %v", nome, w.Header())
 		}
 	}

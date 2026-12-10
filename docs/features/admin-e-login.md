@@ -9,8 +9,9 @@ o que muda o acervo ou o servidor) pede, além dela, a permissão. Este arquivo 
 - **Só entra quem foi convidado.** Não há cadastro aberto: a conta nasce de um convite (um link de uso único, preso a um e-mail) ou da
   conta `admin` da primeira subida.
 - **Conta obrigatória.** Catálogo, salas e os dois sockets pedem sessão; sem ela, toda tela do site leva ao login.
-- **Mídia aberta por enquanto.** Os `master.m3u8` dos playables e `/media/*` seguem abertos até a frente da mídia, porque o Chromecast
-  os busca sem o cookie. `/images/*` pede sessão.
+- **Vídeo por link assinado.** O vídeo deixou de ser aberto: quem tem sessão recebe da API um link assinado por pessoa e por vídeo, e o
+  servidor de mídia só entrega com ele. Sem cookie, para a TV continuar tocando: o Chromecast leva o token no endereço. Ver
+  [mídia](../midia.md#a-mídia-sai-pelo-servidor-em-go). `/images/*` pede sessão.
 - **Sem e-mail.** A porta de envio existe e está desligada. O dono copia o link do convite (ou da redefinição) na tela de
   administração e o manda à pessoa por onde quiser.
 - **Recarregar `/convite` perde o token** (a tela apaga o fragmento do endereço): a pessoa abre o link de novo.
@@ -83,7 +84,8 @@ As públicas são uma lista fechada, conferida por teste contra a tabela inteira
 - as de `PUBLIC_ROUTES` (`packages/shared`): `GET /api/v1/health`, `GET /api/v1/auth/me`, o login, a saída, a troca de senha (as duas
   conferem a sessão por dentro e valem com a troca pendente) e as quatro rotas de token (conferir e usar o convite, conferir e usar a
   redefinição);
-- os dois `master.m3u8` dos playables e `/media/*`: o Chromecast os busca sem o cookie, então seguem abertos até a frente da mídia.
+- `GET /s/*` e os dois `master.m3u8` dos playables, **públicos com token**: a guarda os deixa passar sem cookie, e quem confere é a API e o servidor
+  de mídia (`/s/*`) ou a própria rota (o master, com `?t=`), porque o Chromecast não manda o cookie. `/media/*` não existe mais.
 
 Os arquivos do site (a SPA, e a resposta dela para caminho desconhecido) abrem sem sessão: sem eles não há tela de login. Um caminho do
 backend que não existe responde 401 sem sessão e 404 com ela. A guarda exige sessão quando o endereço **ou** a rota que casou é do
@@ -134,7 +136,7 @@ e ninguém convida para um cargo com permissão que não tem.
 | `DELETE /api/v1/invites/:id` | revoga o pendente (o que não está pendente: 409) |
 | `POST /api/v1/invites/:id/renew` | revoga o anterior, se pendente, e cria outro com o mesmo e-mail e cargo; devolve `{ invite, token }` (usado: 409) |
 
-- O token sai **uma vez só**, na resposta de quem cria ou gera de novo. A tela monta o link `<origem da aba>/convite#<token>`: o token
+- O token sai **uma vez só**, na resposta de quem cria ou gera de novo. A tela monta o link `<endereço público>/convite#<token>`: o token
   vai no fragmento, que o navegador não manda ao servidor. O banco guarda só o SHA-256 dele, e nem a lista nem a atividade o trazem.
 - Vale por 7 dias, uma vez só, preso ao e-mail. O e-mail aceita só ASCII e vale como o minúsculo.
 - E-mail que já tem conta: 409. Convite novo para um e-mail com convite pendente revoga o anterior (o link antigo deixa de valer).
@@ -158,7 +160,7 @@ Rotas públicas, com o token no corpo (nunca na URL):
 ## Redefinição de senha
 
 - `POST /api/v1/accounts/:id/reset-link` pede `accounts.manage` e todas as permissões do cargo da conta; para a própria conta é 409 (ela
-  troca a senha pela conta). Devolve `{ token, expiresAt }` uma vez só; a tela monta `<origem da aba>/redefinir#<token>`. Gerar outro
+  troca a senha pela conta). Devolve `{ token, expiresAt }` uma vez só; a tela monta `<endereço público>/redefinir#<token>`. Gerar outro
   revoga o anterior.
 - Vale por 24 horas, uma vez só.
 - No uso, a API reconfere quem gerou o link: ele ainda existe, está ligado e cobre as permissões do cargo **atual** da conta (se o
@@ -169,6 +171,13 @@ Rotas públicas, com o token no corpo (nunca na URL):
 - Link desconhecido, vencido, usado, revogado ou de conta desligada: 404 `NOT_FOUND` com "Este link de redefinição não vale mais. Peça
   outro a quem administra o Friend Cine."
 - A atividade registra `account`, `update` ao gerar (autor quem gerou) e ao usar (autor a própria conta), sem token.
+
+## Endereço público nos links
+
+Os links de convite, de redefinição e de compartilhar sala saem com o endereço que a API devolve em `publicUrl` (`GET /api/v1/auth/me`, com
+ou sem sessão, como `mail`), vindo de `PUBLIC_URL` no `.env`; sem ele (`publicUrl: null`), saem com o endereço da aba, como antes. Quem gera
+o convite pela rede local entrega, assim, um link que abre de fora. `PUBLIC_URL` aceita só a origem (`https://cine.exemplo.com` ou
+`http://192.168.2.14:4000`): caminho, barra no fim, usuário, senha ou outro esquema recusam a subida. O token segue no fragmento (`#`).
 
 ## Envio de e-mail
 
@@ -186,14 +195,14 @@ Publicar fecha o site para quem não tem conta. Depois de publicar:
 3. Em `/admin/convites`, gere um convite, copie o link e abra numa janela anônima.
 4. Crie a conta: ela deve ir ao Início, sem o link "Administração".
 5. Numa janela anônima sem sessão, abra qualquer tela do site (por exemplo `/salas`): deve levar ao login e voltar à tela depois de entrar.
-6. Confira que o Chromecast ainda toca (o `master.m3u8` e `/media/*` seguem abertos).
+6. Confira que o Chromecast ainda toca (o roteiro está em [instalação](../instalacao.md#conferência-com-o-chromecast)): o vídeo agora pede link assinado.
 7. Mande os convites. Se perder o acesso, no servidor: `npm run admin:repor`.
 
 A migração `0011` não tem volta: a cópia do banco feita antes de publicar (`db:copiar` ou `db:ensaio`) é o caminho de retorno.
 
 ## O que ainda não existe
 
-- `/media` e os `master.m3u8` abertos sem sessão (ver "A guarda").
+- Um link de vídeo copiado vale para quem o receber até vencer ou até a sessão de quem o pediu ser revogada (ver [mídia](../midia.md#limites-que-continuam)).
 - Envio de e-mail (ver acima).
 - Sessão encerrada pelo administrador derruba os sockets (salas e fila ao vivo) em até um minuto, não na hora.
 - Atrás de um proxy que não seja o túnel da Cloudflare com `TRUST_CF_CONNECTING_IP=true`, todos os visitantes contam como um endereço

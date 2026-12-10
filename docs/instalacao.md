@@ -1,6 +1,6 @@
 # Instalação, serviço e atualização
 
-Os scripts do Linux e do macOS ficam em `scripts/`. Tudo passa por um ponto de entrada, em POSIX `sh` (não precisa de bash, roda no ash do Alpine). O Windows tem os `.bat` e `.ps1` em `scripts/windows/`.
+Os scripts do Linux e do macOS ficam em `scripts/`. Tudo passa por um ponto de entrada, em POSIX `sh` (não precisa de bash, roda no ash do Alpine). O Windows tem os `.bat` e `.ps1` em `scripts/windows/`. O vídeo depende de uma segunda peça, o servidor de mídia em Go, instalada pelos scripts de `apps/media/scripts/` (seção "Servidor de mídia" abaixo).
 
 ## Comandos
 
@@ -69,6 +69,94 @@ Cuidados:
 
 O destino fica em `.env.implantar`, também fora do git: `FCINE_SSH=usuario@servidor` e `FCINE_DIR=/caminho/do/projeto`. O SSH tem de entrar por chave (o script usa `BatchMode`). Nenhum valor do `.env` é impresso. Para ligar o torrent num servidor que ainda não o tem: ponha as três chaves `TRANSMISSION_*` no `.env.producao` (senha de 24 ou mais letras e números) e rode `scripts/implantar.sh tudo`; o `update` instala o Transmission com essa senha.
 
+## Servidor de mídia (a segunda peça)
+
+O vídeo depende de duas peças no ar: a API (serve o site, assina os links e repassa o pedido) e o servidor de mídia (`apps/media`, em Go), que lê os arquivos e só os entrega a quem tem um link assinado. Com o servidor de mídia fora do ar o site abre, mas nenhum vídeo toca: o player diz "O servidor de vídeo está fora do ar". Como o vídeo chega, a validade do link e a revogação estão em [mídia](midia.md#a-mídia-sai-pelo-servidor-em-go); os detalhes da peça, em `apps/media/README.md`.
+
+### O que roda onde
+
+| Peça | O que é | Escuta | Serviço e scripts |
+|---|---|---|---|
+| Web | o build do SvelteKit, servido pela API (ainda não é uma peça instalada à parte) | (a da API) | (os da API) |
+| API | Fastify: site, sockets, conversão e o repasse de `/s/*` | `PORT` (4000), a única porta que as pessoas alcançam | serviço `friend-cine`; `scripts/friend-cine.sh`, `scripts/implantar.sh` |
+| Servidor de mídia | Go, só a biblioteca padrão | `127.0.0.1:4100` (dados, só a API alcança) e `127.0.0.1:4101` (controle) | serviço `friend-cine-media` (`/etc/init.d/friend-cine-media`, log `/var/log/friend-cine-media.log`); `apps/media/scripts/` |
+
+Nenhuma porta nova para fora. O navegador só fala com a API; ela repassa `/s/*` ao Go por `127.0.0.1`. As duas peças ficam na mesma máquina: a API grava a conversão em `DATA_DIR/media` e o Go lê dali.
+
+### Ordem de subir
+
+No servidor: primeiro o servidor de mídia, depois a API (o serviço de mídia reinicia sozinho se cair; o da API, no OpenRC, não). A API também sobe sem o Go e o acompanha: quando ele volta, o vídeo volta sozinho em até 10 s. No desenvolvimento, `npm run dev:media` num terminal e `npm run dev` (API e web) em outro: o `npm run dev` não sobe o Go. O modo simulado da web não precisa dele.
+
+### As variáveis das duas peças
+
+Mesmo nome e mesmo valor nos dois `.env`, exceto onde a tabela diz o contrário. Nunca copie um segredo à mão para um chat ou documento: os scripts os passam só por arquivo.
+
+| `.env` / `.env.producao` da API (raiz) | `.env` da peça (`apps/media/.env.producao`, ou `.env.dev` no desenvolvimento) |
+|---|---|
+| `MEDIA_URL` (o endereço do Go: `http://127.0.0.1:` e a porta de dados) | `MEDIA_LISTEN` (o mesmo endereço, sem o `http://`) |
+| `MEDIA_CONTROL_URL` (idem, porta de controle) | `MEDIA_CONTROL_LISTEN` |
+| `MEDIA_CONTROL_TOKEN` | `MEDIA_CONTROL_TOKEN` (o mesmo valor) |
+| `MEDIA_SIGNING_KEY` | `MEDIA_SIGNING_KEY` (o mesmo valor) |
+| `MEDIA_SIGNING_KEY_ID` (padrão `1`) | `MEDIA_SIGNING_KEY_ID` (o mesmo valor) |
+| `MEDIA_LINK_TTL_S` (opcional, padrão 6 h) | — |
+| `MEDIA_PUBLIC_URL` (vazio: links relativos, pela API) | — |
+| — (a API grava em `DATA_DIR/media` e não lê `MEDIA_DIR`) | `MEDIA_DIR`: o caminho absoluto desse `DATA_DIR/media` |
+| — | `MEDIA_MAX_CONN_POR_IP`: acima de 200, o teto de repasses simultâneos da API (todos chegam de `127.0.0.1`; o de fábrica, 256, cobre com pouca folga); o modelo traz 4096 |
+
+Os segredos têm no mínimo 32 bytes. Com os dois `.env` diferentes, a saúde da API (`GET /api/v1/health`) diz `key_mismatch` (o id da chave não bate) e o vídeo não toca. O `configurar.sh` da peça não lista `MEDIA_DIR` entre as linhas para a API, porque ela não a lê. O que garante que as duas peças enxergam a mesma pasta é a saúde: com o Go em `127.0.0.1`, a API grava um arquivo de sonda em `DATA_DIR/media/sonda/` e o pede pelo Go; se não voltar, `mediaServer` fica `dir_mismatch` ([mídia](midia.md#se-o-servidor-de-mídia-cai)).
+
+### Instalar a peça, pelos scripts dela
+
+Da raiz do repositório, na máquina de desenvolvimento (precisa de Go 1.27 só aí; o servidor não instala nada). O destino é o mesmo do `scripts/implantar.sh` (`.env.implantar`, com SSH por chave).
+
+```sh
+apps/media/scripts/configurar.sh                 # uma vez: gera os dois segredos em apps/media/.env.producao
+apps/media/scripts/implantar.sh --dry-run        # só mostra o que faria
+apps/media/scripts/implantar.sh                  # compila para linux, envia o binário e o .env, instala o serviço e reinicia
+```
+
+Detalhes (a pasta de mídia, `MEDIA_ARQ`, o que o implantar grava no servidor, desfazer) estão em `apps/media/README.md`.
+
+### Publicar a mídia por link assinado (roteiro para o dono)
+
+Nada daqui roda sozinho: é a ordem a seguir quando a frente for publicada. Esta frente não tem migração.
+
+Antes: anote o commit em execução no servidor (`git -C <FCINE_DIR> rev-parse --short HEAD`) e faça a cópia do banco, como nas outras frentes.
+
+1. **Configurar a peça**, uma vez: `apps/media/scripts/configurar.sh` (se a pasta de mídia do servidor não for `FCINE_DIR/data/media`, use `--dir`). Ponha no `.env.producao` da API, pelos nomes da tabela acima, `MEDIA_SIGNING_KEY`, `MEDIA_SIGNING_KEY_ID` e `MEDIA_CONTROL_TOKEN` (copie sem mostrar: `grep -E '^MEDIA_(SIGNING_KEY|SIGNING_KEY_ID|CONTROL_TOKEN)=' apps/media/.env.producao >> .env.producao`) e, à mão, `MEDIA_URL=http://127.0.0.1:4100` e `MEDIA_CONTROL_URL=http://127.0.0.1:4101`, com `MEDIA_PUBLIC_URL` vazio.
+2. **Implantar a peça:** `apps/media/scripts/implantar.sh --dry-run` e depois sem a opção.
+3. **Implantar a API:** `scripts/implantar.sh tudo`.
+
+Conferir depois:
+
+- `rc-service friend-cine-media status` no ar, e `GET /api/v1/health` com `mediaServer: "up"`.
+- Tocar um filme pela LAN e pelo túnel, e o Chromecast pelos dois ([roteiro](#conferência-com-o-chromecast)).
+- `/s/x/1/a.m3u8` (token inventado) responde 403 `proibido`, e o master sem `?t=` responde 403. `/media/*` não serve mais vídeo (devolve a página do site, nunca um arquivo).
+- Sair da conta noutro navegador (ou encerrar o aparelho em `/admin/sessoes`): o vídeo dele para no próximo pedaço (o que já está no buffer, até 60 s, ainda toca).
+- `rc-service friend-cine-media restart` e, em até 10 s (a API detecta o reinício e reenvia as revogações antes de repassar), a sessão que saiu continua recusada.
+- O log da API (`/var/log/friend-cine.log`) mostra `/s/***/` nas linhas de pedido. Copie um pedaço do endereço de um pedaço de vídeo (aba Rede do navegador) e procure no log: não pode aparecer, nem do `/s/` nem do `?t=` do master.
+
+### Voltar atrás
+
+- **A frente inteira:** reverter os commits da frente no ramo publicado (ache-os por `git log --format='%h %s' 8cbf706..`, do mais novo ao mais velho; o da Task 1 só mexe em teste e pode ficar) e `scripts/implantar.sh update`. Volta o `/media` aberto, servido pela API; telas abertas com link assinado param, e recarregar resolve. Depois, na peça, no servidor e como root: `rc-service friend-cine-media stop`, `rc-update del friend-cine-media default`, `rm /etc/init.d/friend-cine-media` e apagar o binário (`apps/media/dist/`) e o `.env` dela. As linhas `MEDIA_*` no `.env` da API podem ficar: a API antiga as ignora.
+- **Só a peça, com a API nova no ar:** não dá. Sem o Go não há vídeo.
+
+### Conferência com o Chromecast
+
+Nunca foi conferida num aparelho com o link assinado. Precisa de um Chromecast de verdade, do Chrome (o botão de transmitir) e da frente publicada, ou de uma API local que a TV alcance. O aparelho busca o master na origem da aba, então a aba tem de estar no endereço que a TV enxerga (o IP da LAN, não `localhost`). Faça o roteiro duas vezes, uma pela LAN (a aba em `http://<ip-da-LAN>:4000`) e outra pelo túnel (a aba no endereço do túnel):
+
+1. Abra um filme com legenda e transmita: a TV começa de onde o player estava. Observe se a legenda padrão liga sozinha (pendência antiga, ver [mídia](midia.md)).
+2. Pause, retome e pule pela barra: a TV acompanha, sem erro.
+3. Troque a legenda e, se o filme tiver mais de uma, o áudio.
+4. Noutra aba ou navegador, saia da conta (ou encerre o aparelho em `/admin/sessoes`): a TV para quando acabar o que já baixou.
+5. Pause por mais de 7 horas (a validade é de 6 a 7 horas; num ambiente de teste, um `MEDIA_LINK_TTL_S` baixo, de 60 s, mostra o mesmo) e dê play: a TV não renova sozinha; transmitir de novo funciona.
+
+Anote em cada passo, LAN e túnel, o que viu. A TV parar de tocar em qualquer passo, na LAN ou no túnel, é falha da frente.
+
+### Windows
+
+`instalar.bat` e `iniciar.ps1` (`scripts/windows/iniciar.ps1`) sobem só a API: o servidor de mídia não entrou nesses scripts nesta frente. Uma instalação pelo Windows fica **sem vídeo** até a frente seguinte; no desenvolvimento, `npm run dev:media` (precisa de Go 1.27).
+
 ## Torrent
 
 `scripts/friend-cine.sh torrent [--dry-run] [--sim]` instala e configura o Transmission, o motor de torrent do Friend Cine. Só o Alpine é automatizado; em outro sistema o comando explica a configuração e sai sem alterar nada.
@@ -95,4 +183,5 @@ Em outro sistema, instale o Transmission, aplique as mesmas chaves do `settings.
 ## Backlog
 
 - Serviço no Windows (tarefa agendada ou serviço do Windows) e `update` pelo GitHub no Windows.
+- O servidor de mídia nos scripts do Windows (hoje a instalação pelo Windows fica sem vídeo).
 - Provar o serviço de verdade em systemd, OpenRC e launchd (hoje há só simulação com `--dry-run` e verificação do arquivo gerado).

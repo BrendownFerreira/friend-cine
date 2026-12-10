@@ -12,7 +12,7 @@ describe('envio de e-mail', () => {
     expect(createMailer({ MAIL_DRIVER: '' })).toBeNull();
     ({ app } = await makeAuthApp());
     expect(app.mailer).toBeNull();
-    expect((await app.inject({ url: '/api/v1/auth/me' })).json()).toEqual({ account: null, mail: false });
+    expect((await app.inject({ url: '/api/v1/auth/me' })).json()).toEqual({ account: null, mail: false, publicUrl: null });
   });
 
   it('MAIL_DRIVER desconhecido recusa a subida com a mensagem', () => {
@@ -22,7 +22,7 @@ describe('envio de e-mail', () => {
   it('com um envio injetado, /auth/me diz mail: true', async () => {
     const send = vi.fn();
     ({ app } = await makeAuthApp({}, { mailer: { send } }));
-    expect((await app.inject({ url: '/api/v1/auth/me' })).json()).toEqual({ account: null, mail: true });
+    expect((await app.inject({ url: '/api/v1/auth/me' })).json()).toEqual({ account: null, mail: true, publicUrl: null });
     expect(send).not.toHaveBeenCalled();
   });
 

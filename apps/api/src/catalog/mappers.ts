@@ -1,6 +1,7 @@
 import type { Activity, Category, Collection, Episode, Genre, Playable, Season, Tag, Title, TitleCollectionRef } from '@friend-cine/shared';
-import { IMAGES_PREFIX, MEDIA_PREFIX } from '@friend-cine/shared';
+import { IMAGES_PREFIX } from '@friend-cine/shared';
 import type { Db } from '../db/index.js';
+import type { MediaLink } from '../mediaserver/links.js';
 import type {
   Prisma, Activity as ActivityRow, Category as CategoryRow, Collection as CollectionRow, Episode as EpisodeRow, Genre as GenreRow,
   Playable as PlayableRow, Season as SeasonRow, Title as TitleModel,
@@ -105,8 +106,11 @@ export const toActivity = (r: ActivityRow): Activity => ({
   summary: r.summary, createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString(),
 });
 
-/** Pôster e prévia gerados pela mídia: só os caminhos que ela grava na fonte ao terminar (o arquivo existe truncado antes disso). */
-export function playableMediaUrls(source: { posterPath: string | null; previewPath: string | null } | null | undefined) {
-  const url = (rel: string | null | undefined) => (rel ? `${MEDIA_PREFIX}/${rel}` : null);
+/**
+ * Pôster e prévia gerados pela mídia: só os caminhos que ela grava na fonte ao terminar (o arquivo existe truncado antes disso).
+ * Links assinados com a sessão do pedido; sem `link` (atividade e respostas de escrita), nulos.
+ */
+export function playableMediaUrls(source: { posterPath: string | null; previewPath: string | null } | null | undefined, link: MediaLink | null) {
+  const url = (rel: string | null | undefined) => (rel && link ? link.url(rel) : null);
   return { posterUrl: url(source?.posterPath), previewUrl: url(source?.previewPath) };
 }

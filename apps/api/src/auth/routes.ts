@@ -87,7 +87,7 @@ export function authRoutes(app: FastifyInstance): void {
   r.post(routes.authLogout.path, { config: { public: true } }, async (req, reply) => {
     const a = req.account;
     if (a) {
-      await revokeSession(app.db, a.sessionId);
+      await revokeSession(app.db, a.sessionId, app.mediaGate);
       await record(app.db, a, 'session', a.sessionId, 'logout', `${a.displayName} saiu`);
     }
     clearSessionCookie(req, reply);
@@ -97,6 +97,7 @@ export function authRoutes(app: FastifyInstance): void {
   r.get(routes.authMe.path, { config: { public: true }, schema: { response: { 200: routes.authMe.response } } }, (req) => ({
     account: req.account ? publicAccount(req.account) : null,
     mail: app.mailer !== null,
+    publicUrl: app.config.PUBLIC_URL ?? null,
   }));
 
   r.post(
@@ -123,7 +124,7 @@ export function authRoutes(app: FastifyInstance): void {
       if (req.body.next === req.body.current) throw new AppError('VALIDATION', 'A senha nova precisa ser diferente da atual', 400);
       const now = new Date();
       await app.db.account.update({ where: { id: a.id }, data: { passwordHash: await hashPassword(req.body.next), mustChangePassword: false, updatedAt: now } });
-      await revokeAccountSessions(app.db, a.id, a.sessionId);
+      await revokeAccountSessions(app.db, a.id, a.sessionId, app.mediaGate);
       await record(app.db, a, 'account', a.id, 'update', `${a.displayName} trocou a senha`);
       return { account: (await loadAccount(app.db, a.id))! };
     },

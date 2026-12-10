@@ -1,4 +1,4 @@
-import { IMAGES_PREFIX, MEDIA_PREFIX, routes } from '@friend-cine/shared';
+import { IMAGES_PREFIX, routes } from '@friend-cine/shared';
 import { describe, expect, it } from 'vitest';
 import { localToday } from '../lib/ui/format';
 import { fixtures, seasonListItem } from './fixtures';
@@ -37,10 +37,10 @@ describe('fixtures simuladas', () => {
     expect(sem.map((e) => e.number)).toContain(4);
   });
 
-  it('toda URL de imagem e mídia começa pelo prefixo do backend', () => {
+  it('toda URL de mídia das fixtures é link assinado (/s/<token>/…) ou imagem', () => {
     const urls = [...JSON.stringify(fixtures).matchAll(/"((?:posterUrl|backdropUrl|stillUrl|masterUrl|thumbsUrl|previewUrl|vttUrl|photoUrl|logoUrl))":"([^"]*)"/g)].map((m) => m[2] as string);
     expect(urls.length).toBeGreaterThan(50);
-    for (const u of urls) expect(u.startsWith(MEDIA_PREFIX + '/') || u.startsWith(IMAGES_PREFIX + '/')).toBe(true);
+    for (const u of urls) expect(/^\/s\/[^/]+\/./.test(u) || u.startsWith(IMAGES_PREFIX + '/')).toBe(true);
   });
 
   it('cobre os casos de tela: título sem pôster, jobs em todos os estados, três salas (uma trancada)', () => {

@@ -1,9 +1,9 @@
 import type { Invite, InviteState, SessionAccount } from '@friend-cine/shared';
-import { hasPermission } from '../auth/actor';
+import { hasPermission, publicOrigin } from '../auth/actor';
 
-/** Os links levam o token no fragmento (`#`), que o navegador não manda ao servidor; a origem é a da aba de quem gera. */
-export const inviteLink = (origin: string, token: string) => `${origin}/convite#${token}`;
-export const resetLink = (origin: string, token: string) => `${origin}/redefinir#${token}`;
+/** Os links levam o token no fragmento (`#`), que o navegador não manda ao servidor; a origem é o endereço público da API ou, sem ele, a da aba de quem gera. */
+export const inviteLink = (token: string) => `${publicOrigin()}/convite#${token}`;
+export const resetLink = (token: string) => `${publicOrigin()}/redefinir#${token}`;
 
 export const INVITE_STATE_LABEL: Record<InviteState, string> = { pending: 'Pendente', used: 'Usado', expired: 'Vencido', revoked: 'Revogado' };
 

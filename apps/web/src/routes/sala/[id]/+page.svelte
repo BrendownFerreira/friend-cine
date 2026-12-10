@@ -6,6 +6,7 @@
   import { ApiClientError, apiCall } from '../../../lib/api';
   import { account } from '../../../lib/auth/actor';
   import Player from '../../../lib/player/Player.svelte';
+  import { renewSource } from '../../../lib/player/recovery';
   import Chat from '../../../lib/sala/Chat.svelte';
   import MembersPanel from '../../../lib/sala/MembersPanel.svelte';
   import RoomHeader from '../../../lib/sala/RoomHeader.svelte';
@@ -413,7 +414,7 @@
       {/if}
       {#if source}
         <div class="frame">
-          <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={room.titleName} notice={waiting} {onready}>
+          <Player src={source.masterUrl} thumbs={source.thumbsUrl} poster={detail.title.backdropUrl ?? detail.title.posterUrl} title={room.titleName} notice={waiting} {onready} renew={() => renewSource(() => detail, loadPlayable)}>
             {#snippet layer()}
               {#if showEnd}
                 <EndScreen

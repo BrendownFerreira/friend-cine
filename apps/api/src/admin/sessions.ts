@@ -32,7 +32,7 @@ export function sessionRoutes(app: FastifyInstance): void {
     const s = await db.session.findFirst({ where: { id: req.params.id, ...open() }, select: { id: true, account: { select: { username: true, email: true, role: { select: { permissions: { select: { permission: true } } } } } } } });
     if (!s) throw new AppError('NOT_FOUND', 'Sessão não encontrada', 404);
     requireAll(req, s.account.role.permissions.map((p) => p.permission));
-    await revokeSession(db, s.id);
+    await revokeSession(db, s.id, app.mediaGate);
     await recordActivity(db, { actor, entity: 'session', entityId: s.id, action: 'logout', before: null, after: null, summary: `Sessão de "${accountLabel(s.account)}" encerrada` });
     if (s.id === req.account?.sessionId) clearSessionCookie(req, reply);
     return { ok: true as const };

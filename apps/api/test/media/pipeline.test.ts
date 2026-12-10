@@ -3,12 +3,13 @@ import path from 'node:path';
 import { routes } from '@friend-cine/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MediaService } from '../../src/media/service.js';
-import { drain, makeH264, makeHevc10, openMedia, seed, tempDir } from './fixtures.js';
+import { drain, makeH264, makeHevc10, masterOf, openMedia, seed, tempDir } from './fixtures.js';
 
 const segDurations = (file: string) =>
   readFileSync(file, 'utf8').split('\n').filter((l) => l.startsWith('#EXTINF:')).map((l) => Number.parseFloat(l.slice(8)));
 
-const setup = openMedia;
+// o Go de mentira serve a pasta: o master responde
+const setup = (dataDir: string) => openMedia(dataDir, { go: true });
 
 describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
   let dir: string;
@@ -36,10 +37,10 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
     expect(res.statusCode).toBe(200); // a resposta passou no schema do shared
     const d = routes.getPlayable.response.parse(res.json());
     expect(d.sources[0]).toMatchObject({ videoCodec: 'h264', width: 854, height: 480, hdr: false, pixFmt: 'yuv420p' });
-    expect(d.sources[0]!.masterUrl).toBe(`/api/v1/playables/${ids.playableId}/master.m3u8`);
-    expect(d.sources[0]!.thumbsUrl).toMatch(/^\/media\/.*\/thumbs-\d+\/thumbs\.vtt$/);
-    expect(d.sources[0]!.previewUrl).toMatch(/^\/media\/.*\/preview-\d+\.mp4$/);
-    expect(d.title.posterUrl).toMatch(/^\/media\/.*\/poster-\d+\.jpg$/); // sem TMDB cai no pôster de reserva
+    expect(d.sources[0]!.masterUrl).toMatch(new RegExp(`^/api/v1/playables/${ids.playableId}/master\\.m3u8\\?t=`));
+    expect(d.sources[0]!.thumbsUrl).toMatch(/^\/s\/[^/]+\/.*\/thumbs-\d+\/thumbs\.vtt$/);
+    expect(d.sources[0]!.previewUrl).toMatch(/^\/s\/[^/]+\/.*\/preview-\d+\.mp4$/);
+    expect(d.title.posterUrl).toMatch(/^\/s\/[^/]+\/.*\/poster-\d+\.jpg$/); // sem TMDB cai no pôster de reserva
     expect(d.versions.find((v) => v.slot === 'original')).toMatchObject({ state: 'ready', origin: 'passthrough', width: 854, height: 480 });
     expect(d.versions.find((v) => v.slot === 'original')!.codec).toMatch(/^avc1\.64/);
     expect(d.audioTracks.map((a) => [a.language, a.isOriginal, a.state, a.label])).toEqual([
@@ -47,14 +48,15 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
       ['pt-BR', true, 'ready', 'Português "dublado" nova linha'],
     ]);
     expect(d.subtitleTracks).toMatchObject([{ language: 'por', forced: true, supported: true, state: 'ready' }]);
-    expect(d.subtitleTracks[0]!.vttUrl).toMatch(/^\/media\/.*\.vtt$/);
+    expect(d.subtitleTracks[0]!.vttUrl).toMatch(/^\/s\/[^/]+\/.*\.vtt$/);
     expect(d.activeJobs).toEqual([]);
     // nenhum caminho de disco sai pela API (nem com as barras escapadas do JSON)
     for (const p of [dir, JSON.stringify(dir).slice(1, -1), 'h264.mkv']) expect(res.body).not.toContain(p);
   });
 
   it('master dinâmico com a versão pronta, áudios e legenda; sem cache e com CORS', async () => {
-    const res = await ctx.app.inject(`/api/v1/playables/${ids.playableId}/master.m3u8`);
+    expect((await ctx.app.inject(masterOf(ctx.app, 999))).statusCode).toBe(404);
+    const res = await ctx.app.inject(masterOf(ctx.app, ids.playableId));
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toContain('mpegurl');
     expect(res.headers['cache-control']).toBe('no-cache');
@@ -65,9 +67,9 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
     expect(m.match(/TYPE=SUBTITLES/g)).toHaveLength(1);
     expect(m.match(/#EXT-X-STREAM-INF/g)).toHaveLength(1);
     expect(m).toContain('RESOLUTION=854x480');
-    // cada URI do master existe no estático
-    for (const uri of m.match(/\/media\/[^"\n]+/g)!) expect((await ctx.app.inject(uri)).statusCode, uri).toBe(200);
-    const vtt = await ctx.app.inject(m.match(/\/media\/[^"]+subs\/\d+\.m3u8/)![0].replace('.m3u8', '.vtt'));
+    // cada URI do master existe, pelo repasse ao servidor de mídia
+    for (const uri of m.match(/\/s\/[^"\n]+/g)!) expect((await ctx.app.inject(uri)).statusCode, uri).toBe(200);
+    const vtt = await ctx.app.inject(m.match(/\/s\/[^"]+subs\/\d+\.m3u8/)![0].replace('.m3u8', '.vtt'));
     expect(vtt.body).toContain('WEBVTT');
     expect(vtt.body).toContain('Olá');
     expect(vtt.headers['cache-control']).toBe('no-cache');
@@ -78,13 +80,13 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
     const [eng, por] = d.audioTracks;
     const off = await ctx.app.inject({ method: 'PATCH', url: `/api/v1/audio-tracks/${por!.id}`, headers: ctx.actor, payload: { enabled: false } });
     expect(off.json()).toMatchObject({ enabled: false });
-    let m = (await ctx.app.inject(`/api/v1/playables/${ids.playableId}/master.m3u8`)).body;
+    let m = (await ctx.app.inject(masterOf(ctx.app, ids.playableId))).body;
     expect(m.match(/TYPE=AUDIO/g)).toHaveLength(1);
     await ctx.app.inject({ method: 'PATCH', url: `/api/v1/audio-tracks/${por!.id}`, headers: ctx.actor, payload: { enabled: true } });
     await ctx.app.inject({ method: 'PATCH', url: `/api/v1/audio-tracks/${eng!.id}`, headers: ctx.actor, payload: { isDefault: true, label: 'Original\u0007' } });
     const after = routes.getPlayable.response.parse((await ctx.app.inject({ url: `/api/v1/playables/${ids.playableId}`, headers: ctx.actor })).json());
     expect(after.audioTracks.map((a) => [a.isDefault, a.label])).toEqual([[true, 'Original'], [false, 'Português "dublado" nova linha']]);
-    m = (await ctx.app.inject(`/api/v1/playables/${ids.playableId}/master.m3u8`)).body;
+    m = (await ctx.app.inject(masterOf(ctx.app, ids.playableId))).body;
     expect(m).toContain('NAME="Original",LANGUAGE="eng",DEFAULT=YES');
     const sub = await ctx.app.inject({ method: 'PATCH', url: `/api/v1/subtitle-tracks/${after.subtitleTracks[0]!.id}`, headers: ctx.actor, payload: { forced: false } });
     expect(sub.json()).toMatchObject({ forced: false });
@@ -106,7 +108,7 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
     await drain(ctx.db, media.queue);
     const d = routes.getPlayable.response.parse((await ctx.app.inject({ url: `/api/v1/playables/${ids.playableId}`, headers: ctx.actor })).json());
     expect(d.versions.find((v) => v.slot === '360p')).toMatchObject({ state: 'ready', width: 640, height: 360 });
-    const m = (await ctx.app.inject(`/api/v1/playables/${ids.playableId}/master.m3u8`)).body;
+    const m = (await ctx.app.inject(masterOf(ctx.app, ids.playableId))).body;
     const inf = m.split('\n').filter((l) => l.startsWith('#EXT-X-STREAM-INF'));
     expect(inf).toHaveLength(2);
     expect(inf[0]).toContain('RESOLUTION=854x480');
@@ -127,7 +129,7 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
     const res = await ctx.app.inject({ method: 'POST', url: `/api/v1/playables/${ids.playableId}/versions/360p/deactivate`, headers: ctx.actor });
     expect(res.json()).toMatchObject({ state: 'off', origin: null, sourceId: null });
     expect(existsSync(root)).toBe(false);
-    expect((await ctx.app.inject(`/api/v1/playables/${ids.playableId}/master.m3u8`)).body.match(/#EXT-X-STREAM-INF/g)).toHaveLength(1);
+    expect((await ctx.app.inject(masterOf(ctx.app, ids.playableId))).body.match(/#EXT-X-STREAM-INF/g)).toHaveLength(1);
 
     // cancela (na fila ou já rodando) e tenta de novo
     await ctx.app.inject({ method: 'POST', url: `/api/v1/playables/${ids.playableId}/versions/360p/activate`, headers: ctx.actor });
@@ -146,20 +148,6 @@ describe('pipeline de mídia (ponta a ponta, FFmpeg real, libx264)', () => {
     const acts = (await ctx.db.activity.findMany({ where: { entity: { in: ['version', 'job'] } }, orderBy: { id: 'asc' } })).map((r) => r.action);
     expect(acts).toEqual(['activate', 'deactivate', 'activate', 'cancel', 'retry']);
   }, 120_000);
-
-  it('estático de /media: Range com Accept-Ranges, cache de segmento, sem sair da pasta', async () => {
-    const seg = `/media/${ids.playableId}/${ids.sourceId}/video/original/seg-00000.m4s`;
-    const full = await ctx.app.inject(seg);
-    expect(full.headers['accept-ranges']).toBe('bytes');
-    expect(full.headers['cache-control']).toBe('public, max-age=86400');
-    const part = await ctx.app.inject({ url: seg, headers: { range: 'bytes=0-99' } });
-    expect(part.statusCode).toBe(206);
-    expect(part.rawPayload.length).toBe(100);
-    for (const url of ['/media/../friend-cine.db', '/media/%2e%2e/%2e%2e/h264.mkv', '/media/..%2f..%2fh264.mkv', `/media/${ids.playableId}/`])
-      expect([403, 404], url).toContain((await ctx.app.inject(url)).statusCode);
-    expect((await ctx.app.inject('/api/v1/playables/999/master.m3u8')).statusCode).toBe(404);
-  });
-
 });
 
 describe('fonte recusada', () => {
@@ -220,10 +208,10 @@ describe('fonte HEVC 10-bit', () => {
       await drain(ctx.db, ctx.media.queue);
       expect(await ctx.db.version.findUnique({ where: slotOf('360p'), select: { state: true, origin: true, sourceId: true } }))
         .toEqual({ state: 'ready', origin: 'custom', sourceId: custom });
-      const m = await ctx.app.inject(`/api/v1/playables/${ids.playableId}/sources/${custom}/master.m3u8`);
+      const m = await ctx.app.inject(masterOf(ctx.app, ids.playableId, custom));
       expect(m.statusCode).toBe(200);
       expect(m.body.match(/#EXT-X-STREAM-INF/g)).toHaveLength(1);
-      expect((await ctx.app.inject(`/api/v1/playables/${ids.playableId}/master.m3u8`)).body).not.toContain(`/${custom}/`);
+      expect((await ctx.app.inject(masterOf(ctx.app, ids.playableId))).body).not.toContain(`/${custom}/`);
       expect((await ctx.app.inject({ method: 'POST', url: `/api/v1/playables/${ids.playableId}/versions/360p/deactivate`, headers: ctx.actor })).statusCode).toBe(409);
     } finally {
       await ctx.app.close();

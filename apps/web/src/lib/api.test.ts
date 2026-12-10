@@ -5,7 +5,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('apiCall', () => {
   it('monta o caminho, não manda x-actor e valida a resposta', async () => {
-    const fetchMock = vi.fn(async () => Response.json({ status: 'ok', uptime: 1, version: '3', tmdbAvailable: false, hwEncoder: null, dbDriver: 'sqlite' }));
+    const fetchMock = vi.fn(async () => Response.json({ status: 'ok', uptime: 1, version: '3', tmdbAvailable: false, hwEncoder: null, dbDriver: 'sqlite', mediaServer: 'up' }));
     vi.stubGlobal('fetch', fetchMock);
     await apiCall('health', {});
     expect(fetchMock).toHaveBeenCalledOnce();

@@ -129,16 +129,24 @@ describe('POST /auth/login', () => {
 describe('GET /auth/me e POST /auth/logout', () => {
   it('me sem sessão é 200 com conta nula; com sessão traz a conta sem segredo', async () => {
     await abrir();
-    expect((await me()).json()).toEqual({ account: null, mail: false });
-    expect((await me('fc_session=inventado')).json()).toEqual({ account: null, mail: false });
+    expect((await me()).json()).toEqual({ account: null, mail: false, publicUrl: null });
+    expect((await me('fc_session=inventado')).json()).toEqual({ account: null, mail: false, publicUrl: null });
     const s = await accountSession(app, db, { username: 'ana', permissions: ['activity.read'] });
     const res = await me(s.cookie);
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
       account: { id: s.accountId, username: 'ana', email: null, displayName: 'ana', role: { id: expect.any(Number), slug: expect.any(String), name: expect.any(String) }, permissions: ['activity.read'], mustChangePassword: false },
       mail: false,
+      publicUrl: null,
     });
     await semSegredo(res.body, s.cookie.split('=')[1]!);
+  });
+
+  it('me devolve o PUBLIC_URL da configuração, com e sem sessão: o login não relê a conta, então a tela o guarda antes dele', async () => {
+    await abrir({ PUBLIC_URL: 'https://cine.exemplo.com' });
+    expect((await me()).json()).toEqual({ account: null, mail: false, publicUrl: 'https://cine.exemplo.com' });
+    const s = await accountSession(app, db, { username: 'ana', permissions: [] });
+    expect((await me(s.cookie)).json().publicUrl).toBe('https://cine.exemplo.com');
   });
 
   it('logout encerra a sessão, apaga o cookie e registra; sem sessão também responde 204', async () => {
@@ -148,7 +156,7 @@ describe('GET /auth/me e POST /auth/logout', () => {
     expect(res.statusCode).toBe(204);
     expect(res.body).toBe('');
     expect(String(res.headers['set-cookie'])).toMatch(/^fc_session=; Max-Age=0;/);
-    expect((await me(s.cookie)).json()).toEqual({ account: null, mail: false });
+    expect((await me(s.cookie)).json()).toEqual({ account: null, mail: false, publicUrl: null });
     expect(await db.activity.findMany({ where: { entity: 'session' }, select: { action: true, accountId: true } })).toEqual([{ action: 'logout', accountId: s.accountId }]);
     expect((await app.inject({ method: 'POST', url: '/api/v1/auth/logout' })).statusCode).toBe(204);
   });

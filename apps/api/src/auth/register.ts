@@ -131,7 +131,7 @@ export function registerRoutes(app: FastifyInstance, limiter: Limiter): void {
         return id;
       });
     });
-    await revokeAccountSessions(app.db, accountId);
+    await revokeAccountSessions(app.db, accountId, undefined, app.mediaGate);
     return { ok: true as const };
   });
 }

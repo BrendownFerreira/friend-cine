@@ -108,8 +108,11 @@ Do que sobrou da [entrega do torrent](features/torrent.md); cada item já tem li
 
 ## Outros itens
 
-- Proteger `/media` e os `master.m3u8` com a sessão (o login e os cargos já existem; ficam abertos por causa do Chromecast);
-  convidado que só vê a sala (ver `docs/design/2026-12-07-sala-com-senha-design.md`, "Fica para depois").
+- Convidado que só vê a sala (ver `docs/design/2026-12-07-sala-com-senha-design.md`, "Fica para depois").
+- Troca periódica da chave de assinatura dos links (o Go já aceita duas chaves; a API ainda não usa).
+- Aquecimento do cache do servidor de mídia quando a sala começa (hoje só sob demanda, por `/controle/aquecer`).
+- O servidor de mídia nos scripts do Windows (hoje a instalação pelo Windows fica sem vídeo).
+- O endereço próprio do Go (`MEDIA_PUBLIC_URL`), com a segurança do desenho: TLS ou rede privada e segredo trocável sem queda no canal de controle, HTTPS, CORS, IP real do visitante e limite de banda por sessão e por sala (`docs/design/2026-12-09-midia-pelo-servidor-go-design.md`, "O dia do endereço próprio").
 - Rodar como serviço do Windows (ver o README).
 - Banco da produção sem a chave estrangeira `subtitle_tracks_source_id_fkey` (desvio antigo, achado no
   ensaio da migração 0004).

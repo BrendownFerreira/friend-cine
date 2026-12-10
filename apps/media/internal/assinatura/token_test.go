@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -19,8 +20,9 @@ var (
 	chaveC = Chave{ID: "3", Segredo: []byte("segredo-ficticio-de-teste-chave-C-0003")}
 )
 
-// agoraTeste é uma hora cheia fixa; os testes nunca dependem do relógio.
-var agoraTeste = time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC).Unix()
+// agoraTeste é o instante usado pelos testes.
+// Relativo a agora: Revogar poda pelo relógio real, uma hora fixa vence e quebra o teste.
+var agoraTeste = time.Now().Unix()
 
 func emitir(t testing.TB, c Carga, ch Chave) string {
 	t.Helper()
@@ -51,7 +53,7 @@ func TestEmitirConferir(t *testing.T) {
 	c := Carga{V: 1, K: "2", E: agoraTeste + 3600, P: "12/", S: "sala-7", M: "r"}
 	tok := emitir(t, c, chaveB)
 
-	if got, want := cargaDoToken(t, tok), `{"v":1,"k":"2","e":1796821200,"p":"12/","s":"sala-7","m":"r"}`; got != want {
+	if got, want := cargaDoToken(t, tok), fmt.Sprintf(`{"v":1,"k":"2","e":%d,"p":"12/","s":"sala-7","m":"r"}`, agoraTeste+3600); got != want {
 		t.Fatalf("JSON da carga = %s, quer %s", got, want)
 	}
 	semSessao := emitir(t, Carga{V: 1, K: "2", E: 5, P: "a&b<c>/", M: "r"}, chaveB)

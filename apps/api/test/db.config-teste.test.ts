@@ -119,6 +119,37 @@ describe('TRANSMISSION_URL', () => {
   });
 });
 
+describe('PUBLIC_URL', () => {
+  it('aceita só a origem http ou https (com porta) e deixa vazio ou ausente como não configurado', () => {
+    expect(loadConfig({ PUBLIC_URL: 'https://cine.exemplo.com' }).PUBLIC_URL).toBe('https://cine.exemplo.com');
+    expect(loadConfig({ PUBLIC_URL: 'http://192.168.2.14:4000' }).PUBLIC_URL).toBe('http://192.168.2.14:4000');
+    expect(loadConfig({ PUBLIC_URL: '' }).PUBLIC_URL).toBeUndefined();
+    expect(loadConfig({}).PUBLIC_URL).toBeUndefined();
+  });
+
+  it('recusa esquema que não é http nem https, caminho, barra final, consulta, fragmento e texto que não é URL, sem repetir o valor', () => {
+    for (const v of ['javascript:alert(1)', 'ftp://host', 'rede.privada', 'https://rede.privada/', 'https://rede.privada/app', 'https://rede.privada?x=1', 'https://rede.privada#x']) {
+      expect(() => loadConfig({ PUBLIC_URL: v }), v).toThrow(/PUBLIC_URL/);
+      try {
+        loadConfig({ PUBLIC_URL: v });
+      } catch (e) {
+        expect(String(e)).not.toContain(v);
+      }
+    }
+  });
+
+  it('recusa usuário ou senha embutidos, sem repetir a senha', () => {
+    for (const v of ['https://u:segredo@cine.exemplo.com', 'https://u@cine.exemplo.com']) {
+      expect(() => loadConfig({ PUBLIC_URL: v }), v).toThrow(/PUBLIC_URL/);
+      try {
+        loadConfig({ PUBLIC_URL: v });
+      } catch (e) {
+        expect(String(e)).not.toContain('segredo');
+      }
+    }
+  });
+});
+
 describe('servidorDeTeste', () => {
   const base = (extra: Record<string, string>) => loadConfig({ DB_DRIVER: 'mysql', DB_HOST: 'a', DB_USER: 'u', DB_PASSWORD: 'p', DB_NAME: 'n', ...extra });
 

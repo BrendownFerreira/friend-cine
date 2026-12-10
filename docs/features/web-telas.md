@@ -346,7 +346,10 @@ Esperado em cada passo: o que está escrito; nenhum erro na tela nem no console.
 - Requisitos: hls.js com ABR (`abr.ts`); controles próprios (reproduzir, posição com miniaturas, volume, tela cheia, áudio, legenda, qualidade); `data-nav-trap` com `nav:leave` nas bordas; Cast (`cast.ts`); modo controle remoto em `hover: none` ou `data-tv`.
 - Legenda inicial: o player deixou de ligar sozinho a legenda forçada; liga só a `default` do master (o servidor aplica o Padrão e a regra de reserva, ver [mídia](../midia.md)).
 - Acessibilidade: `aria-label` em todo botão de ícone e na posição e volume; menus com `data-nav-layer`.
-- Rotas da API: nenhuma própria; recebe `masterUrl`, `thumbsUrl` e legendas do playable.
+- Rotas da API: nenhuma própria; recebe `masterUrl`, `thumbsUrl` e legendas do playable, todos já como links assinados (`/s/<token>/...`, o master com `?t=<token>`).
+- Link vencido (`lib/player/recovery.ts`): num erro fatal de rede com status 403 o player relê o detalhe do vídeo (a propriedade `renew`, que as telas assistir e sala passam), troca o master e as miniaturas e retoma na mesma posição. Só uma vez: o segundo 403 seguido vira o erro de hoje.
+- Servidor de vídeo fora do ar: com 503 (`MEDIA_UNAVAILABLE`) o player mostra "O servidor de vídeo está fora do ar" com um indicador de carregando e recarrega na mesma posição a cada 15 s, até voltar.
+- No Safari (HLS nativo) o player não vê o status HTTP do pedido: o 403 e o 503 aparecem como o erro de hoje, sem renovar nem a mensagem do servidor fora do ar.
 
 ## Modo simulado
 
@@ -361,10 +364,10 @@ Permite desenvolver e demonstrar a interface sem a API.
 | Classificação e TMDB no simulado | PATCH com `ageRating` grava `manual`; `null` volta à automática guardada em `autoRatings`. `refreshTitleTmdb` reaplica a automática (a manual fica), soma um voto para a troca aparecer, dá 409 sem `tmdbId` e 503 no título 7, para a tela mostrar o erro e a contagem de falhas do lote |
 | Pessoas no simulado | `listTitles` filtra por `person` (elenco, direção ou criação, por `titlesWithPerson`); `getPerson` responde as 22 e dá 404 "Pessoa não encontrada" para as outras |
 | Handlers | `apps/web/src/mocks/handlers.ts` (MSW), `jobs-socket.ts` (socket falso da fila), `browser.ts` |
-| Servidor da mídia | `apps/web/vite.mock.ts`, plugin ativo só no modo `mock` |
+| Servidor da mídia | `apps/web/vite.mock.ts`, plugin ativo só no modo `mock`. Serve `/s/<token>/<caminho>` sem conferir o token (os fixtures usam `/s/simulado/...`) e `/images/...` |
 | Sessão | por padrão há uma conta de administração logada; `?sem-sessao` na URL de carga simula o visitante (guardado na aba) e `?com-sessao` volta à conta. Como visitante, toda tela do site leva ao `/login`. Tokens simulados: `convite-simulado` (válido, `convidado@exemplo.com`, cargo Usuário, sem permissão), `convite-usado` (dá a mensagem de inválido) e `redefinir-simulado` (conta `bia`); registrar pelo convite abre a conta convidada, que volta a entrar pelo e-mail. Convite e link de redefinição criados em `/admin/convites` e `/admin/contas` valem de verdade no simulado, também em outra aba (ficam no `localStorage`, `mocks/convites.ts`); `?como-convidador` entra como a conta que só tem `invites.manage`. O simulado só pede sessão (as rotas públicas passam; o resto dá 401 sem ela) e não confere a permissão por rota. O roteiro de fumaça parte de `?sem-sessao`, registra pelo `convite-simulado` e volta à admin por `?com-sessao`; como os convites ficam no `localStorage`, cada rodada precisa de contexto limpo. A conta de administração, no primeiro login com a senha padrão, troca a senha |
 | Progresso | o "servidor" do progresso fica no `localStorage`, por conta, em `friend-cine:mock-progresso` (`mocks/progresso.ts`), com as regras da API: o `changedAt` mais recente vence (igual é ignorado), `account` diferente da conta simulada dá 409 `ACCOUNT_MISMATCH`, data no futuro vale a hora de agora, vídeo e título que não existem são ignorados, o teto de 200 por lista dá 400 e a resposta traz o estado final do que foi mandado. Dois contextos de navegador não o dividem (cada um tem o seu `localStorage`): a conferência com dois navegadores roda contra a API local |
-| Fumaça | `python apps/web/scripts/fumaca.py` |
+| Fumaça | `python apps/web/scripts/fumaca.py` (sem outro `vite dev` do mesmo checkout rodando) |
 
 Sem API, o `socket.io` da sala recebe 404; a sincronia local não depende dele.
 
@@ -372,7 +375,8 @@ Na integração com a API real: trocar `src/lib/sala/sync.ts` para re-exportar `
 
 ## Pendências
 
-- Sem aparelho real: Cast, Safari e iOS, e TV (controle remoto de verdade) não foram testados.
+- Sem aparelho real: Cast, Safari e iOS, e TV (controle remoto de verdade) não foram testados. O Cast com o link assinado tem roteiro próprio em [instalação](../instalacao.md#conferência-com-o-chromecast).
+- O simulado não exercita a renovação do link nem o servidor de vídeo fora do ar (não há token a vencer nem Go a parar). Roteiro de fumaça do player, com a API e o Go do desenvolvimento no ar (`npm run dev:media` e `npm run dev`): (1) tocar um filme; (2) parar o Go: o aviso "O servidor de vídeo está fora do ar" aparece no próximo pedaço, e ao subir o Go o vídeo volta na mesma posição em até 15 s; (3) com `MEDIA_LINK_TTL_S` baixo no `.env` de desenvolvimento (mínimo de 60) e o vídeo pausado além da validade, dar play: um 403, a renovação, e o vídeo segue de onde estava.
 - ABR não foi exercitado com rede lenta real.
 - Envio tus concluído de ponta a ponta não foi testado (o simulado não implementa o servidor tus).
 - Pedidos de mudança no shared: seção "Pedidos ao shared" do [plano](../planos/2026-12-05-web-telas.md#pedidos-ao-shared).

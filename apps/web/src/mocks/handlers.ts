@@ -1,5 +1,5 @@
 // Handlers do MSW: uma implementação por rota do contrato. As mutações alteram `fixtures` em memória.
-import { IMAGES_PREFIX, IMDB_UNKNOWN, INVITE_INVALID, MEDIA_PREFIX, PUBLIC_ROUTES, RESET_INVALID, parseImdbId, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
+import { IMAGES_PREFIX, IMDB_UNKNOWN, INVITE_INVALID, PUBLIC_ROUTES, RESET_INVALID, parseImdbId, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
 import { delay, http, HttpResponse } from 'msw';
 import {
   autoRatings, buildPlayable, categoryRef, fixtures, genreRef, people, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, titlesWithPerson, type CollectionItemRow, type MockCollection,
@@ -346,7 +346,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     log(c, 'account', c.params.id, 'update', `Link de redefinição gerado para a conta "${label}"`);
     return out;
   },
-  health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite' }),
+  health: () => ({ status: 'ok', uptime: 3600, version: '3.0.0-simulado', tmdbAvailable: true, hwEncoder: 'h264_nvenc', dbDriver: 'sqlite', mediaServer: 'up' }),
   getDisk: () => mockDisk(),
   getTorrents: () => listTorrents(),
   addTorrentMagnet: (c) => addMagnet(c.body.magnet, c.actor),
@@ -759,7 +759,7 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
     const at = now();
     const t = {
       id: nextId(fixtures.playables.flatMap((x) => x.subtitleTracks)), sourceId: c.params.id, streamIndex: null, language: c.body.language, label: c.body.label,
-      format: 'webvtt', forced: false, enabled: true, isDefault: false, supported: true, vttUrl: `${MEDIA_PREFIX}/demo/subs/pt.vtt`, state: 'ready', createdAt: at, updatedAt: at,
+      format: 'webvtt', forced: false, enabled: true, isDefault: false, supported: true, vttUrl: `/s/simulado/demo/subs/pt.vtt`, state: 'ready', createdAt: at, updatedAt: at,
     } as unknown as (typeof p.subtitleTracks)[number];
     p.subtitleTracks.push(t);
     log(c, 'subtitle_track', t.id, 'upload', `Legenda enviada em "${p.title.name}": ${c.body.filename}`);

@@ -28,13 +28,13 @@ vi.mock('../src/auth/guard.js', async (importOriginal) => {
 
 /**
  * As públicas (lista fechada): as de `PUBLIC_ROUTES` (saúde, `auth/me`, login, saída, troca de senha e as quatro de token), os
- * dois `master.m3u8` e `/media/*` (o Chromecast busca sem cookie; abertos até a frente da mídia). Leitura vale para GET e HEAD.
+ * dois `master.m3u8` e `/s/*` (link assinado: sem cookie, com token). Leitura vale para GET e HEAD.
  */
 const PUBLICAS = [
   ...PUBLIC_ROUTES.flatMap((n) => (routes[n].method === 'GET' ? [`GET ${routes[n].path}`, `HEAD ${routes[n].path}`] : [`${routes[n].method} ${routes[n].path}`])),
   'GET /api/v1/playables/:id/master.m3u8', 'HEAD /api/v1/playables/:id/master.m3u8',
   'GET /api/v1/playables/:id/sources/:sourceId/master.m3u8', 'HEAD /api/v1/playables/:id/sources/:sourceId/master.m3u8',
-  'GET /media/*', 'HEAD /media/*',
+  'GET /s/*', 'HEAD /s/*',
 ];
 
 let app: FastifyInstance;
@@ -67,7 +67,7 @@ function rotas() {
 const concreto = (url: string) => url.replace(/:kind/, 'movie').replace(/:slot/, '360p').replace(/:action/, 'pause').replace(/:imdbId/, 'tt0000001').replace(/:\w+/g, '1').replace(/\*$/, 'x');
 
 describe('mundo fechado das rotas', () => {
-  it('as públicas são só as da lista fechada: PUBLIC_ROUTES, os dois master.m3u8 e /media/*', () => {
+  it('as públicas são só as da lista fechada: PUBLIC_ROUTES, os dois master.m3u8 e /s/*', () => {
     expect(rotas().size).toBeGreaterThan(70);
     expect([...rotas()].filter(([, r]) => r.public).map(([k]) => k).sort()).toEqual([...PUBLICAS].sort());
     expect([...rotas()].filter(([, r]) => r.public && r.permission).map(([k]) => k)).toEqual([]);
@@ -190,9 +190,12 @@ describe('mundo fechado das rotas', () => {
       expect((await app.inject({ url })).statusCode, url).not.toBe(200);
   });
 
-  it('/media/* e o master seguem abertos sem sessão', async () => {
-    for (const url of ['/media/nada.ts', '/api/v1/playables/999/master.m3u8', '/api/v1/playables/999/sources/9/master.m3u8'])
-      expect((await app.inject({ url })).statusCode, url).toBe(404);
+  it('sem token, /s/* e os dois masters nunca respondem 200, e /media/* deixou de existir', async () => {
+    // sem configuração de mídia neste app: /s/* responde 503
+    expect((await app.inject('/s/x/1/a.m4s')).statusCode).toBe(503);
+    for (const url of ['/api/v1/playables/999/master.m3u8', '/api/v1/playables/999/sources/9/master.m3u8'])
+      expect((await app.inject({ url })).statusCode, url).toBe(403);
+    expect((await app.inject('/media/nada.ts')).statusCode).toBe(404);
   });
 
   it('troca de senha pendente barra a leitura do catálogo (403) e deixa as públicas', async () => {

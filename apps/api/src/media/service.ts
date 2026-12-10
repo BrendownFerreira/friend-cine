@@ -20,7 +20,8 @@ import {
 } from '../jobs/queue.js';
 import { detectEncoder, type Encoder } from './encoder.js';
 import { CanceledError, ffprobeJson, runFfmpeg, type RunOptions } from './ffmpeg.js';
-import { avc1, buildMaster, measureHls, mediaUrl } from './hls.js';
+import { avc1, buildMaster, measureHls } from './hls.js';
+import type { MediaLink } from '../mediaserver/links.js';
 import { assToWebVtt, isForcedName, toWebVtt } from './subtitle-file.js';
 import { applyProbe, cleanLabel, isVideoContainer, parseProbe, type ParsedProbe, type VideoInfo } from './probe.js';
 import {
@@ -304,9 +305,9 @@ export class MediaService {
       if (data) await tx.subtitleTrack.updateMany({ where: { id }, data });
       const row = await tx.subtitleTrack.findUnique({ where: { id } });
       if (!row) throw notFound();
-      const after = this.toSubtitle(row);
+      const after = this.toSubtitle(row, null);
       await recordActivity(tx, {
-        actor, entity: 'subtitle_track', entityId: id, action: 'update', before: this.toSubtitle(before), after,
+        actor, entity: 'subtitle_track', entityId: id, action: 'update', before: this.toSubtitle(before, null), after,
         summary: `Alterou a legenda ${after.label ?? after.language}`,
       });
       return after;
@@ -353,7 +354,7 @@ export class MediaService {
             state: 'ready', vttPath: rel, createdAt: at, updatedAt: at,
           },
         });
-        const after = this.toSubtitle(row);
+        const after = this.toSubtitle(row, null);
         await recordActivity(tx, {
           actor, entity: 'subtitle_track', entityId: row.id, action: 'upload', before: null, after,
           summary: `Enviou a legenda ${after.label ?? after.language} (${body.filename})`,
@@ -378,7 +379,7 @@ export class MediaService {
       const { count } = await tx.subtitleTrack.deleteMany({ where: { id, streamIndex: null } });
       if (count === 0) throw new AppError('NOT_FOUND', 'Legenda não encontrada', 404);
       await recordActivity(tx, {
-        actor, entity: 'subtitle_track', entityId: id, action: 'delete', before: this.toSubtitle(before), after: null,
+        actor, entity: 'subtitle_track', entityId: id, action: 'delete', before: this.toSubtitle(before, null), after: null,
         summary: `Apagou a legenda ${before.label ?? before.language}`,
       });
     });
@@ -398,7 +399,8 @@ export class MediaService {
 
   // ───────────────────────────── leitura ─────────────────────────────
 
-  async getPlayable(id: number): Promise<PlayableDetail> {
+  /** Detalhe com os links assinados do pedido (`link`: a sessão de quem pediu). */
+  async getPlayable(id: number, link: MediaLink): Promise<PlayableDetail> {
     const p = await this.db.playable.findUnique({ where: { id }, include: { title: { include: TITLE_INCLUDE } } });
     if (!p) throw new AppError('NOT_FOUND', 'Item não encontrado', 404);
     const sources = await this.db.source.findMany({ where: { playableId: id }, orderBy: { id: 'asc' } });
@@ -420,26 +422,26 @@ export class MediaService {
     const playing = new Set(ready.map((r) => r.sourceId));
     return {
       playable: toPlayable(p),
-      title: toTitle(p.title, original?.posterPath ? mediaUrl(original.posterPath) : null),
+      title: toTitle(p.title, original?.posterPath ? link.url(original.posterPath) : null),
       episode: ep ? { seasonNumber: ep.season.number, number: ep.number, name: ep.name } : null,
       sources: sources.map((s) => ({
         id: s.id, playableId: s.playableId, role: s.role as 'original' | 'custom', slot: s.slot as Exclude<Slot, 'original'> | null,
         size: Number(s.size), probe: s.probe ?? null, duration: s.duration, videoCodec: s.videoCodec,
         width: s.width, height: s.height, pixFmt: s.pixFmt, hdr: bool(s.hdr), createdAt: s.createdAt.toISOString(),
         updatedAt: s.updatedAt.toISOString(),
-        masterUrl: playing.has(s.id) ? masterUrl(s) : null,
-        thumbsUrl: s.thumbsVttPath ? mediaUrl(s.thumbsVttPath) : null,
-        previewUrl: s.previewPath ? mediaUrl(s.previewPath) : null,
+        masterUrl: playing.has(s.id) ? link.master(s) : null,
+        thumbsUrl: s.thumbsVttPath ? link.url(s.thumbsVttPath) : null,
+        previewUrl: s.previewPath ? link.url(s.previewPath) : null,
       })),
       versions: versions.sort((a, b) => (SLOT_ORDER[a.slot] ?? 4) - (SLOT_ORDER[b.slot] ?? 4)).map((v) => this.toVersion(v)),
       audioTracks: audio.map((a) => this.toAudio(a)),
-      subtitleTracks: subs.map((s) => this.toSubtitle(s)),
+      subtitleTracks: subs.map((s) => this.toSubtitle(s, link)),
       activeJobs: jobs.items,
     };
   }
 
-  /** Master da fonte original (sem `sourceId`) ou de uma fonte custom. Nulo se não há versão assistível. */
-  async master(playableId: number, sourceId?: number): Promise<string | null> {
+  /** Master da fonte original (sem `sourceId`) ou de uma fonte custom, com as linhas por `url` (o link do token recebido). Nulo se não há versão assistível. */
+  async master(playableId: number, sourceId: number | undefined, url: (rel: string) => string): Promise<string | null> {
     const src = await this.db.source.findFirst({ where: sourceId === undefined ? { playableId, role: 'original' } : { id: sourceId, playableId } });
     if (!src) return null;
     const versions = await this.db.version.findMany({ where: { sourceId: src.id, ...WATCHABLE_VERSION } });
@@ -456,6 +458,7 @@ export class MediaService {
       versions.map((v) => ({ width: v.width, height: v.height, codec: v.codec, bitrate: v.bitrate, peak_bitrate: v.peakBitrate, hls_dir: v.hlsDir! })),
       audio.map((a) => ({ language: a.language, label: a.label, is_default: a.isDefault, is_original: a.isOriginal, rendition_dir: a.renditionDir! })),
       subs.map((s) => ({ language: s.language, label: s.label, forced: s.forced, is_default: s.isDefault, vtt_path: s.vttPath! })),
+      url,
     );
   }
 
@@ -924,11 +927,12 @@ export class MediaService {
     };
   }
 
-  private toSubtitle(s: SubtitleRow): SubtitleTrack {
+  /** `link` nulo nas respostas de escrita e na atividade: link assinado ali poria o token no histórico */
+  private toSubtitle(s: SubtitleRow, link: MediaLink | null): SubtitleTrack {
     return {
       id: s.id, sourceId: s.sourceId, streamIndex: s.streamIndex, language: s.language, label: s.label, format: s.format,
       forced: bool(s.forced), enabled: bool(s.enabled), isDefault: bool(s.isDefault), supported: bool(s.supported),
-      vttUrl: s.vttPath ? mediaUrl(s.vttPath) : null, state: s.state as SubtitleTrack['state'],
+      vttUrl: s.vttPath && link ? link.url(s.vttPath) : null, state: s.state as SubtitleTrack['state'],
       createdAt: s.createdAt.toISOString(), updatedAt: s.updatedAt.toISOString(),
     };
   }
@@ -939,11 +943,6 @@ function fields<T extends Record<string, boolean | string | null | undefined>>(f
   const entries = Object.entries(f).filter(([, v]) => v !== undefined).map(([k, v]) => [k, typeof v === 'boolean' ? +v : v]);
   return entries.length ? { ...Object.fromEntries(entries), updatedAt: now() } : null;
 }
-
-export const masterUrl = (s: { id: number; playableId: number; role: string }) =>
-  s.role === 'original'
-    ? `/api/v1/playables/${s.playableId}/master.m3u8`
-    : `/api/v1/playables/${s.playableId}/sources/${s.id}/master.m3u8`;
 
 /** "Jogos Vorazes — 720p", "Série T1E3 — áudio por". */
 function jobLabel(r: JobLabelInfo): string {

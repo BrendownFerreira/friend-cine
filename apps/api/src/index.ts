@@ -7,9 +7,12 @@ import { ajustarNomesDobrados } from './db/ajustar-nomes.js';
 import { copiaNaPartida } from './db/copiar.js';
 import { createDb, semSenha } from './db/index.js';
 import { migrar } from './db/migrar.js';
+import { loadMediaConfig } from './mediaserver/config.js';
 import { createServer } from './server.js';
 
 const config = loadConfig();
+// antes do banco: configuração da mídia pela metade recusa a subida
+const media = loadMediaConfig(process.env);
 mkdirSync(config.DATA_DIR, { recursive: true });
 // migrar antes de abrir: um SQLite aberto em WAL trava o CLI do Prisma ("database is locked")
 console.log('Preparando o banco de dados…');
@@ -29,7 +32,7 @@ if ((await ensureDefaults(db, config)).createdAdmin)
 const webBuild = fileURLToPath(new URL('../../web/build', import.meta.url));
 const webDir = existsSync(webBuild) ? webBuild : undefined; // sem build do SPA, só a API responde
 
-const { app } = await createServer({ config, db, webDir });
+const { app } = await createServer({ config, db, webDir, media });
 await app.listen({ port: config.PORT, host: '0.0.0.0' });
 
 const addresses = Object.values(networkInterfaces())

@@ -1,4 +1,4 @@
-import { BACKEND_PREFIXES, type Permission } from '@friend-cine/shared';
+import { BACKEND_PREFIXES, MEDIA_PREFIX, type Permission } from '@friend-cine/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { IncomingHttpHeaders } from 'node:http';
 import type { Actor } from '../actor.js';
@@ -104,8 +104,8 @@ const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 export function installGuard(app: FastifyInstance): void {
   app.decorateRequest('account', null);
   app.addHook('onRequest', async (req, reply) => {
-    // os pedaços de vídeo são abertos e pedidos aos montes (segmentos HLS): não pagam uma leitura de sessão cada
-    const token = req.url.startsWith('/media/') ? null : readSessionCookie(req.headers.cookie);
+    // os pedaços de vídeo (link assinado, sem cookie) são pedidos aos montes (segmentos HLS): não pagam uma leitura de sessão cada
+    const token = req.url.startsWith(`${MEDIA_PREFIX}/`) ? null : readSessionCookie(req.headers.cookie);
     req.account = token ? await readSession(app.db, token) : null;
     if (token && req.account?.renewedUntil) setSessionCookie(req, reply, token, req.account.renewedUntil);
     if (req.is404) return;
