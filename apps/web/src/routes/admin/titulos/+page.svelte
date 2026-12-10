@@ -18,6 +18,7 @@
   let kind = $state<TitleKind | ''>('');
   let quality = $state('');
   let ready = $state<ReadyFilter>('all');
+  let sort = $state<'name' | 'createdAt' | 'year'>('name');
 
   let items = $state<TitleListItem[]>([]);
   let total = $state(0);
@@ -41,7 +42,7 @@
     if (n === 1) status = 'loading';
     else more = true;
     try {
-      const r = await apiCall('listTitles', { query: { page: n, pageSize: PAGE_SIZE, sort: 'name', q: applied || undefined, kind: kind || undefined } });
+      const r = await apiCall('listTitles', { query: { page: n, pageSize: PAGE_SIZE, sort, q: applied || undefined, kind: kind || undefined } });
       if (mine !== seq) return;
       items = n === 1 ? r.items : [...items, ...r.items.filter((t) => !items.some((i) => i.id === t.id))];
       total = r.total;
@@ -55,7 +56,7 @@
     }
   }
   $effect(() => {
-    void [applied, kind, attempt];
+    void [applied, kind, sort, attempt];
     untrack(() => fetchPage(1));
   });
 
@@ -116,6 +117,14 @@
         <option value="all">Tudo</option>
         <option value="ready">Com versão pronta</option>
         <option value="none">Sem versão pronta</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="f-ordem">Ordenar por</label>
+      <select id="f-ordem" bind:value={sort}>
+        <option value="name">Nome</option>
+        <option value="createdAt">Adicionados por último</option>
+        <option value="year">Ano</option>
       </select>
     </div>
     {#if filtered}<Button variant="ghost" onclick={clear}>Limpar filtros</Button>{/if}
