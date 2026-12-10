@@ -65,7 +65,7 @@ settings() {
     "rpc-enabled": true,
     "rpc-password": "$SENHA",
     "rpc-username": "$TORRENT_USUARIO",
-    "umask": 2
+    "umask": 18
 }
 FIM
 }

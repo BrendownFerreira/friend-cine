@@ -30,7 +30,8 @@ preparar_midia() { # pasta-da-peça usuário
   _midia="$($_r sed -n 's/^MEDIA_DIR=//p' "$_dest/.env" | tail -n 1)"
   if ! id "$_u" >/dev/null 2>&1; then
     if command -v useradd >/dev/null 2>&1; then
-      $_r useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /sbin/nologin "$_u"
+      if grep -q "^$_u:" /etc/group 2>/dev/null; then _ug="-g $_u"; else _ug=--user-group; fi
+      $_r useradd --system $_ug --no-create-home --home-dir /nonexistent --shell /sbin/nologin "$_u"
     else
       grep -q "^$_u:" /etc/group 2>/dev/null || $_r addgroup -S "$_u"
       $_r adduser -S -D -H -h /nonexistent -s /sbin/nologin -G "$_u" "$_u"

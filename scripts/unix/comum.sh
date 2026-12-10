@@ -2,7 +2,8 @@
 # Funções usadas por instalar.sh, executar.sh, servico.sh e atualizar.sh (carregado com ".").
 # POSIX sh puro: roda no ash do Alpine (busybox), no dash, no bash e no zsh.
 
-NODE_LOCAL="$HOME/.local/share/friend-cine/node"
+# root instala para o sistema: o usuário do serviço não entra em /root
+if [ "$(id -u)" = 0 ]; then NODE_LOCAL=/usr/local/lib/friend-cine/node; else NODE_LOCAL="$HOME/.local/share/friend-cine/node"; fi
 SISTEMA="$(uname -s)"
 
 erro() {
@@ -118,7 +119,9 @@ criar_usuario() { # nome
   if id "$1" >/dev/null 2>&1; then return 0; fi
   echo "Criando o usuário de sistema $1 (sem senha e sem shell)"
   if tem useradd; then
-    como_root useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /sbin/nologin "$1"
+    if grep -q "^$1:" /etc/group 2>/dev/null; then _grupo="-g $1"; else _grupo=--user-group; fi
+    # shellcheck disable=SC2086
+    como_root useradd --system $_grupo --no-create-home --home-dir /nonexistent --shell /sbin/nologin "$1"
   else
     if ! grep -q "^$1:" /etc/group 2>/dev/null; then como_root addgroup -S "$1"; fi
     como_root adduser -S -D -H -h /nonexistent -s /sbin/nologin -G "$1" "$1"
@@ -149,7 +152,9 @@ acertar_dono() {
   if [ "${USUARIO_SERVICO:-}" = "$(id -un)" ] || [ -z "${USUARIO_SERVICO:-}" ]; then return 0; fi
   if [ "$SIMULAR" = 1 ] || [ "${DONO_MIGRADO:-0}" = 1 ] || [ "$(como_root stat -c %U "$PASTA_DADOS")" != "$USUARIO_SERVICO" ]; then
     DONO_MIGRADO=1 # a chamada depois do reinício pega o que o serviço antigo gravou durante a troca
-    como_root find "$PASTA_DADOS" ! -user "$USUARIO_SERVICO" -exec chown -h "$USUARIO_SERVICO:$GRUPO_SERVICO" {} +
+    # o serviço ainda no ar apaga e renomeia arquivo durante a varredura: isso não derruba o update, a segunda passada pega o resto
+    como_root find "$PASTA_DADOS" ! -user "$USUARIO_SERVICO" -exec chown -h "$USUARIO_SERVICO:$GRUPO_SERVICO" {} + \
+      || aviso "Alguns arquivos de $PASTA_DADOS mudaram durante a troca de dono; rode scripts/friend-cine.sh preparar de novo se o serviço reclamar de permissão."
   else
     for _sub in backups transmission torrents; do
       [ -d "$PASTA_DADOS/$_sub" ] || continue
@@ -158,6 +163,8 @@ acertar_dono() {
   fi
   # 751: o servidor de vídeo atravessa a pasta para ler a mídia, sem listar o resto e sem entrar no grupo da API
   como_root chmod 751 "$PASTA_DADOS"
+  # as cópias do banco não são para mais ninguém
+  if [ "$SIMULAR" = 1 ] || [ -d "$PASTA_DADOS/backups" ]; then como_root chmod 700 "$PASTA_DADOS/backups"; fi
 }
 
 # Deixa o usuário do serviço pronto: cria, confere que ele alcança o programa, e acerta dados, .env e logs.
@@ -180,8 +187,11 @@ preparar_dono() {
     *) erro "DATA_DIR=$PASTA_DADOS é uma pasta de primeiro nível: não vou trocar o dono dela. Aponte DATA_DIR para uma pasta só do Friend Cine." ;;
   esac
   case "$PASTA_DADOS" in
-    /bin* | /boot* | /dev* | /etc* | /lib* | /proc* | /root* | /run* | /sbin* | /sys* | /usr* | /var/lib | /var/log | /var/run | /var/spool | /var/tmp)
+    /bin* | /boot* | /dev* | /etc* | /lib* | /proc* | /root* | /run* | /sbin* | /sys* | /usr* | /var/lib | /var/log* | /var/run* | /var/spool* | /var/tmp)
       erro "DATA_DIR=$PASTA_DADOS é uma pasta do sistema: não vou trocar o dono dela. Aponte DATA_DIR para uma pasta só do Friend Cine." ;;
+  esac
+  case "$(pwd -P)/" in
+    "$PASTA_DADOS"/*) erro "DATA_DIR=$PASTA_DADOS contém a pasta do projeto: o serviço viraria dono do próprio código. Aponte DATA_DIR para uma pasta só de dados. Nada foi alterado." ;;
   esac
   criar_usuario "$USUARIO_SERVICO"
   entrar_no_grupo "$USUARIO_SERVICO" video
@@ -200,6 +210,10 @@ preparar_dono() {
   fi
   como_root mkdir -p "$PASTA_DADOS"
   acertar_dono
+  if [ "$SIMULAR" = 0 ]; then
+    como_root su -s /bin/sh "$USUARIO_SERVICO" -c "test -w '$PASTA_DADOS'" \
+      || erro "O usuário $USUARIO_SERVICO não consegue gravar em $PASTA_DADOS (uma pasta acima fechada para outros usuários?). O serviço não foi reiniciado."
+  fi
   if [ -f .env ]; then
     # do root: o serviço lê pelo grupo e não consegue reescrever o que os scripts do root confiam (FCINE_USER, DATA_DIR)
     como_root chown "root:$GRUPO_SERVICO" .env

@@ -69,7 +69,7 @@ if [ -z "$USUARIO" ]; then
     if [ "$USUARIO" = root ]; then USUARIO=friend-cine-media; fi
   fi
 fi
-case "$USUARIO" in '' | root | *[!A-Za-z0-9._-]*) erro "Usuário do serviço inválido: '$USUARIO' (MEDIA_USER não pode ser root nem ter caracteres estranhos)." ;; esac
+case "$USUARIO" in '' | root | [!a-z]* | *[!a-z0-9_-]*) erro "Usuário do serviço inválido: '$USUARIO' (letras minúsculas, números, _ e -, começando por letra; root não vale)." ;; esac
 MODELO="$(mktemp)"
 trap 'rm -f "$MODELO"' EXIT
 # tr tira o CR de um checkout com CRLF: "#!/sbin/openrc-run\r" não executaria no servidor
@@ -98,10 +98,10 @@ else
   mv .env.tmp .env; echo '.env: atualizado'
 fi
 chmod 755 "dist/$SERVICO.novo" && mv "dist/$SERVICO.novo" "dist/$SERVICO"
+# usuário do serviço antes do arquivo de serviço: cria, acerta .env e log e prova que ele lê a mídia (preparar.sh, colado acima)
+preparar_midia "$DEST" "$USUARIO"
 if cmp -s "$SERVICO.openrc.novo" "/etc/init.d/$SERVICO"; then echo 'serviço: igual, mantido'; else $R install -m 755 "$SERVICO.openrc.novo" "/etc/init.d/$SERVICO"; echo 'serviço: instalado ou atualizado'; fi
 rm -f "$SERVICO.openrc.novo"
-# usuário do serviço: cria, acerta .env e log e prova que ele lê a pasta de mídia (preparar.sh, colado acima)
-preparar_midia "$DEST" "$USUARIO"
 $R rc-update add "$SERVICO" default >/dev/null 2>&1 || true
 $R rc-service "$SERVICO" restart
 # O controle responde 401 sem o token: prova que o processo subiu e escuta, sem usar o segredo
