@@ -87,13 +87,16 @@ import { cueAt, parseThumbsVtt, type ThumbCue } from './thumbs';
   // posição a retomar quando "Tentar de novo" recarrega; onready dispara uma vez por montagem
   let resumeAt = 0;
   let readyFired = false;
+  // a recarga pausa o elemento: quem estava tocando volta a tocar quando o vídeo fica pronto de novo
+  let resumePlay = false;
+  const keepPlaying = () => (resumePlay ||= !!video && !video.paused);
   const recovery = createMediaRecovery({
     get renew() {
       return renew;
     },
     position: () => video?.currentTime ?? 0,
     source: () => src,
-    resumeAt: (t) => (resumeAt = t),
+    resumeAt: (t) => (keepPlaying(), (resumeAt = t)),
     reload: () => attempt++,
     down: () => (status = 'down'),
     error: () => (status = 'error'),
@@ -162,6 +165,10 @@ import { cueAt, parseThumbsVtt, type ThumbCue } from './thumbs';
 
   function ready() {
     status = 'ready';
+    if (resumePlay) {
+      resumePlay = false;
+      video?.play().catch(() => {});
+    }
     if (readyFired) return;
     readyFired = true;
     onready?.(adapter!);
@@ -673,6 +680,7 @@ import { cueAt, parseThumbsVtt, type ThumbCue } from './thumbs';
       <p>Não foi possível carregar o vídeo.</p>
       <Button variant="primary" icon="refresh" onclick={() => {
           resumeAt = video?.currentTime ?? 0;
+          keepPlaying();
           recovery.reset();
           attempt++;
         }}>Tentar de novo</Button>
