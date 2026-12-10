@@ -7,6 +7,8 @@ export type ParsedTorrent = {
   name: string;
   files: { index: number; path: string; size: number }[];
   totalSize: number;
+  /** `announce` e depois `announce-list`, sem repetir, na ordem; o filtro e o teto ficam com `buildMagnet` */
+  trackers: string[];
 };
 
 const MAX_DEPTH = 32;
@@ -130,10 +132,15 @@ export function parseTorrentFile(buf: Buffer): ParsedTorrent {
     });
   } else files = [{ index: 0, path: name, size: size(info.length) }];
 
+  // rastreador mal formado não recusa o arquivo: só fica de fora
+  const tiers = Array.isArray(root['announce-list']) ? root['announce-list'] : [];
+  const urls = [root.announce, ...tiers.flatMap((t) => (Array.isArray(t) ? t : []))].map(text).filter((t): t is string => !!t);
+
   return {
     infoHash: createHash('sha1').update(infoBytes).digest('hex'),
     name,
     files,
     totalSize: files.reduce((a, f) => a + f.size, 0),
+    trackers: [...new Set(urls)],
   };
 }

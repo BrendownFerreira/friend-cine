@@ -1,4 +1,4 @@
-import { parseImdbId, routes, SUBTITLE_MAX_BYTES, type IncomingFileSchema } from '@friend-cine/shared';
+import { parseImdbId, routes, SUBTITLE_MAX_BYTES, type IncomingFileSchema, type TorrentOrigin } from '@friend-cine/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { mkdirSync, renameSync } from 'node:fs';
@@ -21,6 +21,8 @@ import { ensureTags } from './tags.js';
 import { completeTitleFromTmdb, refreshTitleTmdb } from './tmdb-refresh.js';
 import { safeTorrentPath } from '../torrent/files.js';
 import { settleLeftovers } from '../torrent/leftovers.js';
+import { buildMagnet } from '../torrent/magnet.js';
+import { linkSource, sizeMatches, upsertRef } from '../torrent/refs.js';
 import { readTorrentSubtitle } from '../torrent/subtitle-input.js';
 import { languageFromName, pairSubtitles } from '../torrent/subtitles.js';
 import { syncSeasons } from './tmdb-sync.js';
@@ -39,7 +41,10 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
   const { db, dataDir } = ctx;
   const typed = app.withTypeProvider<ZodTypeProvider>();
   /** O arquivo de torrent ligado ao item da Entrada; tem de ser lido ANTES de apagar a linha (o `incoming_id` vira nulo junto). */
-  const torrentFileOf = (incomingId: number) => db.torrentFile.findFirst({ where: { incomingId }, select: { id: true, torrentId: true } });
+  const torrentFileOf = (incomingId: number) => db.torrentFile.findFirst({
+    where: { incomingId },
+    select: { id: true, torrentId: true, fileIndex: true, path: true, size: true, torrent: { select: { infoHash: true, name: true, magnet: true, origin: true } } },
+  });
   const torrentOf = async (incomingId: number) => (await torrentFileOf(incomingId))?.torrentId ?? null;
   /** Legendas que valem para ligar: escolhidas, destravadas, até 2 MB e com nome seguro. */
   const usableSubtitle = (f: { kind: string; chosen: number; lockedReason: string | null; size: bigint; path: string }) =>
@@ -308,6 +313,16 @@ export function incomingRoutes(app: FastifyInstance, ctx: CatalogContext) {
         if (code === 'ENOENT') throw new AppError('CONFLICT', 'Arquivo não encontrado na entrada', 409);
         if (code === 'EXDEV') throw new AppError('CONFLICT', 'A pasta de entrada está em outro disco; mova o arquivo para dentro de DATA_DIR', 409);
         throw err;
+      }
+      // referência do torrent de onde o arquivo veio; `verified` pelo tamanho medido já no destino (falha aqui também desfaz o mover)
+      if (link) {
+        const t = link.torrent;
+        const refId = await upsertRef(tx, {
+          infoHash: t.infoHash, name: t.name, magnet: t.magnet ?? buildMagnet(t.infoHash, t.name), origin: t.origin as TorrentOrigin, createdBy: actor.name,
+        });
+        await linkSource(tx, {
+          sourceId, refId, fileIndex: link.fileIndex, filePath: link.path, fileSize: link.size, verified: await sizeMatches(dataDir, destRel, link.size), createdBy: actor.name,
+        });
       }
       return { playable, sourceId, usedIn: episodic ? `T${b.seasonNumber}:E${b.episodeNumber}` : titleName.slice(0, 255) };
     }).catch((err) => {

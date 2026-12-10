@@ -1,7 +1,7 @@
-import { IMDB_INVALID, parseImdbId, TORRENT_FILE_MAX_BYTES, type Torrent, type TorrentState } from '@friend-cine/shared';
+import { IMDB_INVALID, parseImdbId, TORRENT_FILE_MAX_BYTES, type Torrent, type TorrentLookup, type TorrentState } from '@friend-cine/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { recordActivity } from '../activity.js';
 import { insertIncoming, suggestFromFilename, suggestionFromMatch } from '../catalog/incoming-store.js';
@@ -15,7 +15,7 @@ import { parseTorrentFile } from './bencode.js';
 import { EngineError, type Added, type EngineStatus, type FileChoice, type TorrentEngine } from './engine.js';
 import { MAX_FILES, classifyFile, safeTorrentPath, uniquePath } from './files.js';
 import { settleLeftovers } from './leftovers.js';
-import { parseMagnet, sanitizeMagnet } from './magnet.js';
+import { buildMagnet, canonicalMagnet, sanitizeMagnet } from './magnet.js';
 import type { Actor } from '../actor.js';
 
 export type TorrentEvent = 'torrents:progress' | 'torrents:changed';
@@ -30,6 +30,10 @@ export type TorrentService = {
   tick(): Promise<void>;
   reconcile(): Promise<void>;
   committed(): Promise<number>;
+  /** Os arquivos do torrent do link sem baixar o conteúdo: pelo banco (download anterior) ou pelo motor, só os metadados. */
+  lookup(magnet: string): Promise<TorrentLookup>;
+  /** O resultado guardado da consulta (10 minutos) ou o do banco; nunca chama o motor. */
+  lookupCached(infoHash: string): Promise<TorrentLookup | null>;
   readonly available: boolean;
 };
 
@@ -44,6 +48,8 @@ export interface TorrentServiceOptions {
   deliver?: (id: number) => Promise<void>;
   /** Resolve o id do IMDb do início; sem ele, start com id responde 503. */
   tmdb?: Pick<TmdbClient, 'find'>;
+  /** Prazo da consulta de um link pelo motor (padrão 60 s). */
+  lookupTimeoutMs?: number;
 }
 
 type Row = Prisma.TorrentGetPayload<{ include: { files: true } }>;
@@ -56,6 +62,12 @@ const COMMITTED = ['queued', 'downloading', 'paused'];
 const LOST = 'O Transmission perdeu este torrent; adicione de novo';
 const NO_FILE = 'O arquivo .torrent deste torrent sumiu; adicione de novo';
 const STUCK = 'O Transmission ainda guarda este torrent de um card antigo e não o soltou; tente de novo';
+const PROBING = 'Este torrent está sendo consultado agora; tente de novo em um minuto';
+const IN_USE = 'Este torrent está em uso neste servidor; espere terminar e tente de novo';
+const STALE = 'O Transmission ainda guarda um torrent antigo deste código e não o soltou; reinicie a API ou adicione-o pela Entrada';
+const PROBE_BUSY = 'Já há uma consulta em andamento; tente de novo em um minuto';
+const LOOKUP_TTL = 10 * 60_000;
+const PROBE_DIR = /^consulta-([0-9a-f]{40})$/;
 // 9 colunas × 1000 linhas = 9000 variáveis, abaixo do limite do SQLite (32766) e do MariaDB (65535)
 const BATCH = 1000;
 // a transação que grava a lista de arquivos: 20000 linhas num disco lento passam do prazo padrão de 15 s
@@ -75,6 +87,16 @@ const sizeText = (n: number) => {
 const baseName = (p: string) => p.slice(p.lastIndexOf('/') + 1);
 class Gone extends Error {}
 
+type EngineFile = { index: number; path: string; size: number };
+/** A lista de arquivos do motor com o mesmo tratamento do bencode.ts: repetido fica travado, e cada um é classificado como na Entrada. */
+const classified = (list: EngineFile[]) => {
+  const seen = new Set<string>();
+  return list.map((f) => {
+    const p = uniquePath(seen, f.path, f.index);
+    return { index: f.index, path: p, size: f.size, ...classifyFile(p, f.size) };
+  });
+};
+
 export function createTorrentService(opts: TorrentServiceOptions): TorrentService {
   const { db, dataDir, engine, disk, emit, log } = opts;
   const live = new Map<number, Live>();
@@ -85,6 +107,15 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
 
   const dirOf = (id: number) => resolveInside(dataDir, `torrents/${id}`);
   const fileOf = (id: number) => resolveInside(dataDir, `torrents/${id}.torrent`);
+  // a pasta da consulta é também a anotação em disco do código em consulta: a subida remove do motor o que achar (queda no meio)
+  const probeDirOf = (infoHash: string) => resolveInside(dataDir, `torrents/consulta-${infoHash}`);
+  // códigos em consulta pelo motor: adicionar e iniciar download do mesmo código dão 409 até o fim, senão o fim da consulta o apagaria
+  const probing = new Set<string>();
+  const looked = new Map<string, { at: number; value: TorrentLookup }>();
+  const lookupMs = opts.lookupTimeoutMs ?? 60_000;
+  const notProbing = (infoHash: string) => {
+    if (probing.has(infoHash)) throw new AppError('CONFLICT', PROBING, 409);
+  };
 
   // tudo que muda estado e fala com o motor (add, start, control) passa por esta fila: duas adições do mesmo hash, um cancel com um
   // start em voo e a checagem de disco do start não se atropelam. Uma API por banco, então a fila vive aqui. O `tick` fica de fora.
@@ -175,11 +206,12 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
   }
 
   async function addMagnet(uri: string, actor: Actor): Promise<Torrent> {
-    const { infoHash, name: dn } = parseMagnet(uri);
+    const { infoHash, name: dn, magnet } = canonicalMagnet(uri);
     needEngine();
     return serial(async () => {
       const dup = await activeByHash(infoHash);
       if (dup) return dup;
+      notProbing(infoHash);
       const now = new Date();
       const name = dn ?? infoHash;
       const held = [infoHash];
@@ -187,7 +219,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
       let id: number;
       try {
         ({ id } = await db.torrent.create({
-          data: { infoHash, name, origin: 'magnet', state: 'metadata', addedBy: actor.name, createdAt: now, updatedAt: now },
+          data: { infoHash, name, magnet, origin: 'magnet', state: 'metadata', addedBy: actor.name, createdAt: now, updatedAt: now },
         }));
         try {
           const hash = await addFresh(id, () => engine.fetchMetadata(sanitizeMagnet(uri), dirOf(id)));
@@ -222,12 +254,13 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
     return serial(async () => {
       const dup = await activeByHash(parsed.infoHash);
       if (dup) return dup;
+      notProbing(parsed.infoHash);
       const now = new Date();
       const { id } = await db.$transaction(async (tx) => {
         const row = await tx.torrent.create({
           data: {
-            infoHash: parsed.infoHash, name: parsed.name, origin: 'file', state: 'choosing', totalSize: BigInt(parsed.totalSize),
-            addedBy: actor.name, createdAt: now, updatedAt: now,
+            infoHash: parsed.infoHash, name: parsed.name, magnet: buildMagnet(parsed.infoHash, parsed.name, parsed.trackers), origin: 'file',
+            state: 'choosing', totalSize: BigInt(parsed.totalSize), addedBy: actor.name, createdAt: now, updatedAt: now,
           },
         });
         await insertFiles(
@@ -265,6 +298,7 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
     needEngine();
     const row = await load(id);
     if (row.state !== 'choosing') throw new AppError('CONFLICT', 'Este torrent não está esperando a escolha', 409);
+    notProbing(row.infoHash);
     const ids = new Set(fileIds);
     const chosen = row.files.filter((f) => ids.has(f.id));
     if (chosen.length === 0 || chosen.length !== ids.size || chosen.some((f) => f.lockedReason !== null))
@@ -326,7 +360,8 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
    * (o torrent foi adicionado de novo depois de falhar): o motor guarda um torrent por hash e o `remove` apagaria o novo.
    */
   const removeFromEngine = async (id: number, infoHash: string) => {
-    if ((await twinsOf(id, infoHash)) > 0) return;
+    // em consulta, o motor guarda o torrent da consulta, não o deste card: o fim da consulta é quem o tira
+    if (probing.has(infoHash) || (await twinsOf(id, infoHash)) > 0) return;
     // o motor só apaga os dados se nenhuma outra linha, mesmo encerrada, tem este hash: a pasta dela pode ser a que o motor guarda
     const others = await db.torrent.count({ where: { infoHash, id: { not: id } } });
     await engine.remove(infoHash, others === 0).catch(() => log.warn('Falha ao remover o torrent do motor'));
@@ -528,14 +563,11 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
   }
 
   /** Metadados de um magnet chegaram: grava os arquivos com as mesmas travas da leitura do .torrent e pausa o motor. */
-  async function promoteToChoosing(row: Base, list: { index: number; path: string; size: number }[], name: string | null): Promise<boolean> {
-    const seen = new Set<string>();
+  async function promoteToChoosing(row: Base, list: EngineFile[], name: string | null): Promise<boolean> {
     const now = new Date();
-    const files = list.map((f) => {
-      const p = uniquePath(seen, f.path, f.index); // o mesmo tratamento do bencode.ts: repetido fica travado
-      const c = classifyFile(p, f.size);
-      return { torrentId: row.id, fileIndex: f.index, path: p, size: BigInt(f.size), kind: c.kind, chosen: c.chosen ? 1 : 0, lockedReason: c.lockedReason, createdAt: now };
-    });
+    const files = classified(list).map((f) => (
+      { torrentId: row.id, fileIndex: f.index, path: f.path, size: BigInt(f.size), kind: f.kind, chosen: f.chosen ? 1 : 0, lockedReason: f.lockedReason, createdAt: now }
+    ));
     const moved = await db.$transaction(async (tx) => {
       const r = await tx.torrent.updateMany({
         where: { id: row.id, state: 'metadata' },
@@ -550,6 +582,128 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
     return moved;
   }
 
+  /** Os arquivos de um download anterior deste código (`torrent_files`), do card mais novo que os tem. */
+  async function fromDb(infoHash: string): Promise<TorrentLookup | null> {
+    const r = await db.torrent.findFirst({ where: { infoHash, files: { some: {} } }, include: { files: true }, orderBy: { id: 'desc' } });
+    if (!r) return null;
+    const files = [...r.files].sort((a, b) => a.fileIndex - b.fileIndex);
+    return { infoHash, name: r.name, files: files.map((f) => ({ index: f.fileIndex, path: f.path, size: Number(f.size), kind: f.kind as TorrentLookup['files'][number]['kind'] })) };
+  }
+
+  async function lookupCached(infoHash: string): Promise<TorrentLookup | null> {
+    const hit = looked.get(infoHash);
+    if (hit && Date.now() - hit.at < LOOKUP_TTL) return hit.value;
+    return fromDb(infoHash);
+  }
+
+  /** Tira do motor o torrent da consulta e apaga a pasta dela; se o motor falhar, a pasta (a anotação) fica e a subida tenta de novo. */
+  const endProbe = async (infoHash: string, deleteData: boolean) => {
+    try {
+      await engine.remove(infoHash, deleteData);
+      await rm(probeDirOf(infoHash), { recursive: true, force: true });
+    } catch {
+      log.warn('Falha ao tirar do motor o torrent da consulta; ele sai na próxima subida');
+    } finally {
+      probing.delete(infoHash);
+    }
+  };
+
+  /** Espera os metadados da consulta (fora da fila) e pausa o torrent assim que chegam, como o `promoteToChoosing`. */
+  async function waitFiles(infoHash: string): Promise<{ name: string | null; files: EngineFile[] }> {
+    const until = Date.now() + lookupMs;
+    for (;;) {
+      const st = (await viaEngine(() => engine.status([infoHash])))[0];
+      if (st?.files) {
+        await engine.pause(infoHash).catch(() => {}); // melhor esforço: o torrent sai logo em seguida
+        return { name: st.name, files: st.files };
+      }
+      if (st?.state === 'error') throw unavailable(st.error ?? 'Erro no Transmission');
+      if (Date.now() >= until) throw new AppError('TORRENT_UNAVAILABLE', 'O torrent não respondeu a tempo; tente de novo', 504);
+      await new Promise((r) => setTimeout(r, Math.min(1000, lookupMs / 20)));
+    }
+  }
+
+  /**
+   * Consulta pelo motor: adicionar e remover passam pela fila, a espera fica fora dela. O torrent entra a 1 KB/s na pasta própria da
+   * consulta e sai com os dados no fim, com resultado ou sem. Um código que o motor já tinha (`duplicate`) não é tocado.
+   */
+  async function probe(infoHash: string, magnet: string, name: string | null): Promise<TorrentLookup> {
+    const dir = probeDirOf(infoHash);
+    const known = await serial(async () => {
+      const k = await fromDb(infoHash);
+      if (k) return k;
+      if ((await db.torrent.count({ where: { infoHash, state: { in: ACTIVE } } })) > 0) throw new AppError('CONFLICT', IN_USE, 409);
+      const made = await mkdir(dir, { recursive: true }); // undefined: a pasta já estava lá (anotação de uma consulta que não saiu)
+      probing.add(infoHash);
+      let added: Added;
+      try {
+        added = await viaEngine(() => engine.fetchMetadata(magnet, dir));
+      } catch (err) {
+        // o add pode ter estourado o prazo depois de o motor já ter o torrent; sem os dados, como o removeOrphan
+        await endProbe(infoHash, false);
+        throw err;
+      }
+      if (added.duplicate) {
+        probing.delete(infoHash);
+        if (made) await rm(dir, { recursive: true, force: true });
+        // linha ativa do código já deu IN_USE acima (dentro da fila nada a cria no meio): o que o motor guarda é de um card encerrado
+        throw new AppError('CONFLICT', STALE, 409);
+      }
+      return null;
+    });
+    if (known) return known;
+    try {
+      const st = await waitFiles(infoHash);
+      if (st.files.length > MAX_FILES) throw new AppError('VALIDATION', 'Torrent com arquivos demais', 400);
+      const value: TorrentLookup = {
+        infoHash, name: st.name ?? name ?? infoHash, files: classified(st.files).map((f) => ({ index: f.index, path: f.path, size: f.size, kind: f.kind })),
+      };
+      const now = Date.now();
+      for (const [k, v] of looked) if (now - v.at >= LOOKUP_TTL) looked.delete(k);
+      looked.set(infoHash, { at: now, value });
+      return value;
+    } finally {
+      await serial(() => endProbe(infoHash, true));
+    }
+  }
+
+  // uma consulta pelo motor por vez, sem fila: o mesmo código reaproveita a que está em curso, outro código recebe 409
+  let current: { infoHash: string; p: Promise<TorrentLookup> } | null = null;
+  async function lookup(uri: string): Promise<TorrentLookup> {
+    const { infoHash, name, magnet } = canonicalMagnet(uri);
+    const cached = await lookupCached(infoHash);
+    if (cached) return cached;
+    needEngine();
+    if (current) {
+      if (current.infoHash === infoHash) return current.p;
+      throw new AppError('CONFLICT', PROBE_BUSY, 409);
+    }
+    const run = { infoHash, p: probe(infoHash, magnet, name) };
+    current = run;
+    try {
+      return await run.p;
+    } finally {
+      if (current === run) current = null;
+    }
+  }
+
+  /** Consultas que uma queda da API deixou no meio: o torrent sai do motor se ainda grava na pasta da consulta, e a pasta sai. */
+  async function sweepProbes(): Promise<void> {
+    const names = await readdir(resolveInside(dataDir, 'torrents')).catch(() => [] as string[]);
+    for (const n of names) {
+      const hash = PROBE_DIR.exec(n)?.[1];
+      if (!hash) continue;
+      const dir = probeDirOf(hash);
+      try {
+        const st = (await engine.status([hash]))[0];
+        if (st?.downloadDir && path.resolve(st.downloadDir) === dir) await engine.remove(hash, true);
+        await rm(dir, { recursive: true, force: true });
+      } catch {
+        log.warn('Falha ao tirar do motor o torrent de uma consulta interrompida; fica para a próxima subida');
+      }
+    }
+  }
+
   return {
     available: engine.available,
     async list() {
@@ -561,7 +715,10 @@ export function createTorrentService(opts: TorrentServiceOptions): TorrentServic
     start: (id, fileIds, _actor, imdbId) => serial(() => startNow(id, fileIds, imdbId)),
     control: (id, action, actor) => serial(() => controlNow(id, action, actor)),
     tick: () => poll(true),
+    lookup,
+    lookupCached,
     async reconcile() {
+      await sweepProbes();
       await poll(false);
       // a API caiu no meio de uma entrega: o `poll` não lê `delivering`, então retoma daqui
       const rows = await db.torrent.findMany({ where: { state: 'delivering' }, select: { id: true } });

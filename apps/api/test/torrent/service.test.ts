@@ -10,7 +10,7 @@ import { createTorrentService } from '../../src/torrent/service.js';
 import { AppError } from '../../src/errors.js';
 import { closeApps, makeApp } from '../catalog/helpers.js';
 import { FakeEngine } from './fake-engine.js';
-import { makeTorrent } from './helpers.js';
+import { encodeBencode, makeTorrent } from './helpers.js';
 import { seedTorrent } from './seed.js';
 import { staleReads } from './stale-db.js';
 
@@ -159,15 +159,18 @@ describe('addMagnet', () => {
     expect(await s.db.torrent.count()).toBe(0);
   });
 
-  it('a Atividade e o banco não guardam o magnet', async () => {
+  it('a linha guarda o link canônico; a Atividade, os arquivos, a lista e os eventos não levam o magnet', async () => {
     const s = await setup();
-    const uri = magnetOf();
+    const uri = `${magnetOf()}&ws=${encodeURIComponent('http://web.example/')}&tr=${encodeURIComponent('wss://x.example/')}`;
     const t = await s.svc.addMagnet(uri, EU);
+    expect((await s.db.torrent.findUniqueOrThrow({ where: { id: t.id } })).magnet).toBe(
+      `magnet:?xt=urn:btih:${HASH}&dn=Filme&tr=http%3A%2F%2Ft.example%2Fannounce%3Fk%3Dsegredo`,
+    );
     s.engine.setMetadata(HASH, 'Filme', FILM);
     await s.svc.tick();
     await s.svc.control(t.id, 'cancel', EU);
     const dump = JSON.stringify(
-      { a: await s.db.activity.findMany(), t: await s.db.torrent.findMany(), f: await s.db.torrentFile.findMany() },
+      { a: await s.db.activity.findMany(), f: await s.db.torrentFile.findMany(), l: await s.svc.list(), e: s.events },
       (_k, v) => (typeof v === 'bigint' ? v.toString() : v),
     );
     expect(dump).not.toContain('tr=');
@@ -196,6 +199,18 @@ describe('addFile', () => {
     const act = await s.db.activity.findMany({ where: { entityId: t.id } });
     expect(act).toHaveLength(1);
     expect(act[0]).toMatchObject({ action: 'create', summary: `Torrent adicionado: Filme (${infoHash})`, after: { infoHash, origin: 'file', name: 'Filme' } });
+  });
+
+  it('.torrent com announce-list: a linha guarda o link com o código, o nome e os rastreadores aceitos, e a resposta não o leva', async () => {
+    const s = await setup();
+    const info = { name: 'Filme Ç', 'piece length': 16384, pieces: Buffer.alloc(20, 1), length: 1000 };
+    const buf = encodeBencode({ announce: 'http://t.example/a?k=segredo', 'announce-list': [['udp://u.example:1', 'wss://w.example/'], ['http://t.example/a?k=segredo']], info });
+    const t = await s.svc.addFile('f.torrent', b64(buf), EU);
+    const row = await s.db.torrent.findUniqueOrThrow({ where: { id: t.id } });
+    expect(row.magnet).toBe(
+      `magnet:?xt=urn:btih:${t.infoHash}&dn=Filme%20%C3%87&tr=${encodeURIComponent('http://t.example/a?k=segredo')}&tr=${encodeURIComponent('udp://u.example:1')}`,
+    );
+    expect(JSON.stringify([t, await s.svc.list(), s.events, await s.db.activity.findMany()])).not.toContain('segredo');
   });
 
   it('.torrent de 10 MB + 1 → 400', async () => {

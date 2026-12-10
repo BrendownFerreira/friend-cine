@@ -3,6 +3,8 @@ import type { TorrentEngine } from './engine.js';
 import type { CatalogHooks } from '../catalog/plugin.js';
 import type { TmdbClient } from '../tmdb/client.js';
 import { looseSubtitleRoutes } from './loose.js';
+import { backfillTorrentRefs } from './refs-backfill.js';
+import { torrentRefRoutes } from './refs-routes.js';
 import { torrentRoutes } from './routes.js';
 import { createTorrentService } from './service.js';
 
@@ -31,10 +33,12 @@ export const torrentPlugin: FastifyPluginAsync<TorrentOptions> = async (app, opt
   });
   app.disk.addCommitment(service.committed);
   torrentRoutes(app, service);
+  torrentRefRoutes(app, { available: service.available, lookup: (m) => service.lookup(m), lookupCached: (h) => service.lookupCached(h) });
   looseSubtitleRoutes(app, opts.addSubtitleText);
 
   app.addHook('onReady', async () => {
     await service.reconcile().catch(() => app.log.warn('Falha ao retomar o acompanhamento dos torrents'));
+    await backfillTorrentRefs(app.db, app.config.DATA_DIR, app.log); // nunca lança
   });
   const every = opts.pollMs ?? 2000;
   if (every > 0) {

@@ -11,6 +11,8 @@
   import Section from '../../../../lib/editor/Section.svelte';
   import TmdbEpisodesSync from '../../../../lib/editor/TmdbEpisodesSync.svelte';
   import TmdbRefresh from '../../../../lib/editor/TmdbRefresh.svelte';
+  import TorrentRefs from '../../../../lib/editor/TorrentRefs.svelte';
+  import { canManageTorrents } from '../../../../lib/editor/torrent-refs';
   import { openingSeasonId } from '../../../../lib/titulo/playable-state';
   import SeasonPicker from '../../../../lib/titulo/SeasonPicker.svelte';
   import Button from '../../../../lib/ui/Button.svelte';
@@ -32,6 +34,7 @@
   let playableId = $state<number | null>(null);
   let attempt = $state(0);
   let dirty = $state(false);
+  let refsKey = $state(0); // soma 1 quando o painel do vídeo muda arquivos: "Origem dos arquivos" lê de novo
 
   const episodic = $derived(!!title && title.playables.every((p) => p.episodeId !== null) && seasons.length > 0);
   // fora do `episodic` de propósito: o caso principal do botão é a série do TMDB que ainda não tem temporada nenhuma
@@ -117,6 +120,7 @@
                 { id: 'origem', label: 'Arquivos de origem' },
               ]
             : []),
+          ...($canManageTorrents ? [{ id: 'origem-torrent', label: 'Torrent de origem' }] : []),
           { id: 'remover', label: 'Remover' },
         ]
       : [],
@@ -210,13 +214,15 @@
 
         {#if playableId !== null}
           {#key playableId}
-            <PlayablePanel {playableId} />
+            <PlayablePanel {playableId} onchanged={() => refsKey++} />
           {/key}
         {:else if !episodic || epStatus === 'ready'}
           <EmptyState title="Nenhum vídeo ainda" text="Envie arquivos pela Entrada e classifique-os neste título." icon="play">
             {#if $canOpenIncoming}<Button href="/admin/entrada">Ir para a Entrada</Button>{/if}
           </EmptyState>
         {/if}
+        <!-- é do título inteiro, não do episódio escolhido: fica fora do {#key playableId} -->
+        <TorrentRefs titleId={title.id} reloadKey={refsKey} />
       </div>
     </div>
   {/if}

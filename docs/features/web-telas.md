@@ -152,6 +152,17 @@ Esperado em cada passo: o que está escrito; nenhum erro na tela nem no console.
 - Retomada: o assistir retoma pelo registro do próprio vídeo (`readVideoProgress`), o mesmo que a barra do episódio mostra; o registro do título só diz qual foi o último episódio visto.
 - Rotas da API: `getTitle`, `updateTitle`, `listCategories`, `listGenres`, `listTags`, `listCollections`, `getPlayable`, `updateAudioTrack`, `updateSubtitleTrack`, `addSubtitle`, `deleteSubtitleTrack`, `refreshThumbnails`, `deleteSource`, `tmdbSearch`, `tmdbDetails`, `syncTitleTmdb`, `refreshTitleTmdb`, `listSeasons`, `listEpisodes`; envio em `UPLOAD_PATH` (tus).
 
+### Origem dos arquivos (referência de torrent)
+
+- Problema: saber de qual torrent cada arquivo do título pode ser obtido de novo, e corrigir isso quando falta ou está errado.
+- Onde: seção "Origem dos arquivos" na coluna dos painéis do editor, só para quem tem `torrent.manage`; o índice do topo ganha "Torrent de origem".
+- Um grupo por torrent: nome, código curto, quantos arquivos, "Copiar link" e "Editar link". Cada linha traz a posição (`T2:E5`, "Filme", e a vaga quando a origem é própria), o nome do arquivo no torrent, o tamanho e o selo "conferido" ou "não conferido", com "Trocar" e "Desligar" (com confirmação). Um pacote de temporada é um grupo com vários episódios; episódio avulso é um grupo de uma linha.
+- "Sem referência" lista as origens sem ligação e traz "Informar link": o diálogo pede o link, "Consultar" lista os arquivos de vídeo do torrent e já pareia com as origens pelo tamanho exato (tamanho repetido fica para a pessoa escolher). Par de tamanho diferente é aceito e avisado. Enter no campo do link só consulta.
+- Link só com o código (recuperado do histórico): o grupo avisa e oferece "Editar link".
+- Sem o torrent ligado no servidor: "Informar link" e "Trocar" somem com uma explicação; ver, copiar, editar link e desligar continuam.
+- A lista quebra pela largura da coluna (container query), não pela da janela.
+- Ver [torrent](torrent.md#referência-de-torrent-por-arquivo-de-origem).
+
 ## Entrada (`/admin/entrada`)
 
 - Problema: classificar arquivos novos sem digitar tudo, e saber de relance o que falta decidir.

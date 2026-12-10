@@ -27,7 +27,7 @@ describe('contratos', () => {
     expect(routes.getTitle.path).toBe('/api/v1/titles/:id');
     expect(routes.activateVersion.method).toBe('POST');
     expect(routes.activateVersion.path).toBe('/api/v1/playables/:id/versions/:slot/activate');
-    expect(Object.keys(routes)).toHaveLength(97);
+    expect(Object.keys(routes)).toHaveLength(102);
     expect(routes.getDisk.response.safeParse({ free: null, total: null, reserve: 1, committed: 0 }).success).toBe(true);
     expect(ErrorCode.options).toContain('INSUFFICIENT_STORAGE');
     expect(routes.getRoom.path).toBe('/api/v1/rooms/:id');

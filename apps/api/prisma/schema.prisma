@@ -281,6 +281,7 @@ model Source {
   versions       Version[]
   audioTracks    AudioTrack[]
   subtitleTracks SubtitleTrack[]
+  torrentLink    SourceTorrent?
 
   @@index([playableId], map: "sources_playable")
   @@map("sources")
@@ -429,6 +430,8 @@ model Torrent {
   dismissedAt DateTime?      @map("dismissed_at")
   /// id do IMDb forçado no início, já resolvido no TMDB (ImdbMatch); aplicado aos vídeos na entrega
   identity    Json?
+  /// link do download (xt em hex, dn, até 10 tr); pode trazer chave de rastreador privado: só sai nas rotas de torrent.manage
+  magnet      String?        @db.Text
   createdAt   DateTime       @map("created_at")
   updatedAt   DateTime       @map("updated_at")
   files       TorrentFile[]
@@ -457,6 +460,41 @@ model TorrentFile {
   @@unique([torrentId, fileIndex])
   @@index([incomingId], map: "torrent_files_incoming_id")
   @@map("torrent_files")
+}
+
+/// Torrent de referência: de onde um arquivo de origem pode ser obtido de novo. Um por código; não some quando fica sem ligações.
+model TorrentRef {
+  id        Int             @id @default(autoincrement())
+  infoHash  String          @unique @map("info_hash") @db.VarChar(64)
+  name      String          @db.Text
+  /// pode trazer chave de rastreador privado: só sai nas rotas de torrent.manage, nunca em log nem na atividade
+  magnet    String          @db.Text
+  origin    String
+  createdBy String          @map("created_by")
+  createdAt DateTime        @map("created_at")
+  updatedAt DateTime        @map("updated_at")
+  links     SourceTorrent[]
+
+  @@map("torrent_refs")
+}
+
+/// Qual arquivo do torrent de referência é esta origem. `verified`: o tamanho medido no disco batia com `fileSize` ao ligar.
+model SourceTorrent {
+  id        Int        @id @default(autoincrement())
+  sourceId  Int        @unique @map("source_id")
+  refId     Int        @map("ref_id")
+  fileIndex Int        @map("file_index")
+  filePath  String     @map("file_path") @db.Text
+  fileSize  BigInt     @map("file_size")
+  verified  Int        @default(0)
+  createdBy String     @map("created_by")
+  createdAt DateTime   @map("created_at")
+  updatedAt DateTime   @map("updated_at")
+  source    Source     @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  ref       TorrentRef @relation(fields: [refId], references: [id], onDelete: Cascade)
+
+  @@index([refId], map: "source_torrents_ref_id")
+  @@map("source_torrents")
 }
 
 model LooseSubtitle {

@@ -13,9 +13,10 @@
     hint?: string;
     sharedError?: string;
     readonly?: boolean;
+    maxlength?: number;
     input?: HTMLInputElement;
   };
-  let { id, label, value = $bindable(), type = 'text', autocomplete, error = '', hint = '', sharedError = '', readonly = false, input = $bindable() }: Props = $props();
+  let { id, label, value = $bindable(), type = 'text', autocomplete, error = '', hint = '', sharedError = '', readonly = false, maxlength, input = $bindable() }: Props = $props();
   // sharedError: id de um erro que vale para vários campos (o do login, que é um só)
   const describedby = $derived([hint ? `${id}-dica` : '', error ? `${id}-erro` : '', sharedError].filter(Boolean).join(' ') || undefined);
 </script>
@@ -23,7 +24,7 @@
 <div class="field">
   <label for={id}>{label}</label>
   <div class="control">
-    <input {id} bind:this={input} bind:value {type} {autocomplete} {readonly} aria-readonly={readonly || undefined} autocapitalize="none" spellcheck="false" aria-invalid={error || sharedError ? 'true' : undefined} aria-describedby={describedby} />
+    <input {id} bind:this={input} bind:value {type} {autocomplete} {maxlength} {readonly} aria-readonly={readonly || undefined} autocapitalize="none" spellcheck="false" aria-invalid={error || sharedError ? 'true' : undefined} aria-describedby={describedby} />
     {#if readonly}<span class="lock" aria-hidden="true"><Icon name="lock" size={16} /></span>{/if}
   </div>
   {#if hint}<p id="{id}-dica" class="hint">{hint}</p>{/if}

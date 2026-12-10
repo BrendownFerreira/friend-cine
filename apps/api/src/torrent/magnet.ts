@@ -68,3 +68,33 @@ export function sanitizeMagnet(uri: string): string {
   for (const t of trackers.slice(0, MAX_TRACKERS)) out.push(`tr=${encodeURIComponent(t)}`);
   return `magnet:?${out.join('&')}`;
 }
+
+const okTracker = (t: string): boolean => {
+  try {
+    return ['http:', 'https:', 'udp:'].includes(new URL(t).protocol);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * O link que o banco guarda (torrents.magnet e torrent_refs.magnet): `xt` com o código em hex minúsculo, `dn` sem caracteres de
+ * controle e até 10 `tr` http, https ou udp, na ordem dada. Pode levar a chave de um rastreador privado: nunca vai a log nem à atividade.
+ */
+export function buildMagnet(infoHash: string, name: string | null, trackers: readonly string[] = []): string {
+  const out = [`xt=urn:btih:${infoHash.toLowerCase()}`];
+  // eslint-disable-next-line no-control-regex
+  const dn = (name ?? '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 255);
+  if (dn) out.push(`dn=${encodeURIComponent(dn)}`);
+  for (const t of trackers.filter(okTracker).slice(0, MAX_TRACKERS)) out.push(`tr=${encodeURIComponent(t)}`);
+  return `magnet:?${out.join('&')}`;
+}
+
+/** Valida o link (como `parseMagnet`) e devolve a forma guardada, com o código e o nome que ele traz. */
+export function canonicalMagnet(uri: string): { infoHash: string; name: string | null; magnet: string } {
+  const { infoHash, name } = parseMagnet(uri);
+  return { infoHash, name, magnet: buildMagnet(infoHash, name, new URLSearchParams(uri.slice(8)).getAll('tr')) };
+}
+
+/** O link guardado traz ao menos um rastreador. */
+export const magnetHasTrackers = (magnet: string): boolean => new URLSearchParams(magnet.slice(8)).has('tr');

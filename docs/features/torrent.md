@@ -170,7 +170,7 @@ Fora do banco: o conteúdo do `.torrent` em `DATA_DIR/torrents/<id>.torrent` (mo
 
 ## Rotas
 
-Contrato em `packages/shared/src/api/routes.ts` (o contrato tem hoje 61 rotas). Todas pedem sessão com `torrent.manage` (401 sem sessão, 403 sem a permissão; ver [área administrativa](admin-e-login.md)). Erros saem em `{ error: { code, message } }`.
+Contrato em `packages/shared/src/api/routes.ts` (o contrato tem hoje 102 rotas). Todas pedem sessão com `torrent.manage` (401 sem sessão, 403 sem a permissão; ver [área administrativa](admin-e-login.md)). Erros saem em `{ error: { code, message } }`.
 
 | Rota | Corpo | Resposta | Erros |
 |---|---|---|---|
@@ -405,3 +405,54 @@ Nada disto roda sem o ok do dono. É o roteiro e a lista do que só o servidor r
 ## Torrent readicionado
 
 Readicionar um torrent que o Transmission ainda guarda (card com erro cujo torrent ficou no motor, início que estourou o prazo, parada que falhou) faz o Transmission responder `torrent-duplicate` e manter o torrent antigo, com a pasta e a escolha de arquivos dele. O motor avisa o duplicado, e a API, se nenhum outro card ativo tem aquele hash, tira o torrent antigo do motor sem apagar dados e o adiciona de novo, na pasta `torrents/<id>/` do card novo e com a escolha dele; a sobra do card antigo fica com ele até ser dispensado. Se o Transmission não soltar o torrent antigo, o card novo falha com "O Transmission ainda guarda este torrent de um card antigo e não o soltou; tente de novo" (no magnet, nenhum card fica). Dispensar ou cancelar um card nunca apaga a pasta em que o motor grava o torrent de outro card ativo do mesmo hash: a API confere a pasta no Transmission (`downloadDir`) e, sem resposta dele, mantém a pasta. O motor só apaga os dados quando nenhuma outra linha, mesmo encerrada, tem o hash. A semântica do duplicado (pasta e escolha mantidas) não foi verificada num Transmission real.
+
+## Referência de torrent por arquivo de origem
+
+Cada arquivo de origem que veio de um torrent guarda **de onde pode ser obtido de novo**: qual torrent e qual arquivo dentro
+dele. O desenho está em [referência de torrent](../design/2026-12-10-referencia-de-torrent-design.md). Nesta entrega a
+referência só é guardada, mostrada, editada e conferida; baixar o original de novo e soltar o original do disco são frentes
+seguintes.
+
+### Dados
+
+- `torrents.magnet`: o link do download (`xt` com o código em hex, `dn` e até 10 rastreadores http, https ou udp). Para
+  `.torrent` enviado, é montado com os rastreadores do arquivo (`announce` e `announce-list`).
+- `torrent_refs`: um torrent de referência por código (`info_hash` único), com `name`, `magnet` e `origin` (`magnet`, `file`,
+  `manual` ou `recovered`). Não é apagado quando fica sem ligações.
+- `source_torrents`: uma ligação por origem (`source_id` único): `ref_id`, `file_index`, `file_path`, `file_size` e `verified`.
+  Some junto com a origem.
+
+`verified` é 1 quando o tamanho do arquivo da origem **medido no disco** é igual ao declarado no torrent, na hora da ligação.
+Prova o tamanho, não o conteúdo.
+
+### Como nasce
+
+- Ao classificar um arquivo que veio de torrent, a referência e a ligação são gravadas na mesma transação da origem.
+- Na primeira subida da API depois da migração, uma recuperação única liga o que já estava no acervo, seguindo o registro
+  de atividade (entrega do torrent, classificar, item tocável). O que só casa por tamanho único entra como não conferido. A
+  marca fica em `settings` com a chave `torrent_refs.backfill`, fora das configurações editáveis.
+- Pelo card "Origem dos arquivos" da edição do título.
+
+### Rotas
+
+Todas pedem `torrent.manage`. O link só sai por elas.
+
+| Rota | O que faz |
+|---|---|
+| `GET /api/v1/titles/:id/torrent-refs` | referências do título com as ligações, e as origens sem referência; `available` diz se a consulta de link novo funciona |
+| `POST /api/v1/torrent-refs/lookup` | `{ magnet }`: lista os arquivos do torrent. Responde pelo banco quando o código já foi baixado; senão consulta o motor só pelos metadados |
+| `POST /api/v1/titles/:id/torrent-refs/link` | `{ magnet, links: [{ sourceId, fileIndex }] }`: liga uma ou várias origens do título; 409 sem consulta recente; só arquivo de vídeo |
+| `PATCH /api/v1/titles/:id/torrent-refs/:refId` | `{ magnet }`: troca o link (rastreadores, nome); 409 se o código for outro |
+| `DELETE /api/v1/sources/:id/torrent-ref` | desliga uma origem |
+
+### Consulta pelo motor
+
+O Transmission não tem modo "só metadados": o torrent entra andando e é pausado assim que os metadados chegam. A consulta usa
+uma pasta própria (`torrents/consulta-<código>`), espera até 60 segundos e sempre remove o torrent e a pasta no fim. Enquanto
+um código está em consulta, adicionar, iniciar, cancelar ou dispensar esse código não mexe no torrent da consulta. Se o motor
+já tinha o código, a consulta não remove nada e responde 409. Uma pasta de consulta que sobrar de uma queda é limpa na subida.
+
+### Segurança
+
+O link pode levar a chave pessoal de um rastreador privado. Ele fica em texto no banco e nas cópias do banco, aparece só nas
+rotas acima e nunca vai a log, mensagem de erro, registro de atividade, `TitleDetail`, `TorrentSchema` ou eventos `torrents:*`.

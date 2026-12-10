@@ -4,7 +4,7 @@ import {
   NextEpisodeSchema, PlayableSchema, SeasonListItemSchema, SourceBase, SubtitleTrackSchema, TagSchema, TitleDetailSchema, TitleListItemSchema, TitleSchema, VersionSchema, sourceRoleRule,
 } from '../domain/entities.js';
 import { ActivityEntity, AgeRating, CollectionKind, CollectionRole, JobKind, JobState, Slot, TitleKind, TmdbKind } from '../domain/enums.js';
-import { MAGNET_MAX, TORRENT_FILE_MAX_BYTES, TorrentSchema } from '../domain/torrent.js';
+import { MAGNET_MAX, TORRENT_FILE_MAX_BYTES, TORRENT_REF_LINKS_MAX, TitleTorrentRefsSchema, TorrentLookupSchema, TorrentSchema } from '../domain/torrent.js';
 import { CreatedRoomSchema, RoomPassword, RoomSchema } from '../domain/room.js';
 import { ProgressBatchSchema, ProgressStateSchema } from '../domain/progress.js';
 import {
@@ -218,6 +218,31 @@ export const routes = {
     method: 'POST', path: `${V1}/torrents/:id/:action`,
     params: z.object({ id: z.coerce.number().int().positive(), action: z.enum(['pause', 'resume', 'cancel', 'dismiss']) }), response: TorrentSchema,
   },
+  /**
+   * Referência de torrent por arquivo de origem (de onde o original pode ser obtido de novo). Todas pedem `torrent.manage`:
+   * o link guardado pode trazer a chave pessoal de um rastreador privado, e só sai por estas rotas.
+   */
+  getTitleTorrentRefs: { method: 'GET', path: `${V1}/titles/:id/torrent-refs`, params: idParams, response: TitleTorrentRefsSchema },
+  /** Lista os arquivos do torrent do link sem baixar o conteúdo; responde pelo banco quando o código já foi baixado antes. */
+  lookupTorrentRef: {
+    method: 'POST', path: `${V1}/torrent-refs/lookup`, body: z.object({ magnet: z.string().trim().min(1).max(MAGNET_MAX) }), response: TorrentLookupSchema,
+  },
+  /** Liga origens do título a arquivos do torrent (um pacote liga várias de uma vez); origem já ligada é trocada. 409 sem consulta recente. */
+  linkTorrentRef: {
+    method: 'POST', path: `${V1}/titles/:id/torrent-refs/link`, params: idParams,
+    body: z.object({
+      magnet: z.string().trim().min(1).max(MAGNET_MAX),
+      links: z.array(z.object({ sourceId: id, fileIndex: z.number().int().nonnegative() })).min(1).max(TORRENT_REF_LINKS_MAX),
+    }),
+    response: TitleTorrentRefsSchema,
+  },
+  /** Troca o link (rastreadores, nome) de uma referência do título; o código tem de ser o mesmo (409 se for outro torrent). */
+  updateTorrentRef: {
+    method: 'PATCH', path: `${V1}/titles/:id/torrent-refs/:refId`,
+    params: z.object({ id: z.coerce.number().int().positive(), refId: z.coerce.number().int().positive() }),
+    body: z.object({ magnet: z.string().trim().min(1).max(MAGNET_MAX) }), response: TitleTorrentRefsSchema,
+  },
+  unlinkTorrentRef: { method: 'DELETE', path: `${V1}/sources/:id/torrent-ref`, params: idParams, response: ok },
   /** Métricas do servidor e do processo da API, para a tela da fila. Bytes em números inteiros; cpu.usage de 0 a 100. */
   metrics: {
     method: 'GET', path: `${V1}/metrics`,

@@ -14,8 +14,9 @@
   import VersionSlots from './VersionSlots.svelte';
 
   type Detail = z.infer<typeof PlayableDetailSchema>;
-  type Props = { playableId: number };
-  let { playableId }: Props = $props();
+  /** `onchanged`: depois de uma mudança nos arquivos (envio, troca da original, origem removida); a página relê o que depende deles. */
+  type Props = { playableId: number; onchanged?: () => void };
+  let { playableId, onchanged }: Props = $props();
 
   let detail = $state<Detail | null>(null);
   let status = $state<'loading' | 'ready' | 'error'>('loading');
@@ -47,7 +48,10 @@
       status = 'error';
     }
   }
-  const reload = () => load(playableId, true);
+  const reload = () => {
+    onchanged?.();
+    return load(playableId, true);
+  };
 </script>
 
 {#if status === 'loading'}

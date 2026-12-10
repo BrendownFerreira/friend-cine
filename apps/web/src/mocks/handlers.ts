@@ -12,6 +12,7 @@ import { mockProgress } from './progresso';
 import { mockRoomPasswords } from './room-passwords';
 import { mockRoomStart } from './room-start';
 import { mockNextEpisode } from './room-video';
+import { linkRef, lookupRef, refsOf, unlinkRef, updateRef } from './torrent-refs';
 import { MockFail, addFile, addMagnet, controlTorrent, listTorrents, startTorrent } from './torrents';
 
 type Collection = MockCollection;
@@ -353,6 +354,11 @@ const impl: Record<keyof typeof routes, (c: Ctx) => unknown> = {
   addTorrentFile: (c) => addFile(c.body.filename, c.body.content, c.actor),
   startTorrent: (c) => startTorrent(c.params.id, c.body.fileIds),
   controlTorrent: (c) => controlTorrent(c.params.id, c.params.action),
+  getTitleTorrentRefs: ({ params }) => (titleOf(params.id), refsOf(params.id)),
+  lookupTorrentRef: ({ body }) => lookupRef(body.magnet),
+  linkTorrentRef: (c) => (titleOf(c.params.id), linkRef(c.params.id, c.body.magnet, c.body.links, c.actor)),
+  updateTorrentRef: (c) => (titleOf(c.params.id), updateRef(c.params.id, c.params.refId, c.body.magnet)),
+  unlinkTorrentRef: (c) => (unlinkRef(c.params.id), ok),
   getLooseSubtitles: () => ({ items: structuredClone(fixtures.looseSubtitles) }),
   deleteLooseSubtitle: (c) => {
     must(fixtures.looseSubtitles.find((l) => l.id === c.params.id), 'Legenda solta não encontrada');

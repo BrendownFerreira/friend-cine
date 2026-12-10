@@ -166,3 +166,46 @@ describe('classifyIncoming com legendas do torrent', () => {
     expect(existsSync(s.subs[1]!.abs)).toBe(true);
   });
 });
+
+describe('classifyIncoming: referência do torrent', () => {
+  it('pacote: uma referência e uma ligação por arquivo, conferidas pelo tamanho medido no destino', async () => {
+    const t = await setup();
+    const s = await seedTorrent(t.db, t.dataDir, TWO);
+    expect((await t.classify(s.videos[0]!.incomingId, t.movie('A'))).statusCode).toBe(200);
+    expect((await t.classify(s.videos[1]!.incomingId, t.movie('B'))).statusCode).toBe(200);
+    const refs = await t.db.torrentRef.findMany({ include: { links: { orderBy: { fileIndex: 'asc' } } } });
+    expect(refs).toHaveLength(1);
+    // torrent antigo sem link guardado: só o código e o nome
+    expect(refs[0]).toMatchObject({ infoHash: 'a'.repeat(40), name: 'Pacote', origin: 'file', createdBy: 'Ana', magnet: `magnet:?xt=urn:btih:${'a'.repeat(40)}&dn=Pacote` });
+    const sources = await t.db.source.findMany({ orderBy: { id: 'asc' } });
+    expect(refs[0]!.links.map((l) => [l.sourceId, l.fileIndex, l.filePath, l.fileSize, l.verified])).toEqual([
+      [sources[0]!.id, 0, 'Pacote/A.2020.mkv', 5n, 1],
+      [sources[1]!.id, 1, 'Pacote/B.2021.mkv', 5n, 1],
+    ]);
+  });
+
+  it('arquivo no disco com outro tamanho fica não conferido; usa o link guardado no torrent', async () => {
+    const t = await setup();
+    const s = await seedTorrent(t.db, t.dataDir, { videos: ['A.2020.mkv'] });
+    const magnet = `magnet:?xt=urn:btih:${'a'.repeat(40)}&dn=Pacote&tr=${encodeURIComponent('udp://t.example:1337')}`;
+    await t.db.torrent.update({ where: { id: s.id }, data: { magnet, origin: 'magnet' } });
+    await t.db.torrentFile.update({ where: { id: s.videos[0]!.fileId }, data: { size: 6n } }); // o disco tem 5 bytes
+    expect((await t.classify(s.videos[0]!.incomingId, t.movie('A'))).statusCode).toBe(200);
+    expect(await t.db.torrentRef.findFirst()).toMatchObject({ magnet, origin: 'magnet' });
+    expect(await t.db.sourceTorrent.findFirst()).toMatchObject({ fileSize: 6n, verified: 0 });
+    const acts = JSON.stringify(await t.db.activity.findMany());
+    expect(acts).not.toContain('magnet:');
+  });
+
+  it('arquivo comum não cria referência', async () => {
+    const t = await setup();
+    const { insertIncoming, suggestFromFilename } = await import('../../src/catalog/incoming-store.js');
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    mkdirSync(path.join(t.dataDir, 'importar'), { recursive: true });
+    writeFileSync(path.join(t.dataDir, 'importar', 'x.mkv'), 'v');
+    const id = await insertIncoming(t.db, { path: 'importar/x.mkv', originalName: 'x.mkv', size: 1, ...suggestFromFilename('x.mkv') });
+    expect((await t.classify(id, t.movie('X'))).statusCode).toBe(200);
+    expect(await t.db.torrentRef.count()).toBe(0);
+    expect(await t.db.sourceTorrent.count()).toBe(0);
+  });
+});

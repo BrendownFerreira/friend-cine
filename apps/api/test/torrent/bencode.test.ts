@@ -24,8 +24,20 @@ describe('parseTorrentFile', () => {
     expect(parseTorrentFile(t.buf)).toEqual({
       infoHash: t.infoHash, name: 'Filme.mkv', totalSize: 1234,
       files: [{ index: 0, path: 'Filme.mkv', size: 1234 }],
+      trackers: ['http://t.example/a'],
     });
     expect(t.infoHash).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it('rastreadores: announce e depois announce-list, sem repetir, na ordem; mal formado fica de fora', () => {
+    const info = { name: 'F.mkv', 'piece length': 16384, pieces: Buffer.alloc(20, 1), length: 1 };
+    const buf = encodeBencode({
+      announce: 'udp://a.example:80',
+      'announce-list': [['https://b.example/x?k=1', 'udp://a.example:80'], [7], 'solto', ['http://c.example/a']],
+      info,
+    });
+    expect(parseTorrentFile(buf).trackers).toEqual(['udp://a.example:80', 'https://b.example/x?k=1', 'http://c.example/a']);
+    expect(parseTorrentFile(encodeBencode({ info })).trackers).toEqual([]);
   });
 
   it('lê torrent de vários arquivos com o nome na frente', () => {
