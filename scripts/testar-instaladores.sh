@@ -326,9 +326,9 @@ prep_roda "$temp/rid:$temp/apk:$temp/pronto"
 [ "$st" = 0 ] || { printf 'FALHOU: o preparar como root saiu com %s:\n%s\n' "$st" "$s" >&2; exit 1; }
 espera "$s" "[simulação] adduser -S -D -H -h /nonexistent -s /sbin/nologin -G friend-cine friend-cine"
 espera "$s" "[simulação] find $prep/dados ! -user friend-cine -exec chown -h friend-cine:friend-cine {} +"
-espera "$s" "[simulação] chmod 750 $prep/dados"
-espera "$s" "[simulação] chown friend-cine:root .env"
-espera "$s" "[simulação] chmod 400 .env"
+espera "$s" "[simulação] chmod 751 $prep/dados"
+espera "$s" "[simulação] chown root:friend-cine .env"
+espera "$s" "[simulação] chmod 640 .env"
 espera "$s" "roda como friend-cine"
 if grep -qF "restart" <<<"$s"; then
   echo "FALHOU: o preparar reiniciou um serviço que não mudou" >&2
@@ -352,14 +352,15 @@ for ruim in root Cinema 'ci nema' '9cine'; do
     exit 1
   fi
 done
-# pasta de dados do sistema: recusa antes de trocar dono
-printf 'DATA_DIR=/etc\n' >"$prep/.env"
-prep_roda "$temp/rid:$temp/apk:$temp/pronto"
-if [ "$st" = 0 ] || grep -qF "[simulação]" <<<"$s"; then
-  printf 'FALHOU: o preparar aceitou DATA_DIR=/etc:\n%s\n' "$s" >&2
-  exit 1
-fi
-espera "$s" "pasta do sistema"
+# pasta de dados do sistema, de primeiro nível ou com caractere que escaparia no arquivo de serviço: recusa antes de trocar dono
+for ruim in /etc /etc/friend /opt /var/lib '/srv/a|b' '/srv/a b' '/srv/a$(id)' /srv/../etc/x; do
+  printf 'DATA_DIR=%s\n' "$ruim" >"$prep/.env"
+  prep_roda "$temp/rid:$temp/apk:$temp/pronto"
+  if [ "$st" = 0 ] || grep -qF "[simulação]" <<<"$s"; then
+    printf 'FALHOU: o preparar aceitou DATA_DIR=%s:\n%s\n' "$ruim" "$s" >&2
+    exit 1
+  fi
+done
 
 # Servidor de mídia (apps/media/scripts): configurar gera os segredos uma vez e não os imprime; implantar --dry-run só mostra.
 mid="$temp/mid"

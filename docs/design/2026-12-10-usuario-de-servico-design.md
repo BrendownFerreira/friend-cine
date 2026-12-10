@@ -1,6 +1,6 @@
 # Usuário de serviço por peça
 
-Estado: aprovado pelo dono em 2026-12-10 ("Aprovo, pode seguir") e construído. Na construção, o `.env` da raiz e os logs da API mudaram em relação à proposta (tabela abaixo): o servidor de vídeo entra no grupo de `FCINE_USER` para ler a mídia, e com o `.env` legível pelo grupo ele leria a senha do banco.
+Estado: aprovado pelo dono em 2026-12-10 ("Aprovo, pode seguir") e construído. Na construção mudou em relação à proposta: o servidor de vídeo não entra no grupo de `FCINE_USER` (leria o `.env` da API); em vez disso `DATA_DIR` fica em 751, atravessável sem listar. A troca de dono da árvore inteira só acontece na primeira vez.
 
 ## Por quê
 
@@ -56,7 +56,7 @@ Nome aceito: letras minúsculas, números, `_` e `-`, começando por letra. `roo
 | O quê | Dono | Modo |
 |---|---|---|
 | Código (a pasta do projeto, `node_modules`, `dist`, o binário do Go) | root | leitura para todos, como hoje |
-| `.env` da raiz | `FCINE_USER`, grupo root | 400 |
+| `.env` da raiz | root, grupo de `FCINE_USER` | 640 |
 | `apps/media/.env` | root, grupo de `MEDIA_USER` | 640 |
 | `DATA_DIR` (a pasta e tudo dentro) | `FCINE_USER` e o grupo dele | a pasta em 750; o resto como a API cria (pastas 755, arquivos 644) |
 | `DATA_DIR/backups` e `DATA_DIR/transmission` | `FCINE_USER` | 700, como hoje |

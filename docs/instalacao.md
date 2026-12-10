@@ -73,23 +73,23 @@ O nome leva letras minúsculas, números, `_` e `-`, começando por letra; `root
 
 1. Cria o grupo e o usuário, e o põe em `video` e `render` se a máquina os tiver (aceleração por placa de vídeo).
 2. Confere, como esse usuário, que ele executa o Node e o FFmpeg e lê a pasta do projeto. Se não, para antes de mexer em qualquer coisa.
-3. Passa para ele o que em `DATA_DIR` ainda não é dele (a primeira vez percorre a pasta toda) e fecha `DATA_DIR` em 750. `DATA_DIR` do sistema (`/etc`, `/usr`, `/var`...) é recusado.
+3. Passa `DATA_DIR` para ele e a deixa em 751. A pasta toda só na primeira vez; depois, só o que o `update` e o `torrent` gravam como administrador (`backups`, `transmission`, `torrents`). `DATA_DIR` do sistema (`/etc`, `/usr`...), de primeiro nível (`/opt`, `/srv`) ou com caractere fora de letras, números, `.`, `_`, `-` e `/` é recusado.
 4. Acerta o `.env` e, no OpenRC, os logs.
 5. Regrava os arquivos de serviço que mudaram e reinicia o que mudou.
 
 | O quê | Dono | Modo |
 |---|---|---|
 | Código (a pasta do projeto) | quem instalou (root na produção); o serviço só lê | como está |
-| `.env` da raiz | `FCINE_USER`, grupo root | 400 |
-| `DATA_DIR` | `FCINE_USER` | 750 na pasta; dentro, como a API cria |
+| `.env` da raiz | root, grupo de `FCINE_USER` | 640 |
+| `DATA_DIR` | `FCINE_USER` | 751 na pasta; dentro, como a API cria |
 | `DATA_DIR/backups` e `DATA_DIR/transmission` | `FCINE_USER` | 700 |
 | `/var/log/friend-cine.log`, `friend-cine-torrent.log` | `FCINE_USER` | 600 |
 | `apps/media/.env` | root, grupo de `MEDIA_USER` | 640 |
 | `/var/log/friend-cine-media.log` | `MEDIA_USER` | 600 |
 
-O `update` e o `torrent` continuam rodando como administrador (baixam código, montam, copiam o banco); o que gravam em `DATA_DIR` volta para o usuário do serviço no fim. Por isso o serviço não consegue alterar o próprio código.
+O `update` e o `torrent` continuam rodando como administrador (baixam código, montam, copiam o banco); o que gravam em `DATA_DIR` volta para o usuário do serviço no fim. O serviço não consegue alterar o próprio código nem o `.env`, que é do root e ele só lê pelo grupo.
 
-O servidor de vídeo se prepara pela implantação dele (`apps/media/scripts/implantar.sh`) ou, numa máquina só dele, por `apps/media/scripts/preparar.sh`. Com a mídia dentro de `DATA_DIR`, ele entra no grupo de `FCINE_USER` para atravessar a pasta e ler a mídia; por isso prepare a API primeiro. Limite conhecido: por esse grupo ele também lê o resto de `DATA_DIR` que a API cria legível (o banco SQLite, se for o caso), menos `backups` e `transmission`; o `.env` e o log da API ele não lê. Isso acaba quando a mídia tiver pasta própria.
+O servidor de vídeo se prepara pela implantação dele (`apps/media/scripts/implantar.sh`) ou, numa máquina só dele, por `apps/media/scripts/preparar.sh`. Ele não entra no grupo da API (leria o `.env` dela): com a mídia dentro de `DATA_DIR`, atravessa a pasta pelo 751 e lê a mídia, que a API cria legível; por isso prepare a API primeiro. Limite conhecido: pelo 751, qualquer usuário da máquina que saiba o caminho de um arquivo de `DATA_DIR` criado legível (o banco SQLite, se for o caso) consegue lê-lo, sem conseguir listar a pasta; `backups` e `transmission` ficam fechados. Isso acaba quando a mídia tiver pasta própria.
 
 Na produção, a primeira troca é `scripts/implantar.sh update` (derruba as salas) e depois `apps/media/scripts/implantar.sh`. Confira com `ps -o user,args | grep -e node -e friend-cine-media -e transmission`: nenhum como root.
 

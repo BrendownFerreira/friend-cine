@@ -1,6 +1,6 @@
 #!/bin/sh
 # Prepara o usuário do servidor de mídia no servidor: cria o usuário de sistema, acerta o .env e o log da peça e
-# garante que ele lê a pasta de mídia (entra no grupo dono dela, se precisar). Não conhece a API: serve para a peça
+# prova que ele lê a pasta de mídia (se não ler, para e diz o que falta). Não conhece a API: serve para a peça
 # instalada sozinha em outra máquina. Roda quantas vezes quiser. O implantar.sh já usa a função daqui.
 #
 # Uso, no servidor, como root (ou com doas/sudo): sh apps/media/scripts/preparar.sh [--dir /pasta/da/peça] [--user nome]
@@ -44,18 +44,11 @@ preparar_midia() { # pasta-da-peça usuário
   $_r chown "$_u:$_g" "/var/log/$_servico.log"
   $_r chmod 600 "/var/log/$_servico.log"
   _le() { $_r su -s /bin/sh "$_u" -c "ls '$_midia' >/dev/null 2>&1"; }
+  # não entra no grupo de ninguém: no grupo da API ele leria o .env dela
   if ! _le; then
-    # a pasta é de outro usuário (a API): o serviço entra no grupo dono dela, só para ler
-    _gm="$($_r stat -c %G "$_midia" 2>/dev/null || true)"
-    case "$_gm" in
-      '' | root | UNKNOWN) ;;
-      *) if command -v usermod >/dev/null 2>&1; then $_r usermod -aG "$_gm" "$_u"; else $_r addgroup "$_u" "$_gm"; fi ;;
-    esac
-    if ! _le; then
-      echo "O usuário $_u não consegue ler a pasta de mídia ($_midia, grupo ${_gm:-desconhecido})." >&2
-      echo "Dê leitura ao grupo dele (chgrp -R $_g e chmod -R g+rX nessa pasta) ou, com a API na mesma máquina, rode antes scripts/friend-cine.sh preparar." >&2
-      return 1
-    fi
+    echo "O usuário $_u não consegue ler a pasta de mídia ($_midia)." >&2
+    echo "Com a API na mesma máquina, rode antes scripts/friend-cine.sh preparar (deixa a pasta de dados atravessável). Numa máquina só da peça, dê leitura ao grupo dele: chgrp -R $_g e chmod -R g+rX nessa pasta." >&2
+    return 1
   fi
   if ! $_r su -s /bin/sh "$_u" -c "test -x '$_dest/dist/$_servico'"; then
     echo "O usuário $_u não consegue executar $_dest/dist/$_servico (pasta fechada para outros usuários?)." >&2

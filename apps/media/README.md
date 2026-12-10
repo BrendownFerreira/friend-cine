@@ -77,9 +77,9 @@ chave, `friend-cine-media` quando a implantação entra como root, senão quem e
 ignora a chave: só os scripts leem.
 
 O `implantar.sh` prepara tudo antes de reiniciar: cria o usuário, deixa o `.env` com root e o grupo dele (640), o
-log `/var/log/friend-cine-media.log` com ele (600) e prova, como ele, que lista `MEDIA_DIR` e executa o binário. Se
-a pasta de mídia é de outro usuário (a API, na mesma máquina), o serviço entra no grupo dono dela, só para ler; se
-ainda assim não ler, a implantação para e diz o que falta. Com a API na mesma máquina, prepare a API primeiro.
+log `/var/log/friend-cine-media.log` com ele (600) e prova, como ele, que lista `MEDIA_DIR` e executa o binário. Ele
+não entra no grupo de ninguém; se não ler a mídia, a implantação para e diz o que falta. Com a API na mesma
+máquina, prepare a API primeiro (`scripts/friend-cine.sh preparar` deixa a pasta de dados atravessável).
 
 Numa máquina só da peça, sem o `implantar.sh`: copie o binário para `dist/` e o `.env` para a pasta da peça e rode,
 como root, `sh scripts/preparar.sh [--dir /pasta/da/peça] [--user nome]`. Dê leitura da mídia ao grupo do usuário

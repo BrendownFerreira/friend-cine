@@ -95,7 +95,7 @@ como_root() {
 # A chave do .env; sem ela, o padrão quando quem chama é root e o próprio usuário nos demais casos.
 usuario_servico() { # arquivo chave padrão
   _u=''
-  if [ -f "$1" ] && [ ! -r "$1" ]; then erro "Não consigo ler $1 (ele é do usuário do serviço): rode este comando como root, com sudo ou com doas."; fi
+  if [ -f "$1" ] && [ ! -r "$1" ]; then erro "Não consigo ler $1 (ele é do root e do grupo do serviço): rode este comando como root, com sudo ou com doas."; fi
   if [ -f "$1" ]; then _u="$(sed -n "s/^$2=//p" "$1" | tail -n 1 | tr -d '\r')"; fi
   if [ -z "$_u" ]; then
     if [ "$(id -u)" != 0 ]; then
@@ -141,11 +141,23 @@ pasta_dados() {
   echo "$_d"
 }
 
-# Passa para o usuário do serviço o que em DATA_DIR ainda não é dele (o update e o torrent gravam como quem os chama)
+# Passa DATA_DIR para o usuário do serviço. A árvore inteira só na primeira vez (a pasta ainda é de outro dono);
+# depois, só o que o update e o torrent gravam como administrador, sem descer nem seguir link: o root não sai
+# trocando dono numa árvore em que o serviço já escreve.
+# shortcut: entre o find e o chown um serviço invadido ainda pode trocar um arquivo dessas três pastas; fecha de vez quando a cópia do banco rodar como o usuário do serviço.
 acertar_dono() {
   if [ "${USUARIO_SERVICO:-}" = "$(id -un)" ] || [ -z "${USUARIO_SERVICO:-}" ]; then return 0; fi
-  como_root find "$PASTA_DADOS" ! -user "$USUARIO_SERVICO" -exec chown -h "$USUARIO_SERVICO:$GRUPO_SERVICO" {} +
-  como_root chmod 750 "$PASTA_DADOS"
+  if [ "$SIMULAR" = 1 ] || [ "${DONO_MIGRADO:-0}" = 1 ] || [ "$(como_root stat -c %U "$PASTA_DADOS")" != "$USUARIO_SERVICO" ]; then
+    DONO_MIGRADO=1 # a chamada depois do reinício pega o que o serviço antigo gravou durante a troca
+    como_root find "$PASTA_DADOS" ! -user "$USUARIO_SERVICO" -exec chown -h "$USUARIO_SERVICO:$GRUPO_SERVICO" {} +
+  else
+    for _sub in backups transmission torrents; do
+      [ -d "$PASTA_DADOS/$_sub" ] || continue
+      como_root find "$PASTA_DADOS/$_sub" -maxdepth 1 ! -type l ! -user "$USUARIO_SERVICO" -exec chown -h "$USUARIO_SERVICO:$GRUPO_SERVICO" {} +
+    done
+  fi
+  # 751: o servidor de vídeo atravessa a pasta para ler a mídia, sem listar o resto e sem entrar no grupo da API
+  como_root chmod 751 "$PASTA_DADOS"
 }
 
 # Deixa o usuário do serviço pronto: cria, confere que ele alcança o programa, e acerta dados, .env e logs.
@@ -158,8 +170,17 @@ preparar_dono() {
   fi
   USUARIO_SERVICO="$(usuario_servico .env FCINE_USER friend-cine)"
   if [ "$USUARIO_SERVICO" = "$(id -un)" ]; then return 0; fi
+  # o caminho vai para o arquivo de serviço e para um chown do root: resolvido, sem caractere estranho e fundo o bastante
+  if tem readlink; then PASTA_DADOS="$(readlink -f "$PASTA_DADOS" 2>/dev/null || echo "$PASTA_DADOS")"; fi
   case "$PASTA_DADOS" in
-    / | /bin* | /boot* | /dev* | /etc* | /lib* | /proc* | /root | /sbin* | /sys* | /usr* | /var)
+    *[!A-Za-z0-9._/-]* | *..*) erro "DATA_DIR=$PASTA_DADOS: o caminho só pode ter letras, números, ponto, _, - e /. Nada foi alterado." ;;
+  esac
+  case "$PASTA_DADOS" in
+    /*/*) ;;
+    *) erro "DATA_DIR=$PASTA_DADOS é uma pasta de primeiro nível: não vou trocar o dono dela. Aponte DATA_DIR para uma pasta só do Friend Cine." ;;
+  esac
+  case "$PASTA_DADOS" in
+    /bin* | /boot* | /dev* | /etc* | /lib* | /proc* | /root* | /run* | /sbin* | /sys* | /usr* | /var/lib | /var/log | /var/run | /var/spool | /var/tmp)
       erro "DATA_DIR=$PASTA_DADOS é uma pasta do sistema: não vou trocar o dono dela. Aponte DATA_DIR para uma pasta só do Friend Cine." ;;
   esac
   criar_usuario "$USUARIO_SERVICO"
@@ -180,9 +201,9 @@ preparar_dono() {
   como_root mkdir -p "$PASTA_DADOS"
   acertar_dono
   if [ -f .env ]; then
-    # do usuário do serviço e de mais ninguém: o grupo dele também tem o servidor de vídeo, que só precisa ler a mídia
-    como_root chown "$USUARIO_SERVICO:root" .env
-    como_root chmod 400 .env
+    # do root: o serviço lê pelo grupo e não consegue reescrever o que os scripts do root confiam (FCINE_USER, DATA_DIR)
+    como_root chown "root:$GRUPO_SERVICO" .env
+    como_root chmod 640 .env
   fi
   # OpenRC grava o log em arquivo (o systemd usa o journal): o arquivo nasce com o dono certo
   if [ -x /sbin/openrc-run ]; then
