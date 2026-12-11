@@ -14,10 +14,10 @@ import { testDb } from './db.helpers.js';
 import { attachSocket } from '../src/socket.js';
 
 const fixtureWeb = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixture-web');
-const make = async (webDir: string | undefined = fixtureWeb) => {
+const make = async (webDir: string | undefined = fixtureWeb, publicUrl?: string) => {
   const db = await testDb();
   const app = await buildApp({
-    config: loadConfig({ DATA_DIR: 'x', LOG_LEVEL: 'silent' }),
+    config: loadConfig({ DATA_DIR: 'x', LOG_LEVEL: 'silent', PUBLIC_URL: publicUrl }),
     db,
     webDir,
   });
@@ -113,6 +113,38 @@ describe('app', () => {
       expect(r.statusCode, url).toBe(200);
       expect(r.headers['content-type'], url).toContain('text/html');
     }
+  });
+
+  it('publica prévias de convite, sala e padrão usando a origem configurada', async () => {
+    const origin = 'https://cine.exemplo.com';
+    const app = (open = await make(fixtureWeb, origin));
+    for (const [url, slug, canonical, title] of [
+      ['/convite?codigo=x', 'convite', '/convite', 'Convite · Friend Cine'],
+      ['/sala/123', 'sala', '/sala/123', 'Sessão em sala · Friend Cine'],
+      ['/qualquer', 'padrao', '/', 'Friend Cine'],
+      ['/', 'padrao', '/', 'Friend Cine'],
+      ['/index.html', 'padrao', '/', 'Friend Cine'],
+    ] as const) {
+      const response = await app.inject(url);
+      expect(response.statusCode, url).toBe(200);
+      const head = response.body.match(/<head>[\s\S]*?<\/head>/)?.[0];
+      expect(head, url).toContain(`property="og:image" content="${origin}/marca/og-${slug}.png"`);
+      expect(head, url).toContain(`property="og:url" content="${origin}${canonical}"`);
+      expect(head, url).toContain(`property="og:title" content="${title}"`);
+      expect(head, url).toMatch(/property="og:image"[^>]+>\s*<meta property="og:image:width" content="1200"/);
+      expect(head, url).toContain('<meta name="twitter:card" content="summary_large_image" />');
+      expect(head, url).not.toContain('codigo=x');
+    }
+  });
+
+  it('omite toda meta de imagem e URL sem origem pública', async () => {
+    const app = (open = await make());
+    const response = await app.inject('/convite?codigo=x');
+    expect(response.statusCode).toBe(200);
+    const head = response.body.match(/<head>[\s\S]*?<\/head>/)?.[0];
+    expect(head).toContain('Você foi convidado para o Friend Cine.');
+    expect(head).not.toMatch(/og:(?:image|url)/);
+    expect(head).toContain('<meta name="twitter:card" content="summary" />');
   });
 
   it('caminho do backend que não existe: 401 sem sessão, 404 JSON com sessão', async () => {

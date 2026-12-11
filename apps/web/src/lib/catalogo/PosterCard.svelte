@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Cartaz from '../brand/reservas/Cartaz.svelte';
   import type { AgeRating, AgeRatingSource } from '@friend-cine/shared';
   import { changes } from '../assistir/changes';
   import { readProgress, progressRatio } from '../assistir/progress';
@@ -35,7 +36,7 @@
     {#if posterUrl && !broken}
       <img src={posterUrl} alt="" loading="lazy" draggable="false" onerror={() => (broken = true)} />
     {:else}
-      <span class="fallback" aria-hidden="true">{name}</span>
+      <Cartaz />
     {/if}
     {#if preview.previewing && previewUrl}
       <video class:on={preview.playing} src={previewUrl} muted loop autoplay playsinline disablepictureinpicture onplaying={() => (preview.playing = true)} use:releaseVideo></video>
@@ -129,21 +130,6 @@
       display: none;
     }
   }
-  .fallback {
-    display: grid;
-    place-items: center;
-    height: 100%;
-    padding: 12px;
-    background: linear-gradient(160deg, var(--raised), var(--surface));
-    color: var(--muted);
-    font-size: var(--text-md);
-    font-weight: 700;
-    letter-spacing: -0.02em;
-    line-height: 1.2;
-    text-align: center;
-    text-wrap: balance;
-    overflow-wrap: anywhere;
-  }
   .name {
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -175,10 +161,6 @@
     .name {
       font-size: var(--text-sm);
       line-height: 1.25;
-    }
-    .fallback {
-      padding: 6px;
-      font-size: var(--text-sm);
     }
   }
   .card:hover .name,

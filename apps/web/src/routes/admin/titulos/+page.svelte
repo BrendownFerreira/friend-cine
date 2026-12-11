@@ -140,11 +140,11 @@
     <div class="loading" aria-busy="true" aria-label="Procurando nos títulos"><Skeleton height="48px" /></div>
   {:else if shown.length === 0}
     {#if filtered}
-      <EmptyState title="Nada com esses filtros" text="Nenhum título combina com a busca. Tente outro nome ou limpe os filtros.">
+      <EmptyState illustration="Busca" title="Nada com esses filtros" text="Nenhum título combina com a busca. Tente outro nome ou limpe os filtros.">
         <Button onclick={clear}>Limpar filtros</Button>
       </EmptyState>
     {:else}
-      <EmptyState icon="play" title="Nenhum título ainda" text="Os títulos nascem quando os arquivos da Entrada são classificados.">
+      <EmptyState illustration="TelaVazia" icon="play" title="Nenhum título ainda" text="Os títulos nascem quando os arquivos da Entrada são classificados.">
         {#if $canOpenIncoming}<Button variant="primary" href="/admin/entrada">Ir para a Entrada</Button>{/if}
       </EmptyState>
     {/if}

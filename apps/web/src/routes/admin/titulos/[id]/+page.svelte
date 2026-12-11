@@ -155,7 +155,7 @@
   {#if status === 'loading'}
     <div aria-busy="true" class="sk"><Skeleton width="40%" height="2.4rem" /><Skeleton height="320px" /></div>
   {:else if status === 'missing'}
-    <EmptyState title="Título não encontrado" text="Ele pode ter sido apagado ou o endereço está errado." icon="search">
+    <EmptyState illustration="NaoEncontrado" title="Título não encontrado" text="Ele pode ter sido apagado ou o endereço está errado." icon="search">
       <Button variant="primary" href="/admin/titulos">Voltar à lista de títulos</Button>
     </EmptyState>
   {:else if status === 'error'}
@@ -217,7 +217,7 @@
             <PlayablePanel {playableId} onchanged={() => refsKey++} />
           {/key}
         {:else if !episodic || epStatus === 'ready'}
-          <EmptyState title="Nenhum vídeo ainda" text="Envie arquivos pela Entrada e classifique-os neste título." icon="play">
+          <EmptyState illustration="TelaVazia" title="Nenhum vídeo ainda" text="Envie arquivos pela Entrada e classifique-os neste título." icon="play">
             {#if $canOpenIncoming}<Button href="/admin/entrada">Ir para a Entrada</Button>{/if}
           </EmptyState>
         {/if}

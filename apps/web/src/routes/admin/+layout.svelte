@@ -37,7 +37,7 @@
       {@render children()}
     {:else}
       <h1 class="visually-hidden">Sem acesso</h1>
-      <EmptyState icon="lock" title="Sua conta não tem acesso a esta área" text="Peça a quem administra o Friend Cine para liberar a permissão, ou volte ao painel.">
+      <EmptyState illustration="SemAcesso" icon="lock" title="Sua conta não tem acesso a esta área" text="Peça a quem administra o Friend Cine para liberar a permissão, ou volte ao painel.">
         <Button href="/admin" variant="primary">Voltar ao painel</Button>
       </EmptyState>
     {/if}

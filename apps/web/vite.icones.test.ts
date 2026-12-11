@@ -1,6 +1,6 @@
 import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { desenharPng, desenharSvg, ICONES } from './vite.icones.ts';
+import { desenharIco, desenharPng, desenharSvg, ICONES } from './vite.icones.ts';
 
 // lê o PNG que o gerador escreve (um IDAT, RGBA 8 bits, filtro 0) e devolve o pixel pedido
 function pixel(png: Buffer, x: number, y: number) {
@@ -24,12 +24,29 @@ describe('ícones do app', () => {
     expect(pixel(desenharPng(64, { cheio: true, margem: 0.1 }), 0, 0).rgba).toEqual([0x0a, 0x0e, 0x17, 255]);
   });
 
-  it('o SVG usa as mesmas cores e cada arquivo do manifest tem gerador', () => {
+  it('ICO contém PNGs de 16, 32 e 48 pixels', () => {
+    const ico = desenharIco();
+    expect(ico.readUInt16LE(2)).toBe(1);
+    expect(ico.readUInt16LE(4)).toBe(3);
+    for (const [index, size] of [16, 32, 48].entries()) {
+      const entry = 6 + index * 16;
+      expect(ico[entry]).toBe(size);
+      expect(ico[entry + 1]).toBe(size);
+      const offset = ico.readUInt32LE(entry + 12);
+      const length = ico.readUInt32LE(entry + 8);
+      const png = ico.subarray(offset, offset + length);
+      expect(png.subarray(1, 4).toString('ascii')).toBe('PNG');
+      expect(png.readUInt32BE(16)).toBe(size);
+      expect(png.readUInt32BE(20)).toBe(size);
+    }
+  });
+
+  it('o SVG usa as mesmas cores e o gerador lista todos os ícones do app', () => {
     const svg = desenharSvg();
     expect(svg).toContain('#f5b841');
     expect(svg).toContain('#0a0e17');
     expect(Object.keys(ICONES)).toEqual([
-      'icones/favicon.svg', 'icones/icone-192.png', 'icones/icone-512.png', 'icones/icone-maskable-512.png', 'icones/apple-touch-icon.png',
+      'icones/favicon.ico', 'icones/favicon.svg', 'icones/icone-192.png', 'icones/icone-512.png', 'icones/icone-maskable-512.png', 'icones/apple-touch-icon.png',
     ]);
   });
 });

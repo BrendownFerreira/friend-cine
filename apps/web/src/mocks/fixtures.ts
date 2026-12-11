@@ -12,6 +12,10 @@ export type IncomingFile = z.infer<typeof IncomingFileSchema>;
 export type LooseSubtitle = z.infer<typeof LooseSubtitleSchema>;
 export type PlayableDetail =z.infer<typeof PlayableDetailSchema>;
 
+// A captura abre por URL em um navegador limpo e usa os mesmos dados fictícios do mock.
+export const capturePwa = new URLSearchParams(globalThis.location?.search).has('captura-pwa');
+const mockLabel = capturePwa ? '' : ' (SIMULADO)';
+
 const DEMO = '/s/simulado/demo'; // link assinado de mentira: o simulado ignora o token
 export const MOCK_MASTER = `${DEMO}/master.m3u8`;
 const THUMBS = `${DEMO}/thumbs/thumbs.vtt`;
@@ -191,7 +195,7 @@ export const collectionRefs = (titleId: number) =>
 const byName = <T extends { names: Names }>(list: T[], name: string) => list.find((x) => pick(x.names) === name)!;
 
 const titleBase = (s: Spec) => ({
-  id: s.id, kind: s.kind, name: `${s.name} (SIMULADO)`, originalName: s.categories.includes('anime') ? s.name : null, year: s.year, overview: s.overview,
+  id: s.id, kind: s.kind, name: `${s.name}${mockLabel}`, originalName: s.categories.includes('anime') ? s.name : null, year: s.year, overview: s.overview,
   posterUrl: s.art ? `${IMAGES_PREFIX}/poster-${nn(s.id)}.jpg` : null, backdropUrl: s.art ? `${IMAGES_PREFIX}/backdrop-${nn(s.id)}.jpg` : null,
   categories: s.categories.map((slug) => categoryRef(categories.find((c) => c.slug === slug)!)),
   genres: s.genres.map((n) => genreRef(byName(genres, n))), tags: s.tags.map((n) => tagRef(byName(tags, n))), collections: collectionRefs(s.id),
@@ -376,10 +380,10 @@ const activity: Activity[] = [
 ].map((a, i) => ActivitySchema.parse({ ...a, accountId: null, at: ago(i * 9 + 1), createdAt: ago(i * 9 + 1), updatedAt: ago(i * 9 + 1) }));
 
 const rooms: Room[] = [
-  { id: 'sala-sexta', name: 'Sessão de sexta', playableId: pidOf(1), titleName: 'Rua das Acácias (SIMULADO)', episodeLabel: null, posterUrl: `${IMAGES_PREFIX}/poster-01.jpg`, memberCount: 3, hasPassword: false },
-  { id: 'sala-serie', name: 'Maratona de cobre', playableId: pidOf(3, 1, 2), titleName: 'Noites de Cobre (SIMULADO)', episodeLabel: 'T1:E2', posterUrl: `${IMAGES_PREFIX}/poster-03.jpg`, memberCount: 1, hasPassword: false },
+  { id: 'sala-sexta', name: 'Sessão de sexta', playableId: pidOf(1), titleName: `Rua das Acácias${mockLabel}`, episodeLabel: null, posterUrl: `${IMAGES_PREFIX}/poster-01.jpg`, memberCount: 3, hasPassword: false },
+  { id: 'sala-serie', name: 'Maratona de cobre', playableId: pidOf(3, 1, 2), titleName: `Noites de Cobre${mockLabel}`, episodeLabel: 'T1:E2', posterUrl: `${IMAGES_PREFIX}/poster-03.jpg`, memberCount: 1, hasPassword: false },
   // senha em mocks/room-passwords.ts
-  { id: 'sala-trancada', name: 'Só convidados', playableId: pidOf(1), titleName: 'Rua das Acácias (SIMULADO)', episodeLabel: null, posterUrl: `${IMAGES_PREFIX}/poster-01.jpg`, memberCount: 2, hasPassword: true },
+  { id: 'sala-trancada', name: 'Só convidados', playableId: pidOf(1), titleName: `Rua das Acácias${mockLabel}`, episodeLabel: null, posterUrl: `${IMAGES_PREFIX}/poster-01.jpg`, memberCount: 2, hasPassword: true },
 ].map((r, i) => RoomSchema.parse({ ...r, createdAt: ago(2 + i) }));
 
 export const fixtures = {

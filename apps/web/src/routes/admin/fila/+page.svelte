@@ -155,7 +155,7 @@
   {:else}
     {#if $error}<p class="alert" role="alert">{$error} Os dados abaixo podem estar desatualizados.</p>{/if}
     {#if nothing}
-      <EmptyState icon="queue" title="A fila está vazia" text="Quando um arquivo for classificado ou uma versão for ativada no editor, as tarefas aparecem aqui." />
+      <EmptyState illustration="Processando" icon="queue" title="A fila está vazia" text="Quando um arquivo for classificado ou uma versão for ativada no editor, as tarefas aparecem aqui." />
     {:else}
       {#if failed.length}
         <section class="block attention" aria-labelledby="falhas">

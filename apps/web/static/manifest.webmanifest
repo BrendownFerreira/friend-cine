@@ -8,6 +8,10 @@
   "display": "standalone",
   "background_color": "#0a0e17",
   "theme_color": "#0a0e17",
+  "screenshots": [
+    { "src": "/marca/capturas/inicio.webp", "sizes": "1280x720", "type": "image/webp", "form_factor": "wide", "label": "Início do Friend Cine" },
+    { "src": "/marca/capturas/sala.webp", "sizes": "750x1334", "type": "image/webp", "form_factor": "narrow", "label": "Sala de sessão sincronizada com chat" }
+  ],
   "icons": [
     { "src": "/icones/icone-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/icones/icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

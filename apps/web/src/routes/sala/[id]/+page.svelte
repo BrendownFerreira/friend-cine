@@ -375,7 +375,7 @@
   </section>
 {:else if status === 'missing'}
   <section class="page-top page-x">
-    <EmptyState title="Sala não encontrada" text="Ela pode ter sido encerrada ou o link está incorreto." icon="rooms">
+    <EmptyState illustration="SalaVazia" title="Sala não encontrada" text="Ela pode ter sido encerrada ou o link está incorreto." icon="rooms">
       <Button variant="primary" href="/salas">Ver salas abertas</Button>
     </EmptyState>
   </section>
@@ -439,7 +439,7 @@
           </Player>
         </div>
       {:else}
-        <EmptyState title="Este vídeo ainda não tem uma versão pronta" text="Assim que a conversão terminar, entre de novo na sala." icon="alert">
+        <EmptyState illustration="Processando" title="Este vídeo ainda não tem uma versão pronta" text="Assim que a conversão terminar, entre de novo na sala." icon="alert">
           <Button href={`/titulo/${detail.title.id}`}>Abrir o título</Button>
         </EmptyState>
       {/if}

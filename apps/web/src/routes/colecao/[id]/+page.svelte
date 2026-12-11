@@ -88,7 +88,7 @@
   <div class="page-top page-x" aria-busy="true" aria-label="Carregando a coleção"><Skeleton height="320px" /></div>
 {:else if status === 'missing'}
   <div class="page-top page-x">
-    <EmptyState icon="grid" title="Coleção não encontrada." text="Ela pode ter sido apagada.">
+    <EmptyState illustration="NaoEncontrado" icon="grid" title="Coleção não encontrada." text="Ela pode ter sido apagada.">
       <Button href="/colecoes">Ver as coleções</Button>
     </EmptyState>
   </div>
@@ -131,7 +131,7 @@
 
   <div class="body page-x">
     {#if col.items.length === 0}
-      <EmptyState icon="grid" title="Nada nesta coleção ainda." text="Quando houver títulos ou outras coleções aqui, eles aparecem na ordem escolhida.">
+      <EmptyState illustration="TelaVazia" icon="grid" title="Nada nesta coleção ainda." text="Quando houver títulos ou outras coleções aqui, eles aparecem na ordem escolhida.">
         <Can permission="collections.manage"><Button variant="primary" href={`/admin/colecoes/${col.id}`}>Adicionar itens</Button></Can>
       </EmptyState>
     {:else if big}

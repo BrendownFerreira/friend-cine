@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Logo from '../lib/brand/Logo.svelte';
   import '@fontsource-variable/onest';
   import '../lib/ui/tokens.css';
   import '../lib/ui/base.css';
@@ -116,7 +117,10 @@
     <a class="skip" href="#conteudo">Ir para o conteúdo</a>
     <header class:scrolled>
       <nav aria-label="Principal" class="primary">
-        <a class="logo" href="/" aria-label="Friend Cine, início">Friend Cine</a>
+        <a class="logo" href="/" aria-label="Friend Cine, início">
+          <span class="logo-wide"><Logo variant="horizontal" size={128} /></span>
+          <span class="logo-compact"><Logo variant="symbol" size={32} /></span>
+        </a>
         <a class="link home-link" href="/" aria-current={onHome ? 'page' : undefined}>Início</a>
         <a class="link" href="/catalogo" aria-current={onCatalog ? 'page' : undefined}>Catálogo</a>
         <a class="link" href="/salas" aria-current={onSala ? 'page' : undefined}>Salas</a>
@@ -205,11 +209,18 @@
     align-items: center;
     min-height: var(--tap);
     margin-right: 8px;
-    font-size: 1.0625rem;
-    font-weight: 800;
-    letter-spacing: -0.03em;
     text-decoration: none;
     white-space: nowrap;
+  }
+  .logo-wide, .logo-compact {
+    line-height: 0;
+  }
+  .logo-compact {
+    display: none;
+  }
+  @media (width < 400px) {
+    .logo-wide { display: none; }
+    .logo-compact { display: inline-flex; }
   }
   .link,
   .tool {
@@ -324,7 +335,6 @@
   @media (min-width: 720px) {
     .logo {
       margin-right: 16px;
-      font-size: 1.375rem;
     }
   }
 

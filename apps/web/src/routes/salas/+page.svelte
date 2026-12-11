@@ -47,7 +47,7 @@
       {#each [1, 2, 3] as n (n)}<li><Skeleton height="120px" /></li>{/each}
     </ul>
   {:else if rooms.length === 0}
-    <EmptyState title="Nenhuma sala aberta" text="Escolha um título e toque em Assistir junto." icon="rooms">
+    <EmptyState illustration="SalaVazia" title="Nenhuma sala aberta" text="Escolha um título e toque em Assistir junto." icon="rooms">
       <Button variant="primary" href="/catalogo">Ir para o catálogo</Button>
     </EmptyState>
   {:else}

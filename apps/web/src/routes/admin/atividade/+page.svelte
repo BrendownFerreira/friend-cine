@@ -92,11 +92,11 @@
         <ErrorState message={errorText} onretry={() => attempt++} />
       {:else if items.length === 0}
         {#if filtered}
-          <EmptyState title="Nada com esses filtros" text="Ninguém mexeu nisso ainda, ou o filtro está estreito demais.">
+          <EmptyState illustration="Busca" title="Nada com esses filtros" text="Ninguém mexeu nisso ainda, ou o filtro está estreito demais.">
             <Button onclick={clear}>Limpar filtros</Button>
           </EmptyState>
         {:else}
-          <EmptyState icon="activity" title="Nenhuma atividade ainda" text="Quando alguém editar um título, classificar um arquivo ou ativar uma versão, aparece aqui." />
+          <EmptyState illustration="ListaVazia" icon="activity" title="Nenhuma atividade ainda" text="Quando alguém editar um título, classificar um arquivo ou ativar uma versão, aparece aqui." />
         {/if}
       {:else}
         {#each groups as g (g.label)}

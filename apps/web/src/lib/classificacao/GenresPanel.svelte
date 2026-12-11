@@ -120,7 +120,7 @@
 {:else if loadError && genres.length === 0}
   <ErrorState message={loadError} onretry={load} />
 {:else if genres.length === 0}
-  <EmptyState icon="grid" title="Nenhum gênero ainda." text="Crie o primeiro acima, ou deixe o TMDB sugerir quando classificar um título." />
+  <EmptyState illustration="ListaVazia" icon="grid" title="Nenhum gênero ainda." text="Crie o primeiro acima, ou deixe o TMDB sugerir quando classificar um título." />
 {:else}
   {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
   {#if actionError}<p class="alert" role="alert">{actionError}</p>{/if}

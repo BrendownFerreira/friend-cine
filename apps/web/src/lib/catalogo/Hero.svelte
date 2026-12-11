@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Fundo from '../brand/reservas/Fundo.svelte';
   import type { Title } from '@friend-cine/shared';
   import { changes } from '../assistir/changes';
   import { readProgress } from '../assistir/progress';
@@ -23,6 +24,8 @@
 <section class="hero" aria-labelledby="destaque">
   {#if title.backdropUrl && !broken}
     <img class:loaded src={title.backdropUrl} alt="" fetchpriority="high" onload={() => (loaded = true)} onerror={() => (broken = true)} />
+  {:else}
+    <div class="backdrop-reserve"><Fundo /></div>
   {/if}
   <div class="shade" aria-hidden="true"></div>
   <div class="text page-x">
@@ -65,6 +68,10 @@
   }
   img.loaded {
     opacity: 1;
+  }
+  .backdrop-reserve {
+    position: absolute;
+    inset: 0;
   }
   .shade {
     position: absolute;

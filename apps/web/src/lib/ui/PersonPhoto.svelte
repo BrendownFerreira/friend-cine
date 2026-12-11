@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { initials } from './format';
+  import Pessoa from '../brand/reservas/Pessoa.svelte';
 
-  // decorativa: o nome está sempre ao lado. Sem foto, ou com a foto quebrada, as iniciais num círculo
+  // decorativa: o nome está sempre ao lado. Sem foto, ou com a foto quebrada, uma silhueta neutra
   type Props = { name: string; photoUrl: string | null; size: number };
-  let { name, photoUrl, size }: Props = $props();
+  let { photoUrl, size }: Props = $props();
 
   let broken = $state(false);
   $effect(() => {
@@ -16,7 +16,7 @@
   {#if photoUrl && !broken}
     <img src={photoUrl} alt="" width={size} height={size} loading="lazy" decoding="async" onerror={() => (broken = true)} />
   {:else}
-    {initials(name)}
+    <Pessoa />
   {/if}
 </span>
 
@@ -31,10 +31,6 @@
     border: 1px solid var(--line);
     border-radius: var(--radius-pill);
     background: var(--raised);
-    color: var(--muted);
-    font-size: calc(var(--size) * 0.34);
-    font-weight: 700;
-    letter-spacing: 0.02em;
   }
   img {
     width: 100%;

@@ -98,7 +98,7 @@
   {:else if loadError && !accounts.state.data}
     <ErrorState message={loadError} onretry={reload} />
   {:else if items.length === 0}
-    <EmptyState icon="user" title="Nenhuma conta ainda." text="Crie a primeira em Nova conta." />
+    <EmptyState illustration="ListaVazia" icon="user" title="Nenhuma conta ainda." text="Crie a primeira em Nova conta." />
   {:else}
     {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
     <div class="cols" aria-hidden="true"><span>Conta</span><span>Cargo</span><span>Estado</span><span>Último acesso</span><span></span></div>

@@ -9,7 +9,7 @@
 
 <div class="page-top page-x">
   {#if page.status === 404}
-    <EmptyState icon="search" title="Página não encontrada" text="O endereço não existe ou o título foi removido.">
+    <EmptyState illustration="NaoEncontrado" icon="search" title="Página não encontrada" text="O endereço não existe ou o título foi removido.">
       <div class="exits">
         <Button variant="primary" href="/">Ir para o início</Button>
         <Button href="/catalogo">Abrir o catálogo</Button>

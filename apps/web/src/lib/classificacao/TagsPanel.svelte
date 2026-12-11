@@ -77,7 +77,7 @@
 {:else if loadError && items.length === 0}
   <ErrorState message={loadError} onretry={load} />
 {:else if items.length === 0}
-  <EmptyState icon="grid" title="Nenhuma tag ainda." text="Elas nascem quando você etiqueta um título, em Editar, ou aceita uma palavra-chave do TMDB." />
+  <EmptyState illustration="ListaVazia" icon="grid" title="Nenhuma tag ainda." text="Elas nascem quando você etiqueta um título, em Editar, ou aceita uma palavra-chave do TMDB." />
 {:else}
   <div class="filter">
     <label for="filtro-tags">Filtrar tags</label>
@@ -87,7 +87,7 @@
   {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
   {#if actionError}<p class="alert" role="alert">{actionError}</p>{/if}
   {#if shown.length === 0}
-    <EmptyState title="Nenhuma tag com esse nome." text="Confira a escrita ou limpe o filtro." />
+    <EmptyState illustration="Busca" title="Nenhuma tag com esse nome." text="Confira a escrita ou limpe o filtro." />
   {:else}
     <ul class="list" aria-label="Tags">
       {#each shown as t (t.id)}

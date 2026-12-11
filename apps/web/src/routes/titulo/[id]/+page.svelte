@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Cartaz from '../../../lib/brand/reservas/Cartaz.svelte';
+  import Fundo from '../../../lib/brand/reservas/Fundo.svelte';
   import type { EpisodeListItem, NextEpisode, SeasonListItem, TitleDetail, TitleListItem, Version } from '@friend-cine/shared';
   import { untrack } from 'svelte';
   import { canEditTitles, canOpenIncoming } from '../../../lib/admin/access';
@@ -233,7 +235,7 @@
   </div>
 {:else if status === 'missing'}
   <div class="page-top page-x">
-    <EmptyState title="Título não encontrado" text="Ele pode ter sido apagado ou o endereço está errado." icon="search">
+    <EmptyState illustration="NaoEncontrado" title="Título não encontrado" text="Ele pode ter sido apagado ou o endereço está errado." icon="search">
       <Button variant="primary" href="/catalogo">Voltar ao catálogo</Button>
     </EmptyState>
   </div>
@@ -243,6 +245,8 @@
   <section class="top" aria-labelledby="titulo">
     {#if title.backdropUrl && !backdropBroken}
       <img class="backdrop" class:loaded={backdropOk} src={title.backdropUrl} alt="" fetchpriority="high" onload={() => (backdropOk = true)} onerror={() => (backdropBroken = true)} />
+    {:else}
+      <div class="backdrop loaded"><Fundo /></div>
     {/if}
     <div class="shade" aria-hidden="true"></div>
     <div class="grid page-x" class:backdrop-on={title.backdropUrl && !backdropBroken}>
@@ -250,7 +254,7 @@
         {#if title.posterUrl && !posterBroken}
           <img src={title.posterUrl} alt="" onerror={() => (posterBroken = true)} />
         {:else}
-          <span class="fallback">{title.name}</span>
+          <Cartaz />
         {/if}
       </div>
       <div class="head">
@@ -334,7 +338,7 @@
         {:else if epStatus === 'loading'}
           {#each [1, 2, 3] as n (n)}<div class="sk-row"><Skeleton height="100%" /></div>{/each}
         {:else if episodes.length === 0}
-          <EmptyState title="Nenhum episódio nesta temporada" icon="play" />
+          <EmptyState illustration="ListaVazia" title="Nenhum episódio nesta temporada" icon="play" />
         {:else}
           <EpisodeList {episodes} runtime={title.runtime} titleId={title.id} />
         {/if}
@@ -342,7 +346,7 @@
       <Notice />
     </section>
   {:else if title.kind !== 'movie' && title.kind !== 'other' && !moviePlayable}
-    <div class="page-x"><EmptyState title="Nenhum episódio ainda" text={$canOpenIncoming ? 'Envie arquivos na Entrada da administração.' : 'Quando houver episódios, eles aparecem aqui.'} icon="play" /></div>
+    <div class="page-x"><EmptyState illustration="ListaVazia" title="Nenhum episódio ainda" text={$canOpenIncoming ? 'Envie arquivos na Entrada da administração.' : 'Quando houver episódios, eles aparecem aqui.'} icon="play" /></div>
   {/if}
   {#if title.credits.cast.length || colRails.length || similar.length}
     <div class="similar">
@@ -372,7 +376,7 @@
     background: linear-gradient(to bottom, var(--surface), var(--bg));
   }
   /* com fundo, o resto da coluna é a cor da página, para a faixa terminar sem degrau */
-  .top:has(.backdrop) {
+  .top:has(img.backdrop) {
     background: var(--bg);
   }
   /* celular: o fundo é uma faixa 16:9 no topo, inteira e sem zoom; cobrir a coluna toda recortava uma fatia estreita */
@@ -432,20 +436,6 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-  }
-  .fallback {
-    display: grid;
-    place-items: center;
-    height: 100%;
-    padding: 6px;
-    background: linear-gradient(160deg, var(--raised), var(--surface));
-    color: var(--muted);
-    font-size: var(--text-sm);
-    font-weight: 700;
-    line-height: 1.2;
-    text-align: center;
-    text-wrap: balance;
-    overflow-wrap: anywhere;
   }
   .head {
     grid-area: head;

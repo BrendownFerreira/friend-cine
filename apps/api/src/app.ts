@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import fastifyStatic from '@fastify/static';
@@ -114,12 +115,47 @@ export async function buildApp({ config, db, webDir, hwEncoder, diskStatfs, mail
     await docs.register(swaggerUi, { routePrefix: '/api/docs' });
   });
 
-  // o @fastify/static resolve cada pedido dentro de webDir (recusa .. e caminhos fora da raiz)
-  if (webDir) await app.register(fastifyStatic, { root: webDir });
+  // O crawler recebe as metas antes de executar JavaScript. Nenhuma consulta entra na prévia.
+  const index = webDir ? await readFile(path.join(webDir, 'index.html'), 'utf8') : undefined;
+  const origin = config.PUBLIC_URL;
+  const previews = {
+    padrao: { title: 'Friend Cine', description: 'Filmes e séries para assistir sozinho ou em sala com os amigos.' },
+    convite: { title: 'Convite · Friend Cine', description: 'Você foi convidado para o Friend Cine.' },
+    sala: { title: 'Sessão em sala · Friend Cine', description: 'Tem sessão começando. Entre na sala.' },
+  } as const;
+  const renderIndex = (pathname: string) => {
+    const roomPath = /^\/sala\/[0-9a-f]+\/?$/i.test(pathname) ? pathname.replace(/\/$/, '') : '/salas';
+    const key = /^\/convite\/?$/.test(pathname) ? 'convite' : pathname.startsWith('/sala/') ? 'sala' : 'padrao';
+    const { title, description } = previews[key];
+    const canonical = key === 'sala' ? roomPath : key === 'convite' ? '/convite' : '/';
+    const twitterCard = origin ? 'summary_large_image' : 'summary';
+    const imageTags = origin ? [
+      `<meta property="og:url" content="${origin}${canonical}" />`,
+      `<meta property="og:image" content="${origin}/marca/og-${key}.png" />`,
+    ].join('\n    ') : '';
+    return index!
+      .replace(/(<meta name="twitter:card" content=")[^"]*/, `$1${twitterCard}`)
+      .replace(/(<meta property="og:title" content=")[^"]*/, `$1${title}`)
+      .replace(/(<meta property="og:description" content=")[^"]*/, `$1${description}`)
+      .replace(/<!-- friend-cine:og:start -->([\s\S]*?)<!-- friend-cine:og:end -->/, (_block, image: string) =>
+        origin ? image
+          .replace('<!-- friend-cine:og:urls -->', imageTags)
+          .replace('<!-- friend-cine:og:alt -->', `<meta property="og:image:alt" content="${description}" />`)
+          .trim() : '');
+  };
+
+  // O static continua servindo os outros arquivos e recusando caminhos fora da raiz.
+  if (webDir) {
+    await app.register(fastifyStatic, { root: webDir });
+    app.get('/', (_req, reply) => reply.type('text/html; charset=utf-8').send(renderIndex('/')));
+    app.get('/index.html', (_req, reply) => reply.type('text/html; charset=utf-8').send(renderIndex('/')));
+  }
 
   app.setNotFoundHandler((req, reply) => {
     const spaPath = req.method === 'GET' && !isBackendPath(req.url);
-    if (webDir && spaPath) return reply.type('text/html; charset=utf-8').sendFile('index.html');
+    if (index !== undefined && spaPath) {
+      return reply.type('text/html; charset=utf-8').send(renderIndex(req.url.split('?', 1)[0] ?? '/'));
+    }
     return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Recurso não encontrado' } });
   });
 

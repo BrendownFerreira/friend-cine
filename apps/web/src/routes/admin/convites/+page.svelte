@@ -91,7 +91,7 @@
   {:else if loadError && !invites.state.data}
     <ErrorState message={loadError} onretry={reload} />
   {:else if items.length === 0}
-    <EmptyState icon="mail" title="Nenhum convite ainda." text="Crie o primeiro em Convidar." />
+    <EmptyState illustration="ListaVazia" icon="mail" title="Nenhum convite ainda." text="Crie o primeiro em Convidar." />
   {:else}
     {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
     <div class="cols" aria-hidden="true"><span>E-mail</span><span>Cargo</span><span>Convidado por</span><span>Validade</span><span>Estado</span><span></span></div>

@@ -88,6 +88,26 @@ export function desenharPng(lado: number, { cheio = false, margem = 0 } = {}): B
   ]);
 }
 
+/** ICO com uma entrada PNG para cada tamanho usado pelo navegador. */
+export function desenharIco(): Buffer {
+  const sizes = [16, 32, 48];
+  const images = sizes.map((size) => desenharPng(size));
+  const directory = Buffer.alloc(6 + sizes.length * 16);
+  directory.writeUInt16LE(1, 2);
+  directory.writeUInt16LE(sizes.length, 4);
+  let offset = directory.length;
+  images.forEach((png, index) => {
+    const entry = 6 + index * 16;
+    directory[entry] = directory[entry + 1] = sizes[index]!;
+    directory.writeUInt16LE(1, entry + 4);
+    directory.writeUInt16LE(32, entry + 6);
+    directory.writeUInt32LE(png.length, entry + 8);
+    directory.writeUInt32LE(offset, entry + 12);
+    offset += png.length;
+  });
+  return Buffer.concat([directory, ...images]);
+}
+
 const hex = (c: Cor) => `#${c.slice(0, 3).map((n) => n.toString(16).padStart(2, '0')).join('')}`;
 const pontos = (t: [number, number][]) => t.map(([x, y]) => `${x * 100},${y * 100}`).join(' ');
 /** O mesmo desenho em SVG, para o favicon. */
@@ -97,6 +117,7 @@ export function desenharSvg(): string {
 
 /** Arquivos que o manifest e o app.html citam (caminhos relativos a static/). */
 export const ICONES = {
+  'icones/favicon.ico': () => desenharIco(),
   'icones/favicon.svg': () => desenharSvg(),
   'icones/icone-192.png': () => desenharPng(192),
   'icones/icone-512.png': () => desenharPng(512),

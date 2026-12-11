@@ -2,7 +2,7 @@
 import { IMAGES_PREFIX, IMDB_UNKNOWN, INVITE_INVALID, PUBLIC_ROUTES, RESET_INVALID, parseImdbId, routes, type CollectionItem, type ErrorCode, type RouteDef, type Slot } from '@friend-cine/shared';
 import { delay, http, HttpResponse } from 'msw';
 import {
-  autoRatings, buildPlayable, categoryRef, fixtures, genreRef, people, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, titlesWithPerson, type CollectionItemRow, type MockCollection,
+  autoRatings, buildPlayable, capturePwa, categoryRef, fixtures, genreRef, people, pick, seasonListItem, stamp, syncTitles, tagRef, titleDetail, titlesWithPerson, type CollectionItemRow, type MockCollection,
 } from './fixtures';
 import { mockAdmin } from './admin';
 import { mockAuth } from './auth';
@@ -844,9 +844,11 @@ const logoHandler = http.get(`${IMAGES_PREFIX}/logo-:id.svg`, ({ params }) => {
   const t = fixtures.titles.find((x) => x.id === Number(params.id));
   if (!t) return new HttpResponse(null, { status: 404 });
   const name = xml(t.name.replace(/ \(SIMULADO\)$/, '').toUpperCase());
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="180" viewBox="0 0 600 180">`
+  const height = capturePwa ? 130 : 180;
+  const caption = capturePwa ? '' : '<text x="6" y="164" font-family="Arial, sans-serif" font-size="26" letter-spacing="10" fill="#f4e7c5" opacity="0.7">LOGO SIMULADO</text>';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="${height}" viewBox="0 0 600 ${height}">`
     + `<text x="4" y="112" textLength="592" lengthAdjust="spacingAndGlyphs" font-family="Georgia, serif" font-size="96" font-weight="700" fill="#f4e7c5" stroke="#5a3d12" stroke-width="3" paint-order="stroke">${name}</text>`
-    + `<text x="6" y="164" font-family="Arial, sans-serif" font-size="26" letter-spacing="10" fill="#f4e7c5" opacity="0.7">LOGO SIMULADO</text></svg>`;
+    + `${caption}</svg>`;
   return new HttpResponse(svg, { headers: { 'Content-Type': 'image/svg+xml' } });
 });
 
@@ -878,4 +880,18 @@ const routeHandlers = (Object.keys(routes) as (keyof typeof routes)[]).map((name
   });
 });
 
-export const handlers = [...routeHandlers, logoHandler];
+// Os JPEGs de mock têm o rótulo gravado. Na captura, o mesmo endereço entrega arte abstrata sem texto.
+const capturePoster = http.get(`${IMAGES_PREFIX}/poster-:id.jpg`, ({ params }) => {
+  const id = Number(params.id);
+  if (!Number.isInteger(id) || id < 1 || id > 12) return new HttpResponse(null, { status: 404 });
+  const hue = (id * 47) % 360;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 750">
+    <defs><linearGradient id="poster" x2="1" y2="1">
+      <stop stop-color="hsl(${hue} 48% 34%)"/><stop offset="1" stop-color="hsl(${hue} 42% 9%)"/>
+    </linearGradient></defs>
+    <rect width="500" height="750" fill="url(#poster)"/>
+  </svg>`;
+  return new HttpResponse(svg, { headers: { 'Content-Type': 'image/svg+xml' } });
+});
+
+export const handlers = [...routeHandlers, logoHandler, ...(capturePwa ? [capturePoster] : [])];

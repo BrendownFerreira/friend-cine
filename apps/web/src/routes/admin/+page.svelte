@@ -17,7 +17,7 @@
 <h1>Painel</h1>
 
 {#if !any}
-  <EmptyState icon="lock" title="Nada para mostrar aqui" text="Sua conta não tem permissão para nenhuma das áreas do painel. Use o menu para abrir as telas que você pode gerenciar." />
+  <EmptyState illustration="Busca" icon="lock" title="Nada para mostrar aqui" text="Sua conta não tem permissão para nenhuma das áreas do painel. Use o menu para abrir as telas que você pode gerenciar." />
 {:else}
   <div class="grid">
     <Can permission="server.read"><div class="wide"><HealthBlock /></div></Can>

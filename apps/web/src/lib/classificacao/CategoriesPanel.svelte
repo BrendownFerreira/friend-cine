@@ -102,7 +102,7 @@
 {:else if loadError && items.length === 0}
   <ErrorState message={loadError} onretry={load} />
 {:else if items.length === 0}
-  <EmptyState icon="grid" title="Nenhuma categoria ainda." text="Crie a primeira acima. Ela aparece no catálogo, na Entrada e no editar do título." />
+  <EmptyState illustration="ListaVazia" icon="grid" title="Nenhuma categoria ainda." text="Crie a primeira acima. Ela aparece no catálogo, na Entrada e no editar do título." />
 {:else}
   {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
   {#if actionError}<p class="alert" role="alert">{actionError}</p>{/if}

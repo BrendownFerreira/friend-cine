@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Logo from '../brand/Logo.svelte';
   import { afterNavigate } from '$app/navigation';
   import { page } from '$app/state';
   import type { SessionAccount } from '@friend-cine/shared';
@@ -59,18 +60,18 @@
 
   <header class="topbar">
     <button type="button" class="burger" aria-haspopup="dialog" aria-controls="gaveta" onclick={open}><Icon name="queue" />Menu</button>
-    <p class="brand">Friend Cine <span>Administração</span></p>
+    <p class="brand"><Logo size={104} /> <span>Administração</span></p>
   </header>
 
   <aside class="side">
-    <p class="brand">Friend Cine <span>Administração</span></p>
+    <p class="brand"><Logo size={104} /> <span>Administração</span></p>
     {@render menu('s')}
   </aside>
 
   <dialog id="gaveta" bind:this={drawer} aria-label="Menu da administração" data-nav-layer onclick={(e) => e.target === drawer && close()} oncancel={(e) => (e.preventDefault(), close())}>
     <div class="drawer">
       <div class="drawer-head">
-        <p class="brand">Friend Cine <span>Administração</span></p>
+        <p class="brand"><Logo size={104} /> <span>Administração</span></p>
         <button type="button" class="x" aria-label="Fechar o menu" onclick={close}><Icon name="close" /></button>
       </div>
       {@render menu('g')}
@@ -85,6 +86,7 @@
 <style>
   /* as telas migradas calculam o espaço do topo e da lateral por estas medidas: sem o cabeçalho do site, só a barra do celular conta */
   .frame {
+    --empty-illustration-size: 7.5rem;
     --header-h: calc(56px + var(--safe-top));
     --frame-side: 0px;
     min-height: 100dvh;
@@ -105,8 +107,6 @@
     transform: none;
   }
   .brand {
-    font-weight: 800;
-    letter-spacing: -0.03em;
     line-height: 1.2;
   }
   .brand span {
@@ -130,6 +130,10 @@
     padding: var(--safe-top) var(--gutter-end) 0 var(--gutter-start);
     border-bottom: 1px solid var(--line);
     background: var(--surface);
+  }
+  .topbar .brand {
+    display: flex;
+    align-items: center;
   }
   .topbar .brand span {
     display: inline;

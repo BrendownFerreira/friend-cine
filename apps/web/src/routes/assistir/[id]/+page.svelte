@@ -292,7 +292,7 @@
   </section>
 {:else if status === 'missing'}
   <section class="page-top page-x">
-    <EmptyState title="Vídeo não encontrado" text="Ele pode ter sido removido ou o link está incorreto." icon="alert">
+    <EmptyState illustration="NaoEncontrado" title="Vídeo não encontrado" text="Ele pode ter sido removido ou o link está incorreto." icon="alert">
       <Button variant="primary" href="/catalogo">Ver o catálogo</Button>
     </EmptyState>
   </section>
@@ -361,7 +361,7 @@
     </section>
   {:else}
     <section class="page-top page-x">
-      <EmptyState title="Este vídeo ainda não tem uma versão pronta" text="Assim que a conversão terminar, ele fica disponível aqui." icon="alert">
+      <EmptyState illustration="Processando" title="Este vídeo ainda não tem uma versão pronta" text="Assim que a conversão terminar, ele fica disponível aqui." icon="alert">
         <Button href={`/titulo/${detail.title.id}`}>Abrir o título</Button>
       </EmptyState>
     </section>

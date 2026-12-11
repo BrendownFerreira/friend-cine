@@ -61,7 +61,7 @@
   {:else if sessions.state.error && !sessions.state.data}
     <ErrorState message={sessions.state.error} onretry={sessions.reload} />
   {:else if items.length === 0}
-    <EmptyState icon="rooms" title="Nenhuma sessão aberta." text="As sessões aparecem aqui quando alguém entra." />
+    <EmptyState illustration="ListaVazia" icon="rooms" title="Nenhuma sessão aberta." text="As sessões aparecem aqui quando alguém entra." />
   {:else}
     {#if sessions.state.error}<p class="alert" role="alert">{sessions.state.error} A lista abaixo pode estar desatualizada.</p>{/if}
     <div class="cols" aria-hidden="true"><span>Conta</span><span>Criada</span><span>Vista por último</span><span>Endereço</span><span>Navegador</span><span></span></div>

@@ -110,7 +110,7 @@
   {:else if loadError && items.length === 0}
     <ErrorState message={loadError} onretry={load} />
   {:else if items.length === 0}
-    <EmptyState icon="grid" title="Nenhuma coleção ainda." text="Crie uma acima ou busque no TMDB as coleções dos títulos do catálogo." />
+    <EmptyState illustration="TelaVazia" icon="grid" title="Nenhuma coleção ainda." text="Crie uma acima ou busque no TMDB as coleções dos títulos do catálogo." />
   {:else}
     {#if loadError}<p class="alert" role="alert">{loadError} A lista abaixo pode estar desatualizada.</p>{/if}
     {#each groups as g (g.kind)}

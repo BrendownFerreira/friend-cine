@@ -70,7 +70,7 @@
   {:else if roles.state.error && !roles.state.data}
     <ErrorState message={roles.state.error} onretry={roles.reload} />
   {:else if items.length === 0}
-    <EmptyState icon="lock" title="Nenhum cargo ainda." text="Crie o primeiro em Novo cargo." />
+    <EmptyState illustration="ListaVazia" icon="lock" title="Nenhum cargo ainda." text="Crie o primeiro em Novo cargo." />
   {:else}
     {#if roles.state.error}<p class="alert" role="alert">{roles.state.error} A lista abaixo pode estar desatualizada.</p>{/if}
     <ul class="rows">

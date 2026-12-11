@@ -158,18 +158,18 @@
     <FilterBar {filters} categories={categoryOptions} genres={genreOptions} tags={tagOptions} {years} total={status === 'ready' ? total : null} onchange={setFilters} oncategory={(slug) => setFilters(pickCategory(filters, slug, allGenres, allCategories))} />
 
     {#if personMissing}
-      <EmptyState title="Pessoa não encontrada" text="Ninguém com esse endereço está no catálogo. O link pode ser antigo ou estar errado." icon="search">
+      <EmptyState illustration="NaoEncontrado" title="Pessoa não encontrada" text="Ninguém com esse endereço está no catálogo. O link pode ser antigo ou estar errado." icon="search">
         <Button onclick={clearPerson}>Tirar filtro de pessoa</Button>
       </EmptyState>
     {:else if status === 'error' && items.length === 0}
       <ErrorState message={errorText} onretry={() => load(true)} />
     {:else if status === 'ready' && items.length === 0}
       {#if filtered}
-        <EmptyState title="Nada com esses filtros." text="Tente outro formato, categoria, gênero ou termo de busca.">
+        <EmptyState illustration="Busca" title="Nada com esses filtros." text="Tente outro formato, categoria, gênero ou termo de busca.">
           <Button onclick={() => setFilters(DEFAULT_FILTERS)}>Limpar filtros</Button>
         </EmptyState>
       {:else}
-        <EmptyState title="Nenhum título ainda" text={$canOpenIncoming ? 'Envie arquivos na Entrada da administração.' : 'Quando houver filmes e séries, eles aparecem aqui.'} icon="play">
+        <EmptyState illustration="TelaVazia" title="Nenhum título ainda" text={$canOpenIncoming ? 'Envie arquivos na Entrada da administração.' : 'Quando houver filmes e séries, eles aparecem aqui.'} icon="play">
           {#if $canOpenIncoming}<Button variant="primary" href="/admin/entrada">Ir para Entrada</Button>{/if}
         </EmptyState>
       {/if}

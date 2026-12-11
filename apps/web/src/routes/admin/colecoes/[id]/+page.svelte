@@ -282,7 +282,7 @@
 {#if status === 'loading'}
   <div aria-busy="true" aria-label="Carregando a coleção"><Skeleton height="320px" /></div>
 {:else if status === 'missing'}
-  <EmptyState icon="grid" title="Coleção não encontrada." text="Ela pode ter sido apagada.">
+  <EmptyState illustration="NaoEncontrado" icon="grid" title="Coleção não encontrada." text="Ela pode ter sido apagada.">
     <Button href="/admin/colecoes">Ver as coleções</Button>
   </EmptyState>
 {:else if status === 'error' || !col}

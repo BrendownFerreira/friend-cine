@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Episodio from '../brand/reservas/Episodio.svelte';
   import type { EpisodeListItem } from '@friend-cine/shared';
   import { changes } from '../assistir/changes';
   import { markSeen, markUnseen } from '../assistir/continue';
@@ -54,7 +55,7 @@
       {#if thumb && broken !== thumb}
         <img src={thumb} alt="" loading="lazy" draggable="false" onerror={() => (broken = thumb)} />
       {:else}
-        <span class="fallback" aria-hidden="true">{e.number}</span>
+        <Episodio />
       {/if}
       {#if preview.previewing && e.previewUrl}
         <video class:on={preview.playing} src={e.previewUrl} muted loop autoplay playsinline disablepictureinpicture onplaying={() => (preview.playing = true)} use:releaseVideo></video>
@@ -160,16 +161,6 @@
   }
   video.on {
     opacity: 1;
-  }
-  .fallback {
-    display: grid;
-    place-items: center;
-    height: 100%;
-    background: linear-gradient(160deg, var(--raised), var(--surface));
-    color: var(--muted);
-    font-size: var(--text-xl);
-    font-weight: 800;
-    font-variant-numeric: tabular-nums;
   }
   .play {
     position: absolute;
